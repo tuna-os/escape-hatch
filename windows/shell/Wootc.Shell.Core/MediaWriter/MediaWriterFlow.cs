@@ -513,6 +513,16 @@ public static class MediaWriterText
     public const string MigrateMode = "Move This Computer to a New System";
     public const string MigrateModeDetail = "It goes beside Windows. Your files stay.";
     public const string WriteMode = "Write a USB Installer";
+
+    // This computer and a different one: each list of systems says which
+    // computer it is for, and leads to the other list.
+    public const string ForThisComputer = "For This Computer";
+    public const string ForOtherComputer = "For a Different Computer";
+    public const string OtherComputerDetail = "Put a system on a USB stick for a different computer.";
+    public const string MoveInstead = "Move This Computer";
+    public static string StickRunsOn(string platform) => platform == "linux/arm64"
+        ? "The stick starts an ARM computer of the same kind as this one, this one included."
+        : "The stick starts an Intel or AMD PC, this one included.";
     public const string WriteModeDetail = "Make a USB stick that installs a new system on a PC";
 
     public const string Downloading = "Downloading the installer image";

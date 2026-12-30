@@ -17,7 +17,18 @@ public sealed partial class MediaWriterView : UserControl
     public MediaWriterView()
     {
         InitializeComponent();
+        WriterOtherComputerHeading.Text = MediaWriterText.ForOtherComputer;
+        WriterRunsOn.Text = MediaWriterText.StickRunsOn(MediaWriterFlow.HostPlatform());
+        WriterThisComputerHeading.Text = MediaWriterText.ForThisComputer;
+        WriterMoveButton.Content = MediaWriterText.MoveInstead;
     }
+
+    // The person wants the systems for this computer.
+    public event Action? MoveRequested;
+
+    public void OfferMove(bool available) => WriterThisComputerPanel.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
+
+    private void Move_Click(object sender, RoutedEventArgs args) => MoveRequested?.Invoke();
 
     // Starts reading the catalog the first time the mode is shown. Links
     // that arrived before are opened once it has loaded.

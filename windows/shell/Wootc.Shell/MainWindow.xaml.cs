@@ -118,6 +118,16 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         foreach (var back in new[] { ModeBackButton, SystemBackButton, AppsBackButton, AccountBackButton, ReviewBackButton, ProgressBackButton }) back.Content = MigrateFlow.Back;
         RecheckButton.Content = MigrateFlow.CheckAgain;
         SystemWriteUsbButton.Content = MediaWriterText.WriteMode;
+        ThisComputerHeading.Text = MediaWriterText.ForThisComputer;
+        OtherComputerHeading.Text = MediaWriterText.ForOtherComputer;
+        OtherComputerDetail.Text = MediaWriterText.OtherComputerDetail;
+        OtherComputerButton.Content = MediaWriterText.WriteMode;
+        // The writer offers the way back to the move, where the move is allowed.
+        WriterView.MoveRequested += () =>
+        {
+            ModeChoice.SelectedIndex = 0;
+            ShowMode();
+        };
         RebootLaterButton.Content = InstallProgressText.RebootLater;
         RebootNowButton.Content = InstallProgressText.RebootNow;
         RebootFailure.Title = InstallProgressText.RebootFailedTitle;
@@ -232,6 +242,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         // The writer has its own page, after Next on the mode page.
         bool writing = write && requestedPage != MigratePage.Mode;
         WriterView.Visibility = writing ? Visibility.Visible : Visibility.Collapsed;
+        WriterView.OfferMove(modes.MigrateAvailable);
         if (writing) WriterView.Start(writer);
         // The status reads by itself; the person does not start it.
         // A standard account first reads that an administrator's password is
@@ -1194,6 +1205,13 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         ShowMode();
     }
 
+    private void OtherComputer_Click(object sender, RoutedEventArgs args)
+    {
+        ModeChoice.SelectedIndex = 1;
+        // As above: a RadioButtons that was never shown raises no SelectionChanged.
+        ShowMode();
+    }
+
     private void ModeNext_Click(object sender, RoutedEventArgs args) => GoNext(MigratePage.Mode);
     private void SystemNext_Click(object sender, RoutedEventArgs args) => GoNext(MigratePage.System);
     private void AppsNext_Click(object sender, RoutedEventArgs args) => GoNext(MigratePage.Apps);
@@ -1640,6 +1658,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         SystemNextButton.IsEnabled = configuration is not null && SystemProblem.Text.Length == 0;
         // No offer where policy turns the writer off.
         Show(SystemWriteUsbButton, modes.WriteAvailable && configuration is not null && MigrateFlow.StickImageRef(configuration) is not null);
+        // One way to the writer at a time: a blocked system has its own button.
+        Show(OtherComputerPanel, modes.WriteAvailable && SystemWriteUsbButton.Visibility != Visibility.Visible);
         ManageNote.Text = MigrateFlow.ManageNote(controller.Route);
         Show(ManageNote, ManageNote.Text.Length != 0);
         if (page == MigratePage.Review && configuration is not null)

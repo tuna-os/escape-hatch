@@ -213,6 +213,15 @@ MODE_WRITE = _("Write a USB Installer")
 MODE_WRITE_SUBTITLE = _("Make a USB stick that installs a new system on any computer")
 BACK_TO_START = _("Back to the Start")
 
+# This computer and a different one: each list of systems says which computer
+# it is for, and leads to the other list.
+FOR_THIS_COMPUTER = _("For This Computer")
+FOR_OTHER_COMPUTER = _("For a Different Computer")
+THIS_COMPUTER_ROW_SUBTITLE = _("Switch to a new system without a USB stick. Your files stay.")
+OTHER_COMPUTER_ROW_SUBTITLE = _("Put a system on a USB stick for a different computer")
+OTHER_COMPUTER_PC = _("Put one on a USB stick for an Intel or AMD PC. The stick also starts this computer, for a fresh install.")
+OTHER_COMPUTER_ARM = _("Put one on a USB stick for an ARM computer of the same kind as this one.")
+
 # Move this computer to a new system
 MIGRATE_PROBING = _("Checking this computer…")
 MIGRATE_UNAVAILABLE_TITLE = _("This computer cannot move to a new system from here")
