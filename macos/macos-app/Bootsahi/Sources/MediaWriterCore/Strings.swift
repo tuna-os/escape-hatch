@@ -22,7 +22,9 @@ public enum Strings {
     //
     // One rule on top: no text names TunaOS before the person has picked a
     // TunaOS system. The app offers other systems too, and other projects can
-    // ship it. After the choice, texts take the system's own name.
+    // ship it. After the choice, texts take the system's own name. The one
+    // exception is `armSubtitle`: that row leads to TunaOS systems only, and the
+    // person must know it before they pick the row.
 
     // Start page
     public static let startTitle = String(localized: "What would you like to do?")
@@ -83,7 +85,7 @@ public enum Strings {
     public static let seeScreenshots = String(localized: "See Screenshots on Bootables")
     public static let checkingSignature = String(localized: "Checking who signed it…")
     public static let armLabel = String(localized: "ARM Computers")
-    public static let armSubtitle = String(localized: "Build an installer for a computer with an ARM processor")
+    public static let armSubtitle = String(localized: "Build an installer for a computer with an ARM processor. TunaOS systems only.")
     public static func systemFacts(_ system: Listing) -> String {
         [system.desktopName, system.base].filter { !$0.isEmpty }.joined(separator: " · ")
     }

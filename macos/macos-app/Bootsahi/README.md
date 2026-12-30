@@ -20,7 +20,8 @@ both together. The start page asks what to do:
   ([`helper/PROTOCOL.md`](../../../helper/PROTOCOL.md)). The list is the signed
   [Bootables](https://bootables.org) catalog (`listings`). The window starts
   neutral and takes the logo and color of the system that the user picks
-  (`Views/Brand.swift`, `BrandLook.swift`). When `AllowedImages` is set, the
+  (`Views/Brand.swift`, `BrandLook.swift`). The **ARM Computers** row opens the
+  builder for TunaOS images, and its text says so. When `AllowedImages` is set, the
   app offers only the builder for TunaOS images. Choose → USB stick
   → Create → Done. A catalog target is built with `build --target`; a link
   that names a prepared installer cell is staged with
