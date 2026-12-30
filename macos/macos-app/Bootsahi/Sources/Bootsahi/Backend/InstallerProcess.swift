@@ -4,11 +4,7 @@ import Foundation
 /// hanthor/asahi-installer@json-machine-mode) and speaks the newline-JSON
 /// protocol documented in that fork's docs/json-mode.md over its stdio.
 ///
-/// Packaging question, unresolved (see README.md): where does `python3`
-/// come from at runtime for an end user with no Xcode CLT installed? The
-/// asahi-installer project's own `install.sh` already solves this for the
-/// TUI/curl-|-sh path by provisioning a venv; Bootsahi likely needs to reuse
-/// that rather than bundling a Python runtime itself. Not decided here.
+/// InstallBackend says which Python and which main.py to run.
 final class InstallerProcess {
     private let process = Process()
     private let stdinPipe = Pipe()
@@ -29,11 +25,16 @@ final class InstallerProcess {
     /// - Parameters:
     ///   - pythonPath: absolute path to a python3 interpreter.
     ///   - mainPyPath: absolute path to the fork's src/main.py.
-    ///   - workingDirectory: must be main.py's own src/ directory —
-    ///     it reads installer_data.json and version.tag relative to cwd.
-    init(pythonPath: String, mainPyPath: String, workingDirectory: URL) {
+    ///   - workingDirectory: must hold the files of main.py's own src/
+    ///     directory: it reads installer_data.json, version.tag and others
+    ///     relative to cwd, and writes installer.log there.
+    ///   - pythonArguments: interpreter options, before main.py.
+    ///   - environment: nil means the app's own environment.
+    init(pythonPath: String, mainPyPath: String, workingDirectory: URL,
+         pythonArguments: [String] = [], environment: [String: String]? = nil) {
         process.executableURL = URL(fileURLWithPath: pythonPath)
-        process.arguments = [mainPyPath, "--json"]
+        process.arguments = pythonArguments + [mainPyPath, "--json"]
+        if let environment { process.environment = environment }
         process.currentDirectoryURL = workingDirectory
         process.standardInput = stdinPipe
         process.standardOutput = stdoutPipe
