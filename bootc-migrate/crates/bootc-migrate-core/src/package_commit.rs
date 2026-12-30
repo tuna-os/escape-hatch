@@ -20,7 +20,7 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
-use crate::firmware_name;
+use crate::firmware_name::{self, Removal};
 use crate::ostree_install_commit::{format_bytes, remount_command, tree_usage};
 use crate::package_rollback::{self, ROLLBACK_DIR, ROLLBACK_ENTRY, ROLLBACK_ENTRY_ID};
 
@@ -69,11 +69,8 @@ impl Plan {
         self.targets.iter().map(|t| t.bytes).sum()
     }
 
-    pub fn print(&self) {
-        if let Some(why) = &self.refusal {
-            println!("Refused: {why}");
-            return;
-        }
+    /// `firmware` is what the run does to the firmware entries.
+    pub fn print(&self, firmware: &Result<Removal, String>) {
         for target in &self.targets {
             println!("  delete /{} ({})", target.name, format_bytes(target.bytes));
         }
@@ -81,7 +78,9 @@ impl Plan {
             println!("  keep   /{name}: {why}");
         }
         println!("  delete the \"Previous system\" boot entry and its kernel copies");
-        println!("  delete the old system's firmware boot entry");
+        for line in firmware_name::describe(firmware) {
+            println!("  {line}");
+        }
         println!("Total: {}", format_bytes(self.total_bytes()));
     }
 }
@@ -330,31 +329,49 @@ fn run(argv: &[String]) -> Result<bool> {
         .success())
 }
 
-/// Delete the old system's firmware entry, once the running system has one
-/// of its own (#975). `before` is `efibootmgr -v` from before the install.
-fn remove_old_entries(before: &str, source_id: &str) -> Result<()> {
-    let name = crate::migration::os_release::read_os_release(Path::new("/"))?.name;
-    let now = crate::boot_audit::read_efibootmgr_verbose()?;
-    let Some(removal) = firmware_name::old_entries(before, &now, source_id, &name) else {
-        println!("[commit] no firmware entry is named '{name}'; the old entries stay");
-        return Ok(());
-    };
-    if removal.remove.is_empty() {
-        return Ok(());
-    }
-    // The named entry goes first before the other one goes away.
-    let order = crate::migration::rollback::parse_boot_order(&now).unwrap_or_default();
-    let order = crate::migration::rollback::build_new_boot_order(&order, &removal.keep);
-    if !run(&["efibootmgr", "--bootorder", &order].map(String::from))? {
-        bail!("efibootmgr --bootorder {order} failed");
-    }
-    for id in &removal.remove {
-        if !run(&["efibootmgr", "-b", id, "-B"].map(String::from))? {
-            bail!("efibootmgr -b {id} -B failed");
-        }
-        println!("[commit] deleted the old system's firmware entry Boot{id}");
-    }
-    Ok(())
+fn output(program: &str, args: &[&str]) -> Option<String> {
+    let out = Command::new(program).args(args).output().ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The partition GUID of the ESP on the disk that holds the physical root.
+/// Not the ESP that happens to be mounted: that can be another disk's.
+fn running_esp(physical_root: &str) -> Option<String> {
+    let source = output(
+        "findmnt",
+        &["-n", "-v", "-o", "SOURCE", "-T", physical_root],
+    )?;
+    let device = crate::migration::boot::esp_source_device(&source)?;
+    let parents = output(
+        "lsblk",
+        &["-n", "-s", "-l", "-p", "-o", "NAME,TYPE", &device],
+    )?;
+    let disk = firmware_name::only_disk(&parents)?;
+    let partitions = output("lsblk", &["-n", "-l", "-o", "PARTTYPE,PARTUUID", &disk])?;
+    firmware_name::only_esp(&partitions)
+}
+
+/// The old system's firmware entries to delete (#975), and the firmware
+/// listing they came from. Read before [`execute`] deletes the snapshot.
+fn firmware_plan(layout: &Layout) -> (Result<Removal, String>, String) {
+    let mut now = String::new();
+    let removal = (|| {
+        let snapshot = package_rollback::read_snapshot(&layout.state_dir)
+            .map_err(|e| format!("the rollback snapshot cannot be read ({e:#})"))?;
+        let before = snapshot
+            .nvram
+            .ok_or("the rollback snapshot has no firmware entries from before the install")?
+            .efibootmgr_v;
+        let name = firmware_name::system_name(Path::new("/"))
+            .ok_or("this system's os-release has no NAME")?;
+        now = crate::boot_audit::read_efibootmgr_verbose()
+            .map_err(|e| format!("the firmware entries cannot be read ({e:#})"))?;
+        let esp = running_esp(&layout.physical_root.to_string_lossy());
+        firmware_name::old_entries(&before, &now, &snapshot.source.id, &name, esp.as_deref())
+    })();
+    (removal, now)
 }
 
 /// `bootc-rebase commit` on a package host that switched. Without `apply`
@@ -367,10 +384,12 @@ pub fn run_host(apply: bool, confirm: &dyn Fn(&str) -> Result<bool>) -> Result<(
     let mountinfo =
         fs::read_to_string("/proc/self/mountinfo").context("reading /proc/self/mountinfo")?;
     let plan = plan(&layout, &cmdline, &mountinfo)?;
-    plan.print();
     if let Some(why) = &plan.refusal {
+        println!("Refused: {why}");
         bail!("commit refused: {why}");
     }
+    let (firmware, now) = firmware_plan(&layout);
+    plan.print(&firmware);
     if !apply {
         println!("Dry run complete: nothing was deleted. Re-run with --apply to delete.");
         return Ok(());
@@ -386,15 +405,11 @@ pub fn run_host(apply: bool, confirm: &dyn Fn(&str) -> Result<bool>) -> Result<(
     // /boot is read-only on some OSTree systems; a failure here shows up as
     // a failed delete below.
     let _ = run(&remount_command("/boot", false));
-    // Read before `execute` deletes the rollback state.
-    let old_nvram = package_rollback::read_snapshot(&layout.state_dir)
-        .ok()
-        .and_then(|s| Some((s.nvram?.efibootmgr_v, s.source.id)));
     let result = execute(&layout, &plan);
     let _ = run(&remount_command(&physical, true));
     let outcome = result?;
-    if let Some((before, source_id)) = old_nvram
-        && let Err(e) = remove_old_entries(&before, &source_id)
+    if let Ok(removal) = &firmware
+        && let Err(e) = firmware_name::remove_entries(removal, &now, &mut run)
     {
         eprintln!("Warning: the old system's firmware entry may remain: {e:#}");
     }

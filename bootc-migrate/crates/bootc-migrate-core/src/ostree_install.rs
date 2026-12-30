@@ -3850,7 +3850,8 @@ fn put_grub_first(target_image: &str, deploy_root: &Path, esp: &str) -> Result<O
             }
         }
         None => eprintln!(
-            "Warning: no name or shim found for the new system; its firmware entry is not named."
+            "Warning: the new system's name, its shim or the ESP's partition GUID was not \
+             found; its firmware entry is not named."
         ),
     }
     let txt = read()?;
