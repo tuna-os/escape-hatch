@@ -1,4 +1,4 @@
-from tunaos_media_writer.catalog import Catalog, host_platform
+from tunaos_media_writer.catalog import Catalog, Target, host_platform, variant_label
 
 AMD64 = "linux/amd64"
 
@@ -47,21 +47,64 @@ def test_default_selection_follows_catalog_default_then_order():
 
 def test_switching_desktop_keeps_the_base_then_the_default_base_then_the_first():
     catalog = synthetic()
+    kde, gnome = catalog.target("bonito:kde:linux/amd64"), catalog.target("yellowfin:gnome:linux/amd64")
     # Bonito offers GNOME too, so a switch from Bonito KDE to GNOME stays on Bonito.
-    assert catalog.default_base_for("gnome", AMD64, keep="bonito") == "bonito"
-    # A base that does not offer the desktop falls back to the catalog default's base.
-    assert catalog.default_base_for("gnome", AMD64, keep="missing") == "yellowfin"
-    # The default's base does not offer KDE either: the first base wins.
-    assert catalog.default_base_for("kde", AMD64, keep="yellowfin") == "bonito"
+    assert catalog.default_base_for("gnome", AMD64, kde.base) == "bonito"
+    # The base of what was selected does not offer KDE: the first base wins.
+    assert catalog.default_base_for("kde", AMD64, gnome.base) == "bonito"
     bonito_default = Catalog(catalog.desktops, catalog.bases, catalog.targets, "bonito:gnome:linux/amd64")
     assert bonito_default.default_desktop(AMD64) == "gnome"
     assert bonito_default.default_base_for("gnome", AMD64) == "bonito"
 
 
-def test_target_lookup():
-    catalog = synthetic()
-    assert catalog.target_for("yellowfin", "gnome", AMD64).compressed_size == 10
-    assert catalog.target_for("yellowfin", "kde", AMD64) is None
+def with_results():
+    """GNOME passed on Fedora only; its NVIDIA and ARM images and all of KDE have no test."""
+    def target(id, tested, **more):
+        base, flavor, platform = id.split(":")
+        return {"id": id, "base": base, "desktop": flavor.split("-")[0], "platform": platform, "tested": tested, **more}
+
+    return Catalog.from_event({
+        "generatedAt": "2026-12-22T10:47:00Z",
+        "defaultTarget": "bonito:gnome:linux/amd64",
+        "desktops": [{"id": "gnome", "label": "GNOME"}, {"id": "kde", "label": "KDE Plasma"}],
+        "bases": [{"id": "yellowfin", "label": "AlmaLinux"}, {"id": "bonito", "label": "Fedora 44"}],
+        "targets": [
+            target("bonito:gnome:linux/amd64", "passed", testNote="It passed."),
+            target("bonito:gnome-nvidia:linux/amd64", "untested", edition="nvidia", variant="NVIDIA"),
+            target("bonito:gnome:linux/arm64", "untested", variant="ARM64"),
+            target("yellowfin:gnome:linux/amd64", "untested"),
+            target("bonito:kde:linux/amd64", "untested"),
+        ],
+        "withheld": [{"id": "yellowfin:kde:linux/amd64", "note": "It failed."}],
+    })
+
+
+def test_untested_images_are_listed_and_a_tested_one_is_preselected():
+    catalog = with_results()
+    assert [d.id for d in catalog.desktops_for(AMD64)] == ["gnome", "kde"]
+    assert [b.id for b in catalog.bases_for("gnome", AMD64)] == ["yellowfin", "bonito"]
+    assert catalog.default_desktop(AMD64) == "gnome"
+    assert catalog.default_base_for("gnome", AMD64) == "bonito"
+    # With nothing tested for a desktop, its first base is still a choice.
+    assert catalog.default_base_for("kde", AMD64) == "bonito"
+
+
+def test_a_failed_image_is_never_a_choice():
+    catalog = with_results()
+    assert catalog.target("yellowfin:kde:linux/amd64") is None
+    assert [b.id for b in catalog.bases_for("kde", AMD64)] == ["bonito"]
+    assert catalog.withheld == {"yellowfin:kde:linux/amd64": "It failed."}
+
+
+def test_the_date_of_the_results_needs_results():
+    assert with_results().tested_on.isoformat() == "2026-12-22"
+    assert synthetic().tested_on is None
+
+
+def test_the_plain_image_for_this_computer_has_no_variant():
+    arm = Target("bonito:gnome:linux/arm64", "bonito", "gnome", "linux/arm64", variant="ARM64")
+    assert variant_label(arm, "linux/arm64") == ""
+    assert variant_label(arm, "linux/amd64") == "ARM64"
 
 
 def test_host_platform_mapping():
@@ -74,8 +117,7 @@ def test_fixture_catalog(catalog_event):
     catalog = Catalog.from_event(catalog_event)
     assert [d.id for d in catalog.desktops_for(AMD64)] == ["gnome", "kde", "cosmic", "niri", "xfce"]
     assert catalog.default_desktop(AMD64) == "gnome"
-    assert catalog.default_base_for("gnome", AMD64) == "yellowfin"
-    target = catalog.target_for("yellowfin", "gnome", AMD64)
+    target = catalog.target_for(catalog.default_base_for("gnome", AMD64), "gnome", AMD64)
     assert target.id == "yellowfin:gnome:linux/amd64"
     assert target.image == "ghcr.io/tuna-os/yellowfin:gnome"
 

@@ -73,6 +73,17 @@ final class WriterScreenshotTests: XCTestCase {
         try await capture(job, "writer-7-writing", to: out)
         job.reduce(.finished(.wroteDrive(try XCTUnwrap(drives.first))))
         try await capture(job, "writer-8-done", to: out)
+
+        // The builder, with a system that no test has installed.
+        var untested = FlowState()
+        untested.reduce(.catalogLoaded(try Fixture.catalog))
+        untested.reduce(.selectDesktop("xfce"))
+        try await capture(untested, "writer-9-untested-choose", to: out, builder: true)
+        untested.reduce(.continueToDestination)
+        untested.reduce(.drivesUpdated(drives))
+        try await capture(untested, "writer-10-untested-destination", to: out, builder: true)
+        try await capture(untested, "writer-11-untested-erase", to: out,
+                          eraseDrive: try XCTUnwrap(drives.first), builder: true)
     }
 
     /// The fake helper's catalog entries, in the order of the real catalog,
@@ -117,9 +128,11 @@ final class WriterScreenshotTests: XCTestCase {
         for url in urls where LogoStore.shared.images[url] == nil { print("  no logo from \(url)") }
     }
 
-    private func capture(_ state: FlowState, _ name: String, to out: URL, eraseDrive: Drive? = nil) async throws {
+    private func capture(_ state: FlowState, _ name: String, to out: URL, eraseDrive: Drive? = nil,
+                         builder: Bool = false) async throws {
         let writer = FlowController(client: Fixture.client(), writeMode: .eventsFile,
                                     stagingDirectory: try Fixture.temporaryDirectory(), state: state)
+        writer.offersOtherSystems = !builder
         let host = NSHostingView(rootView: AppRootView()
             .environmentObject(InstallFlowViewModel.fixture(step: .welcome))
             .environmentObject(AppModeModel(screen: .write))

@@ -259,6 +259,21 @@ public sealed class GalleryTests
                 await failed.WaitFor("ReviewBack", element => element.Properties.HasKeyboardFocus.ValueOrDefault, 10);
                 Assert.True(failed.Maybe("ProgressTitle") is not { } title || title.Properties.IsOffscreen.ValueOrDefault, "The progress page still shows after Back");
             });
+            // The other mode: the USB installer, with a tested image and then an untested one.
+            await Scene("fresh", async writer =>
+            {
+                await writer.WaitFor("ModeNext");
+                await writer.TabTo("MigrateMode");
+                Keyboard.Type(VirtualKeyShort.RIGHT);
+                await writer.Press("ModeNext");
+                await writer.WaitFor("WriterImageChoice");
+                Assert.Null(writer.Maybe("WriterUntestedWarning"));
+                await Capture(writer, "writer", "WriterImageChoice", await writer.Reach("WriterImageChoice"));
+                // Two tested images, then the untested ones.
+                var images = writer.Find("WriterImageChoice").AsComboBox(); images.Expand(); images.Select(2); images.Collapse();
+                await writer.WaitFor("WriterUntestedWarning");
+                await Capture(writer, "writer-untested", "WriterImageChoice", await writer.Reach("WriterImageChoice"));
+            });
             await Scene("interrupted", async interrupted =>
             {
                 await interrupted.WaitFor("InstallRecovery", element => element.Name.Length != 0);
@@ -319,7 +334,7 @@ public sealed class GalleryTests
             Directory.CreateDirectory(Output);
             File.WriteAllText(Path.Combine(Output, "gallery.json"), JsonSerializer.Serialize(new { source = "recorded fixtures (shell/Wootc.Shell.Gallery)", shots }, new JsonSerializerOptions { WriteIndented = true }));
         }
-        string[] screens = ["startup", "system", "apps", "account", "review", "install-confirm", "progress", "done-mok-guide", "done", "done-restart-failed", "install-failed", "interrupted", "manage", "manage-uninstall-confirm", "linux-window", "recovery", "startup-high-contrast"];
+        string[] screens = ["startup", "system", "apps", "account", "review", "install-confirm", "progress", "done-mok-guide", "done", "done-restart-failed", "install-failed", "writer", "writer-untested", "interrupted", "manage", "manage-uninstall-confirm", "linux-window", "recovery", "startup-high-contrast"];
         Assert.Equal(screens, shots.Select(shot => shot.Screen));
         foreach (var shot in shots) Assert.True(new FileInfo(Path.Combine(Output, shot.File)).Length > 0);
     }

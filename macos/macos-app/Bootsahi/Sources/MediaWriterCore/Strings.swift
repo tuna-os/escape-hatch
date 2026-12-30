@@ -79,7 +79,7 @@ public enum Strings {
     public static let pickSource = String(localized: "From the Bootables catalog")
     public static let bootablesURL = URL(string: "https://bootables.org")!
     public static let goodFirstDesktop = String(localized: "Good First Desktop")
-    public static let experimental = String(localized: "Experimental")
+    public static let experimental = String(localized: "Preview")
     public static let versionLabel = String(localized: "Version")
     public static let desktopLabel = String(localized: "Desktop")
     public static let seeScreenshots = String(localized: "See Screenshots on Bootables")
@@ -98,6 +98,14 @@ public enum Strings {
     public static let chooseSubtitle = String(localized: "Pick how your computer should look and feel")
     public static let baseGroup = String(localized: "System")
     public static let baseLabel = String(localized: "Based on")
+    // A system that no test has installed.
+    public static let notTested = String(localized: "Not tested")
+    public static func baseNotTested(_ base: String) -> String {
+        String(localized: "\(base) (not tested)")
+    }
+    public static func testedOn(_ date: String) -> String {
+        String(localized: "Test results from \(date)")
+    }
     public static let computerTypeLabel = String(localized: "Computer type")
     public static let continueButton = String(localized: "Continue")
     public static let openRequestButton = String(localized: "Open a File From iso.tunaos.org…")
@@ -112,6 +120,11 @@ public enum Strings {
     public static let linkErrorTitle = String(localized: "Couldn't open that link")
     public static let linkInvalid = String(localized: "That link could not be read.")
     public static let linkUnknownTarget = String(localized: "The system in that link is not available.")
+    /// `reason` is the helper's sentence.
+    public static func linkWithheld(reason: String) -> String {
+        [String(localized: "The system in that link is not offered."), reason]
+            .filter { !$0.isEmpty }.joined(separator: " ")
+    }
     public static let linkBusy = String(localized: "Finish or cancel the current job, then open the link again.")
     public static let linkBusyInstall = String(localized: "Finish the move on this Mac first, then open the link again.")
 
@@ -193,6 +206,7 @@ public enum Strings {
         String(localized: "Erase \(name) (\(size))?")
     }
     public static let eraseMessage = String(localized: "Everything on it will be deleted.")
+    public static let untestedWarning = String(localized: "This system is not tested. It may not install or start.")
     public static func eraseMessage(volumes: String) -> String {
         String(localized: "Everything on it will be deleted, including \(volumes).")
     }

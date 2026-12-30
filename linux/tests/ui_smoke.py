@@ -119,17 +119,42 @@ def scenario(app: Application, out: str):
     # chosen base when that base offers it. Bases differ per architecture
     # (no AlmaLinux Kitten on arm64), so the expectations come from the catalog.
     catalog = flow.catalog
-    selected_base = lambda: win._base_ids[win.base_row.get_selected()]  # noqa: E731
+    selected_base = lambda: win.selected_target().base  # noqa: E731
+    select_base = lambda base: win.base_row.set_selected(win._base_ids.index(base))  # noqa: E731
     default_base = catalog.default_base_for("gnome", win.platform)
     assert selected_base() == default_base, (selected_base(), default_base)
     kde_bases = {b.id for b in catalog.bases_for("kde", win.platform)}
-    other = next((b.id for b in catalog.bases_for("gnome", win.platform) if b.id in kde_bases and b.id != default_base), None)
+    other = next((b.id for b in catalog.bases_for("gnome", win.platform)
+                  if b.id in kde_bases and b.id != default_base), None)
     if other is not None:
-        win.base_row.set_selected(win._base_ids.index(other))
+        select_base(other)
         win.select_desktop("kde")
         assert selected_base() == other, selected_base()
         win.select_desktop("gnome")
-    win.base_row.set_selected(win._base_ids.index(default_base))
+    select_base(default_base)
+
+    # Untested images are listed with a label, and step 2 and the erase question repeat it.
+    assert win.base_row.get_subtitle() and not win.selected_target().untested
+    win.select_desktop("xfce")
+    index = win.base_row.get_selected()
+    assert win.selected_target().untested
+    assert strings.NOT_TESTED.lower() in win.base_row.get_model().get_string(index).lower()
+    assert win.base_row.get_subtitle() == GLib.markup_escape_text(win.selected_target().note)
+    yield None
+    shot("1-choose-untested")
+    win.continue_button.emit("clicked")
+    yield lambda: flow.step is Step.DESTINATION and win.controller.drives
+    assert strings.ERASE_UNTESTED in win.drives_group.get_description()
+    shot("2-destination-untested")
+    win.confirm_erase(win.controller.drives[0])
+    assert strings.ERASE_UNTESTED in win.confirm_dialog.get_body()
+    yield None
+    shot("2-confirm-erase-untested")
+    win.confirm_dialog.force_close()
+    flow.back()
+    yield lambda: flow.step is Step.CHOOSE
+    win.select_desktop("gnome")
+    select_base(default_base)
     win.continue_button.emit("clicked")
 
     yield lambda: flow.step is Step.DESTINATION and win.controller.drives
@@ -575,7 +600,8 @@ def main() -> int:
     status = app.run([sys.argv[0], "--fake-helper", helper, "--target", LAUNCH_TARGET])
     if state["failed"] is not None:
         return 1
-    expected = {"0-link-destination", "1-choose", "2-destination", "2-confirm-erase", "3-progress-downloading",
+    expected = {"0-link-destination", "1-choose", "1-choose-untested",
+                "2-destination-untested", "2-confirm-erase-untested", "2-destination", "2-confirm-erase", "3-progress-downloading",
                 "3-progress-building", "3-quit-confirm", "3-progress-writing",
                 "4-done-usb", "5-error-storage", "5-error-image-mismatch", "5-error", "5-error-details",
                 "4-done-file", "6-link-forwarded", "6-link-rejected",
