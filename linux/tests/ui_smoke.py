@@ -44,7 +44,8 @@ for _name in ("BOOTC", "BOOTED", "PKEXEC", "SCAN", "REBASE", "REBOOT", "DELAY", 
     os.environ.pop(f"FAKE_HOST_{_name}", None)
 
 import tunaos_media_writer  # noqa: E402
-from tunaos_media_writer import logos, strings  # noqa: E402
+from tunaos_media_writer import catalog as app_catalog, logos, strings  # noqa: E402
+from tunaos_media_writer import migrate as app_migrate  # noqa: E402
 from tunaos_media_writer.app import Application  # noqa: E402
 from tunaos_media_writer.flow import Part, Stage, Step  # noqa: E402
 from tunaos_media_writer.host import Host  # noqa: E402
@@ -53,6 +54,9 @@ from tunaos_media_writer.modes import Mode  # noqa: E402
 from tunaos_media_writer.window import Gtk  # noqa: E402
 
 from gi.repository import Gdk, GLib, Graphene  # noqa: E402
+
+# The Move steps below pick amd64 systems, also on an arm64 runner.
+app_migrate.host_platform = lambda machine=None: app_catalog.host_platform(machine or "x86_64")
 
 TIMEOUT = 60
 LAUNCH_TARGET = "yellowfin:gnome:linux/amd64"  # the catalog default: step 1 looks as without a link
