@@ -68,6 +68,8 @@ BAD_OPTION = re.compile(r'[,:\\\n\x00]')
 NATIVE_MARGIN = 0.10
 NATIVE_LOCK = '.games-native.lock'
 FIRST_USER_UID = 1000  # below it are system accounts
+# Bounds of the reasons in state.json for save folders that were not copied.
+SKIP_LIMIT, SKIP_TEXT = 10, 200
 BUSY = 'another task is working on your games; try again when it has ended'
 # Why native() could not copy a game -> what copy() says. The button exists so that
 # no terminal is needed: none of these names a command.
@@ -232,19 +234,34 @@ def game_lower(host, game):
     return lower, None
 
 
-def copy_saves(game, saves, home, prefix_user, host):
+def copy_saves(game, saves, home, prefix_user, host, skipped=None):
     """Copy matching save folders into the prefix. Never overwrites a Linux save.
 
+    Returns the folders in the prefix. A matching folder that is not copied adds
+    its reason to the list `skipped`.
     prefix_user is relative to the home; every write goes through the home's
     no-symlink directory fds and creates user-owned files."""
     names = {str(game.get('title') or '').casefold(), Path(game['path']).name.casefold()}
     copied = []
+    skipped = [] if skipped is None else skipped
+
+    def skip(save, reason):
+        if len(skipped) < SKIP_LIMIT:
+            skipped.append({'path': str(save.get('windowsPath') or save.get('path'))[:SKIP_TEXT],
+                            'reason': reason[:SKIP_TEXT]})
+
+    def fail(error):  # os.walk drops a folder it cannot list unless this raises
+        raise error
     for save in saves:
         source = Path(save.get('path') or '')
         parts = PureWindowsPath(save.get('windowsPath') or '').parts
-        if source.name.casefold() not in names or len(parts) < 4 or parts[1].casefold() != 'users':
+        if source.name.casefold() not in names:
+            continue
+        if len(parts) < 4 or parts[1].casefold() != 'users':
+            skip(save, 'not below a Users folder of Windows')
             continue
         if not inside(host, source) or not source.is_dir() or source.is_symlink():
+            skip(save, 'not a folder on the Windows drive')
             continue
         destination = str(Path(prefix_user).joinpath(*parts[3:]))
         try:
@@ -253,12 +270,13 @@ def copy_saves(game, saves, home, prefix_user, host):
                 continue
         except FileNotFoundError:
             pass
-        except Refusal:
+        except Refusal as error:
+            skip(save, f'destination refused: {error}')
             continue
         try:
             with home.directory(destination):
                 pass
-            for folder, directories, files in os.walk(source):
+            for folder, directories, files in os.walk(source, onerror=fail):
                 relative = Path(folder).relative_to(source)
                 directories[:] = sorted(d for d in directories if not (Path(folder) / d).is_symlink())
                 for name in sorted(directories):
@@ -268,7 +286,8 @@ def copy_saves(game, saves, home, prefix_user, host):
                     path = Path(folder) / name
                     if not path.is_symlink():
                         home.publish(str(Path(destination) / relative / name), source=path)
-        except (Refusal, OSError):
+        except (Refusal, OSError) as error:
+            skip(save, f'copy failed: {type(error).__name__}: {error}')
             continue
         copied.append(destination)
     return copied
@@ -311,7 +330,9 @@ def prepare(home_path, host, user, account=None, only=None, locked=False):
                     prefix_user = f'{root}/prefix/drive_c/users/{user}'
                     with home.directory(prefix_user):
                         pass
-                    entry['saves'] = copy_saves(game, record.get('saveFolders') or [], home, prefix_user, host)
+                    entry['savesSkipped'] = []
+                    entry['saves'] = copy_saves(game, record.get('saveFolders') or [], home, prefix_user, host,
+                                                entry['savesSkipped'])
                 entry['adoptedAt'] = state.get('adoptedAt') or int(time.time())
                 if native_ready(home, root, state):
                     for key in ('nativeAt', 'nativePath'):

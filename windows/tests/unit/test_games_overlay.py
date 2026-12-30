@@ -185,6 +185,40 @@ class Overlay(unittest.TestCase):
         self.assertEqual(saved.read_bytes(), b'played-on-linux')
         self.assertTrue((root / 'upper/settings.ini').exists())
 
+    def test_failed_save_copy_is_recorded_with_its_reason(self):
+        publish = overlay.safety.Home.publish
+
+        def refuse_sources(home, relative, source=None, **kwargs):
+            if source is not None:
+                raise OSError(errno.EIO, 'input/output error ' + 'x' * 500)
+            return publish(home, relative, source=source, **kwargs)
+        with mock.patch.object(overlay.safety.Home, 'publish', refuse_sources):
+            entry = self.run_prepare()['games'][0]
+        self.assertEqual(entry['saves'], [])
+        [skip] = entry['savesSkipped']
+        self.assertEqual(skip['path'], 'C:\\Users\\Ann\\Saved Games\\Hades')
+        self.assertIn('OSError', skip['reason'])
+        self.assertLessEqual(len(skip['reason']), 200)
+        state = self.home / '.local/share/wootc/games' / entry['id'] / 'state.json'
+        self.assertEqual(json.loads(state.read_text())['savesSkipped'], [skip])
+
+    def test_unlistable_save_folder_is_not_reported_as_copied(self):
+        def unlistable(top, onerror=None, **kwargs):
+            if onerror:
+                onerror(PermissionError(errno.EACCES, 'denied', str(top)))
+            return iter(())
+        with mock.patch.object(overlay.os, 'walk', unlistable):
+            entry = self.run_prepare()['games'][0]
+        self.assertEqual(entry['saves'], [])
+        self.assertIn('PermissionError', entry['savesSkipped'][0]['reason'])
+
+    def test_matching_save_folder_missing_on_windows_is_recorded(self):
+        self.record['saveFolders'][0]['path'] = str(self.host / 'gone' / 'Hades')
+        (self.home / '.config/wootc/bridge-games.json').write_text(json.dumps(self.record))
+        entry = self.run_prepare()['games'][0]
+        self.assertEqual(entry['saves'], [])
+        self.assertEqual(len(entry['savesSkipped']), 1)
+
     def test_changed_lower_layer_blocks_old_upper_until_fresh(self):
         entry = self.run_prepare()['games'][0]
         root = self.home / '.local/share/wootc/games' / entry['id']
