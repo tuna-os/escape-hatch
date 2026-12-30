@@ -103,6 +103,7 @@ class Source:
     platform_digest: str = ""  # what the check of `image` found
     system: protocol.System | None = None
     untested: str = ""  # why this target counts as not tested; "" when it does not
+    custom: bool = False  # a build-request.json for an image that is not in the catalog
 
     @property
     def key(self) -> str:
@@ -123,8 +124,18 @@ class Source:
         return bool(self.cell) or self.system is not None
 
     @property
+    def may_lack_installer(self) -> bool:
+        """The helper adds no live overlay, so no installer, to an image
+        that is not in the catalog (helper/PROTOCOL.md, `build`)."""
+        return bool(self.bootables or self.image or self.custom)
+
+    @property
+    def medium_text(self) -> strings.MediumText:
+        return strings.TRY_TEXT if self.may_lack_installer else strings.INSTALLER_TEXT
+
+    @property
     def from_tunaos(self) -> bool:
-        return not self.bootables and not self.image and self.system is None
+        return not self.may_lack_installer and self.system is None
 
     @property
     def os_name(self) -> str:
@@ -216,7 +227,7 @@ class Source:
         if digest and not _DIGEST.fullmatch(digest):
             raise ValueError("bad cell digest")
         return cls(label=label or os.path.basename(path), save_name=name, request_path=path,
-                   cell=cell, digest=digest)
+                   cell=cell, digest=digest, custom=data.get("customImage") is True and not cell)
 
 
 @dataclass(frozen=True)
@@ -250,6 +261,8 @@ def error_text(error: protocol.Error | None, source: Source | None = None,
     if error is None:
         return strings.ERROR_TITLE_FALLBACK, ""
     title = strings.ERROR_TITLE.get(error.kind, strings.ERROR_TITLE_FALLBACK)
+    if error.kind == "engine":
+        title = (source.medium_text if source is not None else strings.INSTALLER_TEXT).failed
     if error.kind == "network" and source is not None:
         title = strings.ERROR_DOWNLOAD_NAMED.format(name=source.os_name)
     if error.kind == "verify-mismatch" and downloading:
