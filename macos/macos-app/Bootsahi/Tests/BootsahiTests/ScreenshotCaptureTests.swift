@@ -281,8 +281,8 @@ final class ScreenshotCaptureTests: XCTestCase {
                         step: .diskSlider, config: configured, pendingAsk: sizeAsk)))),
 
             Shot(name: "05-installing",
-                 caption: "Progress, with the full log one click away.",
-                 view: AnyView(InstallProgressView()
+                 caption: "Progress, with Show Details open.",
+                 view: AnyView(InstallProgressView(previewShowLog: true)
                     .environmentObject(InstallFlowViewModel.fixture(
                         step: .installing, config: configured, log: installLog)))),
 
