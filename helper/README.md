@@ -150,6 +150,9 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   uses the catalog only when the `publish.yml` workflow of tuna-os/bootables
   on main signed it. Then it checks the image signature as for `--image`
   (`internal/bootables`, `PROTOCOL.md` item 8, tuna-os/escape-hatch#226).
+  `--platform linux/arm64` builds the ARM version of a listing or of a
+  `--image` image (`PROTOCOL.md` item 7, tuna-os/escape-hatch#946). No app
+  passes it yet, and an ARM boot of such a stick is unproven.
 
 - **Other image-based systems.** `systems` and `system --id ID` read the
   systems of the Bootables catalog that are not bootc images, from the same

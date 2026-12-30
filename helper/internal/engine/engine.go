@@ -79,8 +79,11 @@ type Options struct {
 	// CompressedSize is the catalog's compressed image size (0 = unknown);
 	// it sizes the free-space check and the download progress total.
 	CompressedSize int64
-	Emitter        *protocol.Emitter
-	Stderr         io.Writer // engine console output is mirrored here
+	// Platform is passed as the engine's --platform. "" leaves it to the
+	// request, which is amd64 when it names no target.
+	Platform string
+	Emitter  *protocol.Emitter
+	Stderr   io.Writer // engine console output is mirrored here
 }
 
 // Result is the `done` event payload.
@@ -215,6 +218,9 @@ func Build(ctx context.Context, o Options) (Result, error) {
 	_ = os.Remove(partial)
 
 	args := []string{"--request", reqPath, "--out", partial, "--workdir", engineWork}
+	if o.Platform != "" {
+		args = append(args, "--platform", o.Platform)
+	}
 	t := newTracker(o.Emitter, engineWork, partial, o.CompressedSize)
 	if strings.HasPrefix(registryURL, "https://") || strings.HasPrefix(registryURL, "http://") {
 		cache := regcache.New(cacheDir, registry.New(registryURL))
