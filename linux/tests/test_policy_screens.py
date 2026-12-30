@@ -28,6 +28,7 @@ KDE = "yellowfin:kde:linux/amd64"
 GNOME_REF = "ghcr.io/tuna-os/yellowfin:gnome"
 KDE_REF = "ghcr.io/tuna-os/yellowfin:kde"
 BONITO_REF = "ghcr.io/tuna-os/bonito:gnome"
+PLATFORM = "linux/amd64"  # of the targets below, on any host
 DIGEST = "sha256:" + "a" * 64
 PIN = InstallerPin("ghcr.io/tuna-os/iso:kde", DIGEST, DIGEST, 1, DIGEST, "someone")
 
@@ -64,7 +65,7 @@ class Stub:
 
 class App:
     def __init__(self, policy=None, loaded_catalog=True):
-        self.rules = Rules(policy)
+        self.rules = Rules(policy, platform=PLATFORM)
         self.flow = Flow(rules=self.rules)
         self.migrate = MigrateFlow(rules=self.rules)
         self.modes = Modes(self.rules, self.flow.turned_off)
@@ -292,7 +293,7 @@ def test_a_typed_image_and_another_system_under_a_limit(tmp_path):
 
 # -- AllowedImages and DefaultImage: moving ----------------------------
 def moving(policy):
-    flow = MigrateFlow(rules=Rules(policy))
+    flow = MigrateFlow(rules=Rules(policy, platform=PLATFORM))
     flow.probed("", load_offers())
     return flow
 
