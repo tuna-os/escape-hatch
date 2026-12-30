@@ -151,15 +151,24 @@ public sealed class MediaWriterFlow
     // person is told, so no other system is written in its place.
     public void Preselect(string imageRef)
     {
-        if (Screen == WriterScreen.Working) return;
-        if (catalog is null) { pendingImage = imageRef; return; }
+        if (Screen == WriterScreen.Working) { Refuse(MediaWriterText.NoStickWhileWriting); return; }
+        if (catalog is null)
+        {
+            // This choice is newer than a link still waiting for the catalog.
+            pendingLink = null;
+            pendingImage = imageRef;
+            LinkRefused = false;
+            LinkMessage = "";
+            Raise();
+            return;
+        }
         // This choice is newer than a link, checked or still being checked.
         StopBootablesCheck();
         linkedSource = null;
         SelectedImage = Images.FirstOrDefault(image => image.Target.Image == imageRef);
         LinkRefused = SelectedImage is null;
         LinkMessage = LinkRefused ? MediaWriterText.NoStickForSystem : "";
-        Screen = WriterScreen.Choose;
+        ReturnToChoose();
         Raise();
     }
 
@@ -185,7 +194,7 @@ public sealed class MediaWriterFlow
         LinkRefused = false;
         LinkMessage = request.Cell.Length == 0 ? $"Opened from a link: {image.Label}."
             : $"Opened from a link: {image.Label}, from the prepared installer image {request.Cell}.";
-        if (Screen is WriterScreen.Confirm or WriterScreen.Done or WriterScreen.Failed or WriterScreen.Cancelled) Screen = WriterScreen.Choose;
+        ReturnToChoose();
     }
 
     // The helper reads the signed Bootables catalog, finds the listing and
@@ -227,7 +236,7 @@ public sealed class MediaWriterFlow
         SelectedImage = image;
         LinkRefused = false;
         LinkMessage = $"Opened from a link: {name}, from Bootables. {MediaWriterText.BootablesSigner(image.Bootables!)}";
-        if (Screen is WriterScreen.Confirm or WriterScreen.Done or WriterScreen.Failed or WriterScreen.Cancelled) Screen = WriterScreen.Choose;
+        ReturnToChoose();
         Raise();
     }
 
@@ -260,7 +269,7 @@ public sealed class MediaWriterFlow
         SelectedImage = image;
         LinkRefused = false;
         LinkMessage = $"Opened from a link: {image.Label}.";
-        if (Screen is WriterScreen.Confirm or WriterScreen.Done or WriterScreen.Failed or WriterScreen.Cancelled) Screen = WriterScreen.Choose;
+        ReturnToChoose();
         Raise();
     }
 
@@ -282,7 +291,15 @@ public sealed class MediaWriterFlow
     public void SelectImage(string? targetId)
     {
         if (Screen != WriterScreen.Choose) return;
-        SelectedImage = Images.FirstOrDefault(image => image.TargetId == targetId);
+        var chosen = Images.FirstOrDefault(image => image.TargetId == targetId);
+        // What was said about the last choice does not hold for another one.
+        // A running check still says what it is doing.
+        if (chosen != SelectedImage && !CheckingLink)
+        {
+            LinkRefused = false;
+            LinkMessage = "";
+        }
+        SelectedImage = chosen;
         Raise();
     }
 
@@ -326,10 +343,18 @@ public sealed class MediaWriterFlow
     public void Back()
     {
         if (Screen is not (WriterScreen.Confirm or WriterScreen.Done or WriterScreen.Failed or WriterScreen.Cancelled)) return;
+        ReturnToChoose();
+        Raise();
+    }
+
+    // The choice screen again, from the confirmation or from a write that
+    // ended. After a write the sticks are read again: the list is old.
+    private void ReturnToChoose()
+    {
+        if (Screen is not (WriterScreen.Confirm or WriterScreen.Done or WriterScreen.Failed or WriterScreen.Cancelled)) return;
         bool refresh = Screen != WriterScreen.Confirm;
         Screen = WriterScreen.Choose;
         Stage = WriterStage.None;
-        Raise();
         if (refresh) _ = RefreshDrivesAsync();
     }
 
@@ -510,6 +535,8 @@ public static class MediaWriterText
     public static string BootablesSigner(WriterBootables listed) => $"This system does not come from TunaOS. {listed.SignedBy} built and signed it.";
 
     public const string NoStickForSystem = "The system you chose is not available as a USB installer here.";
+
+    public const string NoStickWhileWriting = "The system you chose was not selected, because a USB installer was already being written.";
 
     public const string SystemNotChecked = "This link cannot be opened. The app could not find that system in the Bootables catalog.";
 
