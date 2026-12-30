@@ -138,7 +138,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y jq gdisk podman dosfstools
+        run: sudo apt-get update && sudo apt-get install -y jq gdisk podman dosfstools skopeo
       # bootc install writes a full image to a loop file; the stock runner does
       # not have room for that next to its preinstalled toolchains.
       - name: Free disk space
@@ -225,5 +225,12 @@ jobs:
       - name: Real-install selftest (canaries on ESP / neighbour / bootstrap / target)
         env:
           FISHERMAN_BIN: /tmp/fisherman
+          TARGET_IMAGE: ${{ inputs.install_target_image || steps.standin.outputs.ref }}
+        run: sudo -E ./components/bootsahi-agent/test-agent-install.sh
+      # The same install without fisherman (docs/adr/0001). The script makes a
+      # new loop disk on each run and removes it on exit.
+      - name: Real-install selftest, bootc backend
+        env:
+          BOOTSAHI_INSTALL_BACKEND: bootc
           TARGET_IMAGE: ${{ inputs.install_target_image || steps.standin.outputs.ref }}
         run: sudo -E ./components/bootsahi-agent/test-agent-install.sh

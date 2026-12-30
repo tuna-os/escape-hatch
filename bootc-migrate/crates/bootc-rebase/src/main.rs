@@ -73,12 +73,17 @@ enum Commands {
     /// deliberately refuses to guess at (an image shipping several desktops,
     /// or one this tool does not recognize).
     DeMigrate(DeMigrateArgs),
-    /// Remove the composefs state a composefs -> ostree re-base left behind
-    /// (issue #315), once the OSTree deployment has booted and rollback is
-    /// no longer wanted. A bare invocation is a dry run: it checks the
-    /// preconditions, verifies the old /var against the live one, and lists
-    /// every path it would delete with its size. `--apply` deletes, after a
-    /// typed confirmation.
+    /// Remove the old system a move kept for rollback, once the new one has
+    /// booted and rollback is no longer wanted. A bare invocation is a dry
+    /// run that lists what it would delete; `--apply` deletes, after a typed
+    /// confirmation.
+    ///
+    /// After composefs -> ostree (issue #315), it first checks the
+    /// preconditions and verifies the old /var against the live one.
+    ///
+    /// After a package host switched (issue #378), it does not compare the
+    /// old /var with the live one. Back up data that the move did not copy,
+    /// such as /srv or a database in /var/lib: it is deleted too.
     Commit(CommitArgs),
     /// First-boot repair of known migration breakage (L3, issue #309).
     /// The staged unit runs `repair --firstboot` once on the new system;
@@ -101,7 +106,8 @@ struct CommitArgs {
     /// the live /var, a booted deployment other than the one the install
     /// report names, a missing report or ESP snapshot, or no shim/GRUB
     /// firmware entry. Never overrides booting from composefs or a
-    /// filesystem mounted inside a path to delete.
+    /// filesystem mounted inside a path to delete. No effect after a package
+    /// host switched.
     #[arg(long)]
     force: bool,
 }
@@ -538,15 +544,20 @@ fn execute_rebase(args: &Args) -> Result<()> {
         return Ok(());
     }
 
-    if from == Backend::Package {
-        return run_package_install_preflight(args);
-    }
-
     if !r.implemented {
         bail!(
             "the {from} -> {to} route is not implemented yet; \
              see https://github.com/tuna-os/bootc-migrate/issues/30"
         );
+    }
+
+    // Who signed the image? Every route, dry runs included, before the scans
+    // below unpack any of it.
+    bootc_migrate_core::rebase_controller::validate_target_image(&args.target_image)?;
+    bootc_migrate_core::image_signature::verify_target(&args.target_image)?;
+
+    if from == Backend::Package {
+        return run_package_install_preflight(args);
     }
 
     if to == Backend::Composefs

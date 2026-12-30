@@ -554,6 +554,15 @@ def state(title="Wootc Quest"):
         except (OSError, ValueError):
             sideload = None
 
+    # What the inventory recorded: tells a missing save folder from a failed copy.
+    save_folders, unreadable = None, None
+    try:
+        record = json.loads((home / BRIDGE_GAMES_REL).read_text(encoding="utf-8"))
+        save_folders = [f.get("windowsPath") for f in record.get("saveFolders") or []][:50]
+        unreadable = (record.get("unreadable") or [])[:5]
+    except (OSError, ValueError, AttributeError):
+        pass
+
     overlay_service = dict(line.split("=", 1) for line in run([
         "systemctl", "show", GAMES_OVERLAY_SERVICE, "-p", "ActiveState", "-p", "SubState",
         "-p", "Result", "-p", "ExecMainStatus"
@@ -589,6 +598,8 @@ def state(title="Wootc Quest"):
         "overlayMounts": overlay_mounts,
         "heroicOverride": heroic_override,
         "prefixSaves": prefix_saves,
+        "saveFolders": save_folders,
+        "inventoryUnreadable": unreadable,
     }
 
 

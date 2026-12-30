@@ -120,6 +120,8 @@ REPLACE_WINDOWS=false
 [ "${WOOTC_E2E_REPLACE_WINDOWS:-0}" = 1 ] && REPLACE_WINDOWS=true
 # "Remove Windows" stage 4 (media-writer#35): see lib/remove-windows.sh.
 REMOVE_WINDOWS=false
+# Cut the removal short before it runs to the end (#949): see rw_cancel_check.
+INTERRUPT_REMOVAL="${WOOTC_E2E_INTERRUPT_REMOVAL:-none}"
 # Let the first MokManager countdown run out (#286): see lib/mok.sh.
 MOK_MISS_FIRST=false
 [ "${WOOTC_E2E_MOK_MISS_FIRST:-0}" = 1 ] && MOK_MISS_FIRST=true
@@ -275,6 +277,17 @@ if [ "$REMOVE_WINDOWS" = true ] && [ "$REPLACE_WINDOWS" != true ]; then
     echo "[FAIL] --remove-windows needs --replace-windows: stage 4 removes the Windows of stage 3" >&2
     exit 2
 fi
+case "$INTERRUPT_REMOVAL" in
+    none) ;;
+    cancel)
+        if [ "$REMOVE_WINDOWS" != true ]; then
+            echo "[FAIL] WOOTC_E2E_INTERRUPT_REMOVAL=$INTERRUPT_REMOVAL needs --remove-windows" >&2
+            exit 2
+        fi ;;
+    *)
+        echo "[FAIL] WOOTC_E2E_INTERRUPT_REMOVAL must be none or cancel, not '$INTERRUPT_REMOVAL'" >&2
+        exit 2 ;;
+esac
 if [ "$REPLACE_WINDOWS" = true ]; then
     if [ "$GUI_INSTALL" != true ]; then
         echo "[FAIL] --replace-windows needs --gui-install: only the engine makes the room" >&2
@@ -533,6 +546,7 @@ if [ "$GUI_INSTALL" = true ] && [ "$RECOVERY_CHECK" = false ] && [ "$RESULT_SCEN
         if [ "$REMOVE_WINDOWS" = true ]; then
             RESULT_REQUIRED="$RESULT_REQUIRED,windows-removed,windows-removed-boot,windows-removed-files,windows-removed-space"
             RESULT_REQUIRED="$RESULT_REQUIRED,windows-removal-notice,windows-removal-notice-quiet"
+            if [ "$INTERRUPT_REMOVAL" = cancel ]; then RESULT_REQUIRED="$RESULT_REQUIRED,windows-removal-cancelled"; fi
         else
             RESULT_REQUIRED="$RESULT_REQUIRED,linux-room-returned"
         fi
@@ -699,7 +713,7 @@ WOOTC_RESULT_LEDGER="$ARTIFACT_DIR/results.jsonl"
 export WOOTC_RESULT_LEDGER
 # The MSIX checklist results for the failure annotation (msix_record, lib/msix.sh).
 WOOTC_MSIX_CHECKLIST="$ARTIFACT_DIR/msix-checklist.txt"
-rm -f -- "$WOOTC_MSIX_CHECKLIST" || WOOTC_MSIX_CHECKLIST=""
+rm -f -- "$WOOTC_MSIX_CHECKLIST" "${WOOTC_MSIX_CHECKLIST%.txt}-reasons.txt" || WOOTC_MSIX_CHECKLIST=""
 
 # ── artifact retention ──────────────────────────────────────────────────────
 # Each run writes a full artifact set — container logs, screenshots, video, a
@@ -6417,6 +6431,7 @@ else
     # after the demo — the timelapse keeps its untouched-Windows ending).
     if [ "$MSIX_PACKAGE" = true ]; then
         msix_item5_check
+        msix_gui_checks
         msix_usb_check || { capture_vm_diagnostics; exit 1; }
     fi
     uninstall_check

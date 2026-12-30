@@ -178,6 +178,11 @@ type Checker struct {
 	KeyBase string
 	// HTTP fetches key files; nil means http.DefaultClient.
 	HTTP *http.Client
+	// Platform is the build that Resolve picks, "linux/amd64" or
+	// "linux/arm64". An image that is one manifest must then be for that
+	// processor. "" picks the Platform constant and does not read what a
+	// single manifest is for.
+	Platform string
 }
 
 // NewChecker parses a Sigstore trusted root JSON document.

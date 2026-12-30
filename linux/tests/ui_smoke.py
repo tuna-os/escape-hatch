@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """UI smoke run: walks all four steps of "Write a USB installer" against the
-fake helper, then every page of "Move this computer to TunaOS" against the
+fake helper, then every page of "Move this computer to a new system" against the
 fake host, and saves a PNG of the window at each one. Needs a display (CI:
 xvfb-run + dbus-run-session).
 
@@ -324,7 +324,7 @@ def scenario(app: Application, out: str):
     shot("6-system-done")
     flow.start_over()
 
-    # Move this computer to TunaOS, on the fake host. Not a bootc system:
+    # Move this computer to a new system, on the fake host. Not a bootc system:
     # the way out is the USB installer.
     migrate = win.migrate
     # No PCI devices: the pictures must not depend on this computer's card.
@@ -402,17 +402,29 @@ def scenario(app: Application, out: str):
     migrate.flow._changed()
     dakota = [o.id for o in migrate.flow.visible_offers].index("dakota")
 
+    # A refusal that also has lost hardware still says why it is refused.
     os.environ["FAKE_HOST_SCAN"] = "no"
+    os.environ["FAKE_HOST_CHANGES"] = "hardware"
     migrate.offer_rows[dakota].emit("activated")
     yield lambda: migrate.flow.step is MigrateStep.REVIEW
     assert not migrate.review_continue.get_sensitive()
+    assert migrate.flow.scan.hardware and migrate.flow.plan.ok
+    assert migrate.verdict_row.get_title() == strings.MIGRATE_INCOMPATIBLE
+    assert migrate.flow.scan.reasons[0] in migrate.verdict_row.get_subtitle()
+    assert not migrate.hardware_group.get_visible()
     # The picked system's logo and colour, until the user goes back.
     assert migrate.picked_logos[0].get_visible_child_name() == "logo"
     assert migrate._brand
     shot("7-migrate-incompatible")
+    # The way on: a USB stick. Dakota has no target in this catalog: step 1.
+    assert migrate.review_usb_button.get_visible()
+    migrate.review_usb_button.emit("clicked")
+    yield lambda: flow.step is Step.CHOOSE and win.mode_stack.get_visible_child_name() == Mode.WRITE.value
+    win.modes.set(Mode.MIGRATE)
+    yield None
     migrate.nav.pop()
     yield lambda: migrate.flow.step is MigrateStep.CHOOSE
-    del os.environ["FAKE_HOST_SCAN"]
+    del os.environ["FAKE_HOST_SCAN"], os.environ["FAKE_HOST_CHANGES"]
     assert migrate._brand == ""
 
     # Another desktop on another base, and a device without a driver: the
@@ -495,6 +507,24 @@ def scenario(app: Application, out: str):
     del os.environ["FAKE_HOST_DELAY"]
     assert migrate.restart_later_button.get_visible()
     shot("7-migrate-done")
+
+    # A package host and a link to a system that only a USB stick can
+    # install there: the page says why, and the button never starts a job.
+    migrate.flow.step = MigrateStep.PROBING  # the fake run is over: a new host
+    migrate.flow.set_link("dakota")
+    migrate.flow.probed(None, migrate.controller._load_offers(), package_host=True)
+    assert migrate.usb_only_group.get_visible()
+    for toast in shown:
+        toast.dismiss()
+    yield None
+    shot("8-migrate-usb-only")
+    migrate.usb_only_button.emit("clicked")
+    yield lambda: win.mode_stack.get_visible_child_name() == Mode.WRITE.value
+    assert flow.step is Step.CHOOSE and flow.destination is None, flow.step
+    win.make_usb("ghcr.io/tuna-os/yellowfin:kde")  # an image that has a target
+    yield lambda: flow.step is Step.DESTINATION
+    assert flow.source.target_id.startswith("yellowfin:kde:") and flow.destination is None, flow.source
+    shot("8-usb-preselected")
     app.quit()
 
 
@@ -554,7 +584,8 @@ def main() -> int:
                 "7-start", "7-migrate-unavailable", "7-migrate-choose", "7-migrate-nvidia",
                 "7-migrate-incompatible",
                 "7-migrate-review", "7-migrate-review-details", "7-migrate-confirm", "7-migrate-failed",
-                "7-migrate-running", "7-migrate-running-details", "7-migrate-quit-confirm", "7-migrate-done"}
+                "7-migrate-running", "7-migrate-running-details", "7-migrate-quit-confirm", "7-migrate-done",
+                "8-migrate-usb-only", "8-usb-preselected"}
     missing = expected - {os.path.splitext(f)[0] for f in os.listdir(out)}
     if missing:
         print(f"missing screenshots: {sorted(missing)}", file=sys.stderr)

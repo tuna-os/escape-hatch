@@ -24,7 +24,7 @@ After them it lists every other green Windows offer of the shared catalog,
 in catalog order, so the systems that the Bootables intake brings in and an
 install run proves (Bluefin, Aurora, Bazzite and the rest) show in the TunaOS
 installer too. The experimental Windows offers come last, still marked
-experimental: the app hides them until a person turns on "Show experimental".
+experimental: the app hides them until a person turns on "Show untested systems".
 """
 import argparse
 import hashlib
@@ -177,7 +177,7 @@ def tunaos_catalog(candidates, entries):
     offers the Bootables systems that an install run has proven.
 
     Experimental offers come last, in catalog order, with their status: the app
-    hides them until a person turns on "Show experimental" (#313). They claim
+    hides them until a person turns on "Show untested systems" (#313). They claim
     no proof, so they need no install run and no snapshot target.
     """
     by_ref = {candidate["imageRef"]: candidate for candidate in candidates}

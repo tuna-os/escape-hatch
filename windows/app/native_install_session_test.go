@@ -114,7 +114,7 @@ func TestNativeInstallSessionPlanDecodeRefusesAmbiguousOrForeignFields(t *testin
 	}
 }
 
-// The "Show experimental" opt-in (#313) crosses the native protocol (#605).
+// The "Show untested systems" opt-in (#313) crosses the native protocol (#605).
 // The fixture is the request the shell sends: InstallSessionProtocolTests.cs
 // compares its own request with it.
 func TestNativeInstallSessionAcceptsTheExperimentalOptIn(t *testing.T) {

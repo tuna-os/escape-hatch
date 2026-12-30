@@ -172,7 +172,7 @@ internal sealed class NativeEngineSession : IConfigurationEngineSession, IInstal
         if (plan.ProfileAccounts is not null) parameters["profileAccounts"] = plan.ProfileAccounts;
         // Sent only when chosen: a plan without it installs beside Windows.
         if (plan.ReplaceWindows) parameters["replaceWindows"] = true;
-        // Sent only for an untested system chosen under "Show experimental" (#313).
+        // Sent only for an untested system chosen under "Show untested systems" (#313).
         if (plan.AllowExperimental) parameters["allowExperimental"] = true;
         var grant = await CallAsync<NativeInstallGrant>("PrepareNativeInstall", parameters, deadline.Token);
         if (grant.Session != installSession) throw new InvalidDataException("The install grant names another session");

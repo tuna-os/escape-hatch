@@ -2,6 +2,13 @@
 """Hold "Remove Windows" (stage 4 of media-writer#35) to its claims.
 
 usage: remove-windows-check.py <observed.txt> <remove-windows.json> <linux-room.json> <run-id>
+       remove-windows-check.py cancelled <before.txt> <after.txt> <linux-room.json>
+
+"cancelled": the removal was never confirmed (#949). before.txt and
+after.txt are what rw_cancel_check printed in the Linux guest, before the
+engine was started without a confirmation and after a restart through
+Windows. The claims: the engine refused (exit=3) and wrote no state record;
+every partition, C: included, is as it was; Linux still starts natively.
 
 observed.txt is what lib/remove-windows.sh rw_observe printed in the Linux
 guest (key=value lines; efi= lines are `efibootmgr -v`; gpt= is `sfdisk -J`).
@@ -100,7 +107,49 @@ def check(observed_text, state, room, run_id):
     return problems
 
 
+def partitions(values):
+    try:
+        table = json.loads(values.get('gpt') or '{}')
+        return sorted((str(p.get('uuid', '')).lower(), str(p.get('type', '')).lower(),
+                       p.get('start'), p.get('size')) for p in table['partitiontable']['partitions'])
+    except (ValueError, KeyError, TypeError):
+        return []
+
+
+def cancelled(before_text, after_text, room):
+    before, after = parse(before_text)[0], parse(after_text)[0]
+    problems = []
+    c_guid = str(room.get('sourceCPartitionGuid', '')).lower()
+    if c_guid not in [p[0] for p in partitions(before)]:
+        problems.append('C: was not on the disk before the unconfirmed run')
+    if partitions(after) != partitions(before):
+        problems.append('the partitions changed without a confirmation')
+    if after.get('exit') != '3':
+        problems.append('the engine did not refuse the unconfirmed removal (exit=%s)' % after.get('exit'))
+    if after.get('state') != 'absent':
+        problems.append('the unconfirmed removal left a stage record')
+    cmdline = after.get('cmdline', '').split()
+    if not cmdline or any(a.startswith('loop=') for a in cmdline):
+        problems.append('Linux did not start from its own partitions after the cancel')
+    return problems
+
+
+def cancelled_main(paths):
+    try:
+        before, after = (open(p, encoding='utf-8', errors='replace').read() for p in paths[:2])
+        room = json.load(open(paths[2], encoding='utf-8-sig'))
+    except (OSError, ValueError) as error:
+        print('cannot read the evidence: %s' % error)
+        return 3
+    problems = cancelled(before, after, room)
+    for p in problems:
+        print(p)
+    return 3 if problems else 0
+
+
 def main(argv):
+    if len(argv) == 5 and argv[1] == 'cancelled':
+        return cancelled_main(argv[2:])
     if len(argv) != 5:
         print(__doc__, file=sys.stderr)
         return 2

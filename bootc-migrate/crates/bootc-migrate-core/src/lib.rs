@@ -24,7 +24,8 @@
 //! - [`xattr`] — xattr-preserving copy helpers
 //! - [`ostree`] — OSTree object scanning and hashing
 //! - [`composefs`] — composefs image operations (via `bootc internals cfs`)
-//! - [`image_signature`] — keyless cosign signature check of the target image before a migration
+//! - [`image_signature`] — cosign signature check of the target image before a move
+//! - [`bootables_catalog`] — who must have signed an image, from the signed Bootables catalog
 //! - [`registry`] — disk-bounded, layer-at-a-time file extraction from OCI images
 //! - [`preflight`] — system introspection and migration readiness checks
 //! - [`migration`] — the phase 0–5 migration pipeline, bootloader/BLS handling,
@@ -38,6 +39,7 @@
 pub mod app_mapping;
 pub mod boot_audit;
 pub mod boot_cleanup;
+pub mod bootables_catalog;
 pub mod composefs;
 pub mod composefs_karg;
 #[cfg(feature = "composefs-native")]
