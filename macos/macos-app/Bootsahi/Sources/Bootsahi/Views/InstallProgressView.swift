@@ -8,7 +8,13 @@ import SwiftUI
 /// the backend's own flow.
 struct InstallProgressView: View {
     @EnvironmentObject var flow: InstallFlowViewModel
-    @State private var showLog = false
+    @State private var showLog: Bool
+
+    /// `previewShowLog` opens the details for the documentation screenshot,
+    /// so that the picture shows the log that the walkthrough describes.
+    init(previewShowLog: Bool = false) {
+        _showLog = State(initialValue: previewShowLog)
+    }
 
     private var name: String { flow.selectedEntry?.title ?? Strings.newSystem }
 
