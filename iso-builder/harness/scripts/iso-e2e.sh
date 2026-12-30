@@ -115,6 +115,12 @@
 #                         with `bootc install to-disk` (tpm2-luks under
 #                         --luks; the reboot gate then proves TPM auto-unlock
 #                         instead of passphrase injection).
+#   TUNAOS_E2E_INSTALL_SOURCE=media
+#                         --luks: install from the ISO's own source, as its
+#                         installer does (media-input.json and the OCI layout
+#                         or store it names), with the fisherman the ISO ships.
+#                         For media that carry no containers-storage store and
+#                         no TCP sshd, such as the browser-built ISOs.
 #   TUNAOS_E2E_VERIFY_TPM_AUTOUNLOCK=1
 #                         --luks only. After the passphrase gate passes,
 #                         reboot the fisherman-installed disk a third time
@@ -1580,6 +1586,14 @@ wait_for_ready() {
 			echo "==> Readiness marker found"
 			return 0
 		fi
+		# Such media run no TCP sshd, so the probe below never answers. A
+		# booted guest that answers over vsock is ready too.
+		if [[ "${TUNAOS_E2E_INSTALL_SOURCE:-}" == "media" && ${#VSOCK_ARGS[@]} -gt 0 ]] &&
+			check_ssh_vsock &&
+			[[ "$("${GUEST_SSH[@]}" "systemctl is-system-running" 2>/dev/null || true)" =~ ^(running|degraded)$ ]]; then
+			echo "==> Readiness assumed: booted guest answers over vsock"
+			return 0
+		fi
 		# Fallback: if SSH is available (dev ISOs), check whether the guest
 		# is at least alive and whether tunaos-live-ready.service exists.
 		# Use same timeout/pattern as check_ssh but don't block the loop.
@@ -2597,6 +2611,14 @@ run_install() {
 	# path instead, and recipe_image below resolves a *tunaOS* ref from
 	# VARIANT/FLAVOR — so a caller-named generic image would be silently
 	# swapped for a tunaOS one. Probe first, decide, then override.
+	# media mode: an ISO can hold fisherman only inside the installer's
+	# Flatpak deployment. Exactly one deployment, or the check below fails.
+	if [[ "${TUNAOS_E2E_INSTALL_SOURCE:-}" == "media" ]] &&
+		! "${ssh_cmd[@]}" "command -v /usr/local/bin/fisherman" &>/dev/null; then
+		# shellcheck disable=SC2016  # expands in the guest
+		"${ssh_cmd[@]}" 'set -- /var/lib/flatpak/app/*/current/active/files/bin/fisherman; [ $# -eq 1 ] && [ -x "$1" ] && sudo mkdir -p "$(readlink -m /usr/local/bin)" && sudo install -m0755 "$1" /usr/local/bin/fisherman' || true
+	fi
+
 	local image_has_fisherman=1
 	"${ssh_cmd[@]}" "command -v /usr/local/bin/fisherman" &>/dev/null || image_has_fisherman=0
 	if [[ "$image_has_fisherman" -eq 0 && -n "${TBOX_E2E_IMAGE:-}" ]]; then
@@ -2712,8 +2734,26 @@ run_install() {
 	#
 	# published-image-ref.sh is the same resolver build-variant.yml and
 	# publish-iso-groups.yml use, so there is one definition of the mapping.
-	local published_ref=""
-	if ! published_ref=$(
+	local published_ref="" media_image="" media_digest="" media_layout=""
+	if [[ "${TUNAOS_E2E_INSTALL_SOURCE:-}" == "media" ]]; then
+		# The source and target are the medium's, never names built here.
+		local media_json=""
+		media_json="$("${ssh_cmd[@]}" "cat /etc/bootc-installer/media-input.json" 2>/dev/null || true)"
+		media_image="$(jq -r '.image // empty' <<<"$media_json" 2>/dev/null || true)"
+		published_ref="$(jq -r '.targetImgref // empty' <<<"$media_json" 2>/dev/null || true)"
+		media_digest="$(jq -r '.platformManifestDigest // empty' <<<"$media_json" 2>/dev/null || true)"
+		media_layout="$(jq -r '.ociLayoutPath // empty' <<<"$media_json" 2>/dev/null || true)"
+		if [[ -z "$media_image" || -z "$published_ref" || -z "$media_digest" ]]; then
+			echo "ERROR: this ISO has no usable /etc/bootc-installer/media-input.json" >&2
+			return 3
+		fi
+		if [[ -n "$media_layout" ]] &&
+			! "${ssh_cmd[@]}" "test -f '${media_layout}/index.json'"; then
+			echo "ERROR: media-input.json names ${media_layout}, but there is no layout there" >&2
+			return 3
+		fi
+		record_luks_evidence "TUNAOS_LUKS_E2E_MEDIA_SOURCE image=${media_image} digest=${media_digest}"
+	elif ! published_ref=$(
 		"${SCRIPT_DIR}/published-image-ref.sh" "${VARIANT:-}" "${FLAVOR:-}" ghcr
 	) || [[ -z "$published_ref" ]]; then
 		echo "ERROR: cannot resolve the published image; fix the config before installation." >&2
@@ -2735,7 +2775,12 @@ run_install() {
 	# absent entirely for a variant whose Gate has been failing — probing it
 	# would answer for an artifact nobody is testing.
 	local _probe _probe_ref="$target_imgref"
-	if podman image exists "$local_ref" 2>/dev/null; then
+	if [[ -n "$media_image" ]]; then
+		# The exact manifest on the medium: repository@digest, without the tag.
+		_probe_ref="${media_image%@*}"
+		[[ "${_probe_ref##*/}" != *:* ]] || _probe_ref="${_probe_ref%:*}"
+		_probe_ref="${_probe_ref}@${media_digest}"
+	elif podman image exists "$local_ref" 2>/dev/null; then
 		_probe_ref="$local_ref"
 	fi
 	if _probe=$(probe_image_backend "$_probe_ref" 2>/dev/null); then
@@ -2861,7 +2906,9 @@ run_install() {
 	# driver / fuse-overlayfs configuration inside the VM differs from the
 	# host that packed the store (observed on Gentoo-based variants).
 	local found_local=0 found_ref=""
-	for candidate_ref in "$prod_ref" "$local_ref"; do
+	local candidates=("$prod_ref" "$local_ref")
+	[[ -z "$media_image" ]] || candidates=()
+	for candidate_ref in ${candidates[@]+"${candidates[@]}"}; do
 		echo "==> Probing for ${candidate_ref}..."
 		if [[ "$guest_has_podman" -eq 1 ]] &&
 			"${ssh_cmd[@]}" "sudo podman image exists '${candidate_ref}'" 2>/dev/null; then
@@ -2904,7 +2951,13 @@ run_install() {
 		fi
 	done
 
-	if [[ "$found_local" -eq 1 ]]; then
+	if [[ -n "$media_image" ]]; then
+		# What the builder writes into the ISO's own recipe.json: empty for
+		# ostree, the media image for composefs. fisherman binds either one to
+		# media-input.json and reads the embedded layout or store.
+		recipe_image=""
+		[[ "$composefs_backend" == "false" ]] || recipe_image="$media_image"
+	elif [[ "$found_local" -eq 1 ]]; then
 		if [[ "$composefs_backend" == "false" && "$found_ref" == "$prod_ref" ]]; then
 			echo "==> Found canonical offline image ${found_ref} — using Fisherman bootcDirect (no OCI copy)"
 			# Leave image empty. Fisherman then calls bootc directly and derives

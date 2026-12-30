@@ -73,6 +73,7 @@ def test_guest_check_turns_the_tpm_boot_on(tmp_path):
     seen = dict(line.split('=', 1) for line in (tmp_path / 'env.txt').read_text().splitlines() if '=' in line)
     assert '--luks' in (tmp_path / 'args.txt').read_text()
     assert seen['TUNAOS_E2E_VERIFY_TPM_AUTOUNLOCK'] == '1'
+    assert seen['TUNAOS_E2E_INSTALL_SOURCE'] == 'media'
     # A desktop fault must not stop the run before the TPM boot.
     assert seen['TUNAOS_PIXEL_GATE'] == '0' and seen['TUNAOS_DESKTOP_CONTRACT'] == '0'
     assert (seen['VARIANT'], seen['FLAVOR']) == ('yellowfin', 'gnome-nvidia')

@@ -190,10 +190,15 @@ gh workflow run iso-builder-ci.yml -R tuna-os/escape-hatch -f run_full=true \
 
 Add `-f diagnostic_unqualified=true` when the catalog gate refuses the target.
 The run builds the ISO in the browser. It installs with the `fisherman` of that
-ISO, with `tpm2-luks-passphrase` and a virtual TPM. It starts the disk once with
+ISO, from the ISO's own source (`media-input.json` and the embedded OCI layout),
+with `tpm2-luks-passphrase` and a virtual TPM. It starts the disk once with
 the passphrase, and then again with the same TPM state and no passphrase. It
 does not drive the installer's windows. The desktop and pixel gates are
 advisory in this run.
+
+The ISO has no TCP `sshd`, so the harness reaches the live system over vsock
+(`systemd-ssh-generator`). This is unproven on TunaOS browser-built ISOs. If it
+fails, the result is "not run".
 
 The `full-<slug>-diag` artifact holds the result:
 
