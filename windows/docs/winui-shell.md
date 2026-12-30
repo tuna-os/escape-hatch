@@ -293,7 +293,9 @@ with `--events PATH --cancel-file PATH` in
 `%LOCALAPPDATA%\Escape Hatch\runs`:
 
 1. `catalog`, then `drives --exclude <cache>` (unelevated).
-2. The person picks an image and a USB stick and confirms the erase.
+2. The person picks an image and a USB stick and confirms the erase. An
+   image that no installation test covers has "not tested" in the list and a
+   warning with the reason. An image that failed its test is never listed.
 3. `medium --cell REF --out <cache>\staged.img` for a linked cell (the
    manifest must equal the link's `digest`), otherwise
    `build --target ID --out <cache>\staged.iso` (unelevated).
@@ -515,7 +517,9 @@ One screen is also shown with the Windows high-contrast setting on.
 The screens are `startup` (the mode page), `system`, `apps`, `account`, `review`,
 `install-confirm`, `progress`, `done-mok-guide`, `done`,
 `done-restart-failed` (the gallery refuses the restart),
-`install-failed` (the install stopped with an error, with ✖ at the failed step and Back in place of Cancel), `interrupted` (with Details open),
+`install-failed` (the install stopped with an error, with ✖ at the failed step and Back in place of Cancel),
+`writer` and `writer-untested` (the USB installer, with a tested and an untested
+image; the gallery has no USB stick and writes nothing), `interrupted` (with Details open),
 `manage`, `manage-uninstall-confirm`, `linux-window` (the manage page with
 `WOOTC_EXPERIMENTAL_VM=1`), `recovery` and
 `startup-high-contrast` (the system step).
