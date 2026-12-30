@@ -60,6 +60,8 @@ jobs:
         run: python3 scripts/test_sync_catalog.py
       - name: Test the managed-preferences profile generator
         run: python3 scripts/test_make_mobileconfig.py
+      - name: Test the installer backend's opt-in gate
+        run: ./scripts/test-install-backend.sh
   selftest:
     runs-on: ubuntu-26.04
     timeout-minutes: 10

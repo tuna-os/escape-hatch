@@ -265,24 +265,6 @@ final class AppModeModelTests: XCTestCase {
         XCTAssertEqual(app.installChoice(hardware: .supported(listed)), .turnedOff)
     }
 
-    func testBackendMainPathComesFromTheOverrideOrTheBundle() throws {
-        // Two bundles: a Bundle caches its listing, so a file added later
-        // would not show.
-        func bundle(withBackend: Bool) throws -> Bundle {
-            let root = try Fixture.temporaryDirectory().appendingPathComponent("Test.app")
-            let source = root.appendingPathComponent("Contents/Resources/asahi-installer/src")
-            try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
-            if withBackend { try Data().write(to: source.appendingPathComponent("main.py")) }
-            return try XCTUnwrap(Bundle(url: root))
-        }
-        let empty = try bundle(withBackend: false)
-        XCTAssertNil(InstallFlowViewModel.backendMainPath(environment: [:], bundle: empty))
-        XCTAssertEqual(InstallFlowViewModel.backendMainPath(
-            environment: ["BOOTSAHI_BACKEND_MAIN": "/dev/main.py"], bundle: empty), "/dev/main.py")
-        XCTAssertNotNil(InstallFlowViewModel.backendMainPath(
-            environment: [:], bundle: try bundle(withBackend: true)))
-    }
-
     func testAMigrateLinkWaitsForTheCatalog() throws {
         let writer = try makeWriter()
         let install = InstallFlowViewModel()
