@@ -18,7 +18,8 @@ Runs inside the Flatpak, on a GTK Broadway display:
         /var/tmp/app-way-back-driver.py move --image REF --out DIR
 
 Prints one RESULT line: `RESULT ok <detail>` or `RESULT fail <detail>`.
-`go-back` ends when the app has started `bootc-rebase undo --reboot`; the
+`go-back` ends when the app has started `bootc-rebase undo --reboot`, or
+`rollback --reboot` after a move from ostree to composefs; the
 host then restarts, so the harness checks the old system after the reboot.
 `move` ends on the app's last page; the harness restarts the host.
 """
@@ -151,16 +152,26 @@ def scenario(app, action: str, out: str, result: dict):
     print(f"go-back row: {migrate.go_back_row.get_title()}", flush=True)
     print(f"remove row: {migrate.remove_row.get_title()}", flush=True)
     if action == "probe":
+        # The dialog's picture is taken here: `go-back` restarts the host, and
+        # the old system may not see the files of this one.
+        migrate.go_back_row.emit("activated")
+        yield lambda: getattr(migrate, "go_back_dialog", None) is not None
+        yield settled()
+        capture(win, os.path.join(out, "app-go-back-dialog.png"))
+        migrate.go_back_dialog.force_close()
+        yield settled()
+        if flow.going_back:
+            result["fail"] = "closing the dialog started the way back"
+            return
         result["ok"] = f"way back offered: {migrate.go_back_row.get_title()}"
         return
     if action == "go-back":
         migrate.go_back_row.emit("activated")
         yield lambda: getattr(migrate, "go_back_dialog", None) is not None
-        capture(win, os.path.join(out, "app-go-back-dialog.png"))
         migrate.go_back_dialog.emit("response", "go-back")
         migrate.go_back_dialog.force_close()
         yield lambda: flow.going_back
-        print("go-back started: bootc-rebase undo --reboot", flush=True)
+        print(f"go-back started: bootc-rebase {flow.way_back_to.command} --reboot", flush=True)
         # Success restarts the host; a failure clears going_back with a notice.
         yield lambda: not flow.going_back
         result["fail"] = f"go back failed: {notices[-1] if notices else 'no notice'}"
@@ -168,6 +179,7 @@ def scenario(app, action: str, out: str, result: dict):
     if action == "remove":
         migrate.remove_row.emit("activated")
         yield lambda: getattr(migrate, "remove_dialog", None) is not None
+        yield settled()
         capture(win, os.path.join(out, "app-remove-dialog.png"))
         migrate.remove_dialog.emit("response", "remove")
         migrate.remove_dialog.force_close()
