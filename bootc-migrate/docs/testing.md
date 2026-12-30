@@ -284,17 +284,22 @@ Planned items per milestone:
 Design rules: create new cells for new capabilities.
 Use `E2E_MODE` flags in the shared harness. Run cells locally with `just e2e*`.
 
-Phase 2 refuses an image that no trusted signer signed. These targets always
-take the strict check:
+Every route refuses an image that no trusted signer signed. These targets
+always take the strict check:
 
-- all images in `ghcr.io/tuna-os/`
-- `ghcr.io/projectbluefin/dakota` and `ghcr.io/projectbluefin/dakota-nvidia`,
-  with a tag or a digest.
+- all images in `ghcr.io/tuna-os/` and `ghcr.io/ublue-os/`
+- `ghcr.io/projectbluefin/dakota` and `ghcr.io/projectbluefin/dakota-nvidia`
+- `arch-bootc`, `debian-bootc` and `opensuse-bootc` of `ghcr.io/bootcrew/`
 
 For every other target, `tests/run-e2e.sh` sets
 `BOOTC_MIGRATE_ALLOW_UNSIGNED=1` in the VM. You do not have to export it.
-If the check refuses a Dakota image, it also refuses that image for users. Do
-not add the opt-out to make the cell pass.
+If the check refuses an image of the list above, it also refuses that image
+for users. Do not add the opt-out to make the cell pass.
+
+Before the real move, each cell also asks its route for an unsigned image and
+for an image of another signer, without the opt-out. Both must be refused for
+their signature, and the boot state must stay the same. After the move, the
+new system must follow the tag of the target.
 
 ## TUI testing (three layers)
 
