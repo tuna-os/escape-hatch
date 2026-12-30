@@ -38,7 +38,9 @@ has the newest set from `main`.
 | `tunaos_media_writer/modes.py` | the start page's choice: write or migrate |
 | `tunaos_media_writer/migrate.py` | the migrate flow as a pure state machine, catalog offers, `bootc status`/`scan`/`--plan` parsers |
 | `tunaos_media_writer/host.py` | host command lines: `flatpak-spawn --host`, `pkexec`, the bundled `bootc-rebase` path |
-| `tunaos_media_writer/policy.py` | reads an organization's settings from the root-owned `/etc/tunaos-media-writer/policy.json` on the host; the screens and links do not obey them yet ([#951](https://github.com/tuna-os/escape-hatch/issues/951)) |
+| `tunaos_media_writer/policy.py` | reads an organization's settings from the root-owned `/etc/tunaos-media-writer/policy.json` on the host ([`docs/managed-preferences.md`](docs/managed-preferences.md)) |
+| `tunaos_media_writer/rules.py` | what those settings mean for the app: which modes are off, which images are allowed, which one comes first |
+| `tunaos_media_writer/router.py` | sends links and command-line arguments on, after the policy has loaded |
 | `tunaos_media_writer/logos.py` | each system's official logo and brand colour: checks the link and the file, loads, stores and draws it |
 | `tunaos_media_writer/migrate_controller.py` | runs `bootc status`, `bootc-rebase` and `systemctl reboot` on the host, feeds the migrate flow |
 | `tunaos_media_writer/window.py` | `AdwApplicationWindow`: start page, then one `AdwNavigationView` per mode, one page per step |

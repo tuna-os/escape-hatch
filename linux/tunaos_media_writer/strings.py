@@ -19,6 +19,13 @@ APP_NAME = _("Escape Hatch")
 TUNAOS = "TunaOS"
 INSTALL_DOCS_URL = "https://tunaos.org/docs/intro"
 
+# An organization's settings (policy.py)
+TURNED_OFF = _("Turned off by your organization.")
+APP_TURNED_OFF = _("Your organization turned off this app.")
+IMAGE_NOT_ALLOWED = _("Your organization does not allow this image.")
+NO_ALLOWED_IMAGES = _("Your organization allows none of these systems")
+MIGRATE_DEFAULT_GROUP = _("Suggested by Your Organization")
+
 # Step 1: choose
 CATALOG_LOADING = _("Loading the list of systems…")
 CHOOSE_TITLE = _("Choose your desktop")

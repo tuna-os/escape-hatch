@@ -50,6 +50,7 @@ from tunaos_media_writer.flow import Part, Stage, Step  # noqa: E402
 from tunaos_media_writer.host import Host  # noqa: E402
 from tunaos_media_writer.migrate import MigrateStep, WayBack  # noqa: E402
 from tunaos_media_writer.modes import Mode  # noqa: E402
+from tunaos_media_writer.policy import Policy  # noqa: E402
 from tunaos_media_writer.window import Gtk  # noqa: E402
 
 from gi.repository import Gdk, GLib, Graphene  # noqa: E402
@@ -536,7 +537,7 @@ def main() -> int:
     os.makedirs(out, exist_ok=True)
     print(f"testing {tunaos_media_writer.__file__}", flush=True)
 
-    app = Application()
+    app = Application(load_policy=Policy)  # empty: never the host's /etc
     state = {"steps": None, "wait": None, "since": 0.0, "deadline": 0.0, "failed": None}
 
     def tick() -> bool:

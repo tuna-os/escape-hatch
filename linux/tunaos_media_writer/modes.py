@@ -5,6 +5,9 @@ from __future__ import annotations
 import enum
 from typing import Callable
 
+from .policy import Policy
+from .rules import Rules
+
 
 class Mode(enum.Enum):
     START = "start"
@@ -13,16 +16,29 @@ class Mode(enum.Enum):
 
 
 class Modes:
-    def __init__(self) -> None:
+    def __init__(self, rules: Rules | None = None, refused: Callable[[], None] = lambda: None) -> None:
+        """refused: the organization turned off the mode that was asked for."""
         self.mode = Mode.START
+        self._rules = rules or Rules(Policy())
+        self._refused = refused
         self._listeners: list[Callable[[Mode], None]] = []
 
     def connect(self, listener: Callable[[Mode], None]) -> None:
         self._listeners.append(listener)
 
-    def set(self, mode: Mode) -> None:
-        if mode is self.mode:
-            return
-        self.mode = mode
-        for listener in list(self._listeners):
-            listener(mode)
+    def allows(self, mode: Mode) -> bool:
+        if mode is Mode.WRITE:
+            return not self._rules.write_off
+        return mode is not Mode.MIGRATE or not self._rules.migrate_off
+
+    def set(self, mode: Mode) -> bool:
+        """False: the mode stays closed."""
+        if not self.allows(mode):
+            if self._rules.loaded:
+                self._refused()
+            return False
+        if mode is not self.mode:
+            self.mode = mode
+            for listener in list(self._listeners):
+                listener(mode)
+        return True

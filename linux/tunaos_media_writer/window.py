@@ -67,6 +67,8 @@ _NOTICES = {
     Notice.LINK_CHECKING: strings.LINK_BOOTABLES_CHECKING,
     Notice.IMAGE_BUSY: strings.IMAGE_BUSY,
     Notice.IMAGE_CHECKING: strings.IMAGE_CHECKING,
+    Notice.TURNED_OFF: strings.TURNED_OFF,
+    Notice.NOT_ALLOWED: strings.IMAGE_NOT_ALLOWED,
 }
 
 
@@ -196,6 +198,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.mode_stack.add_named(self._build_start(), Mode.START.value)
         self.mode_stack.add_named(self.nav, Mode.WRITE.value)
         self.mode_stack.add_named(self.migrate.nav, Mode.MIGRATE.value)
+        self.mode_stack.add_named(self._build_turned_off(), "off")
         self._quit_confirmed = False
         self.connect("close-request", self._on_close_request)
         open_request = Gio.SimpleAction.new("open-request", None)
@@ -211,6 +214,19 @@ class MainWindow(Adw.ApplicationWindow):
         self._render_drives(controller.drives)
         self._render(flow)
         self._render_mode(modes.mode)
+        flow.rules.when_loaded(self._apply_policy)
+
+    # -- the organization's policy -----------------------------------
+    def _apply_policy(self) -> None:
+        rules = self.flow.rules
+        for mode, row in self.mode_rows.items():
+            allowed = self.modes.allows(mode)
+            row.set_sensitive(allowed)
+            if rules.loaded and not allowed:
+                row.set_subtitle(strings.TURNED_OFF)
+        self.systems_row.set_visible(not rules.limited)
+        self._own_image.set_enabled(self.flow.step is Step.CHOOSE and self.flow.can_type_image)
+        self._render_mode(self.modes.mode)
 
     # -- page construction -------------------------------------------
     def _build_start(self) -> Gtk.Widget:
@@ -234,6 +250,12 @@ class MainWindow(Adw.ApplicationWindow):
         header.pack_end(_menu_button())
         view = Adw.ToolbarView(content=_scrolled(box))
         view.add_top_bar(header)
+        return view
+
+    def _build_turned_off(self) -> Gtk.Widget:
+        status = Adw.StatusPage(icon_name="dialog-warning-symbolic", title=strings.APP_TURNED_OFF)
+        view = Adw.ToolbarView(content=status)
+        view.add_top_bar(Adw.HeaderBar())
         return view
 
     def _build_choose(self) -> Adw.NavigationPage:
@@ -271,6 +293,8 @@ class MainWindow(Adw.ApplicationWindow):
         self.continue_button.connect("clicked", lambda *_: self._continue())
         buttons.append(self.continue_button)
         self.choose_stack.add_named(_scrolled(box), "content")
+        self.choose_stack.add_named(
+            Adw.StatusPage(icon_name="dialog-warning-symbolic", title=strings.NO_ALLOWED_IMAGES), "none-allowed")
 
         page, header = _page("choose", strings.APP_NAME, self.choose_stack, can_pop=False)
         self.choose_view: Adw.ToolbarView = page.get_child()
@@ -377,7 +401,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     # -- rendering ---------------------------------------------------
     def _render_mode(self, mode: Mode) -> None:
-        self.mode_stack.set_visible_child_name(mode.value)
+        self.mode_stack.set_visible_child_name("off" if self.flow.rules.app_off else mode.value)
         if mode is Mode.MIGRATE:
             self.migrate.controller.enter()
 
@@ -391,7 +415,7 @@ class MainWindow(Adw.ApplicationWindow):
         if entering and step is Step.LOADING:
             self.controller.load_catalog()
         self.controller.watch_drives(step is Step.DESTINATION)
-        self._own_image.set_enabled(step is Step.CHOOSE)
+        self._own_image.set_enabled(step is Step.CHOOSE and flow.can_type_image)
         if step is not Step.CHOOSE:
             self._close_own_image()
 
@@ -447,7 +471,7 @@ class MainWindow(Adw.ApplicationWindow):
     def _show_on_choose(self, source: Source | None) -> None:
         """Mirror a linked target on step 1, so Back shows what was picked
         (when step 1 offers it: a host-platform standard/generic target)."""
-        catalog = self.flow.catalog
+        catalog = self.flow.offered
         target = catalog.target(source.target_id) if catalog and source and source.target_id else None
         if target is None or target.desktop not in self._desktop_ids:
             return
@@ -457,7 +481,11 @@ class MainWindow(Adw.ApplicationWindow):
         self.base_row.set_selected(self._base_ids.index(target.base))
 
     def _fill_choose(self) -> None:
-        catalog = self.flow.catalog
+        catalog = self.flow.offered
+        if self.flow.rules.limited and catalog.default_desktop(self.platform) is None:
+            self.choose_stack.set_visible_child_name("none-allowed")
+            self.choose_view.set_reveal_bottom_bars(False)
+            return
         if self.desktop_flow.get_child_at_index(0) is None and catalog is not None:
             desktops = catalog.desktops_for(self.platform)
             self._desktop_ids = [d.id for d in desktops]
@@ -485,7 +513,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.desktop_flow.select_child(self.desktop_flow.get_child_at_index(self._desktop_ids.index(desktop_id)))
 
     def _on_desktop_selected(self, *_args) -> None:
-        catalog, desktop = self.flow.catalog, self.selected_desktop()
+        catalog, desktop = self.flow.offered, self.selected_desktop()
         if catalog is None or desktop is None:
             return
         previous = self._base_ids[self.base_row.get_selected()] if self._base_ids else None
@@ -657,7 +685,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     # -- actions -----------------------------------------------------
     def _continue(self) -> None:
-        catalog, desktop = self.flow.catalog, self.selected_desktop()
+        catalog, desktop = self.flow.offered, self.selected_desktop()
         if catalog is None or desktop is None or not self._base_ids:
             return
         target = catalog.target_for(self._base_ids[self.base_row.get_selected()], desktop, self.platform)
@@ -666,8 +694,8 @@ class MainWindow(Adw.ApplicationWindow):
 
     def make_usb(self, image: str) -> None:
         """The way on for a system that this computer cannot move to."""
-        self.modes.set(Mode.WRITE)
-        self.flow.open_image_target(image, self.platform)
+        if self.modes.set(Mode.WRITE):
+            self.flow.open_image_target(image, self.platform)
 
     def show_systems(self) -> None:
         """The systems that are not bootc images, in a dialog on step 1.
@@ -719,7 +747,7 @@ class MainWindow(Adw.ApplicationWindow):
         """An image that the user types, and the GitHub repository that must
         have signed it. Step 2 comes only after the helper checked that; a
         refusal shows here, so that the user can correct the fields."""
-        if self.flow.step is not Step.CHOOSE or self.image_dialog is not None:
+        if self.flow.step is not Step.CHOOSE or self.image_dialog is not None or not self.flow.can_type_image:
             return
         dialog = Adw.Dialog(title=strings.IMAGE_TITLE, content_width=480, content_height=500)
         fields = Adw.PreferencesGroup(description=strings.IMAGE_INTRO)
@@ -1345,7 +1373,12 @@ class MigratePages:
         self._offer_groups = []
         self._offer_logos = []
         self.no_offers_row.set_visible(not offers)
-        link = linked if linked in offers else None
+        self.no_offers_row.set_title(
+            strings.NO_ALLOWED_IMAGES if self.flow.rules.limited else strings.MIGRATE_NO_OFFERS)
+        # The system on top: the one a link named, else the organization's.
+        link = linked if linked in offers else self.flow.default_offer
+        self.linked_group.set_title(
+            strings.MIGRATE_LINKED_GROUP if linked in offers else strings.MIGRATE_DEFAULT_GROUP)
         self.linked_group.set_visible(link is not None)
         self.offers_group.set_title(strings.MIGRATE_OTHERS_GROUP if link else "")
         self.experimental_group.set_visible(any(offer.experimental and offer != link for offer in offers))

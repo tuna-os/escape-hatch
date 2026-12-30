@@ -6,6 +6,7 @@ controller feeds it helper events. No GTK here, so it is unit-testable.
 from __future__ import annotations
 
 import enum
+import json
 import math
 import os
 import re
@@ -14,8 +15,11 @@ from dataclasses import dataclass
 from typing import Callable
 
 from . import launch, protocol, strings
-from .catalog import Catalog, Target
+from .catalog import DEFAULT_EDITION, DEFAULT_HARDWARE, Catalog, Target
+from .custom_image import valid_image
+from .policy import Policy
 from .protocol import Drive
+from .rules import Rules
 
 # A manifest digest pins the exact image bytes a cell link means.
 _DIGEST = re.compile(r"sha256:[0-9a-fA-F]{64}")
@@ -75,6 +79,8 @@ class Notice(enum.Enum):
     IMAGE_BUSY = "image-busy"
     IMAGE_CHECKING = "image-checking"
     IMAGE_REFUSED = "image-refused"  # Flow.link_message says why
+    TURNED_OFF = "turned-off"  # the organization turned off this mode
+    NOT_ALLOWED = "not-allowed"  # the organization does not allow this image
 
 
 class InvalidTransition(RuntimeError):
@@ -101,6 +107,7 @@ class Source:
     signer: str = ""  # who must have signed `image`: OWNER/NAME or OWNER/NAME@BRANCH
     platform_digest: str = ""  # what the check of `image` found
     system: protocol.System | None = None
+    ref: str = ""  # the image that gets installed; "" for a system that is not a bootc image
 
     @property
     def key(self) -> str:
@@ -167,22 +174,25 @@ class Source:
                 target_id=target.id,
                 cell=target.installer.ref,
                 digest=target.installer.manifest_digest,
+                ref=target.image,
             )
-        return cls(label=label, save_name=f"tunaos-{target.base}-{target.desktop}.iso", target_id=target.id)
+        return cls(label=label, save_name=f"tunaos-{target.base}-{target.desktop}.iso", target_id=target.id,
+                   ref=target.image)
 
     @classmethod
     def from_bootables(cls, listing: protocol.Bootables, signature: protocol.Signature) -> "Source":
         """A Bootables listing after `check-image --bootables` passed."""
         name = listing.listing.rsplit("/", 1)[-1]
         return cls(label=listing.display_name or listing.listing, save_name=f"{name}.iso",
-                   bootables=listing.listing, signed_by=signature.signed_by)
+                   bootables=listing.listing, signed_by=signature.signed_by, ref=listing.image)
 
     @classmethod
     def from_image(cls, signature: protocol.Signature, signer: str) -> "Source":
         """A typed image after `check-image --image --signed-by` passed."""
         name = signature.image.rsplit("/", 1)[-1]
         return cls(label=name, save_name=f"{name.partition(':')[0][:100]}.iso", image=signature.image,
-                   signer=signer, signed_by=signature.signed_by, platform_digest=signature.platform_digest)
+                   signer=signer, signed_by=signature.signed_by, platform_digest=signature.platform_digest,
+                   ref=signature.image)
 
     @classmethod
     def from_system(cls, system: protocol.System) -> "Source":
@@ -197,6 +207,10 @@ class Source:
             raise ValueError("not a build request")
         if data.get("schemaVersion") != 1:
             raise ValueError("unsupported build request version")
+        # The helper matches JSON keys without case. A file with "Cell" or
+        # "Image" would show one system here and install another.
+        if any(key != key.casefold() and key.casefold() in ("image", "cell", "digest") for key in data):
+            raise ValueError("unknown key")
         options = data.get("options") if isinstance(data.get("options"), dict) else {}
         label = options.get("label") if isinstance(options.get("label"), str) else ""
         name = options.get("outputFilename") if isinstance(options.get("outputFilename"), str) else ""
@@ -207,8 +221,12 @@ class Source:
         digest = data.get("digest") if isinstance(data.get("digest"), str) else ""
         if digest and not _DIGEST.fullmatch(digest):
             raise ValueError("bad cell digest")
+        # As the helper reads it: without a registry host, from ghcr.io.
+        ref = data["image"]
+        if "." not in ref.split("/", 1)[0]:
+            ref = f"ghcr.io/{ref}"
         return cls(label=label or os.path.basename(path), save_name=name, request_path=path,
-                   cell=cell, digest=digest)
+                   cell=cell, digest=digest, ref=ref)
 
 
 @dataclass(frozen=True)
@@ -256,7 +274,8 @@ def error_text(error: protocol.Error | None, source: Source | None = None,
 
 
 class Flow:
-    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, clock: Callable[[], float] = time.monotonic, rules: Rules | None = None) -> None:
+        self.rules = rules or Rules(Policy())
         self.step = Step.LOADING
         self.catalog: Catalog | None = None
         self.source: Source | None = None
@@ -349,6 +368,9 @@ class Flow:
     # -- transitions -------------------------------------------------
     def catalog_loaded(self, catalog: Catalog) -> None:
         self._require(Step.LOADING)
+        if not self.rules.loaded:
+            self.rules.when_loaded(lambda: self.catalog_loaded(catalog))
+            return
         self.catalog = catalog
         self.step = Step.CHOOSE
         self._changed()
@@ -362,6 +384,78 @@ class Flow:
             pending, self.pending_image = self.pending_image, None
             self.open_image_target(*pending)
 
+    # -- the organization's policy -----------------------------------
+    @property
+    def offered(self) -> Catalog | None:
+        """The catalog as step 1 lists it: only the allowed targets, with
+        DefaultImage as the default when it is one of them."""
+        catalog = self.catalog
+        if catalog is None:
+            return None
+        targets = [t for t in catalog.targets if not self.rules.limited or self.rules.allows(t.image, t.id)]
+        default = next((t.id for t in targets
+                        if t.edition == DEFAULT_EDITION and t.hardware == DEFAULT_HARDWARE
+                        and self.rules.preselects(t.image, t.id)), catalog.default_target)
+        return Catalog(catalog.desktops, catalog.bases, targets, default, catalog.snapshot_digest)
+
+    @property
+    def can_type_image(self) -> bool:
+        """Some image that a person can type is allowed."""
+        if not self.rules.limited:
+            return True
+        targets = self.offered.targets if self.catalog is not None else ()
+        return any(valid_image(ref) for ref in self.rules.listed_references | {t.image for t in targets})
+
+    def refusal(self, source: Source) -> Notice | None:
+        """Why the policy does not let this app install source, or None."""
+        if self.rules.write_off:
+            return Notice.TURNED_OFF
+        if self.rules.limited and not self._allowed(source):
+            return Notice.NOT_ALLOWED
+        return None
+
+    def _allowed(self, source: Source) -> bool:
+        targets = self.catalog.targets if self.catalog is not None else ()
+
+        def pins(target: Target) -> bool:
+            pin = target.installer
+            return pin is not None and (pin.ref, pin.manifest_digest) == (source.cell, source.digest)
+
+        if source.system is not None:
+            return False  # not an image, so no list can name it
+        if source.target_id:
+            target = self.catalog.target(source.target_id) if self.catalog is not None else None
+            return (target is not None and self.rules.allows(target.image, target.id)
+                    and (not (source.cell or source.digest) or pins(target)))
+        # A request file can name a prepared image too: only the catalog's own.
+        if source.cell and not any(pins(t) and self.rules.allows(t.image, t.id) for t in targets):
+            return False
+        return self.rules.allows(source.ref)
+
+    def _request_changed(self, source: Source) -> bool:
+        """The helper reads a request file again: it must still say what was
+        checked. Only a limit makes this matter."""
+        if not source.request_path or not self.rules.limited:
+            return False
+        try:
+            with open(source.request_path, encoding="utf-8") as fh:
+                return Source.from_request(source.request_path, json.load(fh)) != source
+        except (OSError, ValueError):
+            return True
+
+    def turned_off(self) -> None:
+        self._notify(Notice.TURNED_OFF)
+
+    def not_allowed(self) -> None:
+        self._notify(Notice.NOT_ALLOWED)
+
+    def _refuse(self, source: Source, notice: Notice) -> None:
+        """A typed image says why in its dialog."""
+        if source.image and notice is Notice.NOT_ALLOWED:
+            self.image_refused(strings.IMAGE_NOT_ALLOWED)
+        else:
+            self._notify(notice)
+
     def open_image_target(self, image: str, platform: str) -> None:
         """"Make a USB installer" for a system that this computer cannot
         move to: select the target that installs `image`, like a target
@@ -369,11 +463,15 @@ class Flow:
         running one stays as it is."""
         if self.step is Step.PROGRESS:
             return
+        if self.rules.write_off:
+            self.turned_off()
+            return
         if self.catalog is None:
             self.pending_image = (image, platform)  # applied by catalog_loaded
             self.pending_target = self.pending_bootables = None  # the last request wins
             return
-        target = self.catalog.target_for_image(image, platform)
+        target = (self.offered.target_for_image(image, platform)
+                  or self.catalog.target_for_image(image, platform))
         if target is not None:
             self.open_target(target.id)
             return
@@ -394,6 +492,9 @@ class Flow:
         if self.step is Step.PROGRESS:
             self._notify(Notice.LINK_BUSY)
             return
+        if self.rules.write_off:
+            self.turned_off()
+            return
         if self.catalog is None:
             self.pending_target = (target_id, cell, digest)  # applied by catalog_loaded
             self.pending_bootables = self.pending_image = None  # the last link wins
@@ -408,7 +509,11 @@ class Flow:
         source = Source.from_target(self.catalog, target)
         if cell:
             source = Source(label=source.label, save_name=source.save_name,
-                            target_id=source.target_id, cell=cell, digest=digest)
+                            target_id=source.target_id, cell=cell, digest=digest, ref=target.image)
+        refused = self.refusal(source)
+        if refused is not None:
+            self._refuse(source, refused)
+            return
         self._open(source)
 
     def open_bootables(self, source: Source) -> None:
@@ -422,6 +527,10 @@ class Flow:
         if self.catalog is None:
             self.pending_bootables = source  # applied by catalog_loaded
             self.pending_target = self.pending_image = None  # the last link wins
+            return
+        refused = self.refusal(source)
+        if refused is not None:
+            self._refuse(source, refused)
             return
         self._open(source)
 
@@ -469,6 +578,10 @@ class Flow:
 
     def choose(self, source: Source) -> None:
         self._require(Step.CHOOSE)
+        refused = self.refusal(source)
+        if refused is not None:
+            self._refuse(source, refused)
+            return
         self.source = source
         self.step = Step.DESTINATION
         self._changed()
@@ -478,8 +591,15 @@ class Flow:
         self.step = Step.CHOOSE
         self._changed()
 
-    def start(self, destination: Destination) -> None:
+    def start(self, destination: Destination) -> bool:
+        """False: the policy does not let this job start."""
         self._require(Step.DESTINATION)
+        refused = self.refusal(self.source)
+        if refused is None and self._request_changed(self.source):
+            refused = Notice.NOT_ALLOWED
+        if refused is not None:
+            self._refuse(self.source, refused)
+            return False
         self.destination = destination
         self.step = Step.PROGRESS
         self._set_stage(Stage.PREPARING)
@@ -488,6 +608,7 @@ class Flow:
         self.error = None
         self.result = None
         self._changed()
+        return True
 
     def on_progress(self, event: protocol.Progress) -> None:
         self._require(Step.PROGRESS)
