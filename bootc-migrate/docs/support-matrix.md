@@ -64,7 +64,7 @@ Route availability by frontend (mechanism fact, not a support claim):
 | ImageSwap | automatic fallback when already composefs | `-t … --target-backend composefs` | same wizard, swap path |
 | OstreeDeploy | no | `-t … --target-backend ostree` on ostree hosts | no |
 | OstreeInstall | no (`--target-backend` does not exist) | `-t … --target-backend ostree` on composefs hosts | no |
-| PackageInstall | no | package hosts get a read-only `--dry-run` readiness preview; live install refuses (#373) | OSTree-only target picker and read-only readiness preview |
+| PackageInstall | no | package hosts run it with `-t …` (auto); `--dry-run` previews | OSTree-only target picker and read-only readiness preview |
 
 ## Package-based source hosts
 
@@ -91,7 +91,8 @@ Package-host readiness now allows only UEFI, btrfs/XFS/ext4, and no LUKS/LVM.
 That gate does not claim support.
 PackageInstall alone cannot make a row PROVEN.
 The software report (#377), rollback entry (#374), guided commit (#378), and
-first-boot verification (#379) are not ready.
+first-boot verification probe (#379) are implemented. That code does not
+promote a row.
 
 ## Bootloader
 

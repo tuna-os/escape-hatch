@@ -349,7 +349,7 @@ still advisable before treating firmware-specific behavior as universal.
 data untouched, stashes/restores DE state, swaps DE-scoped flatpaks on
 request; non-experts can read what will happen before it happens.
 
-### M6 — Package-host onboarding — **detection and readiness only**
+### M6 — Package-host onboarding — **engine landed, exit criteria open**
 
 [#370](https://github.com/tuna-os/bootc-migrate/issues/370) extends the engine
 to regular rpm-, dpkg-, and pacman-managed installs. We use this order because
@@ -363,20 +363,22 @@ The two read-only pieces have landed:
 - #372 reports boot mode, filesystems, LUKS/LVM, btrfs subvolumes, `/boot`,
   `/home`, free space, active package managers, SELinux, and target hardware.
 
-Mutation and completion remain open. Tracked work includes:
+The mutating pieces have landed too:
 
-- #373: install engine.
-- #374: old-system rollback and undo.
+- #373: install engine (`bootc-rebase`).
+- #374: `Previous system` entry and `bootc-rebase undo`.
 - #375: package-database `/etc` classification.
 - #376: home and data carry.
 - #377: software report.
-- #378: guided commit.
-- #379: first-boot verification.
-- #380: package-source E2E cells.
+- #378: guided commit (`bootc-rebase commit`).
+- #379: first-boot verification probe.
+
+#380 tracks the package-source E2E cells. They are non-gating. The
+[support matrix](docs/support-matrix.md#package-based-source-hosts) records the
+proof; a source row without a green `main` run stays unproven.
 
 #381 records that boundary and adds evidence rows. It adds an OSTree-only
-**dry-run** entry to the TUI. Live confirmation and software reports need #373
-and #377.
+**dry-run** entry to the TUI. The TUI stays preview-only: it has no live run.
 
 **Exit criteria (not yet met):**
 
@@ -436,7 +438,7 @@ graph TD
   M1 --> M5A["M5 #68 DE stash/restore — detection+wiring landed, cross-DE E2E cell deferred"]
   M1 --> M5B["M5 #15 etc-drift report + TUI + Phase 4 wiring — done, TUI unit-tested + tui-migrate E2E cell gating"]
   M1 --> M5C["M5 #31 boot-entry audit + cleanup/branding — planner tested, NVRAM path needs a UEFI VM"]
-  M1 --> M6["M6 #370 package hosts — detection + readiness landed; install, reports, rollback and E2E open"]
+  M1 --> M6["M6 #370 package hosts — engine, reports, rollback and commit landed; TUI live run and E2E proof open"]
 ```
 
 ## Risks & standing mitigations
