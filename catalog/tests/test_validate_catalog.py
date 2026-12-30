@@ -304,3 +304,15 @@ def test_two_entries_with_the_same_listing_are_refused(doc):
         entry(doc, eid).pop("noListing", None)
         entry(doc, eid)["listing"] = "ublue-os/bluefin"
     assert any("listing ublue-os/bluefin" in e for e in errors(doc))
+
+
+def test_offered_systems_are_never_called_experimental():
+    """An untested system reads "Not tested" (#941). The status value keeps the
+    word; no name or description a person reads has it."""
+    texts = {
+        (e["id"], where, key): block.get(key, "")
+        for e in CATALOG["entries"] if "held" not in e
+        for where, block in [("entry", e), *e["platforms"].items()]
+        for key in ("name", "description")
+    }
+    assert [k for k, v in texts.items() if "experimental" in v.lower()] == []
