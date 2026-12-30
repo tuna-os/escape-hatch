@@ -36,6 +36,17 @@ def observed(**changes):
     return '\n'.join(lines) + '\n'
 
 
+GPT_WITH_C = json.loads(json.dumps(GPT))
+GPT_WITH_C['partitiontable']['partitions'].append(
+    {'node': '/dev/sda3', 'uuid': C.upper(), 'type': 'EBD0A0A2-B9E5-4433-87C0-68B6B72699C7', 'start': 2048, 'size': 4096})
+
+
+def cancelled(**changes):
+    v = {'cmdline': 'root=UUID=r rw', 'gpt': json.dumps(GPT_WITH_C), 'state': 'absent'}
+    v.update(changes)
+    return ''.join('%s=%s\n' % kv for kv in v.items())
+
+
 class RemoveWindowsCheckTests(unittest.TestCase):
     def test_a_removed_windows_passes(self):
         self.assertEqual(check.check(observed(), STATE, ROOM, 'RUN-1'), [])
@@ -72,6 +83,25 @@ class RemoveWindowsCheckTests(unittest.TestCase):
         late = observed(late_expected='1', late_userdata='wootc-e2e-late RUN-1')
         self.assertEqual(check.check(late, STATE, ROOM, 'RUN-1'), [])
         self.assertTrue(check.check(observed(late_expected='1', late_userdata=''), STATE, ROOM, 'RUN-1'))
+
+    def test_a_cancelled_removal_changes_nothing(self):
+        before = cancelled()
+        self.assertEqual(check.cancelled(before, cancelled(exit='3'), ROOM), [])
+        moved = json.loads(json.dumps(GPT_WITH_C))
+        moved['partitiontable']['partitions'][-1]['size'] = 1
+        cases = {
+            'engine did not refuse': cancelled(exit='10'),
+            'a state record appeared': cancelled(exit='3', state='present'),
+            'C: deleted': cancelled(exit='3', gpt=json.dumps(GPT)),
+            'C: resized': cancelled(exit='3', gpt=json.dumps(moved)),
+            'not native': cancelled(exit='3', cmdline='root=UUID=r loop=/wootc/disks/root.disk'),
+            'no GPT': cancelled(exit='3', gpt=''),
+        }
+        for name, after in cases.items():
+            self.assertTrue(check.cancelled(before, after, ROOM), name)
+        # A first observation without C: proves nothing by being unchanged.
+        gone = cancelled(gpt=json.dumps(GPT))
+        self.assertTrue(check.cancelled(gone, cancelled(exit='3', gpt=json.dumps(GPT)), ROOM))
 
     def test_usage(self):
         self.assertEqual(check.main(['x']), 2)

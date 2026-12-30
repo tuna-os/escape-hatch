@@ -160,7 +160,7 @@ public sealed class InstallSessionProtocolTests
         toShell.Dispose();
     }
 
-    // "Show experimental" (#313, #605). The fixture is what the engine's own
+    // "Show untested systems" (#313, #605). The fixture is what the engine's own
     // test decodes (app/native_install_session_test.go), so both sides agree.
     [Fact]
     public async Task TheExperimentalOptInCrossesThePipeAsTheEngineReadsIt()

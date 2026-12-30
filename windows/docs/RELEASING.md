@@ -39,7 +39,7 @@ else the built-in default (`alpha`).
 
 | Channel | Bar to enter | Offers |
 |---|---|---|
-| **alpha** | one image green end-to-end (incl. GUI-driven) | green images, and the experimental ones only after the person turns on **Show experimental**; encryption off; no BitLocker; no custom refs |
+| **alpha** | one image green end-to-end (incl. GUI-driven) | green images, and the experimental ones only after the person turns on **Show untested systems**; encryption off; no BitLocker; no custom refs |
 | **beta** | the **full matrix** green | all images; custom refs; still gates any axis whose issue is open |
 | **stable** | full matrix green + a soak period with no data-safety regressions | everything |
 

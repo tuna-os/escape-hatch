@@ -154,10 +154,8 @@ func (a *App) vmRuntimeCapability() VMCapability {
 
 func (a *App) GetFreshVMCapability() VMCapability {
 	cap := a.vmRuntimeCapability()
-	if getSystemInfo().RAMGB < 6 {
-		cap.Available = false
-		cap.Reason = "This preparation profile needs at least 6 GB RAM so Windows retains memory. A lighter profile is not verified yet."
-		return cap
+	if limited, low := limitFreshVMCapability(cap, getSystemInfo().RAMGB); low {
+		return limited
 	}
 	if !cap.Available {
 		return cap

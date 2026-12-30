@@ -10,6 +10,7 @@
   "entries": [
     {
       "id": "bluefin",
+      "listing": "ublue-os/bluefin",
       "name": "Bluefin Classic",
       "description": "The older, Fedora-based version of Bluefin.",
       "emoji": "🐟",
@@ -38,6 +39,7 @@
     },
     {
       "id": "yellowfin-gnome",
+      "listing": "tuna-os/yellowfin-gnome",
       "name": "Yellowfin",
       "description": "Modern GNOME desktop with long-term support. Stable and reliable.",
       "emoji": "🐠",
@@ -65,6 +67,7 @@
     },
     {
       "id": "yellowfin-kde",
+      "listing": "tuna-os/yellowfin-kde",
       "name": "Yellowfin",
       "description": "KDE Plasma desktop with long-term support.",
       "emoji": "🐠",
@@ -92,6 +95,7 @@
     },
     {
       "id": "bonito-gnome",
+      "listing": "tuna-os/bonito-gnome",
       "name": "Bonito",
       "description": "GNOME on Fedora. You get new versions of apps early.",
       "emoji": "🎣",
@@ -134,6 +138,7 @@
     },
     {
       "id": "bonito-kde",
+      "listing": "tuna-os/bonito-kde",
       "name": "Bonito",
       "description": "KDE Plasma on Fedora. Frequent updates and a familiar layout.",
       "emoji": "🎣",
@@ -161,6 +166,7 @@
     },
     {
       "id": "yellowfin-xfce",
+      "listing": "tuna-os/yellowfin-xfce",
       "name": "Yellowfin",
       "description": "Light, classic XFCE desktop with long-term support. Good on older PCs.",
       "emoji": "🐠",
@@ -188,6 +194,7 @@
     },
     {
       "id": "bonito-niri",
+      "listing": "tuna-os/bonito-niri",
       "name": "Bonito",
       "description": "Niri on Fedora: windows sit side by side on a strip that you scroll. For keyboard users.",
       "emoji": "🎣",
@@ -215,6 +222,7 @@
     },
     {
       "id": "skipjack-gnome",
+      "listing": "tuna-os/skipjack-gnome",
       "name": "Skipjack",
       "description": "GNOME on CentOS Stream 10, a preview of the next Red Hat Enterprise Linux.",
       "emoji": "🍣",
@@ -242,6 +250,7 @@
     },
     {
       "id": "albacore-gnome",
+      "listing": "tuna-os/albacore-gnome",
       "name": "Albacore",
       "description": "GNOME on AlmaLinux 10. Long-term support with few changes.",
       "emoji": "🐟",
@@ -269,6 +278,7 @@
     },
     {
       "id": "aurora",
+      "listing": "ublue-os/aurora",
       "name": "Aurora",
       "description": "Simply delightful — a clean, reliable KDE Plasma desktop for everyone.",
       "emoji": "🌌",
@@ -297,6 +307,7 @@
     },
     {
       "id": "bazzite",
+      "listing": "ublue-os/bazzite",
       "name": "Bazzite",
       "description": "The next generation of Linux gaming — Steam and game-ready drivers out of the box.",
       "emoji": "🎮",
@@ -326,6 +337,7 @@
     },
     {
       "id": "grouper-gnome",
+      "listing": "tuna-os/grouper-gnome",
       "name": "Grouper",
       "description": "GNOME on Ubuntu 26.04 LTS.",
       "emoji": "🐠",
@@ -368,6 +380,7 @@
     },
     {
       "id": "flounder-gnome-sid",
+      "listing": "tuna-os/flounder-gnome-sid",
       "name": "Flounder (sid)",
       "description": "GNOME on Debian's development branch (sid). You get new versions first, but things can break.",
       "emoji": "🐡",
@@ -395,6 +408,7 @@
     },
     {
       "id": "dakota",
+      "listing": "projectbluefin/dakota",
       "name": "Bluefin",
       "description": "The next generation Linux workstation — the current version of Bluefin.",
       "emoji": "🐬",
@@ -422,6 +436,7 @@
     },
     {
       "id": "dakota-nvidia",
+      "listing": "projectbluefin/dakota-nvidia",
       "name": "Bluefin (NVIDIA)",
       "description": "Bluefin for NVIDIA graphics cards, with the NVIDIA driver. Experimental: not fully tested yet.",
       "emoji": "🐬",
@@ -446,6 +461,7 @@
     },
     {
       "id": "ohio",
+      "listing": "tuna-os/ohio",
       "name": "Ohio",
       "description": "Bluefin with Tuna Desktop instead of GNOME Shell.",
       "emoji": "🐟",
@@ -469,6 +485,7 @@
     },
     {
       "id": "ohio-nvidia",
+      "noListing": "Bootables has no listing for ghcr.io/tuna-os/ohio-nvidia.",
       "name": "Ohio (NVIDIA)",
       "description": "Ohio for NVIDIA RTX 20-series, GTX 16-series and newer, with the NVIDIA driver. Experimental: not fully tested yet.",
       "emoji": "🐟",
@@ -493,6 +510,7 @@
     },
     {
       "id": "bonito-xfce",
+      "listing": "tuna-os/bonito-xfce",
       "name": "Bonito",
       "description": "Light XFCE desktop on Fedora. Fast, and familiar if you come from Windows.",
       "emoji": "🎣",
@@ -517,6 +535,7 @@
     },
     {
       "id": "marlin-niri",
+      "listing": "tuna-os/marlin-niri",
       "name": "Marlin",
       "description": "Niri on Arch Linux, with a kernel tuned for speed. For keyboard users.",
       "emoji": "🚀",
@@ -541,6 +560,7 @@
     },
     {
       "id": "marlin-gnome",
+      "listing": "tuna-os/marlin-gnome",
       "name": "Marlin",
       "description": "GNOME on Arch Linux, with a kernel tuned for speed. For experienced users.",
       "emoji": "🚀",
@@ -565,6 +585,7 @@
     },
     {
       "id": "bazzite-nvidia-open",
+      "listing": "ublue-os/bazzite-nvidia-open",
       "name": "Bazzite (NVIDIA Open)",
       "description": "Bazzite for NVIDIA RTX 20-series, GTX 16-series and newer, with the open kernel module driver.",
       "emoji": "🎮",
@@ -590,6 +611,7 @@
     },
     {
       "id": "bazzite-nvidia",
+      "listing": "ublue-os/bazzite-nvidia",
       "name": "Bazzite (NVIDIA Legacy)",
       "description": "Bazzite for older NVIDIA cards (Pascal, Maxwell and before), with the proprietary driver.",
       "emoji": "🎮",
@@ -615,6 +637,7 @@
     },
     {
       "id": "bazzite-deck",
+      "listing": "ublue-os/bazzite-deck",
       "name": "Bazzite Deck",
       "description": "Bazzite like a games console: it starts straight into Steam.",
       "emoji": "🕹️",
@@ -640,6 +663,7 @@
     },
     {
       "id": "flounder-gnome",
+      "noListing": "Bootables lists only the sid tag of this image (tuna-os/flounder-gnome-sid), not the gnome tag.",
       "name": "Flounder",
       "description": "Rock-solid GNOME on Debian Stable.",
       "emoji": "🐡",
@@ -664,6 +688,7 @@
     },
     {
       "id": "bluefin-lts",
+      "listing": "ublue-os/bluefin-lts",
       "name": "Bluefin LTS",
       "description": "Bluefin on CentOS Stream 10, with long-term support and few changes.",
       "emoji": "🐟",
@@ -688,6 +713,7 @@
     },
     {
       "id": "bluefin-nvidia-open",
+      "listing": "ublue-os/bluefin-nvidia-open",
       "name": "Bluefin Classic (NVIDIA)",
       "description": "Bluefin Classic for NVIDIA RTX 20-series, GTX 16-series and newer, with the open driver.",
       "emoji": "🐧",
@@ -712,6 +738,7 @@
     },
     {
       "id": "aurora-dx",
+      "listing": "ublue-os/aurora-dx",
       "name": "Aurora DX",
       "description": "Aurora with developer tools: containers, virtual machines and IDE support on KDE Plasma.",
       "emoji": "🌌",
@@ -737,6 +764,7 @@
     },
     {
       "id": "razorfin",
+      "listing": "razorfinos-org/razorfin",
       "name": "Razorfin",
       "description": "Bazzite with the COSMIC desktop in place of KDE Plasma, for AMD and Intel graphics.",
       "emoji": "🐧",
@@ -762,6 +790,7 @@
     },
     {
       "id": "razorfin-dx",
+      "listing": "razorfinos-org/razorfin-dx",
       "name": "Razorfin (Developer)",
       "description": "Razorfin with developer tools added: virtual machines, Docker and more.",
       "emoji": "🐧",

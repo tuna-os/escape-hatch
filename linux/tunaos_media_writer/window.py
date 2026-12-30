@@ -1,6 +1,6 @@
 """The main window: a start page that picks a mode, then one
 AdwNavigationView page per step of that mode, rendered from Flow (write a
-USB installer) or MigrateFlow (move this computer to TunaOS)."""
+USB installer) or MigrateFlow (move this computer to a new system)."""
 
 from __future__ import annotations
 
@@ -523,8 +523,8 @@ class MainWindow(Adw.ApplicationWindow):
     def _render_progress(self) -> None:
         flow = self.flow
         stage = _STAGE_LABELS[flow.stage]
-        if flow.stage is Stage.DOWNLOADING and flow.source is not None and not flow.source.from_tunaos:
-            stage = strings.STAGE_DOWNLOADING_NAMED.format(name=flow.source.label)
+        if flow.stage is Stage.DOWNLOADING and flow.source is not None:
+            stage = strings.STAGE_DOWNLOADING_NAMED.format(name=flow.source.os_name)
         self.stage_label.set_label(stage)
         self.source_label.set_label(flow.source.label if flow.source else "")
         fraction = flow.fraction
@@ -601,11 +601,10 @@ class MainWindow(Adw.ApplicationWindow):
         else:
             self.done_status.set_title(strings.DONE_DRIVE_TITLE)
             source = self.flow.source
-            ours = source is None or source.from_tunaos
-            body = strings.DONE_DRIVE_BODY if ours else strings.DONE_DRIVE_BODY_NAMED.format(name=source.label)
-            note = source.system.note if source is not None and source.system is not None else ""
+            body = strings.DONE_DRIVE_BODY.format(name=source.os_name)
+            note = source.system.note if source.system is not None else ""
             self.done_status.set_description(GLib.markup_escape_text("\n\n".join(filter(None, (body, note)))))
-            self.docs_link.set_visible(ours)
+            self.docs_link.set_visible(source.from_tunaos)
             self.show_file_button.set_visible(False)
 
     def _render_error(self) -> None:
@@ -664,6 +663,11 @@ class MainWindow(Adw.ApplicationWindow):
         target = catalog.target_for(self._base_ids[self.base_row.get_selected()], desktop, self.platform)
         if target is not None:
             self.flow.choose(Source.from_target(catalog, target))
+
+    def make_usb(self, image: str) -> None:
+        """The way on for a system that this computer cannot move to."""
+        self.modes.set(Mode.WRITE)
+        self.flow.open_image_target(image, self.platform)
 
     def show_systems(self) -> None:
         """The systems that are not bootc images, in a dialog on step 1.
@@ -965,7 +969,7 @@ class LogoTile(Gtk.Stack):
 
 
 class MigratePages:
-    """The "Move this computer to TunaOS" pages, rendered from MigrateFlow.
+    """The "Move this computer to a new system" pages, rendered from MigrateFlow.
     Tool output stays under "Technical details" and "Show details"."""
 
     def __init__(self, window: MainWindow, flow: MigrateFlow, controller: MigrateController) -> None:
@@ -1041,6 +1045,18 @@ class MigratePages:
         box.append(self.go_back_group)
         box.append(_label(strings.MIGRATE_CHOOSE_TITLE, "title-1"))
         box.append(_label(strings.MIGRATE_CHOOSE_DESCRIPTION, "dim-label"))
+        # A linked system that this computer cannot move to: why, and the
+        # USB stick instead.
+        self.usb_only_group = Adw.PreferencesGroup(visible=False)
+        self.usb_only_row = Adw.ActionRow()
+        self.usb_only_row.add_prefix(Gtk.Image(icon_name="dialog-warning-symbolic"))
+        self.usb_only_group.add(self.usb_only_row)
+        self.usb_only_button = _pill(strings.MIGRATE_MAKE_USB, "suggested-action")
+        self.usb_only_button.set_margin_top(12)
+        self.usb_only_button.connect(
+            "clicked", lambda *_: self.window.make_usb(self.flow.usb_only_offer.image_ref))
+        self.usb_only_group.add(self.usb_only_button)
+        box.append(self.usb_only_group)
         # The system that a link named, above the others.
         self.linked_group = Adw.PreferencesGroup(title=strings.MIGRATE_LINKED_GROUP, visible=False)
         box.append(self.linked_group)
@@ -1078,6 +1094,10 @@ class MigratePages:
         self.gpu_row.add_prefix(Gtk.Image(icon_name="dialog-warning-symbolic"))
         verdict_group.add(self.gpu_row)
         box.append(verdict_group)
+        self.review_usb_button = _pill(strings.MIGRATE_MAKE_USB, "suggested-action")
+        self.review_usb_button.connect(
+            "clicked", lambda *_: self.window.make_usb(self.flow.selected.image_ref))
+        box.append(self.review_usb_button)
 
         self.hardware_group = Adw.PreferencesGroup()
         self.hardware_row = Adw.ActionRow()
@@ -1253,6 +1273,12 @@ class MigratePages:
             self.remove_row.set_visible(flow.way_back_to is not None and flow.way_back_to.removable)
             self.remove_row.set_title(GLib.markup_escape_text(flow.remove_title))
             self.remove_row.set_sensitive(not flow.busy)
+            refused = flow.usb_only_offer
+            self.usb_only_group.set_visible(refused is not None)
+            if refused is not None:
+                self.usb_only_row.set_title(GLib.markup_escape_text(
+                    strings.MIGRATE_USB_ONLY_TITLE.format(name=refused.title)))
+                self.usb_only_row.set_subtitle(GLib.markup_escape_text(flow.usb_only_reason))
             self._fill_offers(flow.visible_offers)
             self.start_stack.set_visible_child_name("choose")
         elif step is MigrateStep.CHECKING:
@@ -1368,7 +1394,7 @@ class MigratePages:
             self.verdict_row.set_subtitle(GLib.markup_escape_text(plain))
             self.verdict_icon.set_from_icon_name("dialog-warning-symbolic")
             technical.append(scan.error)
-        elif scan.hardware and plan.ok:
+        elif scan.compatible and scan.hardware and plan.ok:
             self.verdict_row.set_title(strings.MIGRATE_HARDWARE)
             self.verdict_row.set_subtitle(strings.MIGRATE_HARDWARE_BODY)
             self.verdict_icon.set_from_icon_name("dialog-warning-symbolic")
@@ -1378,8 +1404,11 @@ class MigratePages:
             self.verdict_icon.set_from_icon_name("object-select-symbolic")
         else:
             self.verdict_row.set_title(strings.MIGRATE_INCOMPATIBLE)
-            self.verdict_row.set_subtitle(GLib.markup_escape_text(strings.MIGRATE_INCOMPATIBLE_BODY.format(name=name)))
+            # The check's own reasons, when it named any.
+            self.verdict_row.set_subtitle(GLib.markup_escape_text(
+                "\n".join((strings.MIGRATE_INCOMPATIBLE_BODY.format(name=name), *scan.reasons))))
             self.verdict_icon.set_from_icon_name("dialog-warning-symbolic")
+        self.review_usb_button.set_visible(scan.compatible is False)
         warning = flow.gpu_warning(flow.selected) if flow.selected else ""
         self.gpu_row.set_subtitle(GLib.markup_escape_text(warning))
         self.gpu_row.set_visible(bool(warning))

@@ -125,6 +125,11 @@ class Source:
         return not self.bootables and not self.image and self.system is None
 
     @property
+    def os_name(self) -> str:
+        """The picked system in a sentence: "Downloading {os_name}"."""
+        return strings.TUNAOS if self.from_tunaos else self.label
+
+    @property
     def cell_text(self) -> str:
         """The prepared image as the pages show it: where it comes from,
         and its digest when the link or the request pins one."""
@@ -237,8 +242,8 @@ def error_text(error: protocol.Error | None, source: Source | None = None,
     if error is None:
         return strings.ERROR_TITLE_FALLBACK, ""
     title = strings.ERROR_TITLE.get(error.kind, strings.ERROR_TITLE_FALLBACK)
-    if error.kind == "network" and source is not None and not source.from_tunaos:
-        title = strings.ERROR_DOWNLOAD_NAMED.format(name=source.label)
+    if error.kind == "network" and source is not None:
+        title = strings.ERROR_DOWNLOAD_NAMED.format(name=source.os_name)
     if error.kind == "verify-mismatch" and downloading:
         title = strings.ERROR_DOWNLOAD_DIFFERS
     if error.kind == "storage" and error.required_bytes > 0:
@@ -264,6 +269,7 @@ class Flow:
         self._notice: Notice | None = None
         self.pending_target: tuple[str, str, str] | None = None  # a link that arrived before the catalog
         self.pending_bootables: Source | None = None  # a checked Bootables link that arrived before the catalog
+        self.pending_image: tuple[str, str] | None = None  # open_image_target() before the catalog
         self.link_message = ""  # why the helper refused a Bootables link
         self._listeners: list[Callable[["Flow"], None]] = []
         self._clock = clock
@@ -352,6 +358,31 @@ class Flow:
         elif self.pending_bootables is not None:
             source, self.pending_bootables = self.pending_bootables, None
             self.open_bootables(source)
+        elif self.pending_image is not None:
+            pending, self.pending_image = self.pending_image, None
+            self.open_image_target(*pending)
+
+    def open_image_target(self, image: str, platform: str) -> None:
+        """"Make a USB installer" for a system that this computer cannot
+        move to: select the target that installs `image`, like a target
+        link, or show step 1 when no target does. Never starts a job; a
+        running one stays as it is."""
+        if self.step is Step.PROGRESS:
+            return
+        if self.catalog is None:
+            self.pending_image = (image, platform)  # applied by catalog_loaded
+            self.pending_target = self.pending_bootables = None  # the last request wins
+            return
+        target = self.catalog.target_for_image(image, platform)
+        if target is not None:
+            self.open_target(target.id)
+            return
+        self.source = None
+        self.destination = None
+        self.error = None
+        self.result = None
+        self.step = Step.CHOOSE
+        self._changed()
 
     def open_target(self, target_id: str, cell: str = "", digest: str = "") -> None:
         """A link (`--target ID` or tunaos-media-writer://build?target=ID):
@@ -365,7 +396,7 @@ class Flow:
             return
         if self.catalog is None:
             self.pending_target = (target_id, cell, digest)  # applied by catalog_loaded
-            self.pending_bootables = None  # the last link wins
+            self.pending_bootables = self.pending_image = None  # the last link wins
             return
         target = self.catalog.target(target_id)
         if target is None:
@@ -390,7 +421,7 @@ class Flow:
             return
         if self.catalog is None:
             self.pending_bootables = source  # applied by catalog_loaded
-            self.pending_target = None  # the last link wins
+            self.pending_target = self.pending_image = None  # the last link wins
             return
         self._open(source)
 

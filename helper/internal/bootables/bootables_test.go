@@ -49,7 +49,7 @@ func TestFind(t *testing.T) {
 		map[string]any{"key": "ublue-os/aurora@main:cosign.pub", "keySha256": keySum})
 	cat := bootablestest.Catalog(t, keyless, key)
 
-	e, err := bootables.Find(cat, listing(t, "ublue-os/bazzite"))
+	e, err := bootables.Find(cat, listing(t, "ublue-os/bazzite"), "amd64")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestFind(t *testing.T) {
 		e.Signer.Key != nil || e.DisplayName() != "Test OS GNOME" {
 		t.Fatalf("keyless: %+v", e)
 	}
-	e, err = bootables.Find(cat, listing(t, "ublue-os/aurora"))
+	e, err = bootables.Find(cat, listing(t, "ublue-os/aurora"), "amd64")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestFindRefuses(t *testing.T) {
 		"image ref short digest":     {with(func(e map[string]any) { eh(e)["imageRef"] = "ghcr.io/ublue-os/bazzite@sha256:abc" }), "ublue-os/bazzite", bootables.ReasonNotOffered},
 		"no image ref":               {with(func(e map[string]any) { eh(e)["imageRef"] = nil }), "ublue-os/bazzite", bootables.ReasonNotOffered},
 	} {
-		_, err := bootables.Find(c.catalog, listing(t, c.listing))
+		_, err := bootables.Find(c.catalog, listing(t, c.listing), "amd64")
 		var re *bootables.RefusedError
 		if !errors.As(err, &re) || re.Reason != c.reason {
 			t.Errorf("%s: %v, want %s", name, err, c.reason)
@@ -125,7 +125,7 @@ func TestFindUnreadableCatalog(t *testing.T) {
 		"not JSON":      "{",
 		"other version": `{"schemaVersion":2,"entries":[]}`,
 	} {
-		_, err := bootables.Find([]byte(raw), listing(t, "ublue-os/bazzite"))
+		_, err := bootables.Find([]byte(raw), listing(t, "ublue-os/bazzite"), "amd64")
 		var ce *bootables.CatalogError
 		if !errors.As(err, &ce) {
 			t.Errorf("%s: %v", name, err)
@@ -137,7 +137,7 @@ func TestFindCleansNames(t *testing.T) {
 	e := bootablestest.Entry("ublue-os", "bazzite", "ghcr.io/ublue-os/bazzite", "stable", digest, map[string]any{"keyless": "ublue-os/bazzite"})
 	e["name"] = "Baz‮zite\x1b[31m" + strings.Repeat("x", 100)
 	e["variant"] = ""
-	got, err := bootables.Find(bootablestest.Catalog(t, e), listing(t, "ublue-os/bazzite"))
+	got, err := bootables.Find(bootablestest.Catalog(t, e), listing(t, "ublue-os/bazzite"), "amd64")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestFindCleansNames(t *testing.T) {
 		t.Fatalf("name %q", got.Name)
 	}
 	e["name"] = "\x00‎"
-	got, err = bootables.Find(bootablestest.Catalog(t, e), listing(t, "ublue-os/bazzite"))
+	got, err = bootables.Find(bootablestest.Catalog(t, e), listing(t, "ublue-os/bazzite"), "amd64")
 	if err != nil || got.Name != "bazzite" {
 		t.Fatalf("empty name: %v %q", err, got.Name)
 	}

@@ -11,7 +11,7 @@ public sealed record WriterImage(string TargetId, string Label, CatalogTarget Ta
 public sealed record WriterBootables(string Listing, string Image, string Digest, string SignedBy);
 public sealed record WriterDrive(string Id, string Label, HelperDrive Drive);
 
-// The "Write a USB installer" mode: pick an image and a USB stick, confirm
+// The "Write a USB Installer" mode: pick an image and a USB stick, confirm
 // the erase, then the helper stages the image (medium for a linked cell,
 // system for another project's own installer, build otherwise) and writes it elevated with a read-back check. All state
 // the window shows comes from here; the window only renders it.
@@ -23,6 +23,7 @@ public sealed class MediaWriterFlow
     private HelperCatalog? catalog;
     private LaunchRequest? pendingLink;
     private LaunchRequest? linkedSource;
+    private string? pendingImage;
     private CancellationTokenSource? job;
     private CancellationTokenSource? bootablesCheck;
     private int bootablesGeneration;
@@ -95,6 +96,7 @@ public sealed class MediaWriterFlow
         SelectedImage = Images.FirstOrDefault(image => image.TargetId == received.DefaultTarget) ?? Images.FirstOrDefault();
         Screen = WriterScreen.Choose;
         if (pendingLink is { } link) { pendingLink = null; Apply(link); }
+        if (pendingImage is { } wanted) { pendingImage = null; Preselect(wanted); }
         Raise();
         await RefreshDrivesAsync();
         await LoadSystemsAsync();
@@ -125,8 +127,10 @@ public sealed class MediaWriterFlow
     public void OpenLink(LaunchParse link)
     {
         // A migrate link is not the writer's: the window routes it to
-        // "Move this PC" instead.
+        // "Move This Computer" instead.
         if (link.Migrate is not null) return;
+        // The newest choice wins: an earlier stick offer still waiting is dropped.
+        pendingImage = null;
         if (Screen == WriterScreen.Working) { Refuse("A write is running, so the link was not opened."); return; }
         if (link.Request is not { } request) { Refuse(link.Refusal ?? LaunchLink.NotABuildLink); return; }
         if ((request.Bootables.Length != 0 || request.System.Length != 0) && bootablesRefusal.Length != 0) { Refuse(bootablesRefusal); return; }
@@ -139,6 +143,32 @@ public sealed class MediaWriterFlow
             return;
         }
         Apply(request);
+        Raise();
+    }
+
+    // "Move this PC" sends a system it cannot install here (#945). It is
+    // selected when the list offers it. Otherwise nothing is selected and the
+    // person is told, so no other system is written in its place.
+    public void Preselect(string imageRef)
+    {
+        if (Screen == WriterScreen.Working) { Refuse(MediaWriterText.NoStickWhileWriting); return; }
+        if (catalog is null)
+        {
+            // This choice is newer than a link still waiting for the catalog.
+            pendingLink = null;
+            pendingImage = imageRef;
+            LinkRefused = false;
+            LinkMessage = "";
+            Raise();
+            return;
+        }
+        // This choice is newer than a link, checked or still being checked.
+        StopBootablesCheck();
+        linkedSource = null;
+        SelectedImage = Images.FirstOrDefault(image => image.Target.Image == imageRef);
+        LinkRefused = SelectedImage is null;
+        LinkMessage = LinkRefused ? MediaWriterText.NoStickForSystem : "";
+        ReturnToChoose();
         Raise();
     }
 
@@ -164,7 +194,7 @@ public sealed class MediaWriterFlow
         LinkRefused = false;
         LinkMessage = request.Cell.Length == 0 ? $"Opened from a link: {image.Label}."
             : $"Opened from a link: {image.Label}, from the prepared installer image {request.Cell}.";
-        if (Screen is WriterScreen.Confirm or WriterScreen.Done or WriterScreen.Failed or WriterScreen.Cancelled) Screen = WriterScreen.Choose;
+        ReturnToChoose();
     }
 
     // The helper reads the signed Bootables catalog, finds the listing and
@@ -206,7 +236,7 @@ public sealed class MediaWriterFlow
         SelectedImage = image;
         LinkRefused = false;
         LinkMessage = $"Opened from a link: {name}, from Bootables. {MediaWriterText.BootablesSigner(image.Bootables!)}";
-        if (Screen is WriterScreen.Confirm or WriterScreen.Done or WriterScreen.Failed or WriterScreen.Cancelled) Screen = WriterScreen.Choose;
+        ReturnToChoose();
         Raise();
     }
 
@@ -239,7 +269,7 @@ public sealed class MediaWriterFlow
         SelectedImage = image;
         LinkRefused = false;
         LinkMessage = $"Opened from a link: {image.Label}.";
-        if (Screen is WriterScreen.Confirm or WriterScreen.Done or WriterScreen.Failed or WriterScreen.Cancelled) Screen = WriterScreen.Choose;
+        ReturnToChoose();
         Raise();
     }
 
@@ -261,7 +291,15 @@ public sealed class MediaWriterFlow
     public void SelectImage(string? targetId)
     {
         if (Screen != WriterScreen.Choose) return;
-        SelectedImage = Images.FirstOrDefault(image => image.TargetId == targetId);
+        var chosen = Images.FirstOrDefault(image => image.TargetId == targetId);
+        // What was said about the last choice does not hold for another one.
+        // A running check still says what it is doing.
+        if (chosen != SelectedImage && !CheckingLink)
+        {
+            LinkRefused = false;
+            LinkMessage = "";
+        }
+        SelectedImage = chosen;
         Raise();
     }
 
@@ -305,10 +343,18 @@ public sealed class MediaWriterFlow
     public void Back()
     {
         if (Screen is not (WriterScreen.Confirm or WriterScreen.Done or WriterScreen.Failed or WriterScreen.Cancelled)) return;
+        ReturnToChoose();
+        Raise();
+    }
+
+    // The choice screen again, from the confirmation or from a write that
+    // ended. After a write the sticks are read again: the list is old.
+    private void ReturnToChoose()
+    {
+        if (Screen is not (WriterScreen.Confirm or WriterScreen.Done or WriterScreen.Failed or WriterScreen.Cancelled)) return;
         bool refresh = Screen != WriterScreen.Confirm;
         Screen = WriterScreen.Choose;
         Stage = WriterStage.None;
-        Raise();
         if (refresh) _ = RefreshDrivesAsync();
     }
 
@@ -455,16 +501,24 @@ public sealed class MediaWriterFlow
 
 public static class MediaWriterText
 {
-    public const string WriteMode = "Write a USB installer";
+    // The two choices of the start page, in the words of the Mac app
+    // (MediaWriterCore/Strings.swift) and the Linux app (strings.py), so a
+    // person sees one app on every computer. Change all three together.
+    // No general screen names a system: the app offers systems of several
+    // projects, and the name shows once a person picks one.
+    //
+    // The move installs beside Windows into root.disk, a file on the Windows
+    // drive, and changes no partition. Its second line says so, because
+    // "move" alone can read as replacing Windows.
+    public const string MigrateMode = "Move This Computer to a New System";
+    public const string MigrateModeDetail = "It goes beside Windows. Your files stay.";
+    public const string WriteMode = "Write a USB Installer";
+    public const string WriteModeDetail = "Make a USB stick that installs a new system on a PC";
+
     public const string Downloading = "Downloading the installer image";
     public const string Building = "Building the installer image";
     public const string Writing = "Writing to the USB stick";
     public const string Verifying = "Checking the USB stick";
-
-    // The mode installs beside Windows into root.disk, a file on the Windows
-    // drive, and changes no partition. "Move this PC to <distribution>" read
-    // as replacing Windows, and named only one distribution.
-    public const string MigrateMode = "Install Linux beside Windows";
 
     public static string Phase(string phase, string current) => phase switch
     {
@@ -486,11 +540,15 @@ public static class MediaWriterText
 
     public const string BootablesNotChecked = "This link cannot be opened. The app could not check the Bootables listing.";
 
-    public static string BootablesSigner(WriterBootables listed) => $"This system does not come from TunaOS. {listed.SignedBy} built and signed it.";
+    public static string BootablesSigner(WriterBootables listed) => $"{listed.SignedBy} built and signed this system. The signature shows who built it, not that it is safe or that it starts.";
+
+    public const string NoStickForSystem = "The system you chose is not available as a USB installer here.";
+
+    public const string NoStickWhileWriting = "The system you chose was not selected, because a USB installer was already being written.";
 
     public const string SystemNotChecked = "This link cannot be opened. The app could not find that system in the Bootables catalog.";
 
-    public static string SystemSource(HelperSystem system) => $"{system.Name} does not come from TunaOS. Its installer comes from {system.From}.";
+    public static string SystemSource(HelperSystem system) => $"The {system.Name} installer comes from {system.From}.";
 
     public static string SystemAbout(HelperSystem system) =>
         $"{SystemSource(system)} The app downloads it{(system.Bytes > 0 ? $" ({Size(system.Bytes)})" : "")}, compares it with the checksum that the project publishes, then writes it to the USB stick."

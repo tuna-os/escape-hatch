@@ -21,6 +21,47 @@
 
 RW_ENGINE=/var/usrlocal/bin/wootc-graduate
 
+# rw_cancel_observe <file> — what an unconfirmed removal must not change.
+rw_cancel_observe() {
+    # shellcheck disable=SC2016  # expanded in the guest
+    rw_linux_sh 'echo "cmdline=$(cat /proc/cmdline)"
+s=$(findmnt -n -o SOURCE /sysroot 2>/dev/null || findmnt -n -o SOURCE /)
+echo "gpt=$(sfdisk -J "/dev/$(lsblk -no PKNAME "$s" | head -1)" 2>/dev/null | tr -d "\n")"
+if test -e /var/lib/wootc/remove-windows.json; then echo state=present; else echo state=absent; fi' > "$1" || true
+}
+
+# rw_cancel_check <bcd-guid> <storage-root> <reset-command> — the person does
+# not confirm (#949, --interrupt-removal cancel). The engine runs as
+# wootc-remove-windows.service would, without --confirm; then Windows and
+# Linux must both still start, with every partition as it was. Starts and ends
+# in the native Linux. Returns 1 when Windows could not be brought back, 2
+# when the stage cannot continue (the failure is recorded).
+rw_cancel_check() {
+    local guid="$1" root="$2" reset="$3" rc=0 out
+    local before="$ARTIFACT_DIR/remove-windows-cancel-before.txt" after="$ARTIFACT_DIR/remove-windows-cancel-after.txt"
+    step "Remove Windows: a removal that is not confirmed must change nothing..."
+    rw_cancel_observe "$before"
+    out=$(rw_linux_sh "WOOTC_E2E_DRIVE=1 $RW_ENGINE remove-windows run --resume --e2e >/dev/null 2>&1; echo exit=\$?")
+    vm_screendump windows-removal-cancelled-linux
+    graduation_back_to_windows "Cancelled removal" "$reset" || return 1
+    vm_screendump windows-removal-cancelled-windows
+    if ! graduation_restart_into_linux "$guid" "$root"; then
+        infra_fail "Cancelled removal: BCD bootsequence was not set to $guid"
+        return 2
+    fi
+    qga_wait_down "Cancelled removal: back to Linux" 300 || return 1
+    rw_wait_linux "Cancelled removal: back to Linux" 900 || { rc=$?; [ "$rc" -eq 2 ] && return 2; return 1; }
+    rw_cancel_observe "$after"
+    printf '%s\n' "$out" >> "$after"
+    if out=$(python3 "$SCRIPT_DIR/remove-windows-check.py" cancelled "$before" "$after" \
+            "$ARTIFACT_DIR/linux-graduation-room.json" 2>&1); then
+        product_pass windows-removal-cancelled "Remove Windows: without a confirmation nothing changed, and Windows and Linux both started"
+    else
+        printf '%s\n' "$out" | sed 's/^/    cancelled: /'
+        product_fail "Remove Windows: a removal that was not confirmed did not leave the system as it was"
+    fi
+}
+
 # rw_linux_sh <script> — run a shell script in the Linux guest as root.
 rw_linux_sh() {
     WOOTC_QGA_CALL_TIMEOUT="${2:-120}" qga_call exec /bin/sh -c "$1" 2>/dev/null | tr -d '\r'
@@ -47,7 +88,7 @@ rw_stage() {
 }
 
 remove_windows_check() {
-    local guid="$1" root="$2" out rc=0 stage="" deadline last=""
+    local guid="$1" root="$2" reset="${3:-}" out rc=0 stage="" deadline last=""
     step "Remove Windows: deleting Windows and giving its space to Linux (stage 4)..."
     if [ ! -s "$ARTIFACT_DIR/linux-graduation.json" ] \
         || ! python3 "$SCRIPT_DIR/linux-graduation-check.py" graduated \
@@ -72,6 +113,9 @@ remove_windows_check() {
     qga_wait_down "Remove Windows boot" 300 || return 1
     rw_wait_linux "Remove Windows boot" 900 || { rc=$?; [ "$rc" -eq 2 ] && return 0; return 1; }
     rw_notice_check due
+    if [ "${INTERRUPT_REMOVAL:-none}" = cancel ]; then
+        rw_cancel_check "$guid" "$root" "$reset" || { rc=$?; [ "$rc" -eq 2 ] && return 0; return 1; }
+    fi
     out=$(rw_linux_sh "WOOTC_E2E_DRIVE=1 $RW_ENGINE remove-windows status --e2e; WOOTC_E2E_DRIVE=1 $RW_ENGINE remove-windows run --confirm --e2e 2>&1; echo EXIT=\$?" 1800)
     printf '%s\n' "$out" | tail -15 | sed 's/^/    remove-windows: /'
     if ! printf '%s' "$out" | grep -qx 'EXIT=10'; then

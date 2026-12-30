@@ -117,6 +117,7 @@ const (
 	ReasonHidden      = "hidden"       // Bootables hides it: its check has failed for a long time
 	ReasonCheckFailed = "check-failed" // its latest check did not pass
 	ReasonNoAMD64     = "no-amd64"     // it has no amd64 image
+	ReasonNoARM64     = "no-arm64"     // it has no arm64 image
 	ReasonNotOffered  = "not-offered"  // the catalog names no signer or image that the helper takes
 )
 
@@ -285,8 +286,9 @@ type rawSigner struct {
 	KeySHA256 string `json:"keySha256"`
 }
 
-// Find returns the listing from a catalog that Verify accepted.
-func Find(catalog []byte, l Listing) (*Entry, error) {
+// Find returns the listing from a catalog that Verify accepted. The listing
+// must have a build for arch, "amd64" or "arm64".
+func Find(catalog []byte, l Listing, arch string) (*Entry, error) {
 	var c rawCatalog
 	if err := json.Unmarshal(catalog, &c); err != nil {
 		return nil, &CatalogError{err}
@@ -313,8 +315,8 @@ func Find(catalog []byte, l Listing) (*Entry, error) {
 		return refuse(ReasonHidden, nil)
 	case match.Check == nil || !match.Check.OK:
 		return refuse(ReasonCheckFailed, nil)
-	case !slices.Contains(match.Architectures, "amd64"):
-		return refuse(ReasonNoAMD64, nil)
+	case !slices.Contains(match.Architectures, arch):
+		return refuse("no-"+arch, nil)
 	case match.EscapeHatch == nil || match.EscapeHatch.Signer == nil:
 		return refuse(ReasonNotOffered, errors.New("the catalog names no signer"))
 	}

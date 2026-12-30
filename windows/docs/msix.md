@@ -143,6 +143,8 @@ itself. The run prints one `PASS`, `FAIL` or `NOT RUN` line for each item,
 with its number. Item 8 runs only when the input `update_check` is on.
 In CI, read the results in the small artifact
 `msix-results-<case>-<run id>-<attempt>`. It has `msix-checklist.txt`,
+`msix-checklist-reasons.txt` (the reason of each line, the diagnostics of a
+Settings check that could not be driven, and the recovery tasks of item 8),
 `results.jsonl`, the installed package identity with its version and, with
 `usb_write`, the USB write evidence and the picture of the screen of the
 second VM (`screen.png`, or `screen.ppm` when the conversion fails).
@@ -167,7 +169,8 @@ The VM run also checks items 1 to 3 on the desktop. These lines are
 results artifact:
 
 - `1 gui`: opens Settings, Installed apps, searches for Escape Hatch and
-  reads the entry.
+  reads the entry. A `NOT RUN` line names the step that failed: `window`,
+  `search-box`, `set-text` or `list-not-readable`.
 - `2 gui`: opens Start with the keyboard, types the name, presses Enter,
   and looks for a new app process from the package folder with a window.
 - `3 gui`: clicks a `tunaos-media-writer://build?target=...` link on a
@@ -447,9 +450,10 @@ what they start. With `update_check` on, they run on the updated package.
      run-only certificate. The test closes the app first, so it restarts
      Windows itself with the command that the engine uses. It does not use
      the restart button.
-     The check of item 8 reads the recovery tasks only after the update, so
-     the task paths before the update stay manual. It also does not start
-     the app again. In a run that has the desktop checks, `2 gui` and `3 gui`
+     The check of item 8 now also reads both recovery tasks before the
+     update, and requires the same path and arguments as after it. No run has
+     shown this yet, so the task paths before the update stay unproven. The
+     check does not start the app again. In a run that has the desktop checks, `2 gui` and `3 gui`
      start the app after the update (see the line `8` of run 52735531385
      above).
      Without `update_check`, the run prints `NOT RUN` for this item.

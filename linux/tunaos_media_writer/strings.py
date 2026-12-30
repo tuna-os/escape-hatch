@@ -2,6 +2,10 @@
 
 Keep jargon off the main path: no "OCI", "bootc", "EROFS", "layer". Tool
 output goes under "Technical details" or "Show details", never on the page.
+
+No text names TunaOS before the user has picked a TunaOS system: the app
+offers other systems too, and other projects can ship it. After the choice,
+texts take the name of that system (flow.Source.os_name, migrate.Offer.title).
 """
 
 import gettext
@@ -14,6 +18,8 @@ _ = _translation.gettext
 ngettext = _translation.ngettext
 
 APP_NAME = _("Escape Hatch")
+# The system of the catalog on step 1. Not translated: it is a name.
+TUNAOS = "TunaOS"
 INSTALL_DOCS_URL = "https://tunaos.org/docs/intro"
 
 # Step 1: choose
@@ -40,13 +46,13 @@ LINK_BUSY = _("Finish or cancel the current job, then open the link again.")
 LINK_BOOTABLES_CHECKING = _("Checking the system from Bootables…")
 LINK_BOOTABLES_FAILED = _("The app could not check the system in that link.")
 # Step 2 for a Bootables listing or a typed image: "ublue-os/bazzite" is the repository.
-BOOTABLES_IMAGE = _("This system does not come from TunaOS. {signer} built and signed it.")
+BOOTABLES_IMAGE = _("{signer} built and signed this system. The signature shows who built it, not that it is safe or that it starts.")
 
 # Step 1: an image that the user names, with the repository that signed it
 IMAGE_OPEN = _("Use Your Own Image…")
 IMAGE_TITLE = _("Use Your Own Image")
 IMAGE_INTRO = _("Write the image as ghcr.io/owner/name:tag or quay.io/owner/name:tag. Then write the GitHub repository that must have signed it, as owner/name or owner/name@branch.")
-IMAGE_WARNING = _("The image does not come from TunaOS. The signature shows only who built it, not that it is safe or that it starts.")
+IMAGE_WARNING = _("The signature shows only who built the image, not that it is safe or that it starts.")
 IMAGE_ROW = _("Image")
 IMAGE_SIGNER_ROW = _("Signed by GitHub repository")
 IMAGE_CHECK = _("Check the Image")
@@ -59,7 +65,7 @@ IMAGE_BUSY = _("Finish or cancel the current job, then check the image again.")
 # Step 1: image-based systems that are not bootc images (Vanilla OS, ...)
 SYSTEMS_ROW = _("Other Image-Based Systems")
 SYSTEMS_ROW_SUBTITLE = _("Put another project's own installer on a USB stick")
-SYSTEMS_INTRO = _("These systems do not come from TunaOS. The app downloads the installer from the project and compares it with the checksum that the project publishes.")
+SYSTEMS_INTRO = _("Each of these systems comes from its own project. The app downloads the installer from the project and compares it with the checksum that the project publishes.")
 SYSTEMS_EMPTY = _("No systems are available now")
 SYSTEMS_FAILED = _("Could not load the list")
 SYSTEM_SIZE = _("{size} download")
@@ -74,7 +80,7 @@ NO_DRIVES_SUBTITLE = _("It will show up here. 8 GB or larger works best.")
 NO_DRIVES_SUBTITLE_SIZE = _("It will show up here. It must hold at least {size}.")
 DRIVE_TOO_SMALL = _("Too small: {name} needs {size}")
 # "github.com/canonical/ubuntu-core-desktop" is the place.
-SYSTEM_IMAGE = _("{name} does not come from TunaOS. Its installer comes from {place}. The app compares it with the checksum that the project publishes.")
+SYSTEM_IMAGE = _("The {name} installer comes from {place}. The app compares it with the checksum that the project publishes.")
 SAVE_GROUP = _("Or")
 SAVE_ISO = _("Save the Installer as a File…")
 SAVE_ISO_SUBTITLE = _("An ISO file. Write it to a USB stick later with a different app.")
@@ -83,8 +89,8 @@ ERASE_HEADING = _("Erase {name} ({size})?")
 ERASE_BODY = _("Everything on it will be deleted.")
 ERASE_BODY_CONTENTS = _("{summary}. Everything on it will be deleted.")
 ERASE_CELL = _("The installer image is {digest}.")
-ERASE_BOOTABLES = _("The system does not come from TunaOS. {signer} built and signed it.")
-ERASE_SYSTEM = _("{name} does not come from TunaOS. Its installer comes from {place}.")
+ERASE_BOOTABLES = _("{signer} built and signed the system.")
+ERASE_SYSTEM = _("The {name} installer comes from {place}.")
 ERASE = _("Erase")
 CANCEL = _("Cancel")
 DRIVE_FALLBACK_NAME = _("USB drive")
@@ -107,7 +113,7 @@ def drive_contains_more(first: str, others: int) -> str:
 
 # Step 3: progress
 STAGE_PREPARING = _("Getting ready")
-STAGE_DOWNLOADING = _("Downloading TunaOS")
+STAGE_DOWNLOADING = _("Downloading the system")
 STAGE_DOWNLOADING_NAMED = _("Downloading {name}")
 STAGE_BUILDING = _("Making the installer")
 STAGE_WAITING_PERMISSION = _("Waiting for permission")
@@ -145,17 +151,18 @@ CANCELLED = _("Canceled")
 
 # Step 4: done
 DONE_DRIVE_TITLE = _("Your USB stick is ready")
-DONE_DRIVE_BODY = _("To install TunaOS, start your computer from the USB stick")
-DONE_DRIVE_BODY_NAMED = _("To install {name}, start your computer from the USB stick")
+DONE_DRIVE_BODY = _("To install {name}, start your computer from the USB stick")
 DONE_FILE_TITLE = _("The installer file is saved")
 DONE_FILE_BODY = _("Saved to {path}")
 SHOW_IN_FILES = _("Show in Files")
+# Only after a TunaOS stick: the link goes to its guide.
 INSTALL_DOCS = _("How to Install TunaOS")
 START_OVER = _("Make Another")
 
 # Errors
 ERROR_TITLE = {
-    "network": _("Could not download TunaOS"),
+    # Before a system is picked, only the list of systems downloads.
+    "network": _("Could not load the list of systems"),
     "storage": _("Not enough space"),
     "permission": _("Permission was not granted"),
     "device-changed": _("The USB stick changed"),
@@ -198,18 +205,18 @@ QUIT = _("Quit")
 
 # Start page: pick a mode
 START_TITLE = _("What would you like to do?")
-MODE_MIGRATE = _("Move This Computer to TunaOS")
+MODE_MIGRATE = _("Move This Computer to a New System")
 MODE_MIGRATE_SUBTITLE = _("Switch the system this computer runs. Your files stay.")
 # The header bar title of the move pages: short, so it fits at 360 px.
-MIGRATE_PAGE_TITLE = _("Move to TunaOS")
+MIGRATE_PAGE_TITLE = _("Move Computer")
 MODE_WRITE = _("Write a USB Installer")
-MODE_WRITE_SUBTITLE = _("Make a USB stick that installs TunaOS on any computer")
+MODE_WRITE_SUBTITLE = _("Make a USB stick that installs a new system on any computer")
 BACK_TO_START = _("Back to the Start")
 
-# Move this computer to TunaOS
+# Move this computer to a new system
 MIGRATE_PROBING = _("Checking this computer…")
-MIGRATE_UNAVAILABLE_TITLE = _("This computer cannot move to TunaOS from here")
-MIGRATE_NOT_BOOTC = _("This computer runs a system that cannot switch to TunaOS directly. Make a USB installer instead.")
+MIGRATE_UNAVAILABLE_TITLE = _("This computer cannot move to a new system from here")
+MIGRATE_NOT_BOOTC = _("This computer runs a system that cannot switch to a new one directly. Make a USB installer instead.")
 MIGRATE_PROBE_PERMISSION = _("Checking this computer needs your permission. Try again and confirm when asked.")
 MIGRATE_CHOOSE_TITLE = _("Choose a system")
 MIGRATE_CHOOSE_DESCRIPTION = _("This computer switches to the system you pick the next time it restarts.")
@@ -220,6 +227,9 @@ MIGRATE_OTHERS_GROUP = _("Other Systems")
 MIGRATE_LINK_RUNNING = _("This computer already runs {name}.")
 MIGRATE_LINK_KEEPS_OLD = _("This app always keeps your current system, so that you can go back to it.")
 MIGRATE_LINK_USB_ONLY = _("This computer cannot move to {name} directly. Make a USB installer instead.")
+MIGRATE_USB_ONLY_TITLE = _("This computer cannot move to {name} directly")
+MIGRATE_PACKAGE_OSTREE_ONLY = _("This computer runs a package-based system. It can move only to a system that is an ostree image, and {name} is not one.")
+MIGRATE_MAKE_USB = _("Make a USB Installer")
 MIGRATE_LINK_AFTER_MOVE = _("Restart to finish the move first. Then open the link again.")
 # One system in the list (catalog/README.md "Display names"). A TunaOS
 # image: "TunaOS GNOME (Fedora base)" over "Based on Fedora 44", with the
