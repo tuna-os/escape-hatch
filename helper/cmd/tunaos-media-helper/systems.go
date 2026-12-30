@@ -39,6 +39,32 @@ func listSystems(ctx context.Context, em *protocol.Emitter) error {
 	return nil
 }
 
+// listListings emits the listings of the signed Bootables catalog that
+// `build --bootables` takes.
+func listListings(ctx context.Context, em *protocol.Emitter) error {
+	raw, err := bootablesCatalog(ctx, "")
+	if err != nil {
+		return err
+	}
+	list, err := bootables.Offers(raw)
+	if err != nil {
+		return unreadableCatalog(err, "")
+	}
+	items := make([]map[string]any, 0, len(list))
+	for _, o := range list {
+		items = append(items, map[string]any{
+			"listing": o.Listing.String(), "name": o.Name, "variant": o.Variant, "displayName": o.DisplayName(),
+			"summary": o.Summary, "variantNote": o.VariantNote,
+			"desktop": o.Desktop, "desktopName": o.DesktopName, "base": o.Base,
+			"family": o.FamilyID, "familyName": o.FamilyName, "familySummary": o.FamilySummary,
+			"experimental": o.Experimental, "recommended": o.Recommended,
+			"logo": o.Logo, "logoDark": o.LogoDark, "color": o.Color,
+		})
+	}
+	em.Emit(map[string]any{"event": "listings", "listings": items})
+	return nil
+}
+
 // installerHTTP downloads installers; tests replace it.
 var installerHTTP = installer.NewClient
 

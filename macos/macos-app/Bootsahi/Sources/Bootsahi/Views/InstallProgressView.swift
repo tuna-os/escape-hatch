@@ -1,3 +1,4 @@
+import MediaWriterCore
 import SwiftUI
 
 /// Renders backend progress messages, and whatever ask (if any) is currently
@@ -7,73 +8,60 @@ import SwiftUI
 /// the backend's own flow.
 struct InstallProgressView: View {
     @EnvironmentObject var flow: InstallFlowViewModel
-    @State private var showLog = false
+    @State private var showLog: Bool
+
+    /// `previewShowLog` opens the details for the documentation screenshot,
+    /// so that the picture shows the log that the walkthrough describes.
+    init(previewShowLog: Bool = false) {
+        _showLog = State(initialValue: previewShowLog)
+    }
+
+    private var name: String { flow.selectedEntry?.title ?? Strings.newSystem }
 
     var body: some View {
-        WizardPage(
-            symbol: "arrow.down.circle",
-            title: flow.pendingAsk == nil ? "Installing" : "One question",
-            subtitle: flow.pendingAsk == nil
-                ? "Leave this Mac plugged in and awake."
-                : nil
-        ) {
-            VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
-                if let ask = flow.pendingAsk {
+        if let ask = flow.pendingAsk {
+            WizardPage(windowTitle: Strings.movePageTitle, title: Text(ask.prompt)) {
+                VStack(spacing: Metrics.groupSpacing) {
+                    // A new ask is a new view: its answer starts from its own
+                    // default, never from the last answer.
                     AskView(ask: ask) { flow.answer($0) }
-                        .padding(Metrics.margin)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .wizardSurface()
-                } else {
-                    activity
+                        .id(ask.id)
+                    details
                 }
-
-                logSection
             }
-        } actions: {
-            // No primary button here on purpose: the backend drives this step,
-            // and any button offering to move on would either lie or abandon a
-            // half-written disk. The disclosure control is the only affordance.
-            Toggle(isOn: $showLog) {
-                Label(showLog ? "Hide Details" : "Show Details",
-                      systemImage: showLog ? "chevron.down" : "chevron.right")
+        } else if flow.step == .diskSlider {
+            // The backend has not run yet: a spinner here would say that the
+            // move already runs.
+            StatusPage(windowTitle: Strings.movePageTitle, symbol: "laptopcomputer",
+                       title: Text(Strings.moveConfirmTitle), message: Text(Strings.moveConfirmBody(name: name)),
+                       back: { flow.backToOptions() }) {
+                Button(Strings.moveStart(name: name)) { flow.startBundledBackend() }
+                    .primaryAction()
             }
-            .toggleStyle(.button)
-            .controlSize(.large)
-
-            if flow.step == .diskSlider && flow.pendingAsk == nil {
-                Button("Start Installation") {
-                    flow.startBundledBackend()
+        } else {
+            WizardPage(windowTitle: Strings.movePageTitle, title: Text(Strings.moveRunning(name: name))) {
+                VStack(spacing: Metrics.itemSpacing) {
+                    // The backend reports no completion fraction, so the bar
+                    // shows only that work goes on. The backend's own wording
+                    // stays in the log.
+                    ProgressView()
+                        .progressViewStyle(.linear)
+                    Text(InstallStage.current(in: flow.log))
+                    Text(Strings.moveRunningHint)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    details
+                        .padding(.top, Metrics.itemSpacing)
                 }
-                .primaryAction()
             }
         }
     }
 
-    /// The current step in plain words, given prominence, with an
-    /// indeterminate bar. The backend's own wording ("Installing m1n1 + U-Boot
-    /// to the EFI system partition") stays in the log under Show details. The
-    /// backend does not report a completion fraction, so a determinate bar here
-    /// would be fiction — and a progress bar that lies is worse than one that
-    /// simply spins.
-    private var activity: some View {
-        HStack(spacing: Metrics.itemSpacing) {
-            ProgressView()
-                .controlSize(.small)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(InstallStage.current(in: flow.log))
-                    .font(.body)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("This can take a while. Select Show Details to see each step.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
+    private var details: some View {
+        DisclosureGroup(Strings.showDetails, isExpanded: $showLog) {
+            logSection
+                .padding(.top, Metrics.rowSpacing)
         }
-        .padding(Metrics.margin)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .wizardSurface()
-        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
@@ -102,13 +90,8 @@ struct InstallProgressView: View {
                 .padding(Metrics.rowSpacing)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(minHeight: 140)
-            .background(
-                RoundedRectangle(cornerRadius: Metrics.cornerRadius, style: .continuous)
-                    .fill(Color(nsColor: .textBackgroundColor)))
-            .overlay(
-                RoundedRectangle(cornerRadius: Metrics.cornerRadius, style: .continuous)
-                    .strokeBorder(Color(nsColor: .separatorColor)))
+            .frame(height: 220)
+            .cardSurface()
         }
     }
 
@@ -145,11 +128,8 @@ private struct AskView: View {
     @State private var choice: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Metrics.itemSpacing) {
-            Text(ask.prompt)
-                .font(.headline)
-                .fixedSize(horizontal: false, vertical: true)
-
+        // The page's title asks the question.
+        VStack(spacing: Metrics.groupSpacing) {
             switch ask.kind {
             case .choice:
                 choicePicker
@@ -195,7 +175,7 @@ private struct AskView: View {
         // exactly what `.radioGroup` means on macOS. A row of buttons instead
         // fires an irreversible action on first click, with no chance to read
         // the other options first.
-        VStack(alignment: .leading, spacing: Metrics.itemSpacing) {
+        VStack(spacing: Metrics.groupSpacing) {
             Picker(ask.prompt, selection: $choice) {
                 ForEach(sortedOptions, id: \.key) { key, label in
                     Text(label).tag(String?.some(key))
@@ -203,6 +183,9 @@ private struct AskView: View {
             }
             .pickerStyle(.radioGroup)
             .labelsHidden()
+            .padding(Metrics.sectionSpacing)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .cardSurface()
 
             Button("Continue") {
                 if let choice { respond(.string(choice)) }
@@ -218,11 +201,12 @@ private struct AskView: View {
     /// answer on the wire — this ask is the APFS resize, so the number decides
     /// how much of the user's disk macOS keeps.
     private var sizeSlider: some View {
-        VStack(alignment: .leading, spacing: Metrics.itemSpacing) {
+        VStack(spacing: Metrics.groupSpacing) {
+            VStack(alignment: .leading, spacing: Metrics.itemSpacing) {
             HStack(alignment: .firstTextBaseline) {
                 Text(format(Int64(sizeBytes)))
                     .font(.title2.weight(.medium).monospacedDigit())
-                Text("for Linux")
+                Text("for the new system")
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
                 if let total = ask.total {
@@ -237,13 +221,16 @@ private struct AskView: View {
                 value: $sizeBytes,
                 in: Double(ask.min ?? 0)...Double(max(ask.max ?? 1, (ask.min ?? 0) + 1))
             ) {
-                Text("Space for Linux")
+                Text("Space for the new system")
             } minimumValueLabel: {
                 Text(format(ask.min ?? 0)).font(.caption).foregroundStyle(.secondary)
             } maximumValueLabel: {
                 Text(format(ask.max ?? 0)).font(.caption).foregroundStyle(.secondary)
             }
             .labelsHidden()
+            }
+            .padding(Metrics.sectionSpacing)
+            .cardSurface()
 
             Button("Continue") { respond(.int(Int64(sizeBytes))) }
                 .primaryAction()

@@ -1,21 +1,27 @@
 # Escape Hatch for macOS (Swift package `Bootsahi`) — partially CI-verified
 
-One app, two modes. After the welcome screen the user chooses:
+One app, two modes, with the pages and words of the Linux app
+([`linux/tunaos_media_writer/`](../../../linux/tunaos_media_writer)). Change
+both together. The start page asks what to do:
 
-- **Install TunaOS on this Mac** — the Bootsahi flow. D3 from
+- **Move This Computer to a New System** — the Bootsahi flow. D3 from
   [`docs/DESIGN.md`](../../docs/DESIGN.md): a SwiftUI app driving the
   forked asahi-installer backend (D2) over its `--json` stdio protocol. This
   repository owns that protocol in
   [`docs/D2-JSON-MACHINE-MODE.md`](../../docs/D2-JSON-MACHINE-MODE.md).
   [`scripts/test-backend-contract.sh`](../../scripts/test-backend-contract.sh)
   pins the backend fork and revision (`BACKEND_REPO`, `BACKEND_REV`). The
-  choice carries the hardware gate (`HardwareGate`): an unlisted model sees
-  the gate's refusal and cannot pick it; a listed model must acknowledge its
+  next page carries the hardware gate (`HardwareGate`): an unlisted model sees
+  the gate's refusal and can go no further; a listed model must acknowledge its
   caution first.
-- **Write a USB installer** — always available, on any Mac this app runs on.
+- **Write a USB Installer** — always available, on any Mac this app runs on.
   The app never writes anything itself: it spawns the bundled
   `tunaos-media-helper` and reads its JSON Lines events
-  ([`helper/PROTOCOL.md`](../../../helper/PROTOCOL.md)). Choose → USB stick
+  ([`helper/PROTOCOL.md`](../../../helper/PROTOCOL.md)). The list is the signed
+  [Bootables](https://bootables.org) catalog (`listings`). The window starts
+  neutral and takes the logo and color of the system that the user picks
+  (`Views/Brand.swift`, `BrandLook.swift`). When `AllowedImages` is set, the
+  app offers only the builder for TunaOS images. Choose → USB stick
   → Create → Done. A catalog target is built with `build --target`; a link
   that names a prepared installer cell is staged with
   `medium --cell REF --out <Caches>/org.tunaos.MediaWriter/staged.img`. The
@@ -90,7 +96,7 @@ password prompt); `--catalog-base-url URL` is passed to `helper catalog`.
 ## First things to do on the real Mac
 
 1. `cd macos-app/Bootsahi && swift run` — confirm the app actually launches
-   and the welcome screen renders (CI proves it compiles, not that it runs).
+   and the start page renders (CI proves it compiles, not that it runs).
 2. Point `InstallerProcess` at a real `python3` + the fork's `src/main.py`
    and confirm one real `ask`/`answer` round-trip before building out the
    rest of the flow.
@@ -115,10 +121,11 @@ password prompt); `--catalog-base-url URL` is passed to `helper catalog`.
   with `diskutil`, mounts it if needed, and atomically writes
   `asahi/install-config.json` after verified backend success.
 - `ViewModel/InstallFlowViewModel.swift` — the install wizard's state machine.
-- `ViewModel/AppModeModel.swift` — which screen shows (welcome, mode
-  chooser, install, write), the install choice's gate, and link routing.
+- `ViewModel/AppModeModel.swift` — which screen shows (start page,
+  check of this Mac, install, write), the install choice's gate, and link routing.
 - `Views/` — one view per install step (catalog, options, disk-slider/
-  progress, recoveryOS walkthrough), `WelcomeView`, `ModeChooserView`, and
+  progress, recoveryOS walkthrough), `ModeChooserView`
+  (start page and check), and
   `WriteFlowView.swift` (the writer's four steps).
 - `Models/AppResources.swift` — finds `catalog.json` and
   `supported-models.json` in `Contents/Resources` in the .app, and in

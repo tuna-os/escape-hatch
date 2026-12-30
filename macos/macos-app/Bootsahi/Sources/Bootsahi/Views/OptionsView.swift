@@ -1,3 +1,4 @@
+import MediaWriterCore
 import SwiftUI
 
 struct OptionsView: View {
@@ -20,9 +21,12 @@ struct OptionsView: View {
 
     var body: some View {
         WizardPage(
-            symbol: "gearshape",
-            title: "Set up your system",
-            subtitle: "These settings are applied the first time the new system starts."
+            windowTitle: flow.selectedEntry?.title ?? Strings.movePageTitle,
+            windowSubtitle: flow.selectedEntry?.subtitle ?? "",
+            title: Text("Set up your system"),
+            subtitle: Text("These settings are applied the first time the new system starts."),
+            scrolls: false,
+            back: { flow.backToCatalog() }
         ) {
             // `.formStyle(.grouped)` is the whole reason this screen now reads
             // as a Mac app: it produces System Settings' inset grouped cards,
@@ -41,7 +45,7 @@ struct OptionsView: View {
                 } header: {
                     Text("System")
                 } footer: {
-                    Text("Other devices on your network see this name.")
+                    footnote("Other devices on your network see this name.")
                 }
 
                 Section {
@@ -69,7 +73,7 @@ struct OptionsView: View {
                     // Plain words: "can use sudo" means nothing to a first-time
                     // user. The facts stay: the app stores only a hash, and the
                     // file it goes into is readable by anyone with the Mac.
-                    Text("This account can change system settings and install software. This Mac scrambles the password before the app saves it, but anyone who has this Mac can read the saved file. Choose a strong password.")
+                    footnote("This account can change system settings and install software. This Mac scrambles the password before the app saves it, but anyone who has this Mac can read the saved file. Choose a strong password.")
                 }
 
                 // Offering this control while the agent refuses encryption is
@@ -87,14 +91,14 @@ struct OptionsView: View {
                 // it once the manual path implements LUKS is a local change here
                 // plus lifting the agent's refusal.
                 Section {
-                    Toggle("Encrypt TunaOS", isOn: .constant(false))
+                    Toggle("Encrypt the new system", isOn: .constant(false))
                         .disabled(true)
                     // An inline notice rather than grey caption text: a disabled
                     // control with no stated reason reads as a bug, and users
                     // retry it. Saying why, next to it, is the difference
                     // between "broken" and "deliberate".
                     Label {
-                        Text("Not available yet. This installer can't encrypt TunaOS, so it doesn't offer it.")
+                        Text("Not available yet. This installer can't encrypt the new system, so it doesn't offer it.")
                     } icon: {
                         // Deliberately a symbol that has shipped since SF
                         // Symbols 1 — the deployment target is macOS 13, and a
@@ -121,7 +125,7 @@ struct OptionsView: View {
                             .frame(maxWidth: 260)
                     }
                     Label {
-                        Text("TunaOS asks for the Wi-Fi password the first time it starts. This app never saves it.")
+                        Text("The new system asks for the Wi-Fi password the first time it starts. This app never saves it.")
                     } icon: {
                         Image(systemName: "hand.raised")
                             .foregroundStyle(.tint)
@@ -131,9 +135,27 @@ struct OptionsView: View {
                 } header: {
                     Text("Wi-Fi")
                 }
+
+                // The image reference is what gets installed, and it is what
+                // a user pastes into a bug report. It means nothing to
+                // someone choosing a desktop, so it sits one click away.
+                if let entry = flow.selectedEntry {
+                    Section {
+                        DisclosureGroup(Strings.technicalDetails) {
+                            LabeledContent("Image") {
+                                Text(flow.effectiveImgref(for: entry))
+                                    .font(.callout.monospaced())
+                                    .textSelection(.enabled)
+                            }
+                        }
+                    }
+                }
             }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
+            // Back from the next step brings the network name back. The
+            // password is asked again: only its hash was kept.
+            .onAppear { wifiSSID = flow.config.wifi?.ssid ?? wifiSSID }
         } actions: {
             Button("Continue") {
                 // Emitted explicitly rather than left nil: the agent defaults a
@@ -146,14 +168,22 @@ struct OptionsView: View {
                 // than plaintext, and the agent refuses any other form before
                 // it consumes the file on first boot.
                 updateUser(password: PasswordHash.hash(password))
-                if !wifiSSID.isEmpty {
-                    flow.config.wifi = .init(ssid: wifiSSID)
-                }
+                // Cleared too: the user can come back and empty the field.
+                flow.config.wifi = wifiSSID.isEmpty ? nil : .init(ssid: wifiSSID)
                 flow.advanceToDiskSlider()
             }
             .primaryAction()
             .disabled(!isComplete)
         }
+    }
+
+    /// Leading and grey: a grouped form's own footer is neither on every macOS.
+    private func footnote(_ text: LocalizedStringKey) -> some View {
+        Text(text)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// Every field the first-boot agent needs. An account with no password
