@@ -4,6 +4,7 @@ reports what `stat` would say on a host where root owns them."""
 
 import json
 import os
+import shutil
 import stat
 import subprocess
 
@@ -157,6 +158,27 @@ def test_each_stat_wording_of_a_failure(admin, tmp_path, monkeypatch, error, mis
     monkeypatch.setenv("PATH", f"{fake.parent}{os.pathsep}{os.environ['PATH']}")
     p = admin.load()
     assert no_limit(p) if missing else all_off(p)
+
+
+@pytest.mark.parametrize("value", [None, {"DisableMigrate": True}])
+def test_a_warning_on_stderr_is_not_part_of_the_answer(admin, tmp_path, monkeypatch, value):
+    """As the loader warns about a stale LD_PRELOAD, while the command works."""
+    fakes = tmp_path / "bin"
+    fakes.mkdir()
+    for name in ("stat", "readlink", "cat"):
+        fake = fakes / name
+        fake.write_text(f'#!/bin/sh\necho "ERROR: ld.so: ignored." >&2\nexec {shutil.which(name)} "$@"\n')
+        fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fakes}{os.pathsep}{os.environ['PATH']}")
+    if value:
+        target = os.path.join(os.path.dirname(admin.path), "real.json")
+        admin.write(value, path=target)
+        os.symlink("real.json", admin.path)
+    p = admin.load()
+    if value:
+        assert p.disable_migrate and not p.disable_write_media and not p.unreadable
+    else:
+        assert no_limit(p)
 
 
 def test_dangling_link_sets_no_limit(admin):
