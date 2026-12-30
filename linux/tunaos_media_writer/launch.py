@@ -99,9 +99,13 @@ class MigrateLink:
     switch: str = "keep"
 
 
+def is_target_id(value: str) -> bool:
+    return _TARGET_ID.fullmatch(value) is not None
+
+
 def target_id(value: str) -> str:
     """The `--target` value, checked for the shape of a catalog target id."""
-    if not _TARGET_ID.fullmatch(value):
+    if not is_target_id(value):
         raise LinkError(f"{value!r} is not a catalog target id (base:desktop:os/arch)")
     return value
 
