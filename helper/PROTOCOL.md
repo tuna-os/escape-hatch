@@ -522,11 +522,13 @@ Error kinds with extra fields:
    ```
    {"event":"systems","systems":[{"id":"vanilla-os","name":"Vanilla OS","summary":"...",
     "desktop":"gnome","base":"Debian","experimental":false,"note":"","from":"github.com/Vanilla-OS/live-iso",
-    "file":"Vanilla-OS-3-stable-amd64.iso","bytes":1756446720}]}
+    "file":"Vanilla-OS-3-stable-amd64.iso","bytes":1756446720,
+    "logo":"https://raw.githubusercontent.com/...","logoDark":""}]}
    ```
 
    `from` is who serves the installer. `note` is what to tell the user
-   before they start from the stick, or `""`. `bytes` is about the size of
+   before they start from the stick, or `""`. `logo` and `logoDark` follow the
+  rules of item 8. `bytes` is about the size of
    the download; 0 means that the catalog does not say.
 
    `system --id ID` emits one of them as a `system` event with the same
