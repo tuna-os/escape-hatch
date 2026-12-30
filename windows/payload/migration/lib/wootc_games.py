@@ -114,7 +114,9 @@ def _open_dir(path):
 
 
 def entries(path):
-    """{name: 'dir'|'file'|'link'|'other'} of a source directory; {} if absent."""
+    """{name: 'dir'|'file'|'link'|'other'|'unreadable'} of a source directory; {} if absent.
+
+    An entry whose stat fails is 'unreadable', so that it does not hide the others."""
     with safety.source_authority():
         try:
             fd = _open_dir(path)
@@ -124,7 +126,11 @@ def entries(path):
             found = {}
             with os.scandir(fd) as scan:
                 for entry in scan:
-                    mode = entry.stat(follow_symlinks=False).st_mode
+                    try:
+                        mode = entry.stat(follow_symlinks=False).st_mode
+                    except OSError:
+                        found[entry.name] = 'unreadable'
+                        continue
                     found[entry.name] = ('link' if stat.S_ISLNK(mode) else 'dir' if stat.S_ISDIR(mode)
                                          else 'file' if stat.S_ISREG(mode) else 'other')
             return found
@@ -142,6 +148,8 @@ def child(path, name, kind=None):
         if len(matches) != 1:
             return None
         found = matches[0]
+    if listing[found] == 'unreadable':
+        raise OSError('unreadable entry: ' + str(Path(path) / found))
     if listing[found] == 'link':
         raise Refusal('link or junction refused: ' + str(Path(path) / found))
     if kind and listing[found] != kind:

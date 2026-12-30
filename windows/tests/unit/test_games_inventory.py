@@ -9,6 +9,7 @@ The Windows tree is made read-only before the run, so any write fails.
 Only account lookup and mountpoint are fixtures. No Windows VM is involved.
 """
 import contextlib
+import errno
 import gzip
 import hashlib
 import importlib.util
@@ -294,6 +295,50 @@ class GamesInventory(unittest.TestCase):
         unreadable = [Path(u['path']).name for u in record['unreadable']]
         self.assertIn('Bad.item', unreadable)
         self.assertIn('Hades', self.by_title(record))
+
+    @contextlib.contextmanager
+    def input_output_error(self, path):
+        """stat of this one directory entry fails with EIO, as ntfs3 did for a registry log."""
+        parent, scandir = path.parent.stat(), os.scandir
+
+        def fail(**_options):
+            raise OSError(errno.EIO, os.strerror(errno.EIO), path.name)
+
+        @contextlib.contextmanager
+        def failing(target):
+            info = os.stat(target)
+            with scandir(target) as scan:
+                # The library scans an fd; the test's own os.walk scans a path.
+                if not isinstance(target, int) or (info.st_dev, info.st_ino) != (parent.st_dev, parent.st_ino):
+                    yield scan
+                else:
+                    yield [SimpleNamespace(name=e.name, stat=fail) if e.name == path.name else e for e in scan]
+
+        with mock.patch.object(games.os, 'scandir', failing):
+            yield
+
+    def test_one_unreadable_file_does_not_hide_the_rest_of_the_profile(self):
+        self.seed()
+        log = self.put('Users/Alice/ntuser.dat.LOG1')
+        with self.input_output_error(log):
+            record = self.run_inventory()
+        paths = {Path(s['path']).relative_to(self.profile).as_posix() for s in record['saveFolders']}
+        self.assertIn('Documents/My Games/Skyrim', paths)
+        found = self.by_title(record)
+        self.assertIn('Tomb Raider', found)  # Amazon's database is in the profile
+        self.assertIn('Celeste', found)  # so is itch
+        self.assertEqual((record['unreadable'], record['status']), ([], 'success'))
+
+    def test_an_unreadable_entry_asked_for_by_name_is_reported(self):
+        self.seed()
+        database = self.host / 'Users/Alice/AppData/Local/Amazon Games/Data/Games/Sql/GameInstallInfo.sqlite'
+        with self.input_output_error(database):
+            record = self.run_inventory()
+        self.assertEqual(record['status'], 'partial')
+        self.assertEqual([u['path'] for u in record['unreadable']], ['amazon'])
+        self.assertIn(str(database), record['unreadable'][0]['error'])
+        self.assertNotIn('Tomb Raider', self.by_title(record))
+        self.assertIn('Celeste', self.by_title(record))
 
     def test_clean_inventory_is_success_without_claiming_a_migration(self):
         self.put('Games/Indie/indie.exe')
