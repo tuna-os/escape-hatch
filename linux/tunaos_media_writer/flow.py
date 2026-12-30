@@ -19,10 +19,11 @@ from .catalog import DEFAULT_EDITION, DEFAULT_HARDWARE, Catalog, Target
 from .custom_image import valid_image
 from .policy import Policy
 from .protocol import Drive
-from .rules import Rules
+from .rules import Rules, full_reference
 
 # A manifest digest pins the exact image bytes a cell link means.
 _DIGEST = re.compile(r"sha256:[0-9a-fA-F]{64}")
+_OWN_REGISTRIES = ("https://relay.tunaos.org", "https://ghcr.io")
 
 
 class Step(enum.Enum):
@@ -108,6 +109,9 @@ class Source:
     platform_digest: str = ""  # what the check of `image` found
     system: protocol.System | None = None
     ref: str = ""  # the image that gets installed; "" for a system that is not a bootc image
+    # A request file says where to take the image, or which bytes, in a way
+    # that this app cannot tie to `ref`. A limit on images refuses it.
+    pinned: bool = False
 
     @property
     def key(self) -> str:
@@ -209,7 +213,8 @@ class Source:
             raise ValueError("unsupported build request version")
         # The helper matches JSON keys without case. A file with "Cell" or
         # "Image" would show one system here and install another.
-        if any(key != key.casefold() and key.casefold() in ("image", "cell", "digest") for key in data):
+        read = {name.casefold(): name for name in ("image", "cell", "digest", "registry", "resolvedInputs")}
+        if any(read.get(key.casefold(), key) != key for key in data):
             raise ValueError("unknown key")
         options = data.get("options") if isinstance(data.get("options"), dict) else {}
         label = options.get("label") if isinstance(options.get("label"), str) else ""
@@ -225,8 +230,22 @@ class Source:
         ref = data["image"]
         if "." not in ref.split("/", 1)[0]:
             ref = f"ghcr.io/{ref}"
+        # With a cell the helper fetches that cell and reads neither of these.
         return cls(label=label or os.path.basename(path), save_name=name, request_path=path,
-                   cell=cell, digest=digest, ref=ref)
+                   cell=cell, digest=digest, ref=ref, pinned=not cell and _pins_image(data))
+
+
+def _pins_image(data: dict) -> bool:
+    """A build request that names a registry of its own, or a digest. The
+    website's own registry names stand for ghcr.io (helper buildreq.Native)."""
+    registry = data.get("registry")
+    if registry not in (None, "") and str(registry).rstrip("/") not in _OWN_REGISTRIES:
+        return True
+    inputs = data.get("resolvedInputs")
+    if inputs is None:
+        return False
+    return not isinstance(inputs, dict) or any(
+        key.casefold().endswith("digest") and value not in (None, "") for key, value in inputs.items())
 
 
 @dataclass(frozen=True)
@@ -394,9 +413,16 @@ class Flow:
             return None
         targets = [t for t in catalog.targets if not self.rules.limited or self.rules.allows(t.image, t.id)]
         default = next((t.id for t in targets
-                        if t.edition == DEFAULT_EDITION and t.hardware == DEFAULT_HARDWARE
+                        if t.platform == self.rules.platform
+                        and t.edition == DEFAULT_EDITION and t.hardware == DEFAULT_HARDWARE
                         and self.rules.preselects(t.image, t.id)), catalog.default_target)
         return Catalog(catalog.desktops, catalog.bases, targets, default, catalog.snapshot_digest)
+
+    def nothing_allowed(self, platform: str) -> bool:
+        """Step 1 has no system for this platform because of the limit."""
+        return (self.rules.limited and self.catalog is not None
+                and self.catalog.default_desktop(platform) is not None
+                and self.offered.default_desktop(platform) is None)
 
     @property
     def can_type_image(self) -> bool:
@@ -404,7 +430,8 @@ class Flow:
         if not self.rules.limited:
             return True
         targets = self.offered.targets if self.catalog is not None else ()
-        return any(valid_image(ref) for ref in self.rules.listed_references | {t.image for t in targets})
+        refs = self.rules.listed_references | {t.image for t in targets}
+        return any(valid_image(ref) and self.rules.allows(ref) for ref in refs)
 
     def refusal(self, source: Source) -> Notice | None:
         """Why the policy does not let this app install source, or None."""
@@ -427,8 +454,12 @@ class Flow:
             target = self.catalog.target(source.target_id) if self.catalog is not None else None
             return (target is not None and self.rules.allows(target.image, target.id)
                     and (not (source.cell or source.digest) or pins(target)))
-        # A request file can name a prepared image too: only the catalog's own.
-        if source.cell and not any(pins(t) and self.rules.allows(t.image, t.id) for t in targets):
+        if source.pinned:
+            return False
+        # A request file can name a prepared image too: only the catalog's
+        # own, of the image that the file names.
+        if source.cell and not any(pins(t) and full_reference(t.image) == full_reference(source.ref)
+                                   and self.rules.allows(t.image, t.id) for t in targets):
             return False
         return self.rules.allows(source.ref)
 

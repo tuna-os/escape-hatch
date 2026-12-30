@@ -587,6 +587,12 @@ class MigrateFlow:
         offers.sort(key=lambda offer: not self.rules.preselects(offer.image_ref, offer.id))
         return offers
 
+    @property
+    def none_allowed(self) -> bool:
+        """The organization allows none of the systems: the limit alone
+        leaves the list empty, whatever this computer runs."""
+        return self.rules.limited and bool(self.offers) and not any(map(self._allows, self.offers))
+
     def _allows(self, offer: Offer) -> bool:
         return not self.rules.limited or self.rules.allows(offer.image_ref, offer.id)
 

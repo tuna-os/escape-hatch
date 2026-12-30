@@ -2,14 +2,16 @@
 policy (rules.py). The policy is injected: no test reads the host's /etc."""
 
 import json
+import os
+import re
 from urllib.parse import quote
 
 import pytest
-
-from conftest import FAKE_HELPER  # noqa: F401 - sets up sys.path
+from conftest import HERE
 from test_controller import controller
+
 from tunaos_media_writer import strings
-from tunaos_media_writer.catalog import Catalog, InstallerPin, Target
+from tunaos_media_writer.catalog import Catalog, Desktop, InstallerPin, Target
 from tunaos_media_writer.flow import FileDestination, Flow, Notice, Source, Step
 from tunaos_media_writer.host import Host
 from tunaos_media_writer.migrate import MigrateFlow, MigrateStep, load_offers
@@ -43,7 +45,8 @@ def target(target_id, ref, installer=None):
 
 
 def catalog(pin=None):
-    return Catalog([], [], [target(GNOME, GNOME_REF), target(KDE, KDE_REF, pin),
+    desktops = [Desktop("gnome", "GNOME"), Desktop("kde", "KDE Plasma")]
+    return Catalog(desktops, [], [target(GNOME, GNOME_REF), target(KDE, KDE_REF, pin),
                             target("bonito:gnome:linux/amd64", BONITO_REF)], default_target=GNOME)
 
 
@@ -294,7 +297,7 @@ def moving(policy):
     return flow
 
 
-@pytest.mark.parametrize("entry", ["yellowfin-kde", KDE_REF])
+@pytest.mark.parametrize("entry", ["yellowfin-kde", KDE_REF, KDE])
 def test_move_offers_are_limited(entry):
     flow = moving(only(entry))
     assert [o.id for o in flow.visible_offers] == ["yellowfin-kde"]
@@ -339,3 +342,144 @@ def test_a_default_that_is_not_offered_or_allowed_has_no_effect(policy):
 def test_the_default_image_comes_first_for_moving():
     flow = moving(Policy(default_image="yellowfin-kde"))
     assert flow.default_offer.id == "yellowfin-kde" and flow.visible_offers[0] == flow.default_offer
+
+
+# -- every form of an entry, for every caller --------------------------
+FORMS = [KDE, KDE_REF, "yellowfin-kde", "tuna-os/yellowfin:kde"]
+
+
+@pytest.mark.parametrize("entry", FORMS)
+def test_every_form_counts_without_a_target_of_the_writer(tmp_path, entry):
+    rules = Rules(only(entry), platform="linux/amd64")
+    assert rules.allows(KDE_REF) and not rules.allows(GNOME_REF)
+    flow = Flow(rules=rules)
+    flow.catalog_loaded(catalog())
+    assert flow.can_type_image
+    signed = Source(label="x", save_name="x.iso", image=KDE_REF, ref=KDE_REF)
+    listing = Source(label="x", save_name="x.iso", bootables="fake/kde", ref=KDE_REF)
+    for source in (signed, listing, from_request(request(tmp_path, image=KDE_REF))):
+        assert flow.refusal(source) is None
+
+
+@pytest.mark.parametrize("default", FORMS)
+def test_every_form_of_the_default_image_for_moving(default):
+    assert moving(Policy(default_image=default)).default_offer.id == "yellowfin-kde"
+
+
+@pytest.mark.parametrize("entry", ["yellowfin:kde:linux/arm64", "yellowfin:kde:linux/amd64/v2"])
+def test_a_target_id_of_another_platform(entry):
+    rules = Rules(only(entry), platform="linux/amd64")
+    assert rules.allows(KDE_REF) is entry.startswith("yellowfin:kde:linux/amd64")
+
+
+def test_the_image_of_every_target_id_is_the_helpers():
+    helper = os.path.join(os.path.dirname(os.path.dirname(HERE)), "helper", "internal", "catalog")
+    with open(os.path.join(helper, "embedded", "catalog-snapshot.json"), encoding="utf-8") as fh:
+        pairs = [(t["targetKey"], t["publication"]["ref"]) for t in json.load(fh)["targets"]]
+    with open(os.path.join(helper, "siblings.go"), encoding="utf-8") as fh:
+        go = fh.read()
+    siblings = list(zip(re.findall(r'\bID:\s+"([^"]+:[^"]+)"', go), re.findall(r'\bImage:\s+"([^"]+)"', go)))
+    assert pairs and siblings
+    for target_id, ref in pairs + siblings:
+        assert Rules(only(target_id), platform=target_id.split(":")[2]).allows(ref), target_id
+
+
+# -- references without a tag ------------------------------------------
+@pytest.mark.parametrize("entry,typed", [
+    ("ghcr.io/fake/own-os", "ghcr.io/fake/own-os"),
+    ("ghcr.io/fake/own-os", "ghcr.io/fake/own-os:latest"),
+    ("ghcr.io/fake/own-os:latest", "ghcr.io/fake/own-os"),
+    ("fake/own-os", "ghcr.io/fake/own-os"),
+])
+def test_a_reference_without_a_tag_means_latest(tmp_path, entry, typed):
+    flow, ctl = controller(tmp_path)
+    flow.rules.policy = only(entry)
+    flow.catalog_loaded(catalog())
+    assert flow.can_type_image
+    ran = []
+    ctl._spawn = lambda args, *_a, **_k: ran.append(args) or object()
+    ctl.open_image(typed, "fake/own-os")
+    assert ran and flow.take_notice() is Notice.IMAGE_CHECKING
+    assert flow.refusal(from_request(request(tmp_path, image=typed))) is None
+    assert not flow.rules.allows("ghcr.io/fake/own-os:other")
+
+
+def test_the_typed_image_entry_agrees_with_the_check():
+    # A target of another platform does not make its image one to type here.
+    app = App(loaded_catalog=False)
+    app.rules.load(only("yellowfin:kde:linux/arm64"))
+    app.flow.catalog_loaded(Catalog([], [], [target("yellowfin:kde:linux/arm64", KDE_REF)]))
+    assert not app.flow.can_type_image
+
+
+# -- why nothing is offered --------------------------------------------
+def test_an_empty_move_list_blames_the_policy_only_when_it_is_the_cause():
+    flow = moving(only("no-such-image"))
+    assert flow.visible_offers == [] and flow.none_allowed
+    flow = MigrateFlow(rules=Rules(only("bluefin")))
+    flow.probed("ghcr.io/ublue-os/bluefin:stable", load_offers())
+    assert flow.visible_offers == [] and not flow.none_allowed
+    flow = MigrateFlow(rules=Rules(only("dakota")))
+    flow.probed(None, load_offers(), package_host=True)
+    assert flow.visible_offers == [] and not flow.none_allowed
+    assert not moving(Policy()).none_allowed
+
+
+def test_an_empty_first_step_blames_the_policy_only_when_it_is_the_cause():
+    assert App(only("no-such-image")).flow.nothing_allowed("linux/amd64")
+    assert not App(only(KDE)).flow.nothing_allowed("linux/amd64")
+    assert not App(only(KDE)).flow.nothing_allowed("linux/arm64")  # the catalog has nothing there
+    assert not App(Policy()).flow.nothing_allowed("linux/amd64")
+
+
+# -- the default of another platform -----------------------------------
+@pytest.mark.parametrize("default", ["yellowfin:kde:linux/amd64", "yellowfin-kde", KDE_REF])
+def test_a_default_that_this_platform_does_not_offer_has_no_effect(default):
+    arm = [target("yellowfin:gnome:linux/arm64", GNOME_REF), target("bonito:kde:linux/arm64", "ghcr.io/x/bonito:kde")]
+    flow = Flow(rules=Rules(Policy(default_image=default), platform="linux/arm64"))
+    flow.catalog_loaded(Catalog(catalog().desktops, [], [target(KDE, KDE_REF), *arm], default_target=arm[0].id))
+    assert flow.offered.default_target == arm[0].id
+
+
+# -- a request file that pins what installs ----------------------------
+OTHER = "sha256:" + "c" * 64
+
+
+@pytest.mark.parametrize("fields", [
+    {"resolvedInputs": {"platformManifestDigest": OTHER}},
+    {"resolvedInputs": {"indexDigest": OTHER}},
+    {"resolvedInputs": {"liveOverlayDigest": OTHER}},
+    {"resolvedInputs": {"PlatformManifestDigest": OTHER}},
+    {"registry": "https://registry.example"},
+])
+def test_a_request_file_cannot_pin_what_installs_under_a_limit(tmp_path, fields):
+    source = from_request(request(tmp_path, image=KDE_REF, **fields))
+    for policy, refused in ((only(KDE_REF), Notice.NOT_ALLOWED), (Policy(), None)):
+        flow = Flow(rules=Rules(policy))
+        flow.catalog_loaded(catalog())
+        assert flow.refusal(source) is refused
+
+
+@pytest.mark.parametrize("fields", [
+    {"resolvedInputs": {"platformManifestDigest": "", "indexDigest": ""}},
+    {"resolvedInputs": {}},
+    {"registry": "https://relay.tunaos.org"},
+    {"registry": "https://ghcr.io/"},
+])
+def test_a_request_file_that_pins_nothing(tmp_path, fields):
+    flow = Flow(rules=Rules(only(KDE_REF)))
+    flow.catalog_loaded(catalog())
+    assert flow.refusal(from_request(request(tmp_path, image=KDE_REF, **fields))) is None
+
+
+@pytest.mark.parametrize("key", ["Registry", "ResolvedInputs", "resolvedinputs"])
+def test_a_request_file_with_a_pin_key_that_the_helper_reads_differently(tmp_path, key):
+    with pytest.raises(ValueError):
+        from_request(request(tmp_path, image=KDE_REF, **{key: ""}))
+
+
+def test_a_request_file_with_the_cell_of_another_allowed_image(tmp_path):
+    flow = Flow(rules=Rules(only(KDE_REF, GNOME_REF)))
+    flow.catalog_loaded(catalog(PIN))
+    source = from_request(request(tmp_path, image=GNOME_REF, cell=PIN.ref, digest=DIGEST))
+    assert flow.refusal(source) is Notice.NOT_ALLOWED

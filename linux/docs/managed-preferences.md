@@ -23,9 +23,16 @@ When both `DisableMigrate` and `DisableWriteMedia` are `true`, the app shows
 one screen only. That screen tells the user that the organization turned off
 the app.
 
-The catalog IDs come from the shared catalog,
-[`catalog/catalog.json`](../../catalog/catalog.json). A catalog ID stands for
-the image reference in the `linux` block of that entry.
+The three forms name the same thing, an image, in both modes:
+
+- The catalog IDs come from the shared catalog,
+  [`catalog/catalog.json`](../../catalog/catalog.json). A catalog ID stands for
+  the image reference in the `linux` block of that entry.
+- A target ID stands for its TunaOS image. `yellowfin:kde:linux/amd64` is
+  `ghcr.io/tuna-os/yellowfin:kde`. A target ID of another processor type than
+  the computer's counts only for a link or `--target` with that same ID.
+- A reference without a tag means the `latest` tag. A reference without a
+  registry is on `ghcr.io`.
 
 A sample:
 
@@ -51,7 +58,13 @@ none of its entries is usable.
 - **Other Image-Based Systems** is hidden. These systems have no image
   reference, so no list can allow them.
 - A `cell=` or `digest=` in a link or a request file counts only when it is the
-  catalog's own prepared image for an allowed target.
+  catalog's own prepared image for an allowed target. A request file must also
+  name the image of that target.
+- A request file without a `cell` is refused when it pins a digest under
+  `resolvedInputs`, or names a `registry` other than `ghcr.io` or
+  `relay.tunaos.org`. The app cannot tell that these belong to the allowed
+  image. This includes most request files from iso.tunaos.org, which pin
+  digests.
 - The app checks again when a job or a move starts.
 
 The limit is on the image reference. It does not examine the other contents of

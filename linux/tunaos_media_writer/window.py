@@ -482,7 +482,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _fill_choose(self) -> None:
         catalog = self.flow.offered
-        if self.flow.rules.limited and catalog.default_desktop(self.platform) is None:
+        if self.flow.nothing_allowed(self.platform):
             self.choose_stack.set_visible_child_name("none-allowed")
             self.choose_view.set_reveal_bottom_bars(False)
             return
@@ -1374,7 +1374,7 @@ class MigratePages:
         self._offer_logos = []
         self.no_offers_row.set_visible(not offers)
         self.no_offers_row.set_title(
-            strings.NO_ALLOWED_IMAGES if self.flow.rules.limited else strings.MIGRATE_NO_OFFERS)
+            strings.NO_ALLOWED_IMAGES if self.flow.none_allowed else strings.MIGRATE_NO_OFFERS)
         # The system on top: the one a link named, else the organization's.
         link = linked if linked in offers else self.flow.default_offer
         self.linked_group.set_title(
