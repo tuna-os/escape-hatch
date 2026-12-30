@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "switchModes": {
+    "try": {
+      "name": "Try first",
+      "help": "The new system starts one time. The next restart returns to the old system, which stays untouched."
+    },
+    "keep": {
+      "name": "Switch now, keep the old system",
+      "help": "The new system is the default. The old system stays, with a “Previous system” start entry."
+    },
+    "replace": {
+      "name": "Switch now, replace the old system",
+      "help": "The new system is the default. The old system is removed after the files move over."
+    }
+  }
+}

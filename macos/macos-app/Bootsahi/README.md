@@ -23,7 +23,8 @@ both together. The start page asks what to do:
   only, and leads to the check of this Mac. **For a Different Computer** shows
   the catalog, whose systems are for an Intel or AMD PC. The window starts
   neutral and takes the logo and color of the system that the user picks
-  (`Views/Brand.swift`, `BrandLook.swift`). When `AllowedImages` is set, the
+  (`Views/Brand.swift`, `BrandLook.swift`). The **ARM Computers** row opens the
+  builder for TunaOS images, and its text says so. When `AllowedImages` is set, the
   app offers only the builder for TunaOS images. Choose → USB stick
   → Create → Done. A catalog target is built with `build --target`; a link
   that names a prepared installer cell is staged with
