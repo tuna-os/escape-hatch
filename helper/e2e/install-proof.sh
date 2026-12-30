@@ -29,7 +29,18 @@ digest=$(jq -r .platformManifestDigest "$ev/payload.json")
 index=$(jq -r '.indexDigest // ""' "$ev/payload.json")
 
 ssh-keygen -q -t ed25519 -N '' -f "$ev/key"
+pubkey=$(cat "$ev/key.pub")
 cred=$(base64 -w0 < "$ev/key.pub")
+# The ephemeral credential alone did not let the key in on the Fedora atomic
+# sticks (run 52860541002). This is the second route that tunaOS's installer
+# harness uses: sshd reads one key file for every account.
+extra=$(base64 -w0 <<CONF
+f+ /etc/ssh/proof_authorized_keys 0644 root root - $pubkey
+f+ /etc/ssh/sshd_config.d/00-proof.conf 0600 root root - AuthorizedKeysFile /etc/ssh/proof_authorized_keys .ssh/authorized_keys
+f+ /etc/ssh/sshd_config.d/02-proof.conf 0600 root root - AuthorizedKeysCommand /usr/bin/cat /etc/ssh/proof_authorized_keys
+f+ /etc/ssh/sshd_config.d/03-proof.conf 0600 root root - AuthorizedKeysCommandUser root
+CONF
+)
 cp /usr/share/OVMF/OVMF_VARS_4M.fd "$ev/vars.fd"
 qemu-img create -q -f qcow2 "$out/disk.qcow2" 64G
 
@@ -50,6 +61,7 @@ boot() {
     -device "vhost-vsock-pci,guest-cid=$cid" \
     -smbios "type=11,value=io.systemd.credential.binary:ssh.authorized_keys.root=$cred" \
     -smbios "type=11,value=io.systemd.credential.binary:ssh.ephemeral-authorized_keys-all=$cred" \
+    -smbios "type=11,value=io.systemd.credential.binary:tmpfiles.extra=$extra" \
     -serial "file:$ev/serial-$name.log" \
     -monitor "unix:$mon,server=on,wait=off" 2> "$ev/qemu-$name.log" &
   qemu=$!
@@ -93,12 +105,13 @@ guest cat /etc/bootc-installer/recipe.json > "$ev/live-recipe.json"
 guest cat /etc/bootc-installer/images.json > "$ev/live-images.json"
 
 app=org.bootcinstaller.Installer
-cache=/var/home/liveuser/.var/app/$app/cache
-guest "install -d -o liveuser -g liveuser $cache"
-guest "cat > $cache/install-recipe.py" < "$here/install-recipe.py"
-as_user --wait --pipe flatpak run --command=python3 "$app" "$cache/install-recipe.py" > "$ev/recipe.json"
+# The sandbox does not see every host path, so the scripts go in on stdin and
+# the recipe goes to the cache path that the sandbox itself names.
+sandbox() { as_user --wait --pipe flatpak run --command="$1" "$app" "${@:2}"; }
+sandbox python3 - < "$here/install-recipe.py" > "$ev/recipe.json"
 jq 'del(.user.password)' "$ev/recipe.json"
-guest "cat > $cache/proof.json" < "$ev/recipe.json"
+cache=$(sandbox sh -c 'printf %s "$XDG_CACHE_HOME"' < /dev/null)
+sandbox sh -c 'cat > "$XDG_CACHE_HOME/proof.json"' < "$ev/recipe.json"
 as_user --wait flatpak kill "$app" 2>/dev/null || true
 as_user --unit=install-proof flatpak run "$app" --autoinstall "$cache/proof.json"
 
