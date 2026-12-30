@@ -26,6 +26,7 @@ install() {
     inst /usr/libexec/bootsahi-agent
     inst_simple /usr/libexec/bootsahi-agent-policy.sh
     inst_simple /usr/libexec/bootsahi-agent-recipe.sh
+    inst_simple /usr/libexec/bootsahi-agent-bootc.sh
     inst_simple /usr/libexec/bootsahi-agent-device.sh
     inst_simple /usr/share/bootsahi/platform
     inst_simple /usr/share/bootsahi/install-config.schema.json

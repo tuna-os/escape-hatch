@@ -90,3 +90,42 @@ func TestCustomImageLive(t *testing.T) {
 	}
 	t.Logf("STAGED %s at %s (%d bytes), signedBy %s", b.Image, b.Digest, b.StoreBytes, b.SignedBy)
 }
+
+// TestCatalogImageLive runs the check of the installer's own catalog (#939)
+// against the live Bootables catalog and ghcr.io.
+func TestCatalogImageLive(t *testing.T) {
+	helper := os.Getenv("WOOTC_MEDIA_HELPER")
+	if helper == "" {
+		t.Skip("WOOTC_MEDIA_HELPER is not set")
+	}
+	saved := mediaHelperPath
+	t.Cleanup(func() { mediaHelperPath = saved })
+	mediaHelperPath = func() (string, error) { return helper, nil }
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	// One image with a key, one without, and one signed from another branch.
+	for _, ref := range []string{"ghcr.io/ublue-os/bluefin:stable", "ghcr.io/tuna-os/yellowfin:gnome", "ghcr.io/projectbluefin/dakota:stable"} {
+		img, err := listedInstallerImage(ref)
+		if err != nil || img == nil {
+			t.Fatalf("%s is not in the catalog: %v", ref, err)
+		}
+		checked, signer, err := checkCatalogImage(ctx, *img)
+		if err != nil {
+			t.Errorf("%s: %v", ref, err)
+			continue
+		}
+		t.Logf("CHECKED catalog image %s signed by %s%s: platform %s", ref, signer.SignedBy, signer.SignedByKey, checked.PlatformDigest)
+	}
+
+	// The listing of another image never vouches for this one.
+	if _, _, err := helperCheckListing(ctx, "ghcr.io/ublue-os/bluefin:stable", "tuna-os/yellowfin-gnome"); err == nil {
+		t.Error("the listing of another image passed")
+	}
+	unlisted := Image{Name: "Unlisted", ImageRef: "ghcr.io/hanthor/bst-template-test/live-iso:latest"}
+	if _, _, err := checkCatalogImage(ctx, unlisted); !errors.Is(err, errNoListing) {
+		t.Errorf("an image without a listing: err = %v", err)
+	} else {
+		t.Logf("REFUSED catalog image without a listing: %v", err)
+	}
+}

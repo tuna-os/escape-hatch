@@ -30,9 +30,9 @@ public static class MigrateFlow
     public const string CheckAgain = "Check again";
     public const string Stable = "Stable";
     public const string Experimental = "Experimental";
-    // "Show experimental" (#313): the switch above the list, and what it says
+    // "Show untested systems" (#313): the switch above the list, and what it says
     // once it is on, and under each untested system.
-    public const string ShowExperimental = "Show experimental";
+    public const string ShowExperimental = "Show untested systems";
     public const string ExperimentalWarningTitle = "These systems have not passed an install test";
     public const string ExperimentalWarning = "An experimental system may not install or start. Back up your files before you choose one.";
     public const string ExperimentalNote = "Not tested yet: this system has not passed an install test.";
@@ -178,6 +178,12 @@ public static class MigrateFlow
     public static string SystemProblem(ConsumerConfiguration model) =>
         model.SelectedImage is not { } image ? "Choose a system."
         : !model.CanChoose(image) ? image.AdmissionBlockedReason : "";
+
+    // The listed system that cannot move onto this PC, for the USB stick
+    // offer (#945), or null. An untested system is not one: the switch
+    // opts into it.
+    public static string? StickImageRef(ConsumerConfiguration model) =>
+        model.SelectedImage is { Admitted: false, Experimental: false } image ? model.EffectiveImageRef(image) : null;
 
     // The review page: the plan in plain words.
     // A standard account's install runs as the administrator who typed

@@ -102,7 +102,7 @@ type InstallSpace struct {
 	// ScratchGiB is the deployer's scratch for this image (scratchNeedGiB).
 	ScratchGiB int `json:"scratchGiB"`
 	// BundleGiB is the offline copy of the image still to be downloaded to
-	// the drive before the reboot (0 when preload is off or already staged).
+	// the drive before the reboot (0 when it is already staged, or when nothing downloads it here).
 	BundleGiB int `json:"bundleGiB"`
 	// ReserveGiB = ScratchGiB + BundleGiB + slack + deployer artifacts: the
 	// free space the drive must keep beside root.disk until the deploy ends.
@@ -271,7 +271,10 @@ func bundleStagedFor(wootcRoot, imageRef string) bool {
 // directory is wootcRoot.
 func installSpaceAt(ctx context.Context, wootcRoot, imageRef string) InstallSpace {
 	compressed, source := imageCompressedBytes(ctx, wootcRoot, imageRef)
-	pending := shouldPreloadImage(effectiveBranding()) && !bundleStagedFor(wootcRoot, imageRef)
+	// An image of the installer's catalog is always downloaded here, because
+	// its signature is checked here.
+	listed, err := listedInstallerImage(imageRef)
+	pending := (shouldPreloadImage(effectiveBranding()) || listed != nil || err != nil) && !bundleStagedFor(wootcRoot, imageRef)
 	return newInstallSpace(imageRef, compressed, source, pending)
 }
 

@@ -30,14 +30,13 @@ Keep a backup before you test alpha boot software.
    first"); the deploy boot can take 30–60 minutes on a slow connection. A
    desktop with no battery at all is never blocked by this.
 4. **Check free disk**: 42 GB+ free on `C:` for the smallest image (20 GB
-   minimum for Linux plus a 22 GB reserve for the install scratch space). The
-   reserve is larger for bigger images and is released when the install ends.
+   minimum for Linux plus a 22 GB reserve for the install scratch space), and
+   room for the download of the image. The reserve is larger for bigger images
+   and is released when the install ends.
    The slider won't offer more than fits.
-5. **Wired network beats Wi-Fi** for the *generic* `wootc.exe`: the deploy
-   boot has no Wi-Fi. On a Wi-Fi-only laptop use a **branded installer**
-   (or set `WOOTC_PRELOAD=1` before launching) — it downloads the whole OS
-   while still on Windows, and the deploy boot then needs no network at
-   all.
+5. **Stay online until the download ends.** The app checks who signed the
+   system and downloads all of it while still on Windows. The deploy boot
+   then needs no network, so Wi-Fi is enough.
 6. **Read the hardware check before you restart.** After the download, the
    installer reads the PCI and USB PnP IDs of this PC.
    It compares them with the module aliases of the target kernel. A missing

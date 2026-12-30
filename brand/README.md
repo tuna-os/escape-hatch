@@ -8,7 +8,7 @@ in one file, and a script applies it.
 
 | Field | TunaOS value | What it controls |
 |---|---|---|
-| `osName` | `TunaOS` | The name of the system in the app text ("Move this computer to TunaOS") |
+| `osName` | `TunaOS` | The name of your system in the app text, after the user picks it ("TunaOS GNOME", "Downloading TunaOS"). The general screens name no system |
 | `productName` | `Escape Hatch` | The window titles, the installer names and the release names |
 | `appId` | `org.tunaos.MediaWriter` | The Flatpak ID, the macOS bundle ID and the cache folder names |
 | `urlScheme` | `tunaos-media-writer` | The link scheme (`<scheme>://build?target=…` and `<scheme>://migrate?image=…`) and the Linux command |

@@ -26,7 +26,7 @@ finish-args:
   # Default folder for "Save the installer as a file…"; other folders go
   # through the file chooser portal.
   - --filesystem=xdg-download
-  # "Move this computer to TunaOS": host commands (bootc status, pkexec
+  # "Move this computer to a new system": host commands (bootc status, pkexec
   # bootc-rebase, systemctl reboot) run outside the sandbox through
   # flatpak-spawn --host.
   - --talk-name=org.freedesktop.Flatpak
@@ -67,7 +67,7 @@ modules:
         dest: iso-builder/safedrives
 
   # bootc-rebase (bootc-migrate/ in this repository) for "Move this computer
-  # to TunaOS". It runs on the host (flatpak-spawn --host pkexec <app-path>/
+  # to a new system". It runs on the host (flatpak-spawn --host pkexec <app-path>/
   # libexec/bootc-rebase), not on this runtime, so it is a static musl binary
   # with vendored OpenSSL, as the bootc-migrate musl release is. It is built
   # from the in-repo tree, so the app ships the bootc-rebase of its own

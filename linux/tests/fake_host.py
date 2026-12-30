@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A fake host for "Move this computer to TunaOS": one script installed
+"""A fake host for "Move this computer to a new system": one script installed
 under the names flatpak-spawn, pkexec, bootc, systemctl and (at
 <app-path>/libexec/) bootc-rebase, dispatching on the name it runs as.
 

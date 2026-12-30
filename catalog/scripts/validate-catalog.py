@@ -88,12 +88,18 @@ def rule_errors(doc: dict) -> list[str]:
     signers = {(s["identity"], s["issuer"]) for s in doc["trustedSigners"]}
     seen_ids: set[str] = set()
     seen_refs: dict[tuple[str, str], str] = {}
+    seen_listings: dict[str, str] = {}
 
     for entry in doc["entries"]:
         eid = entry["id"]
         if eid in seen_ids:
             errors.append(f"{eid}: duplicate id")
         seen_ids.add(eid)
+
+        if "listing" in entry:
+            prior = seen_listings.setdefault(entry["listing"], eid)
+            if prior != eid:
+                errors.append(f"{eid}: listing {entry['listing']} already used by {prior}")
 
         if "held" in entry and offer_rank(entry) != OFFER_RANKS.index("experimental"):
             errors.append(f"{eid}: held, but a platform claims proof; a held entry must be experimental")
