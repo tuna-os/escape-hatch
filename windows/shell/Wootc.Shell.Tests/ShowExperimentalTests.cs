@@ -33,6 +33,20 @@ public sealed class ShowExperimentalTests
         return model;
     }
 
+    // "Not tested" is the only name a person sees for such a system (#941).
+    [Fact]
+    public void NoTextCallsAnUntestedSystemExperimental()
+    {
+        var model = Filled(Catalogue());
+        model.ShowExperimental = true;
+        var image = model.OfferedImages.Single(item => item.Id == "dakota");
+        Assert.True(model.SelectImage(image.Id));
+        var texts = new[] { MigrateFlow.StatusLabel(image), MigrateFlow.ImageName(image), MigrateFlow.ShowExperimental,
+            MigrateFlow.ExperimentalWarningTitle, MigrateFlow.ExperimentalWarning, MigrateFlow.ExperimentalNote }
+            .Concat(MigrateFlow.Review(model));
+        Assert.All(texts, text => Assert.DoesNotContain("experimental", text, StringComparison.OrdinalIgnoreCase));
+    }
+
     [Fact]
     public void UntestedSystemsAreHiddenAndRefusedUntilTheSwitchIsOn()
     {
