@@ -721,8 +721,9 @@ assert_package_install() {
         "test -f /etc/pam.d/system-auth || test -f /etc/pam.d/common-auth" || {
         soft_fail "target PAM configuration is missing"; }
 
-    assert_system_healthy "package-install target"
+    # First: a health failure ends the cell.
     assert_follows_target_tag
+    assert_system_healthy "package-install target"
 
     step "=== package-install: L2 status, desktop prompt and commit reminder ==="
     if ! ssh $SSH_OPTS root@localhost "test -x /var/tmp/bootc-rebase"; then
