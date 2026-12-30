@@ -168,6 +168,10 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         // Bootables links open systems from outside the catalog; a limited
         // choice of systems, by policy or by brand, refuses them.
         writer = CreateWriter(policy.AllowedImages.Count != 0 || brand.HideCustomImage ? PolicyText.BootablesRefused : "");
+        writer.Changed += () => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!closing && !MigrateShown) Show(ModeBackButton, requestedPage != MigratePage.Mode && writer.OffersLeave);
+        });
         // A tunaos-media-writer:// link (the setup registers the scheme and
         // passes the link as the only argument) or --target/--migrate opens
         // its mode, unless policy turns that mode off. A build link opens the
@@ -228,7 +232,10 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     {
         string cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Escape Hatch");
 #if NATIVE_GALLERY
-        // The gallery has no helper: a recorded catalog, no USB stick, and no job.
+        // The gallery has no helper: a recorded catalog and recorded USB sticks,
+        // and a job only replays progress. Its own cache folder keeps it away
+        // from a staged image of the real app.
+        cache = Path.Combine(Path.GetTempPath(), "Escape Hatch screen gallery");
         var helper = new Wootc.Shell.Gallery.GalleryMediaHelper();
 #else
         var helper = new MediaHelperClient(Path.Combine(AppContext.BaseDirectory, MediaHelperClient.HelperFileName), new SystemHelperProcessLauncher(), Path.Combine(cache, "runs"));
@@ -1640,6 +1647,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     private readonly bool vmOptedIn = VMScreen.OptedIn(Environment.GetEnvironmentVariable(VMScreen.OptInVariable));
     private bool VMShown => VMScreen.Shown(vmOptedIn, controller.Connection, shownPage, controller.Route);
 
+    private void ShowModeBack(MigratePage page) => Show(ModeBackButton, modes.Initial != ShellMode.TurnedOff && page != MigratePage.Mode
+        && (MigrateShown ? page is MigratePage.Status or MigratePage.Manage : writer.OffersLeave));
+
     // One page at a time (MigrateFlow.Page).
     private void RenderPage()
     {
@@ -1648,7 +1658,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         bool turnedOff = modes.Initial == ShellMode.TurnedOff;
         Show(ModePage, !turnedOff && page == MigratePage.Mode);
         // Every other page without a Back of its own; an install has none.
-        Show(ModeBackButton, !turnedOff && page != MigratePage.Mode && (!MigrateShown || page is MigratePage.Status or MigratePage.Manage));
+        ShowModeBack(page);
         Show(StatusPage, page == MigratePage.Status);
         Show(SystemPage, page == MigratePage.System);
         Show(AppsPage, page == MigratePage.Apps);
