@@ -9,9 +9,11 @@ else can write to the file or folders. The checks and the read run on the host
 (`Host.argv`), because inside the Flatpak root's files do not show root as
 their owner.
 
-A file that does not pass the checks is ignored. A file that does, but cannot
-be read as a JSON object, turns both modes off (`unreadable`): a broken policy
-must not widen what an organization allows.
+A file that does not pass the checks is ignored. Both modes are off
+(`unreadable`) when a file that does pass cannot be read as a JSON object, and
+when the host cannot say what is there (a folder the user cannot search, a
+symlink loop, a command that fails or answers short): a broken policy must not
+widen what an organization allows.
 """
 
 from __future__ import annotations
@@ -26,8 +28,13 @@ from dataclasses import dataclass
 from .host import Host
 
 POLICY_PATH = "/etc/tunaos-media-writer/policy.json"
-# Prints "<owner uid> <raw mode in hex>" of the path itself, or "missing".
-_STAT = 'if [ -e "$1" ] || [ -h "$1" ]; then stat -c "%u %f" -- "$1"; else echo missing; fi'
+# Prints "<owner uid> <raw mode in hex>" of the path itself, or "missing" when
+# there is no such file. Any other failure exits 1: `[ -e ]` would call a path
+# in a folder the user cannot search missing too.
+_STAT = (
+    'out=$(LC_ALL=C stat -c "%u %f" -- "$1" 2>&1) && echo "$out" && exit; '
+    'case $out in *": No such file or directory") echo missing;; *) exit 1;; esac'
+)
 _MAX_LINKS = 40
 _TIMEOUT = 20
 
@@ -103,7 +110,8 @@ def load(host: Host | None = None, path: str = POLICY_PATH, run: Runner = _run) 
 
 def _trusted_file(path: str, output: Callable[[list[str]], bytes]) -> str | None:
     """The file `path` leads to, or None when it is missing or someone other
-    than root could have changed what it holds."""
+    than root could have changed what it holds. Raises OSError or ValueError
+    when the host cannot say."""
     pending = ["/", *path.split("/")]
     current = "/"
     links = 0
@@ -118,14 +126,18 @@ def _trusted_file(path: str, output: Callable[[list[str]], bytes]) -> str | None
         answer = output(["sh", "-c", _STAT, "sh", entry]).split()
         if answer == [b"missing"]:
             return None
-        uid, mode = int(answer[0]), int(answer[1], 16)
+        uid_text, mode_text = answer
+        uid, mode = int(uid_text), int(mode_text, 16)
         if uid != 0:
             return None
         if stat.S_ISLNK(mode):
             links += 1
             if links > _MAX_LINKS:
-                return None
-            target = output(["readlink", "--", entry]).decode("utf-8").removesuffix("\n")
+                raise OSError(f"too many symlinks at {entry}")
+            out = output(["readlink", "--", entry]).decode("utf-8")
+            target = out.removesuffix("\n")
+            if not target or target == out:
+                raise ValueError(f"short answer from readlink for {entry}")
             if target.startswith("/"):
                 current = "/"
             pending = target.split("/") + pending

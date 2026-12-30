@@ -139,12 +139,32 @@ def test_symlinks_are_followed_and_every_step_checked(admin, bad):
     assert admin.load().disable_migrate is (bad is None)
 
 
-def test_symlink_loop_and_dangling_link_set_no_limit(admin):
-    os.symlink("policy.json", admin.path)
-    assert no_limit(admin.load())
-    os.remove(admin.path)
+def test_dangling_link_sets_no_limit(admin):
     os.symlink("nowhere", admin.path)
     assert no_limit(admin.load())
+
+
+def all_off(p):
+    return p.unreadable and p.disable_migrate and p.disable_write_media
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can search any folder")
+def test_a_folder_the_user_cannot_search_turns_both_modes_off(admin):
+    admin.write(OFF)
+    folder = os.path.dirname(admin.path)
+    os.chmod(folder, 0o600)
+    try:
+        assert all_off(admin.load())
+    finally:
+        os.chmod(folder, 0o755)
+
+
+@pytest.mark.parametrize("target", ["policy.json", "x" * 300, "file/policy.json"])
+def test_a_lookup_that_fails_turns_both_modes_off(admin, target):
+    """A link loop, a name that is too long, a file used as a folder."""
+    admin.write(OFF, path=os.path.join(os.path.dirname(admin.path), "file"))
+    os.symlink(target, admin.path)
+    assert all_off(admin.load())
 
 
 @pytest.mark.parametrize("text", ["{", "[]", ""])
@@ -154,9 +174,22 @@ def test_a_broken_admin_file_turns_both_modes_off(admin, text):
     assert p.unreadable and p.disable_migrate and p.disable_write_media
 
 
-def test_a_host_that_does_not_answer_turns_both_modes_off(admin):
-    p = policy.load(path=admin.path, run=lambda argv: (1, b""))
-    assert p.unreadable and p.disable_migrate and p.disable_write_media
+@pytest.mark.parametrize("code, out", [
+    (1, b""), (0, b""), (0, b"0"), (0, b"0 41ed 0"), (0, b"root dir"),
+])
+def test_a_host_that_does_not_answer_turns_both_modes_off(admin, code, out):
+    assert all_off(policy.load(path=admin.path, run=lambda argv: (code, out)))
+
+
+@pytest.mark.parametrize("out", [b"", b"\n", b"real.js"])
+def test_a_short_link_target_turns_both_modes_off(admin, out):
+    admin.write(OFF, path=os.path.join(os.path.dirname(admin.path), "real.json"))
+    os.symlink("real.json", admin.path)
+
+    def run(argv):
+        return (0, out) if "readlink" in argv else admin.run(argv)
+
+    assert all_off(policy.load(path=admin.path, run=run))
 
 
 def test_the_flatpak_asks_the_host(tmp_path):
