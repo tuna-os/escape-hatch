@@ -369,6 +369,17 @@ func (r *Registry) AttachReferrer(subject string, m []byte) {
 	r.Manifests[tag], _ = json.Marshal(idx)
 }
 
+// Label sets the predicate type annotation of the referrer of subject that
+// was attached last, as cosign writes it in the referrers index.
+func (r *Registry) Label(subject, predicateType string) {
+	tag := strings.Replace(subject, ":", "-", 1)
+	var idx map[string]any
+	_ = json.Unmarshal(r.Manifests[tag], &idx)
+	list := idx["manifests"].([]any)
+	list[len(list)-1].(map[string]any)["annotations"] = map[string]any{"dev.sigstore.bundle.predicateType": predicateType}
+	r.Manifests[tag], _ = json.Marshal(idx)
+}
+
 // KeyPair is a cosign key pair, as `cosign generate-key-pair` makes.
 type KeyPair struct {
 	key *ecdsa.PrivateKey

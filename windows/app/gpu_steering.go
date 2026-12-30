@@ -145,7 +145,7 @@ func chooseInstead(ref string, selectable []Image) string {
 			continue
 		}
 		if image.Status == "experimental" {
-			return " Choose " + image.Name + " instead. It is an experimental image."
+			return " Choose " + image.Name + " instead. It is not tested yet."
 		}
 		return " Choose " + image.Name + " instead."
 	}

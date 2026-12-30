@@ -42,7 +42,7 @@ func bindNativeInstallPlan(snapshot NativeConfigurationSnapshot, plan InstallCon
 		return nativeInstallPlanBinding{}, fmt.Errorf("the chosen image is not in the catalogue the engine observed")
 	}
 	// An experimental image is bound only for a plan that opted in
-	// ("Show experimental", #313).
+	// ("Show untested systems", #313).
 	if !image.Admitted && !(image.Experimental && plan.AllowExperimental) {
 		return nativeInstallPlanBinding{}, fmt.Errorf("%s", image.AdmissionBlockedReason)
 	}

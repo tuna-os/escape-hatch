@@ -17,6 +17,7 @@ func systemFields(s bootables.System) map[string]any {
 	return map[string]any{
 		"id": s.ID, "name": s.Name, "summary": s.Summary, "desktop": s.Desktop, "base": s.Base,
 		"experimental": s.Experimental, "note": s.Note, "from": s.From, "file": s.File, "bytes": s.Bytes,
+		"logo": s.Logo, "logoDark": s.LogoDark,
 	}
 }
 

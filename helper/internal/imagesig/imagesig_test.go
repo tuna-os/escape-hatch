@@ -1,6 +1,7 @@
 package imagesig_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -510,5 +511,36 @@ func TestResolveRefusesANestedIndex(t *testing.T) {
 	_, err := ca.Checker().Resolve(context.Background(), serve(t, reg), "ghcr.io/"+testRepo+":multi", mustSigner(t, testRepo))
 	if !errors.Is(err, registry.PlatformNotFound) {
 		t.Fatalf("nested index: %v, want PlatformNotFound", err)
+	}
+}
+
+// An image's SBOM is a Sigstore bundle too, listed beside the signature, and
+// it can be larger than any signature is read.
+func TestVerifyPassesByALargeAttestation(t *testing.T) {
+	ca := imagesigtest.NewCA(t)
+	d := imageDigest("image")
+	large := append([]byte(`{"dsseEnvelope":{"payload":"`), bytes.Repeat([]byte("A"), 5<<20)...)
+	large = append(large, `"}}`...)
+	for name, label := range map[string]string{"labelled": "https://spdx.dev/Document", "unlabelled": ""} {
+		t.Run(name, func(t *testing.T) {
+			reg := imagesigtest.NewRegistry()
+			cl := serve(t, reg)
+			attest := func() {
+				reg.Attach(d, large)
+				if label != "" {
+					reg.Label(d, label)
+				}
+			}
+			attest()
+			signer := mustSigner(t, testRepo)
+			err := ca.Checker().Verify(context.Background(), cl, "ghcr.io", testRepo, d, signer)
+			if err == nil {
+				t.Fatal("an attestation alone passed as a signature")
+			}
+			reg.Attach(d, ca.Signature(t, imagesigtest.GoodCert(), d))
+			if err := ca.Checker().Verify(context.Background(), cl, "ghcr.io", testRepo, d, signer); err != nil {
+				t.Fatalf("signed image with a large attestation: %v", err)
+			}
+		})
 	}
 }

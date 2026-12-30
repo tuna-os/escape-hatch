@@ -522,11 +522,13 @@ Error kinds with extra fields:
    ```
    {"event":"systems","systems":[{"id":"vanilla-os","name":"Vanilla OS","summary":"...",
     "desktop":"gnome","base":"Debian","experimental":false,"note":"","from":"github.com/Vanilla-OS/live-iso",
-    "file":"Vanilla-OS-3-stable-amd64.iso","bytes":1756446720}]}
+    "file":"Vanilla-OS-3-stable-amd64.iso","bytes":1756446720,
+    "logo":"https://raw.githubusercontent.com/...","logoDark":""}]}
    ```
 
    `from` is who serves the installer. `note` is what to tell the user
-   before they start from the stick, or `""`. `bytes` is about the size of
+   before they start from the stick, or `""`. `logo` and `logoDark` follow the
+  rules of item 8. `bytes` is about the size of
    the download; 0 means that the catalog does not say.
 
    `system --id ID` emits one of them as a `system` event with the same
@@ -723,7 +725,9 @@ tunaos-media-writer://migrate?image=ohio
 
 - `image` is a migrate-catalog entry id (the `id` of a
   `catalog/catalog.json` entry, e.g. `ohio`, `bazzite`,
-  `yellowfin-gnome`) or a full OCI ref with a tag
+  `yellowfin-gnome`), the entry's Bootables `listing` (`OWNER/ID` in the
+  form `--bootables` takes, e.g. `ublue-os/bazzite`; the Linux and Windows
+  apps) or a full OCI ref with a tag
   (`ghcr.io/tuna-os/ohio:stable`), URL-encoded in the link. An entry id
   matches `[a-z0-9][a-z0-9._-]*`. An OCI ref has the shape `cell` takes
   above, with a tag and no `@sha256:`, at most 1024 characters, no `..`,
@@ -747,8 +751,8 @@ tunaos-media-writer://migrate?image=ohio
 - Refused, with a visible message and nothing selected:
   - anything that is not `tunaos-media-writer://migrate` with exactly
     one `image`;
-  - an entry id the migrate catalog does not offer, or an OCI ref that
-    names no offered system;
+  - an entry id or listing the migrate catalog does not offer, or an OCI
+    ref that names no offered system;
   - any `digest`, also a blank one, and any OCI ref with `@sha256:`;
   - more than one `switch`, or an unknown `switch` value (for a blank or
     bare parameter, see "Opening the app on a target");

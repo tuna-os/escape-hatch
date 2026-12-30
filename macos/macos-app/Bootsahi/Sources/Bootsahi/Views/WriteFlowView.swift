@@ -186,7 +186,7 @@ struct OtherSystemsSheet: View {
                         ], action: {
                             dismiss()
                             pick(system)
-                        }) { SystemLogo(name: system.name) }
+                        }) { SystemLogo(name: system.name, listing: system.look) }
                     }
                 }
                 .padding(.horizontal, Metrics.margin)
