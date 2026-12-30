@@ -530,6 +530,7 @@ class MigrateFlow:
         self.linked_switch: str = "keep"  # the link's switch mode; only "keep" exists here
         self.linked_offer: Offer | None = None  # the offer the link resolved to
         self.linked_ref: str = ""  # the exact ref the move pulls for the linked offer
+        self.usb_only_offer: Offer | None = None  # a linked system that only a USB stick can install here
         self._notice: str | None = None
         self._listeners: list[Callable[["MigrateFlow"], None]] = []
         self._line_listeners: list[Callable[[str], None]] = []
@@ -729,6 +730,7 @@ class MigrateFlow:
         self.linked_switch = switch
         self.linked_offer = None
         self.linked_ref = ""
+        self.usb_only_offer = None
         if self.step is MigrateStep.CHOOSE:
             self._resolve_link()
 
@@ -761,7 +763,17 @@ class MigrateFlow:
         offer = known[0]
         if offer.image_ref == self.booted:
             return strings.MIGRATE_LINK_RUNNING.format(name=offer.title)
+        self.usb_only_offer = offer
         return strings.MIGRATE_LINK_USB_ONLY.format(name=offer.title)
+
+    @property
+    def usb_only_reason(self) -> str:
+        """Why this computer cannot move to usb_only_offer. visible_offers
+        leaves out a system that does not run here for one reason only: a
+        package host moves to an ostree image only."""
+        if self.usb_only_offer is None:
+            return ""
+        return strings.MIGRATE_PACKAGE_OSTREE_ONLY.format(name=self.usb_only_offer.title)
 
     def clear_link(self) -> None:
         """The user picked a different system: the link no longer marks one."""
@@ -781,6 +793,7 @@ class MigrateFlow:
         self._require(MigrateStep.CHOOSE)
         if self.linked_offer is None or offer.id != self.linked_offer.id:
             self.clear_link()
+        self.usb_only_offer = None
         self.selected = offer
         self.scan = None
         self.plan = None

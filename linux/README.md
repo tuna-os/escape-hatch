@@ -134,7 +134,8 @@ host's polkit agent asks for the administrator password.
    A link (`tunaos-media-writer://migrate?image=ID`, from the Bootables
    site) puts its system on top, in a group of its own. When this computer
    already runs that system, or cannot move to it directly, a message says
-   so. A link that arrives on the check, review or confirm page of another
+   so. In the second case, and after an "incompatible" check, the page says
+   why and offers "Make a USB Installer". A link that arrives on the check, review or confirm page of another
    system goes back to the list.
 3. **Check**, unprivileged and side by side: `bootc-rebase scan --json IMAGE`
    and `bootc-rebase rebase --target-image IMAGE --target-backend BACKEND
