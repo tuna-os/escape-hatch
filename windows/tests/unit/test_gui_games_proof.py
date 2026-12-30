@@ -840,7 +840,7 @@ class SeedAndHarnessTests(unittest.TestCase):
             game_dir = host / 'GOG Games' / 'Wootc Quest'
             (game_dir / 'DOSBOX').mkdir(parents=True)
             (game_dir / 'DOSBOX' / 'dosbox.exe').write_text('MOCK', encoding='utf-8')
-            found_saves = games.save_folders(host, profile)
+            found_saves = games.save_folders(host, profile, self.fail)
             self.assertEqual(len(found_saves), 1)
             self.assertEqual(found_saves[0]['windowsPath'], r'C:\Users\wootc\Documents\My Games\Wootc Quest')
             with safety.target_home(overlay.account_for(home, None)) as safe_home:
