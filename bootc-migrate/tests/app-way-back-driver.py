@@ -185,15 +185,14 @@ def scenario(app, action: str, out: str, result: dict):
     if action == "go-back":
         migrate.go_back_row.emit("activated")
         yield lambda: getattr(migrate, "go_back_dialog", None) is not None
+        # The dialog's answer starts the command at once. Say so before the main
+        # loop runs again: `rollback` can restart the host within one look
+        # (run 52795296704).
+        command = flow.way_back_to.command
         migrate.go_back_dialog.emit("response", "go-back")
+        if flow.going_back:
+            print(f"go-back started: bootc-rebase {command} --reboot", flush=True)
         migrate.go_back_dialog.force_close()
-        # A command that fails at once ends before the next look: then only
-        # its notice is there.
-        yield lambda: flow.going_back or notices
-        if notices:
-            result["fail"] = f"go back failed: {notices[-1]}"
-            return
-        print(f"go-back started: bootc-rebase {flow.way_back_to.command} --reboot", flush=True)
         # Success restarts the host; a failure clears going_back with a notice.
         yield lambda: not flow.going_back
         result["fail"] = f"go back failed: {notices[-1] if notices else 'no notice'}"
