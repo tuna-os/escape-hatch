@@ -402,10 +402,16 @@ def scenario(app: Application, out: str):
     migrate.flow._changed()
     dakota = [o.id for o in migrate.flow.visible_offers].index("dakota")
 
+    # A refusal that also has lost hardware still says why it is refused.
     os.environ["FAKE_HOST_SCAN"] = "no"
+    os.environ["FAKE_HOST_CHANGES"] = "hardware"
     migrate.offer_rows[dakota].emit("activated")
     yield lambda: migrate.flow.step is MigrateStep.REVIEW
     assert not migrate.review_continue.get_sensitive()
+    assert migrate.flow.scan.hardware and migrate.flow.plan.ok
+    assert migrate.verdict_row.get_title() == strings.MIGRATE_INCOMPATIBLE
+    assert migrate.flow.scan.reasons[0] in migrate.verdict_row.get_subtitle()
+    assert not migrate.hardware_group.get_visible()
     # The picked system's logo and colour, until the user goes back.
     assert migrate.picked_logos[0].get_visible_child_name() == "logo"
     assert migrate._brand
@@ -418,7 +424,7 @@ def scenario(app: Application, out: str):
     yield None
     migrate.nav.pop()
     yield lambda: migrate.flow.step is MigrateStep.CHOOSE
-    del os.environ["FAKE_HOST_SCAN"]
+    del os.environ["FAKE_HOST_SCAN"], os.environ["FAKE_HOST_CHANGES"]
     assert migrate._brand == ""
 
     # Another desktop on another base, and a device without a driver: the

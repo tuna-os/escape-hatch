@@ -1395,7 +1395,7 @@ class MigratePages:
             self.verdict_row.set_subtitle(GLib.markup_escape_text(plain))
             self.verdict_icon.set_from_icon_name("dialog-warning-symbolic")
             technical.append(scan.error)
-        elif scan.hardware and plan.ok:
+        elif scan.compatible and scan.hardware and plan.ok:
             self.verdict_row.set_title(strings.MIGRATE_HARDWARE)
             self.verdict_row.set_subtitle(strings.MIGRATE_HARDWARE_BODY)
             self.verdict_icon.set_from_icon_name("dialog-warning-symbolic")
