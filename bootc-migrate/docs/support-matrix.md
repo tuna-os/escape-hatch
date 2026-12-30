@@ -30,6 +30,8 @@ Reference runs used below. The first two ran `e2e-tests.yml` in
 - nightly 51034481926 (2026-12-22, `main`, in this repository): cited only for
   the Bluefin Anaconda + LUKS2 cell (#167 B3) and the Fedora Workstation
   package cell. A nightly runs half of the cells.
+- `main` runs from 50270146255 (2026-12-18) to 52616253091 (2026-12-29): cited
+  for the tunaOS ring. [testing.md](testing.md#tunaos-desktop-ring) lists them.
 - `main` 51069946214 (2026-12-22), 52440730114 and 52616253091 (both
   2026-12-29): cited for the package-install cells and the Aurora cell.
   52567133627 (`main`) agrees for the Fedora Cloud, Ubuntu and Aurora cells.
@@ -174,7 +176,7 @@ the standard merge ([cross_family.rs](../crates/bootc-migrate-core/src/cross_fam
 | Same DE, any green route | **PROVEN** | gating cells (all GNOME→GNOME) green on main 33891928677 |
 | Cross-DE GNOME → KDE, no `--de-migrate` (aurora) | **PROVEN** (non-gating) | green on main 33891928677 |
 | Cross-DE GNOME → KDE with `--de-migrate` (aurora) | **PROVEN** (non-gating) | green on main 51069946214 (2026-12-22), 52440730114 and 52616253091 (2026-12-29), and in all 9 `main` runs that ran it from 51069946214, with the runner's `mcelog.service` failure allowed; red earlier in 50470680719 and 50784732196 |
-| Cross-DE + `--de-migrate` stash/restore (tunaOS ring, 4 cells) | **PROVEN** (non-gating) | all four green on main 33891928677. `xfce -> gnome` kept the target's system accounts (#531) on main 51270795525 (recorded 2026-12-23 in [ROADMAP.md](../ROADMAP.md)) |
+| Cross-DE + `--de-migrate` stash/restore (tunaOS ring, 4 cells) | **PROVEN** (non-gating) for niri → COSMIC and COSMIC → XFCE; **RED** for GNOME → niri and XFCE → GNOME | per-cell runs in [testing.md](testing.md#tunaos-desktop-ring). `xfce -> gnome` kept the target's system accounts (#531) on main 51270795525 (recorded 2026-12-23 in [ROADMAP.md](../ROADMAP.md)) |
 | `--de-migrate` on CoreMigration / ImageSwap / OstreeInstall | **UNPROVEN** | `--de-migrate` is exercised only in `ostree-rebase` E2E mode |
 
 ## The Dakota → Utah migration, per axis
