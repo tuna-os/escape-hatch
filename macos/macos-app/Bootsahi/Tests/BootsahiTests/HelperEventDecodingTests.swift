@@ -77,8 +77,10 @@ final class HelperEventDecodingTests: XCTestCase {
     func testCatalogFromFakeHelper() throws {
         let catalog = try Fixture.catalog
         XCTAssertEqual(catalog.defaultTarget, "yellowfin:gnome:linux/amd64")
-        XCTAssertEqual(catalog.desktops.map(\.id), ["gnome", "kde", "niri"])
+        XCTAssertEqual(catalog.desktops.map(\.id), ["gnome", "kde", "niri", "xfce"])
         XCTAssertEqual(catalog.targets.first?.compressedSize, 1_625_549_436)
+        XCTAssertEqual(catalog.targets.first?.tested, "passed")
+        XCTAssertEqual(catalog.withheld?.map(\.id), ["skipjack:gnome:linux/amd64"])
     }
 
     func testUnknownEventIsTolerated() throws {

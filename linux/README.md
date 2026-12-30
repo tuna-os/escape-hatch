@@ -12,6 +12,10 @@ Its start page offers two modes:
   the image of the system that the user picks, with `bootc-rebase` from
   [`../bootc-migrate/`](../bootc-migrate/), run on the host.
 
+Each list of systems says which computer it is for and leads to the other: the
+move list is **For This Computer**, and the USB writer's is **For a Different
+Computer**.
+
 The general screens name no system. TunaOS appears where it names a system that
 the app offers, or that the user picked (`tests/test_strings.py`).
 
@@ -267,6 +271,13 @@ signer. An image signed with a key needs the helper on the command line
 
 The tests use a fake helper. An ISO of a real custom image, built and written
 with this app, is unproven (#212).
+
+## Tested and untested images
+
+Step 1 labels an image that no installation test covers "Not tested", with
+the reason, and repeats it before it erases a USB stick. An image that failed
+its test is never listed. The helper's `catalog`
+event has the results; see [`../helper/PROTOCOL.md`](../helper/PROTOCOL.md).
 
 ## Links from iso.tunaos.org
 

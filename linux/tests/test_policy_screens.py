@@ -4,6 +4,8 @@ policy (rules.py). The policy is injected: no test reads the host's /etc."""
 import json
 import os
 import re
+from dataclasses import replace
+from datetime import date
 from urllib.parse import quote
 
 import pytest
@@ -11,7 +13,7 @@ from conftest import HERE
 from test_controller import controller
 
 from tunaos_media_writer import strings
-from tunaos_media_writer.catalog import Catalog, Desktop, InstallerPin, Target
+from tunaos_media_writer.catalog import Base, Catalog, Desktop, InstallerPin, Target
 from tunaos_media_writer.flow import FileDestination, Flow, Notice, Source, Step
 from tunaos_media_writer.host import Host
 from tunaos_media_writer.migrate import MigrateFlow, MigrateStep, load_offers
@@ -483,3 +485,23 @@ def test_a_request_file_with_the_cell_of_another_allowed_image(tmp_path):
     flow.catalog_loaded(catalog(PIN))
     source = from_request(request(tmp_path, image=GNOME_REF, cell=PIN.ref, digest=DIGEST))
     assert flow.refusal(source) is Notice.NOT_ALLOWED
+
+
+# -- with the catalog's test results ------------------------------------
+def test_the_limit_keeps_the_test_results():
+    full = catalog()
+    full.withheld, full.tested_on = {"x:gnome:linux/amd64": "It failed."}, date(2026, 12, 1)
+    flow = Flow(rules=Rules(only(KDE)))
+    flow.catalog_loaded(full)
+    assert flow.offered.withheld == full.withheld and flow.offered.tested_on == full.tested_on
+
+
+def test_an_untested_default_image_is_still_preselected():
+    full = catalog()
+    full.targets = tuple(replace(t, untested=t.id == KDE) for t in full.targets)
+    full.bases = (Base("yellowfin", "Yellowfin"),)
+    flow = Flow(rules=Rules(Policy(default_image=KDE), platform="linux/amd64"))
+    flow.catalog_loaded(full)
+    offered = flow.offered
+    assert offered.default_desktop("linux/amd64") == "kde"
+    assert offered.default_base_for("kde", "linux/amd64") == "yellowfin"
