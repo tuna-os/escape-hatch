@@ -41,6 +41,7 @@ commands:
   check-image (--image REF [SIGNER] | --bootables OWNER/ID) [--platform linux/amd64|linux/arm64]
   build (--target ID | --request FILE | --image REF [SIGNER] | --bootables OWNER/ID) --out PATH [--platform linux/amd64|linux/arm64] [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]
   medium --cell REF --out PATH [--resume] [--layout-name NAME]
+  listings
   systems
   system --id ID [--out PATH]
   drives [--exclude PATH]
@@ -204,6 +205,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 			}
 			return medium(ctx, em, stderr, *cell, *out, *resume, *layoutName)
 		}
+	case "listings":
+		cmd = listListings
 	case "systems":
 		cmd = listSystems
 	case "system":
@@ -288,6 +291,9 @@ func build(ctx context.Context, em *protocol.Emitter, stderr io.Writer, target, 
 		c, err := catalog.Load(ctx, baseURL, em.Warn)
 		if err != nil {
 			return protocol.Wrap(protocol.KindNetwork, err, "Could not load the list of images.")
+		}
+		if note, held := c.WithheldNote(target); held {
+			return protocol.Errorf(protocol.KindUsage, "%s is not offered. %s", target, note)
 		}
 		t, ok := c.Lookup(target)
 		if !ok {

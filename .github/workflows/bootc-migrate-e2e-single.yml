@@ -104,11 +104,11 @@ on:
         type: boolean
       app_flatpak_run:
         description: >-
-          package-install with package_undo or package_commit, or the
-          E2E_APP_MOVE knob: the id of a linux.yml run. Its Flatpak is
-          installed in the VM, and the app does the step (the "Go back" or
-          "Remove" row, or the move itself) instead of the bootc-rebase
-          command (tests/app-way-back-driver.py).
+          package-install with package_undo or package_commit,
+          composefs-migrate, or the E2E_APP_MOVE knob: the id of a linux.yml
+          run. Its Flatpak is installed in the VM, and the app does the step
+          (the "Go back" or "Remove" row, or the move itself) instead of the
+          bootc-rebase command (tests/app-way-back-driver.py).
         required: false
         default: ""
       expect_os_id:
@@ -388,6 +388,16 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+      # On success too: a passed run is proof only with its pictures.
+      - name: Upload the app's screenshots
+        if: ${{ always() && inputs.app_flatpak_run != '' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: app-screenshots
+          path: bootc-migrate/app-shots/
+          if-no-files-found: warn
+          retention-days: 30
+
       - name: Failure triage into job summary
         if: failure()
         run: |
@@ -440,7 +450,6 @@ jobs:
           name: e2e-single-logs
           path: |
             bootc-migrate/e2e-run.log
-            bootc-migrate/app-shots/
             bootc-migrate/qemu.log
             bootc-migrate/ovmf_vars.fd
           if-no-files-found: warn

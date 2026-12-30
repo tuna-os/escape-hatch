@@ -67,7 +67,7 @@ def test_dakota_images_do_not_claim_a_fedora_base():
     "windows/README.md",
     "windows/docs/user-guide.md",
     "windows/pages/mok/index.html",
-    "macos/macos-app/Bootsahi/Sources/Bootsahi/Views/WelcomeView.swift",
+    "macos/macos-app/Bootsahi/Sources/Bootsahi/Views/ModeChooserView.swift",
 ])
 def test_user_docs_do_not_name_a_system_the_pickers_lack(path):
     """No picker shows "Dakota", so a guide that names it sends users to a
@@ -257,3 +257,50 @@ def test_ohio_nvidia_is_an_experimental_twin_of_ohio():
     assert {o["imageRef"] for o in nvidia["platforms"].values()} == {"ghcr.io/tuna-os/ohio-nvidia:stable"}
     assert nvidia["platforms"]["windows-x86_64"]["status"] == "experimental"
     assert (nvidia["backend"], nvidia["desktop"]) == (base["backend"], base["desktop"])
+
+
+# The ids that links (`migrate?image=ID`) and policies use. They never change.
+SHIPPED_IDS = """
+    bluefin yellowfin-gnome yellowfin-kde bonito-gnome bonito-kde yellowfin-xfce bonito-niri skipjack-gnome
+    albacore-gnome aurora bazzite grouper-gnome flounder-gnome-sid dakota dakota-nvidia ohio ohio-nvidia bonito-xfce
+    marlin-niri marlin-gnome bazzite-nvidia-open bazzite-nvidia bazzite-deck flounder-gnome bluefin-lts
+    bluefin-nvidia-open aurora-dx razorfin razorfin-dx
+""".split()
+
+
+def test_shipped_ids_are_all_still_present():
+    assert set(SHIPPED_IDS) - {e["id"] for e in CATALOG["entries"]} == set()
+
+
+def test_entry_without_a_listing_or_a_reason_is_refused(doc):
+    e = entry(doc, "bluefin")
+    e.pop("listing", None)
+    e.pop("noListing", None)
+    assert errors(doc)
+
+
+def test_entry_with_both_a_listing_and_a_reason_is_refused(doc):
+    entry(doc, "bluefin").update(listing="ublue-os/bluefin", noListing="Not listed.")
+    assert errors(doc)
+
+
+@pytest.mark.parametrize("key", ["bluefin", "ublue-os/", "/bluefin", "ublue-os/Bluefin", "a/b/c", "ublue-os/bluefin\n"])
+def test_malformed_listing_is_refused(doc, key):
+    e = entry(doc, "bluefin")
+    e.pop("noListing", None)
+    e["listing"] = key
+    assert errors(doc)
+
+
+def test_empty_reason_is_refused(doc):
+    e = entry(doc, "bluefin")
+    e.pop("listing", None)
+    e["noListing"] = ""
+    assert errors(doc)
+
+
+def test_two_entries_with_the_same_listing_are_refused(doc):
+    for eid in ("bluefin", "aurora"):
+        entry(doc, eid).pop("noListing", None)
+        entry(doc, eid)["listing"] = "ublue-os/bluefin"
+    assert any("listing ublue-os/bluefin" in e for e in errors(doc))

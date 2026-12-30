@@ -16,13 +16,8 @@ BASE = (ROOT / "tests/package-base.sh").read_text()
 HARNESS = (ROOT / "tests/run-e2e.sh").read_text()
 
 
-def albacore_xfce_to_gnome(key):
-    """The value of one key of the albacore xfce -> gnome cell."""
-    return cell_value('"tunaOS albacore xfce -> gnome (OstreeDeploy, --de-migrate)"', key)
-
-
-def cell_value(cell_name, key):
-    """The value of one key of the scenario with this name, as written."""
+def scenario_value(cell_name, key):
+    """The value of one key of one e2e cell."""
     scenarios = (ROOT / ".github/e2e-scenarios.yml").read_text()
     cell = scenarios.split(f"- name: {cell_name}\n", 1)[1].split("\n- name:", 1)[0]
     (value,) = [
@@ -45,7 +40,7 @@ class HarnessRegressions(unittest.TestCase):
             ("allow_failure", "true"),
         ):
             with self.subTest(key=key):
-                self.assertEqual(cell_value(name, key), expected)
+                self.assertEqual(scenario_value(name, key), expected)
 
     def test_a_move_that_the_app_did_not_finish_fails_the_cell(self):
         # app_drive always exits 0, so the app's own RESULT line decides.
@@ -65,6 +60,59 @@ class HarnessRegressions(unittest.TestCase):
                     capture_output=True,
                 )
                 self.assertEqual(Path(directory, "e2e-migrate.rc").read_text(), f"MIGRATE_RC={expected}\n")
+
+    def run_go_back(self, start, end, app_flatpak, **outputs):
+        # A piece of the harness's rollback test, with the guest and the app
+        # replaced by stubs that record each call.
+        stubs = """
+set -euo pipefail
+CFS_KARG_RE='composefs='; SSH_OPTS=; ORIG_BOOTORDER=1,2; ROLLBACK_BOOTORDER=2,1
+step() { :; }; sleep() { :; }; capture_boot_id() { echo id; }
+assert_boot_id_changed() { :; }; wait_for_ssh_with_msg() { :; }; fetch_app_shots() { :; }
+ssh() { echo "ssh ${!#}" >>"$CALLS"; case "${!#}" in *cmdline*) echo "$CMDLINE" ;; esac; }
+app_way_back() {
+    echo "app $1" >>"$CALLS"
+    case "$1" in probe) echo "$PROBE" ;; *) echo "$GO_BACK" ;; esac
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            calls = Path(directory, "calls")
+            calls.touch()
+            result = subprocess.run(
+                ["bash", "-c", stubs + HARNESS[start:end]],
+                env={**os.environ, "CALLS": str(calls), "E2E_APP_FLATPAK": app_flatpak, **outputs},
+                capture_output=True,
+            )
+            return result.returncode, calls.read_text()
+
+    def test_a_composefs_move_goes_back_through_the_app(self):
+        start = HARNESS.index("\ndone\n", HARNESS.index('ROLLBACK_BOOTORDER="$FEDORA')) + 6
+        end = HARNESS.index("\nsleep 3\n", start)
+        ok, started = "RESULT ok way back offered", "go-back started"
+        code, calls = self.run_go_back(start, end, "app.flatpak", PROBE=ok, GO_BACK=started)
+        self.assertEqual((code, calls), (0, "app probe\napp go-back\n"))
+        for probe, go_back in (
+            ("RESULT fail no way back", started),
+            (ok, "RESULT fail no row"),
+            (ok, f"{started}\nRESULT fail go back failed"),
+        ):
+            with self.subTest(probe=probe, go_back=go_back):
+                code, _ = self.run_go_back(start, end, "app.flatpak", PROBE=probe, GO_BACK=go_back)
+                self.assertNotEqual(code, 0)
+        code, calls = self.run_go_back(start, end, "")
+        self.assertEqual(code, 0)
+        self.assertIn("efibootmgr --bootorder 2,1", calls)
+        self.assertNotIn("app ", calls)
+
+    def test_going_back_from_the_app_survives_one_more_restart(self):
+        start = HARNESS.index("    # Going back is permanent")
+        start = HARNESS.rindex("\nif ", 0, start)
+        end = HARNESS.index("\nfi\n", start) + 4
+        for cmdline, passes in (("ostree=/a", True), ("composefs=abc", False), ("quiet", False)):
+            with self.subTest(cmdline):
+                code, calls = self.run_go_back(start, end, "app.flatpak", CMDLINE=cmdline)
+                self.assertEqual(code == 0, passes)
+                self.assertIn("systemctl reboot", calls)
 
     def boot_state(self, grubenv):
         # The real boot_state_snapshot (#167), with ssh replaced by a local
@@ -728,6 +776,8 @@ class KnownFlakeSignature(unittest.TestCase):
     def test_harness_decides_the_signature_opt_out_from_the_target(self):
         # The matrix, the single-cell workflow and the `just e2e*` recipes all
         # run run-e2e.sh. It decides alone, so no caller can forget to opt out.
+        decision_start = HARNESS.index('\ncase "$VM_TARGET_IMAGE" in\n    ghcr.io/tuna-os/')
+        decision_end = HARNESS.index("\nesac\n", decision_start) + len("\nesac\n")
         migration_step = HARNESS.index('step "=== Running migration inside VM ==="')
         start = HARNESS.index('if [ "$IS_PACKAGE_INSTALL" = true ]; then', migration_step)
         end = HARNESS.index("\n# #256:", start)
@@ -741,6 +791,7 @@ class KnownFlakeSignature(unittest.TestCase):
                 "E2E_PACKAGE_CROSS_FAMILY=0",
                 'VM_TARGET_IMAGE="$1"',
                 'E2E_MODE="$2"',
+                HARNESS[decision_start:decision_end],
                 command_builder,
                 'printf "%s\\n" "$MIGRATE_CMD"',
             ]
@@ -759,7 +810,10 @@ class KnownFlakeSignature(unittest.TestCase):
             ("ghcr.io/projectbluefin-evil/dakota:stable", True),
             ("example.com/ghcr.io/projectbluefin/dakota:stable", True),
             ("ghcr.io/projectbluefin/utah:testing", True),
-            ("ghcr.io/bootcrew/opensuse-bootc:latest", True),
+            ("ghcr.io/bootcrew/opensuse-bootc:latest", False),
+            ("ghcr.io/bootcrew/ubuntu-bootc:latest", True),
+            ("ghcr.io/ublue-os/bluefin:gts", False),
+            ("quay.io/fedora/fedora-bootc:44", True),
             ("ghcr.io/tuna-os-fork/marlin:gnome", True),
             ("ghcr.io/tuna-os/marlin:gnome", False),
         ]:
@@ -777,6 +831,35 @@ class KnownFlakeSignature(unittest.TestCase):
                         self.assertEqual(command.startswith(f"{opt_out}=1 "), opted_out)
                         self.assertEqual(command.count(opt_out), int(opted_out))
                         self.assertIn(f"--target-image {target} ", command)
+
+
+    def test_every_route_uses_the_signature_opt_out(self):
+        # A command that installs $VM_TARGET_IMAGE and leaves the opt-out away
+        # fails on every third-party target. --plan checks no signature.
+        commands = [
+            line
+            for line in HARNESS.splitlines()
+            if "--target-image '$VM_TARGET_IMAGE' --target-backend" in line
+            and "--plan" not in line
+        ]
+        self.assertEqual(len(commands), 6)
+        for line in commands:
+            self.assertRegex(line.strip(), r'^"\$\{?SIGNATURE_ENV\}?')
+
+    def test_every_route_refuses_before_its_real_run(self):
+        real_runs = [
+            'step "=== ostree-rebase: running bootc-rebase',
+            'step "=== composefs-to-ostree: running bootc-rebase',
+            'step "=== image-swap: running bootc-rebase',
+        ]
+        for real_run in real_runs:
+            before = HARNESS[: HARNESS.index(real_run)].rstrip().splitlines()[-1]
+            with self.subTest(route=real_run):
+                self.assertIn("assert_signer_refusals ", before)
+        shared = HARNESS[HARNESS.index('step "=== Running migration inside VM ==="') :]
+        shared = shared[: shared.index('root@localhost "$MIGRATE_CMD"')]
+        self.assertIn("bootc-rebase --source-backend package", shared.split("assert_signer_refusals ")[1])
+        self.assertIn("bootc-migrate --force", shared.split("assert_signer_refusals ")[2])
 
 
 class MislabeledPaths(unittest.TestCase):
@@ -884,12 +967,31 @@ E2E_ALLOWED_MISLABELED="{allowed}"
     def test_albacore_xfce_to_gnome_allows_no_path_in_etc(self):
         # #531 allowed the hashes file. The relabel fix is on albacore:gnome
         # (tunaOS#6361), so only /var/home is allowed now.
-        allowed = albacore_xfce_to_gnome("allowed_mislabeled")
+        allowed = scenario_value(
+            '"tunaOS albacore xfce -> gnome (OstreeDeploy, --de-migrate)"',
+            "allowed_mislabeled",
+        )
         for path, expected_rc in [
             (self.HASHES, 1),
             ("/var/home/user/x", 0),
             ("/etc/foomatic/hashes.d/other", 1),
             (self.HASHES + ".bak", 1),
+            ("/etc/passwd", 1),
+        ]:
+            with self.subTest(path):
+                rc, lines = self.run_selinux_section([path], allowed=allowed)
+                self.assertEqual(rc, expected_rc, lines)
+
+    def test_fedora_to_bluefin_allows_only_homebrew(self):
+        # #972: Bluefin's brew-setup.service unpacks Homebrew after the move.
+        allowed = scenario_value(
+            "Fedora Workstation -> Bluefin (package install)", "allowed_mislabeled"
+        )
+        for path, expected_rc in [
+            ("/var/home/linuxbrew", 0),
+            ("/var/home/linuxbrew/.linuxbrew/bin/brew", 0),
+            ("/var/home/linuxbrew-other", 1),
+            ("/var/home/user/x", 1),
             ("/etc/passwd", 1),
         ]:
             with self.subTest(path):
@@ -1093,7 +1195,10 @@ journalctl() {{
         # #531: mcelog fails because of the runner's CPU, and the branding
         # contract fails on the unmigrated image too. libstoragemgmt did not
         # fail there, so it must still fail the cell.
-        allowed = albacore_xfce_to_gnome("allowed_failed_units")
+        allowed = scenario_value(
+            '"tunaOS albacore xfce -> gnome (OstreeDeploy, --de-migrate)"',
+            "allowed_failed_units",
+        )
         for unit, expected_rc in [
             ("mcelog.service", 0),
             ("tunaos-branding-contract.service", 0),

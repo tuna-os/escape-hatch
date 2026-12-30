@@ -86,6 +86,43 @@ Error kinds with extra fields:
    builder-config facet order. GUIs show standard/generic targets for the host
    architecture by default.
 
+   The event also says what was tested. tunaOS computes `offer.app` in the
+   snapshot from its installation tests (`docs/build-pipeline.md` there). The
+   helper adds one rule: a pass counts only for the installer that was tested.
+   The nightly test uses a prepared installer image, so its pass counts only
+   for a target with `installer`. For the other targets the app builds the
+   installer, and only a browser receipt of that same target counts. A receipt
+   comes from a 64-bit Intel or AMD PC without an NVIDIA driver, so it never
+   counts for ARM, x86-64-v2 or NVIDIA.
+
+   ```
+   {"event":"catalog",...,"generatedAt":"2026-12-22T06:00:00Z",
+    "targets":[{...,"tested":"untested","testNote":"No test has installed ...","variant":"NVIDIA"}],
+    "withheld":[{"id":"hummingbird:gnome:linux/amd64","note":"It failed ..."}]}
+   ```
+
+   - `tested`: `passed` or `untested`. Absent when the snapshot has no test
+     results: an app then claims nothing and lists the target as before. An
+     app reads any other value as `untested`.
+   - `testNote`: a text for people. It says which test passed and when, and if
+     it installed another build of the image. For an untested target it gives
+     the reason, for example a pass with another installer.
+   - `variant`: what sets the target apart from the standard image for a
+     64-bit PC. Absent for that image.
+   - `withheld`: targets that failed their last test or have a known defect.
+     They are not in `targets`. An app never offers them; `build --target`
+     refuses them with a `usage` error.
+   - `generatedAt`: when the snapshot was made.
+
+   To make a USB stick, an app lists an untested target like any other, with
+   the label "Not tested" and its `testNote`. It repeats the label before it
+   erases the stick. There is no switch. `defaultTarget` is an untested
+   target only when the website's documents have no tested one. To move a
+   computer, an app is stricter: it hides untested systems until the person
+   asks for them. To install beside macOS, it never offers them. "Not
+   tested" is our word. "Preview" is a project's own word about its system.
+   An app does not use "Experimental" for either.
+
    A target whose snapshot entry carries a pinned prepared installer image
    also carries it, with all six fields:
 
@@ -454,6 +491,24 @@ Error kinds with extra fields:
      checks the image signature, and the key file must have the hash that
      the catalog names.
 
+   `listings` emits every listing that this item does not refuse without
+   `--platform`, project by project in the order of the site:
+
+   ```
+   {"event":"listings","listings":[{"listing":"ublue-os/bazzite","name":"Bazzite","variant":"",
+    "displayName":"Bazzite","summary":"...","variantNote":"...","desktop":"kde","desktopName":"KDE Plasma",
+    "base":"Fedora","family":"universal-blue","familyName":"Universal Blue","familySummary":"...",
+    "experimental":false,"recommended":true,"logo":"https://raw.githubusercontent.com/...",
+    "logoDark":"","color":"#8a2be2"}]}
+   ```
+
+   The catalog gets the same check, with the same errors. Servers and base
+   images have the desktop `none`. `logo` and `logoDark` (for a dark
+   background) are `""` unless they are https links to an `.svg` or `.png` on
+   `raw.githubusercontent.com`; an app still checks what it downloads. `color`
+   is `#rrggbb` or `""`. The list only shows what there is: when the user
+   picks a listing, run `check-image --bootables` before step 2.
+
 9. `systems` and `system --id ID [--out PATH]`: systems of the Bootables
    catalog that are not bootc images, such as Ubuntu Core Desktop and
    Vanilla OS. bootc cannot install them, so there is nothing to build. The
@@ -520,7 +575,9 @@ tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64
   with that desktop and base selected when step 1 offers them. Any catalog
   target is accepted, including other editions and platforms than step 1
   shows; the app builds exactly the linked id, or fetches the linked cell
-  (see below).
+  (see below). Test results count here too (item 2): a `withheld` target is
+  refused with its `note`, also when the link names a `cell`. An `untested`
+  one is accepted and labelled "Not tested".
 - The link may name a cell: `...&cell=REF&digest=sha256:...`. `cell` names
   the prepared installer image to fetch instead of an ISO build. `digest`
   its manifest; the app refuses a staged file whose manifest differs. A
@@ -592,8 +649,8 @@ tunaos-media-writer://build?bootables=ublue-os%2Fbazzite
   signer.
 - The app runs `check-image --bootables OWNER/ID`. When the check passes,
   the app shows step 2, as for a `target` link. The app shows the
-  `displayName` of the `bootables` event. It says that the image does not
-  come from TunaOS. It names the repository that signed the image (the
+  `displayName` of the `bootables` event. On Linux and Windows it says that
+  the image does not come from TunaOS. It names the repository that signed the image (the
   `signedBy` of the `signature` event). The app never starts a build or a
   write. The user still picks the drive and confirms the erase.
 - The build is `build --bootables OWNER/ID`. The helper reads the catalog

@@ -37,9 +37,9 @@ async function stub(page, doc, { deviceMemory = 16 } = {}) {
   }, { deviceMemory });
 }
 
-async function openQuick(page, doc, options) {
+async function openQuick(page, doc, options, url = "/") {
   await stub(page, doc, options);
-  await page.goto("/");
+  await page.goto(url);
   await page.waitForFunction(() => window.tboxQuickRoute && document.querySelectorAll("#quick-desktops input").length > 0);
 }
 
@@ -47,7 +47,10 @@ test.describe("legacy ISO build as the fallback", () => {
   test.describe.configure({ timeout: 120_000 });
 
   test("a pinned, buildable cell defaults to the installer image and labels the old build as the fallback", async ({ page }) => {
-    await openQuick(page, catalog({ pinned: true }));
+    // Not the default image: whether that one has a receipt changes with the results.
+    const buildable = snapshot.targets.find((t) => t.qualification.status === "qualified" && !t.qualification.inheritedFrom &&
+      t.target.platform === "linux/amd64" && t.target.flavor === "kde" && t.offer?.app?.state !== "withheld");
+    await openQuick(page, catalog({ pinned: true }), {}, `/?image=${encodeURIComponent(buildable.publication.ref.replace("ghcr.io/", ""))}`);
     const route = await page.evaluate(() => window.tboxQuickRoute());
     expect(route.kind).toBe("installer");
     await expect(page.locator("#quick-download")).toHaveText("Download the installer image");

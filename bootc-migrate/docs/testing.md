@@ -285,17 +285,22 @@ Planned items per milestone:
 Design rules: create new cells for new capabilities.
 Use `E2E_MODE` flags in the shared harness. Run cells locally with `just e2e*`.
 
-Phase 2 refuses an image that no trusted signer signed. These targets always
-take the strict check:
+Every route refuses an image that no trusted signer signed. These targets
+always take the strict check:
 
-- all images in `ghcr.io/tuna-os/`
-- `ghcr.io/projectbluefin/dakota` and `ghcr.io/projectbluefin/dakota-nvidia`,
-  with a tag or a digest.
+- all images in `ghcr.io/tuna-os/` and `ghcr.io/ublue-os/`
+- `ghcr.io/projectbluefin/dakota` and `ghcr.io/projectbluefin/dakota-nvidia`
+- `arch-bootc`, `debian-bootc` and `opensuse-bootc` of `ghcr.io/bootcrew/`
 
 For every other target, `tests/run-e2e.sh` sets
 `BOOTC_MIGRATE_ALLOW_UNSIGNED=1` in the VM. You do not have to export it.
-If the check refuses a Dakota image, it also refuses that image for users. Do
-not add the opt-out to make the cell pass.
+If the check refuses an image of the list above, it also refuses that image
+for users. Do not add the opt-out to make the cell pass.
+
+Before the real move, each cell also asks its route for an unsigned image and
+for an image of another signer, without the opt-out. Both must be refused for
+their signature, and the boot state must stay the same. After the move, the
+new system must follow the tag of the target.
 
 ## TUI testing (three layers)
 
@@ -453,7 +458,7 @@ have run there.
 | `tunaOS marlin gnome -> utah (cross-family composefs -> ostree, OstreeInstall)` | all three | no | `FAIL: BootNext=, target=0007` | not classified |
 | `tunaOS marlin gnome -> utah (cross-family composefs, ImageSwap)` | 52412698486, 52440730114 | no | Exit 1. Last phase banner: `image-swap: running bootc-rebase --target-backend composefs --accept-cross-base` | not classified |
 | `utah -> utah (ostree -> composefs, btrfs on LUKS)` | 52412698486, 52440730114 | no | `failed to rebuild the composefs initrd ... dracut failed (exit status: 1): cp: error writing '/run/bootc-migrate/esp-migration/EFI/Linux/bootc_composefs-...` (cut off before the errno) | not classified |
-| `Fedora Workstation -> Bluefin (package install)` | 52368262120, 52440730114. Cancelled in 52412698486 | no | Health check: `first-boot verify probe reported: FINDINGS 20`, and about 6,190 mislabeled paths | not classified. The cancellation is the concurrency effect above |
+| `Fedora Workstation -> Bluefin (package install)` | 52368262120, 52440730114. Cancelled in 52412698486 | no | Health check: `first-boot verify probe reported: FINDINGS 20`, and about 6,190 mislabeled paths | image behaviour: `brew-setup.service` unpacks Homebrew after the move and sets no labels. The cell now allows `/var/home/linuxbrew`. Fix unproven, see below (#972). The cancellation is the concurrency effect above |
 | `utah -> ohio (ostree -> composefs, btrfs on LUKS)` | none. Cancelled in 52412698486 | no | Cancelled by the 03:24 dispatch | concurrency |
 
 The two `OstreeInstall` cells from `dakota` share a cause (#912). It was read
@@ -481,6 +486,14 @@ writable itself.
 It is an inference that the #899 runs failed for this reason: they printed the
 same assertions, but their logs were not read. This fix is unproven until both
 cells run green with KVM. The later steps of these cells did not run.
+
+Run 52740080585 on `main` showed 6197 paths in `/var/home/linuxbrew` with the
+label `home_root_t` in the `Fedora Workstation -> Bluefin` cell (#972). The
+Fedora source has no Homebrew. The `brew-setup.service` of `ublue-os/brew`
+copies it there on the first boot and runs no `restorecon`. It is an inference
+from that unit that it wrote these paths. The cell now allows
+`/var/home/linuxbrew` only. The allowance is unproven until the cell runs green
+with KVM. Other findings of the cell are not allowed.
 
 A cell that is "not classified" can be
 a product bug. `allow_failure` only keeps it from gating. The B7 and E4 fixes are

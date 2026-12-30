@@ -230,13 +230,18 @@ The window shows one page at a time, in the order of the Linux and macOS apps.
    The window does not choose a system. Only the `DefaultImage` policy can.
    On a channel that offers only tested systems, the engine also lists the
    brand's untested ones, marked `experimental` and not admitted (#313).
-   The **Show experimental** switch above the list appears only then and
+   The **Show untested systems** switch above the list appears only then and
    starts off. Turned on, it shows them with a warning that they have not
    passed an install test, and a plan for one sets `allowExperimental`. The
    engine binds such a plan only to an image it marked `experimental`, and
    `gateScenario` takes only the brand's own untested entries. A trusted
    `images.json`, an organization's image list or a bundled image offers no
    switch.
+   A listed system that cannot move onto this PC shows its reason, and Next
+   stays off. **Write a USB installer** below the reason opens the writer, with
+   that system selected when the writer lists it (#945). When it does not, the
+   writer selects nothing and says that the system is not available there. The
+   button is absent where policy turns the writer off.
 3. Apps and appearance: the familiar Windows appearance, and the apps that
    the engine detected on this PC.
 4. Account and disk: user name, password, computer name, drive, disk size
@@ -799,7 +804,7 @@ booleans JSON booleans, and passwords strings. Never log request payloads.
 
 | Type/call | JSON object fields and constraints |
 |---|---|
-| `InstallConfig` / `StartInstall` | `imageRef:string`, `diskSizeGB:integer`, `username:string`, `password:string`, `hostname:string`, `bootloader:string` (`auto`, `grub2`, `systemd-boot`), `composeFs:boolean`, `storageDrive:string` (letter without colon; legacy empty means C), `encryption:string` (`none`, `luks-passphrase`, or currently refused `tpm2-luks`), `luksPassphrase:string` (required for `luks-passphrase`; no control characters), `windowsLook:boolean`, `flatpaks:array<string>` (checked detected apps; each must be in the engine's own detection, no duplicates, at most 64; empty installs none); optional `replaceWindows:boolean` is the "Replace Windows" choice (absent means false: install beside Windows); optional `allowExperimental:boolean` is the **Show experimental** choice (absent means false), and lets the plan name an image that the engine marked `experimental`; optional `sessionConsent:object<string,boolean>` is per-app opt-in, optional `profileAccounts:array<ProfileAccount>` is the reviewed complete mapping, optional `faultInject:string` is a test-only boundary |
+| `InstallConfig` / `StartInstall` | `imageRef:string`, `diskSizeGB:integer`, `username:string`, `password:string`, `hostname:string`, `bootloader:string` (`auto`, `grub2`, `systemd-boot`), `composeFs:boolean`, `storageDrive:string` (letter without colon; legacy empty means C), `encryption:string` (`none`, `luks-passphrase`, or currently refused `tpm2-luks`), `luksPassphrase:string` (required for `luks-passphrase`; no control characters), `windowsLook:boolean`, `flatpaks:array<string>` (checked detected apps; each must be in the engine's own detection, no duplicates, at most 64; empty installs none); optional `replaceWindows:boolean` is the "Replace Windows" choice (absent means false: install beside Windows); optional `allowExperimental:boolean` is the **Show untested systems** choice (absent means false), and lets the plan name an image that the engine marked `experimental`; optional `sessionConsent:object<string,boolean>` is per-app opt-in, optional `profileAccounts:array<ProfileAccount>` is the reviewed complete mapping, optional `faultInject:string` is a test-only boundary |
 | `PrepareNativeInstall` | Same install object **except** `sessionConsent` and `faultInject` are forbidden. Object only, at most 16 KiB; unknown/duplicate/null fields and values of the wrong type refused. The shell sends `replaceWindows` and `allowExperimental` only when true. Nonempty image, username, password and storage drive and positive disk size required. Admission further checks policy, image and physical storage observations |
 | `ProfileAccount` | `{"windowsDir":"<observed raw profile directory>","linuxUser":"<reviewed account name>"}`; only Linux account names are editable, all discovered profiles must remain represented, and duplicates/invalid/reserved names refuse |
 | `GetNativeInstallSpace` | `{"imageRef":"<observed ref>","storageDrive":"C"}`; must name one admitted image/drive from the last configuration read |

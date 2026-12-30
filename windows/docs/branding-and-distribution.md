@@ -116,7 +116,7 @@ fields:
   `app/branding/<brand>/images.json` can omit `catalog`. TunaOS does this:
   `catalog_sync.py` generates its list, the proven images first and then the
   experimental ones, which the alpha channel hides behind
-  **Show experimental** (see
+  **Show untested systems** (see
   [architecture-boundary.md](architecture-boundary.md)).
 - `defaultImage`: pre-selected card.
 - `policyKey`: the Group Policy key below `HKLM\SOFTWARE\Policies`. Each brand

@@ -65,6 +65,12 @@ public struct Job: Equatable, Sendable {
         self.destination = destination
     }
 
+    /// The steps of this job. A ready-made installer needs no build, and a
+    /// saved file is neither written to a stick nor read back.
+    public var parts: [ProgressStage.Part] {
+        [.download] + (source.isReadyMade ? [] : [.build]) + (writesDrive ? [.write, .check] : [])
+    }
+
     public var writesDrive: Bool {
         if case .drive = destination { return true }
         return false
@@ -107,6 +113,31 @@ public enum ProgressStage: Equatable, Sendable {
         }
     }
 
+    /// The list under the progress bar: what a job does, in order.
+    public enum Part: Equatable, Sendable {
+        case download, build, write, check
+
+        public var label: String {
+            switch self {
+            case .download: return Strings.partDownload
+            case .build: return Strings.partBuild
+            case .write: return Strings.partWrite
+            case .check: return Strings.partCheck
+            }
+        }
+    }
+
+    /// Nil before the first step has begun.
+    public var part: Part? {
+        switch self {
+        case .preparing: return nil
+        case .downloading: return .download
+        case .building: return .build
+        case .waitingForPermission, .writing: return .write
+        case .verifying: return .check
+        }
+    }
+
     init(_ phase: HelperPhase) {
         switch phase {
         case .download: self = .downloading
@@ -144,6 +175,11 @@ public enum FlowAction: Equatable, Sendable {
     /// it from the signed Bootables catalog: opens step 2 like a target link.
     case openSystem(OtherSystem)
     case systemsLoaded([OtherSystem])
+    case listingsLoaded([Listing])
+    case listingsFailed(HelperFailure)
+    /// Opens the page of a system of the list, or closes it. Its image is
+    /// checked when the person goes on (`FlowController.open(bootables:)`).
+    case selectListing(String?)
     /// A Bootables link the helper refused: nothing is selected.
     case bootablesRefused(String)
     /// A link arrived during a build or write.
@@ -220,6 +256,11 @@ public struct FlowState: Equatable, Sendable {
     /// Systems that are not bootc images, by name. Empty until they are
     /// loaded, and when they could not be.
     public var systems: [OtherSystem] = []
+    /// The systems of the signed Bootables catalog, project by project.
+    public var listings: [Listing] = []
+    public var listingsError: HelperFailure?
+    /// The system whose page is open, and whose look the window takes.
+    public var selectedListing: String?
     /// Overrides the desktop/base/platform choice: a build-request.json, or
     /// the exact catalog target a link opened (editions included).
     public var request: BuildSource?
@@ -245,6 +286,10 @@ public struct FlowState: Equatable, Sendable {
 
     // 4. Done
     public var outcome: Outcome?
+    /// The kind of the helper's last error event, and the stage it came in:
+    /// the failure page's title depends on both.
+    public private(set) var failureKind: String?
+    public private(set) var failureStage: ProgressStage = .preparing
     /// Helper log for "Show Details" (stderr + `log` events of the last job).
     public var log = ""
 
@@ -301,6 +346,22 @@ public struct FlowState: Equatable, Sendable {
             return .cell(target: target, ref: pin.ref, digest: pin.manifestDigest)
         }
         return .target(target)
+    }
+
+    /// The listing whose name, logo and colour the window shows: the open one,
+    /// or the one on its way to the stick. Nil until something is picked.
+    public var brand: Listing? {
+        let picked = step == .choose ? nil : job?.source ?? source
+        switch picked {
+        case .bootables(let listing, _, _)?:
+            return listings.first { $0.id == listing }
+        case .target(let target)?, .cell(let target, _, _)?:
+            return listings.first { $0.id == "tuna-os/\(target.base)-\(target.desktop)" }
+        case .request?, .system?:
+            return nil
+        case nil:
+            return listings.first { $0.id == selectedListing }
+        }
     }
 
     public var selectedDrive: Drive? {
@@ -376,6 +437,7 @@ public struct FlowState: Equatable, Sendable {
         log = ""
         outcome = nil
         notice = nil
+        failureKind = nil
     }
 
     @discardableResult
@@ -384,6 +446,7 @@ public struct FlowState: Equatable, Sendable {
         case .reloadCatalog:
             loadingCatalog = true
             catalogError = nil
+            listingsError = nil
             return .loadCatalog
 
         case .catalogLoaded(let loaded):
@@ -469,6 +532,17 @@ public struct FlowState: Equatable, Sendable {
         case .systemsLoaded(let list):
             systems = list.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
 
+        case .listingsLoaded(let list):
+            listings = list
+            listingsError = nil
+
+        case .listingsFailed(let failure):
+            listingsError = failure
+
+        case .selectListing(let id):
+            guard step == .choose else { return nil }
+            selectedListing = id.flatMap { id in listings.contains { $0.id == id } ? id : nil }
+
         case .openSystem(let system):
             guard step != .progress else {
                 linkError = Strings.linkBusy
@@ -487,6 +561,7 @@ public struct FlowState: Equatable, Sendable {
                 linkError = Strings.linkBusy
                 return nil
             }
+            selectedListing = listing
             request = .bootables(listing: listing, displayName: displayName, signedBy: signedBy)
             pendingErase = nil
             outcome = nil
@@ -570,6 +645,8 @@ public struct FlowState: Equatable, Sendable {
                 log += "[\(entry.level ?? "info")] \(entry.message)\n"
             case .error(let error):
                 log += "[error:\(error.kind)] \(error.message)\n"
+                failureKind = error.kind
+                failureStage = stage
             default:
                 break
             }
@@ -603,6 +680,7 @@ public struct FlowState: Equatable, Sendable {
         case .startOver:
             step = .choose
             request = nil
+            selectedListing = nil
             outcome = nil
             job = nil
             notice = nil

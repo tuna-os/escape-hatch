@@ -62,6 +62,25 @@ class WorkflowSafety(unittest.TestCase):
         # A job-level group would override this split for e2e or deploy-pages.
         self.assertEqual(source.count('concurrency:'), 1)
 
+    def test_the_vm_runtime_lane_checks_the_real_archive_and_keeps_the_seed(self):
+        # The only producer of wootc-vm-runtime.zip (#953). A skipped Go test
+        # passes, and the seed must never leave the job.
+        source = (WORKFLOWS / 'windows-vm-runtime.yml').read_text()
+        build = block(block(source, 'jobs:'), 'build:')
+        self.assertIn('WOOTC_TEST_RUNTIME_ARCHIVE', build)
+        self.assertIn('WOOTC_TEST_RUNTIME_PUBLIC_KEY', build)
+        self.assertIn("grep -q -- '--- PASS: TestRealArchive'", build)
+        uploaded = block(build.split('actions/upload-artifact@')[1], 'path: |')
+        self.assertIn('wootc-vm-runtime.zip', uploaded)
+        self.assertNotIn('seed', uploaded)
+        self.assertNotIn('secrets.', source)
+        self.assertNotIn(': write', source)
+        pr = (WORKFLOWS / 'pr.yml').read_text()
+        self.assertIn('uses: $/.github/workflows/windows-vm-runtime.yml', pr)
+        self.assertIn('- windows-vm-runtime\n', block(block(pr, 'jobs:'), 'required-checks:'))
+        self.assertIn("- 'windows/payload/builder/**'",
+                      block(block(pr, 'filters: |'), 'windows-vm-runtime:'))
+
     def test_write_permissions_are_scoped_to_publishing_and_retry(self):
         allowed = {'windows-release.yml': {'publish:'},
                    'windows-e2e-gui.yml': {'publish:'},

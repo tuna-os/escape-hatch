@@ -221,6 +221,7 @@ public enum HelperEvent: Equatable, Sendable {
     case signature(SignatureEvent)
     case system(OtherSystem)
     case systems([OtherSystem])
+    case listings([Listing])
     /// An event name this app does not know. Ignored, so newer helpers can add
     /// events without breaking older apps.
     case unknown(String)
@@ -236,6 +237,7 @@ extension HelperEvent {
     private struct Envelope: Decodable { var event: String }
     private struct DrivesPayload: Decodable { var drives: [Drive] }
     private struct SystemsPayload: Decodable { var systems: [OtherSystem] }
+    private struct ListingsPayload: Decodable { var listings: [Listing] }
 
     /// Parses one JSON Lines record (without its trailing newline).
     public static func parse(line: String) throws -> HelperEvent {
@@ -263,6 +265,7 @@ extension HelperEvent {
             case "signature": return .signature(try decoder.decode(SignatureEvent.self, from: data))
             case "system": return .system(try decoder.decode(OtherSystem.self, from: data))
             case "systems": return .systems(try decoder.decode(SystemsPayload.self, from: data).systems)
+            case "listings": return .listings(try decoder.decode(ListingsPayload.self, from: data).listings)
             default: return .unknown(envelope.event)
             }
         } catch {
