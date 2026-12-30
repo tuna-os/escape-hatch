@@ -29,6 +29,10 @@ code without a passed run, and **absent** has no code.
 "Switch now, replace" is "Switch now, keep" plus step 6 right away. The
 engines therefore need two parts: a direct switch, and a finish step.
 
+The Windows app also has an opt-in panel, "Try first", that runs Linux in a
+window. On a PC that cannot run it, the panel says why and offers the restart
+trial. This is unproven (unit tests only, no Windows run).
+
 ## Where each app stands
 
 | Part | Windows (`windows/`) | Linux (`linux/`, `bootc-migrate/`) | macOS (`macos/`) |

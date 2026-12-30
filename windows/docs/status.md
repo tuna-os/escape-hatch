@@ -70,6 +70,11 @@ real BitLocker/TPM, signed setup, firmware mutation or VM promotion of the same 
 | Persistent target preparation and first desktop | ⚪ | No complete Windows-hosted target desktop proof yet |
 | Guest work survives VM restart and native promotion | ⚪ | Same-disk lifecycle and migration acceptance remain open |
 
+The opt-in panel (`WOOTC_EXPERIMENTAL_VM=1`) has the heading "Try first".
+On the review page, a PC that cannot run the VM gets the engine's reason and
+an offer to try with a restart instead, through the normal install. Windows
+stays the default. This behaviour is unproven (unit tests only, no Windows run).
+
 The [Windows preflight evidence](experiments/vm-first-2026-09-26.md#experiment-3-windows-hypervisor-prerequisites)
 used a disposable target and scratch disk. It did not install a distro.
 The 2 GiB helper reached its readiness marker in 396 seconds and powered off.

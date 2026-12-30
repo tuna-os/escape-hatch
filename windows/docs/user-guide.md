@@ -379,7 +379,10 @@ account, then stop/start that disk through the managed QEMU/WHPX runtime.
 It does not yet establish the complete desktop journey for consumers:
 `desktopReady` remains false without independent guest evidence.
 The app hides this path. To test it, start the app with the environment
-variable `WOOTC_EXPERIMENTAL_VM=1`.
+variable `WOOTC_EXPERIMENTAL_VM=1`. The panel has the heading "Try first".
+On the review page, if the PC cannot run the VM, it says why and offers a trial
+with a restart instead; Windows stays the default. This is unproven (unit tests
+only, no Windows run).
 
 Use only a matching signed runtime and an explicitly admitted image.
 See [managed VM requirements and lifecycle](managed-vm.md) before you try it.

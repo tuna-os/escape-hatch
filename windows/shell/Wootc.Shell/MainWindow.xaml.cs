@@ -1291,12 +1291,13 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         if (VMPanel.Visibility != Visibility.Visible) return;
         var image = ChosenImage;
         string blocked = VMText.PrepareBlockedReason(image?.ImageRef, LinuxUsername.Text, LinuxPassword.Password, LinuxPasswordConfirmation.Password);
-        var view = VMScreen.For(vmGate, BrandIdentity.ForScreens(brand, null), image?.Name, blocked);
+        var view = VMScreen.For(vmGate, BrandIdentity.ForScreens(brand, null), image?.Name, blocked, noSystemYet: shownPage == MigratePage.Review);
         VMLines.Children.Clear();
         foreach (var line in view.Lines)
         {
             var block = new TextBlock { Text = line.Text, TextWrapping = TextWrapping.Wrap };
-            if (line.Id == "VMTitle") { block.Style = TextStyle("SubtitleTextBlockStyle"); AutomationProperties.SetHeadingLevel(block, AutomationHeadingLevel.Level2); }
+            if (line.Id == "VMHeading") { block.Style = TextStyle("SubtitleTextBlockStyle"); AutomationProperties.SetHeadingLevel(block, AutomationHeadingLevel.Level2); }
+            if (line.Id == "VMTitle") { block.Style = TextStyle("BodyStrongTextBlockStyle"); AutomationProperties.SetHeadingLevel(block, AutomationHeadingLevel.Level3); }
             AutomationProperties.SetAutomationId(block, line.Id);
             VMLines.Children.Add(block);
         }
@@ -1640,7 +1641,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         bool vmWasShown = VMPanel.Visibility == Visibility.Visible;
         bool install = page == MigratePage.Progress || shownPage == MigratePage.Progress;
         shownPage = page;
-        if (VMShown != vmWasShown) RenderVM();
+        // The panel differs between the review and manage pages.
+        if (VMShown || vmWasShown) RenderVM();
         // A new page starts at its top, with keyboard focus on its first or
         // safe control, unless the person works in the Details area: moving
         // focus or scrolling there would leave the focused action out of view.

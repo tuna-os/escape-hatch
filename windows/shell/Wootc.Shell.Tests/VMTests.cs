@@ -216,6 +216,35 @@ public sealed class VMScreenTests
     }
 
     [Fact]
+    public async Task ThePanelIsTryFirstBeforeAndAfterTheStatusIsRead()
+    {
+        Assert.Equal(VMText.TryFirst, Line(VMScreen.For(null, Brand, null, ""), "VMHeading"));
+        await using var ready = await Opened(VMGateTests.Status("absent", prepare: new NativeVMCapability { Available = true }));
+        Assert.Equal(VMText.TryFirst, Line(VMScreen.For(ready, Brand, null, ""), "VMHeading"));
+    }
+
+    [Fact]
+    public async Task APcThatCannotRunTheWindowSaysWhyAndOffersTheRestartTrial()
+    {
+        await using var unable = await Opened(VMGateTests.Status("absent", prepare: new NativeVMCapability { Reason = "synthetic reason" }));
+        var view = VMScreen.For(unable, Brand, null, "", noSystemYet: true);
+        Assert.Equal("synthetic reason", Line(view, "VMReason"));
+        Assert.Contains(InstallDisclosure.ActionLabel(Brand), Line(view, "VMRestartTrial"));
+        Assert.Empty(view.Buttons);
+        // With an installation there is no first trial to offer.
+        Assert.DoesNotContain(VMScreen.For(unable, Brand, null, "").Lines, line => line.Id == "VMRestartTrial");
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task APcThatCanRunTheWindowOrNeedsItsRuntimeGetsNoRestartOffer(bool available, bool runtimeNeeded)
+    {
+        await using var gate = await Opened(VMGateTests.Status("absent", prepare: new NativeVMCapability { Available = available, RuntimeNeeded = runtimeNeeded }));
+        Assert.DoesNotContain(VMScreen.For(gate, Brand, null, "", noSystemYet: true).Lines, line => line.Id == "VMRestartTrial");
+    }
+
+    [Fact]
     public async Task APreparedSystemStartsOnlyWhenTheEngineCanLaunchIt()
     {
         await using var ready = await Opened(VMGateTests.Status("ready", launch: new NativeVMCapability { Available = true, Accelerator = "whpx,tcg" }));
