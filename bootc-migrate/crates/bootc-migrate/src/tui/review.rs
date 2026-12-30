@@ -83,7 +83,9 @@ pub fn render_review(f: &mut ratatui::Frame, app: &App, area: Rect) {
         )));
     }
 
-    if !app.live_source_ready() {
+    // A package host has its own "Preview only" line in the summary. A second
+    // one would push the warnings off a small terminal.
+    if !app.live_source_ready() && !app.is_package_source() {
         text_lines.push(Line::from(Span::styled(
             "  Preview only: live migration requires a detected bootc source.",
             Style::default().fg(AMBER),
@@ -183,16 +185,20 @@ fn build_review_summary(app: &App) -> Vec<Line<'static>> {
     )));
     if app.is_package_source() {
         lines.push(Line::from(Span::styled(
-            "  • Print package-host readiness, software and hardware reports",
-            Style::default().fg(TEXT),
-        )));
-        lines.push(Line::from(Span::styled(
-            "  • Preview only: to install, run bootc-rebase",
+            "  • Preview only: to install, run bootc-rebase. Back up first: empties /boot",
             Style::default().fg(AMBER),
         )));
         lines.push(Line::from(Span::styled(
-            "  • After the move: bootc-rebase undo or bootc-rebase commit",
-            Style::default().fg(MUTED),
+            "  • Install unproven for most sources. See docs/support-matrix.md",
+            Style::default().fg(AMBER),
+        )));
+        lines.push(Line::from(Span::styled(
+            "  • bootc-rebase undo, bootc-rebase commit: unproven; commit is permanent",
+            Style::default().fg(AMBER),
+        )));
+        lines.push(Line::from(Span::styled(
+            "  • Print package-host readiness, software and hardware reports",
+            Style::default().fg(TEXT),
         )));
         return lines;
     }

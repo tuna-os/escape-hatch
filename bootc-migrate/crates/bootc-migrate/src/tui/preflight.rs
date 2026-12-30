@@ -441,11 +441,19 @@ fn render_package_preview(f: &mut ratatui::Frame, area: Rect) {
         )),
         Line::raw(""),
         Line::from(Span::styled(
-            "  To install, run bootc-rebase. After the move, `bootc-rebase undo` goes",
+            "  To install, run bootc-rebase. The install is proven only for some",
+            Style::default().fg(AMBER),
+        )),
+        Line::from(Span::styled(
+            "  sources, in VMs. It changes this system and empties /boot: back up first.",
+            Style::default().fg(AMBER),
+        )),
+        Line::from(Span::styled(
+            "  `bootc-rebase undo` (go back) and `bootc-rebase commit` (permanently",
             Style::default().fg(MUTED),
         )),
         Line::from(Span::styled(
-            "  back and `bootc-rebase commit` removes the old system.",
+            "  deletes the old system) are unproven. See docs/support-matrix.md.",
             Style::default().fg(MUTED),
         )),
         Line::raw(""),

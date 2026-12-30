@@ -33,6 +33,7 @@ Reference runs used below. The first two ran `e2e-tests.yml` in
 - `main` 51069946214 (2026-12-22), 52440730114 and 52616253091 (both
   2026-12-29): cited for the package-install cells and the Aurora cell.
   52567133627 (`main`) agrees for the Fedora Cloud, Ubuntu and Aurora cells.
+- `main` 51270795525: cited only for the system accounts of XFCE → GNOME (#531).
 - `main` 50270146255, 50470680719, 50608222604 and 50784732196: earlier runs,
   cited only to show where the Workstation and Aurora cells changed.
 
@@ -173,7 +174,7 @@ the standard merge ([cross_family.rs](../crates/bootc-migrate-core/src/cross_fam
 | Same DE, any green route | **PROVEN** | gating cells (all GNOME→GNOME) green on main 33891928677 |
 | Cross-DE GNOME → KDE, no `--de-migrate` (aurora) | **PROVEN** (non-gating) | green on main 33891928677 |
 | Cross-DE GNOME → KDE with `--de-migrate` (aurora) | **PROVEN** (non-gating) | green on main 51069946214 (2026-12-22), 52440730114 and 52616253091 (2026-12-29), and in all 9 `main` runs that ran it from 51069946214, with the runner's `mcelog.service` failure allowed; red earlier in 50470680719 and 50784732196 |
-| Cross-DE + `--de-migrate` stash/restore (tunaOS ring, 4 cells) | **PROVEN** (non-gating) | all four green on main 33891928677 |
+| Cross-DE + `--de-migrate` stash/restore (tunaOS ring, 4 cells) | **PROVEN** (non-gating) | all four green on main 33891928677. `xfce -> gnome` kept the target's system accounts (#531) on main 51270795525 (recorded 2026-12-23 in [ROADMAP.md](../ROADMAP.md)) |
 | `--de-migrate` on CoreMigration / ImageSwap / OstreeInstall | **UNPROVEN** | `--de-migrate` is exercised only in `ostree-rebase` E2E mode |
 
 ## The Dakota → Utah migration, per axis

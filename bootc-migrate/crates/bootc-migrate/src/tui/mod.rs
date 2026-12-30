@@ -1834,7 +1834,11 @@ mod tests {
     /// Render `app` once into a fresh TestBackend and return the buffer as
     /// one newline-joined string for content assertions.
     fn draw_to_text(app: &mut App) -> String {
-        let backend = TestBackend::new(100, 40);
+        draw_to_text_sized(app, 100, 40)
+    }
+
+    fn draw_to_text_sized(app: &mut App, width: u16, height: u16) -> String {
+        let backend = TestBackend::new(width, height);
         let mut terminal = Terminal::new(backend).expect("test terminal");
         terminal.draw(|f| render(f, app)).expect("draw");
         let buf = terminal.backend().buffer();
@@ -2086,6 +2090,11 @@ mod tests {
         assert!(review.contains("bootc-rebase commit"));
         assert!(app.build_command_args()[0].ends_with("bootc-rebase"));
         assert!(!review.contains("LIVE MIGRATION"));
+        // Naming a command that is not proven comes with that status, also on
+        // a small terminal.
+        let small = draw_to_text_sized(&mut app, 80, 24);
+        assert!(small.contains("unproven"));
+        assert!(small.contains("support-matrix.md"));
     }
 
     #[test]
@@ -2789,6 +2798,16 @@ mod tests {
         assert!(text.contains("bootc-rebase commit"));
         assert!(!text.contains("System NOT ready"));
         assert!(!text.contains("ComposeFS Space"));
+        let small = draw_to_text_sized(&mut app, 80, 24);
+        assert!(small.contains("unproven"));
+        assert!(small.contains("support-matrix.md"));
+        assert!(small.contains("[Enter]"));
+
+        // The dry-run is forced by the wizard, not by the engine.
+        app.screen = Screen::ConfigureOptions;
+        app.booted_backend = Some(Backend::Package);
+        let options = draw_to_text(&mut app);
+        assert!(options.contains("wizard"));
     }
 
     // ── Palette contrast ──────────────────────────────────────────────────
