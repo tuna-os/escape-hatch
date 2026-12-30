@@ -77,8 +77,9 @@ instead, through the normal install. Windows stays the default. A PC below
 6 GB RAM is not offered the runtime setup. This behaviour is unproven (unit tests only, no Windows run).
 
 CI builds a test-signed VM runtime (`windows-vm-runtime.yml`) and keeps it as a
-short-lived artifact. No release ships the runtime, so a released build cannot
-set up the Linux window. The desktop on Windows is still unproven.
+short-lived artifact. It also checks that runtime on a hosted Windows runner and
+records whether WHPX works there. No release ships the runtime, so a released
+build cannot set up the Linux window. The desktop on Windows is still unproven.
 
 The [Windows preflight evidence](experiments/vm-first-2026-09-26.md#experiment-3-windows-hypervisor-prerequisites)
 used a disposable target and scratch disk. It did not install a distro.
