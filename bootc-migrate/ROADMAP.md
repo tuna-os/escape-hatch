@@ -375,14 +375,15 @@ The mutating pieces have landed too:
 
 #380 tracks the package-source E2E cells. They are non-gating. The
 [support matrix](docs/support-matrix.md#package-based-source-hosts) records the
-evidence; a source row without a green `main` run stays unproven.
+evidence; a source row without a green `main` run is not proven.
 
 #381 records that boundary and adds evidence rows. It adds an OSTree-only
 **dry-run** entry to the TUI. The TUI stays preview-only: it has no live run.
 
-**Exit criteria (not yet met):**
+**Exit criteria (not all met):**
 
-- The Fedora Cloud → fedora-bootc cell is green on `main`.
+- Met: the Fedora Cloud → fedora-bootc cell is green on `main`
+  (for example run 52616253091, 2026-12-29).
 - The TUI shows target-specific readiness and software reports before live confirmation.
 - The old OS boots after staging and after undo.
 - First-boot verification passes.
@@ -438,7 +439,7 @@ graph TD
   M1 --> M5A["M5 #68 DE stash/restore — detection+wiring landed, cross-DE E2E cell deferred"]
   M1 --> M5B["M5 #15 etc-drift report + TUI + Phase 4 wiring — done, TUI unit-tested + tui-migrate E2E cell gating"]
   M1 --> M5C["M5 #31 boot-entry audit + cleanup/branding — planner tested, NVRAM path needs a UEFI VM"]
-  M1 --> M6["M6 #370 package hosts — engine, reports, rollback and commit landed; TUI live run and E2E proof open"]
+  M1 --> M6["M6 #370 package hosts — engine, reports, rollback and commit landed; TUI live run, red Workstation cell, undo and commit E2E open"]
 ```
 
 ## Risks & standing mitigations
