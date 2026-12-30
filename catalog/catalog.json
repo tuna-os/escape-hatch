@@ -784,6 +784,31 @@
           "imageRef": "ghcr.io/razorfinos-org/razorfin-dx:stable"
         }
       }
+    },
+    {
+      "id": "bazzite-dx-gnome",
+      "name": "Bazzite (Developer, GNOME)",
+      "description": "Bazzite GNOME with developer tools added: containers, VS Code and virtual machines.",
+      "emoji": "🐧",
+      "base": "Fedora",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-dx-gnome:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue",
+          "minDiskGiB": 45
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-dx-gnome:stable"
+        }
+      },
+      "logo": "https://raw.githubusercontent.com/ublue-os/bazzite/90e2611e76215e414593646712c655e1b0fe5392/system_files/desktop/shared/usr/share/ublue-os/bazzite/logo.svg",
+      "color": "#8a2be2"
     }
   ]
 }
