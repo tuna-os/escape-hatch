@@ -404,8 +404,8 @@ SIGNED = protocol.Signature(image="ghcr.io/ublue-os/bazzite:stable", signed_by="
 
 
 def test_only_an_image_without_the_live_overlay_may_have_no_installer():
-    """`build --bootables`, `build --image` and a custom build request add no
-    installer (helper/PROTOCOL.md): their texts must not promise one."""
+    """`build --bootables` and `build --image` add no installer
+    (helper/PROTOCOL.md): their texts must not promise one."""
     path = "/tmp/build-request.json"
     request = {"schemaVersion": 1, "image": "x"}
     system = protocol.System(id="s", name="Core")
@@ -419,7 +419,6 @@ def test_only_an_image_without_the_live_overlay_may_have_no_installer():
     tries = [
         Source.from_bootables(LISTED, SIGNED),
         Source.from_image(SIGNED, "ublue-os/bazzite"),
-        Source.from_request(path, {**request, "customImage": True}),
     ]
     assert all(s.medium_text is strings.INSTALLER_TEXT for s in installs)
     assert all(s.medium_text is strings.TRY_TEXT for s in tries)

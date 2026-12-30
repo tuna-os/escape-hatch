@@ -259,10 +259,10 @@ refusal shows the helper's message and selects nothing. Then the step and the
 repository built and signed the system. The signature shows only who built the image,
 not that it is safe or that it starts.
 
-The helper adds no installer to such an image, to a Bootables listing, or to
-a build-request file with `customImage`. For these three, the app says from
-the USB-stick step to the last page that the stick or file starts the system to try it and
-may have no installer (`Source.may_lack_installer`, `strings.TRY_TEXT`).
+The helper adds no installer to such an image or to a Bootables listing. For
+these two, the app says from the USB-stick step to the last page that the stick
+or file starts the system to try it and may have no installer
+(`Source.may_lack_installer`, `strings.TRY_TEXT`).
 
 `build --image REF --signed-by SIGNER` checks the signature again. If the
 signer or the digest is not the one of the first check, the app deletes the
