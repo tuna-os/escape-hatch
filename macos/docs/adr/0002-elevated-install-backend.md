@@ -1,8 +1,9 @@
 # ADR 0002: How the app gives the install backend root rights
 
 Date: 2026-12-29
-Status: **Proposed**. It needs a decision about the signing identity. No
-elevation is implemented.
+Status: **Accepted, not usable yet**. The helper (option D) is written. It
+needs a Developer ID, and the project has none. It has not run as root, and no
+install was done with it.
 
 ## Context
 
@@ -58,35 +59,55 @@ System Settings, and `launchd` starts it as root. App and daemon talk over XPC,
 and each checks the signature of the other. All four rules can be met. It needs
 a Developer ID, because the checks compare the Team ID.
 
-## Proposal: D
+## Decision: D
 
-- **Start.** `SMAppService.daemon(plistName:)`, on macOS 13 or later. That is
-  already the minimum version of the app.
-- **Who may call.** Both ends call `setCodeSigningRequirement` on the XPC
-  connection: an Apple anchor, our Team ID and the identifier of the other end.
-- **What runs.** The caller cannot name a path, an argument or an environment
-  variable. The daemon copies its own app to a new directory that only root can
-  write. It checks the copy against the same requirement, with nested code and
-  resources. Then it starts Python and `main.py` from the copy. The check comes
-  after the copy, so a later change to the app has no effect.
-- **How it runs.** The options, the environment and the private working
-  directory are those of `InstallBackend.swift`. `caffeinate -dis` keeps the
-  Mac awake, as in `install.sh`. There is one run at a time.
-- **Protocol.** Pipes stay between the daemon and the backend. XPC carries each
-  JSON line. If the app goes away, the daemon closes stdin, and the backend
-  stops at its next question. It must not kill the backend during a resize.
-- **`install-config.json`.** The daemon also mounts the EFI partition and
-  writes this file. The app does it today without root, and that is not tested
-  on a Mac.
+The project wants an app that does the whole install itself, with no step in
+Terminal.
 
-## Decision needed
+| Part | Where |
+|---|---|
+| Helper program | `Sources/InstallHelper/main.swift` |
+| Its logic, testable without root | `Sources/InstallHelperCore/` |
+| The app's side | `Sources/Bootsahi/Backend/BackendSession.swift` |
+| Packaging | `scripts/build-app.sh`, with `BACKEND_DIR` and a real `SIGN_IDENTITY` |
 
-1. Who holds the Apple Developer ID, and may the release workflow use it? The
-   workflow can sign and notarize already when its secrets are set.
-2. Is a one-time approval in System Settings acceptable to users?
+- **Start.** `SMAppService.daemon(plistName:)`, on macOS 13 or later. The
+  person allows the helper once in System Settings. The app tells them where.
+- **Who may call.** Each end requires an Apple Developer ID certificate, our
+  Team ID and the identifier of the other end. Each reads the Team ID from its
+  own signature. An ad-hoc build has no Team ID, so the app keeps the install
+  choice off and the helper exits.
+- **Who agreed.** An administrator must agree to each install in the macOS
+  password dialog. The helper checks that itself.
+- **What runs.** The caller cannot name a path, an argument, an environment
+  variable or a device. The helper copies its app to a new directory in
+  `/private/var/db` that only root can open. It refuses links to other files,
+  then checks the signature of the copy, with nested code and resources. It
+  runs only the copy. The check comes after the copy, so a later change to the
+  app has no effect.
+- **Which helper starts.** On macOS 14 and later, `SpawnConstraint` lets
+  `launchd` start only a helper with our Team ID and identifier.
+- **How it runs.** `caffeinate -dis` keeps the Mac awake. There is one run at a
+  time. The backend's log goes to `/Library/Logs/EscapeHatch`.
+- **Protocol.** Pipes stay between the helper and the backend. XPC carries each
+  JSON line. If the app goes away, the helper closes stdin, and the backend
+  stops at its next question. The helper never kills it: it may be resizing.
+- **`install-config.json`.** The helper writes it, once, to the EFI partition
+  that the backend named in its success result.
 
-Until then, the bundled backend does not start without root, and the install
-choice stays off (`InstallBackend.canStart`).
+## Still open
+
+1. **A Developer ID.** Apple's Developer Program costs US$99 a year. Apple
+   waives the fee for recognized nonprofits, schools and governments, not for
+   individuals. macOS shows the name on the certificate: a person's legal name,
+   or the organization's.
+2. **Can a daemon do this work?** Nobody has shown that `diskutil apfs
+   resizeContainer`, `bless` and the EFI mount work from a launch daemon, which
+   does not get the privacy permissions of the app. Test this first, on a Mac
+   that can be erased.
+3. **Is the helper itself safe before macOS 14?** `SpawnConstraint` does not
+   exist there, and the person owns the app that contains the helper.
+4. **Updates and removal.** The app does not unregister the helper.
 
 ## Known problems in the backend
 

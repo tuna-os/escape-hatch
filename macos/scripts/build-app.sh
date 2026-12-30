@@ -77,6 +77,16 @@ if [[ -n "$backend_dir" ]]; then
   cp -R "$backend_dir" "$app/Contents/Resources/asahi-installer"
 fi
 
+# The root helper that runs the backend. Only with a real identity: app and
+# helper know each other by Team ID, and an ad-hoc signature has none. Without
+# it the app keeps the install choice off (docs/adr/0002).
+install_helper=""
+if [[ -n "$backend_dir" && "$identity" != "-" ]]; then
+  install_helper=EscapeHatchInstallHelper
+  swift build -c release --arch arm64 --arch x86_64 --product "$install_helper"
+  cp "$bin_dir/$install_helper" "$app/Contents/MacOS/$install_helper"
+fi
+
 cp Packaging/Info.plist "$app/Contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
 plutil -replace CFBundleVersion -string "$build_number" "$app/Contents/Info.plist"
@@ -112,6 +122,19 @@ if [[ -n "$backend_dir" ]]; then
     [[ "$(file -b "$file")" == Mach-O* ]] || continue
     "${sign[@]}" "$file"
   done < <(find "$app/Contents/Resources/asahi-installer/python" -type f ! -name '*.py' -print0)
+fi
+if [[ -n "$install_helper" ]]; then
+  helper_id=org.tunaos.MediaWriter.InstallHelper
+  "${sign[@]}" --identifier "$helper_id" "$app/Contents/MacOS/$install_helper"
+  team="$(codesign -dv "$app/Contents/MacOS/$install_helper" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
+  [[ "$team" =~ ^[A-Z0-9]{10}$ ]] || { echo "SIGN_IDENTITY has no Team ID; the install helper needs a Developer ID" >&2; exit 1; }
+  plist="$app/Contents/Library/LaunchDaemons/$helper_id.plist"
+  mkdir -p "$(dirname "$plist")"
+  cp "Packaging/$helper_id.plist" "$plist"
+  # macOS 14 and later: launchd starts only our signed helper.
+  plutil -insert SpawnConstraint -json \
+    "{\"team-identifier\":\"$team\",\"signing-identifier\":\"$helper_id\"}" "$plist"
+  plutil -lint "$plist"
 fi
 "${sign[@]}" --identifier org.tunaos.MediaWriter "$app"
 codesign --verify --strict --verbose=2 "$app"

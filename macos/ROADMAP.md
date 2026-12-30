@@ -50,9 +50,10 @@ have durable evidence linked from the release notes:
       only an interim guard: `scripts/validate-catalog.sh` checks each
       `verified: true` entry against the hand-written
       `docs/harness-results.json`. CI generation is still to do.
-- [ ] Give the install backend root rights safely. This needs a Developer ID
-      and a decision ([ADR 0002](docs/adr/0002-elevated-install-backend.md)).
-      Until then, the bundled backend does not start without root.
+- [ ] Give the install backend root rights safely. The install helper is
+      written ([ADR 0002](docs/adr/0002-elevated-install-backend.md)). It needs
+      a Developer ID, and a test as root on a Mac that can be erased. Until
+      then, the app keeps the install choice off.
 - [ ] Put the backend in the release app (`BACKEND_DIR` in `build-app.sh`),
       only after the hardware checks above pass. It is off by default, and a
       CI check keeps it out of the workflows.

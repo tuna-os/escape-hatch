@@ -41,7 +41,7 @@ engines therefore need two parts: a direct switch, and a finish step.
 | Account | A new account, with name and full name from Windows | The existing accounts carry over | A new account |
 | Files | Folders, browsers, Wi-Fi, Office, Steam and WSL | `/home` and `/var` stay in place | Absent |
 | Secure Boot | Shim check; MOK request from Windows (run 46959737137) | Shim check; MOK absent | Apple boot policy, set by the person in recoveryOS |
-| Admin rights | UAC for each change | `pkexec` | Absent in install mode; Asahi needs root. A design needs a decision ([ADR 0002](../macos/docs/adr/0002-elevated-install-backend.md)). |
+| Admin rights | UAC for each change | `pkexec` | Off in install mode: the root helper needs a Developer ID ([ADR 0002](../macos/docs/adr/0002-elevated-install-backend.md)). |
 | Progress | JSON-RPC events with percent | Text and `[scan] N%` lines, read with patterns | JSON lines |
 
 ## From older Universal Blue Bluefin systems

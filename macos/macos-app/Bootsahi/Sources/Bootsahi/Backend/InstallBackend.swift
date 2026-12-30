@@ -4,11 +4,11 @@ import Foundation
 /// development override (`BOOTSAHI_BACKEND_MAIN`), or the copy that
 /// `scripts/build-app.sh` puts in the bundle when `BACKEND_DIR` is set.
 ///
-/// The bundled copy starts only in a process that already has root rights.
+/// The bundled copy needs root. The install helper gives it that, in a build
+/// with a Developer ID signature; else it starts only in a root process.
 /// The backend resizes APFS containers, writes raw partitions and runs
 /// `bputil`, and it does not check its own rights: without root it stops
-/// somewhere in the middle. The app has no safe way to give it root yet; see
-/// docs/adr/0002-elevated-install-backend.md.
+/// somewhere in the middle. See docs/adr/0002-elevated-install-backend.md.
 struct InstallBackend: Equatable {
     var mainPath: String
     var pythonPath: String
@@ -31,8 +31,8 @@ struct InstallBackend: Equatable {
 
     /// Whether an install can start. The development override can always
     /// start: it is for protocol tests with a stand-in backend.
-    func canStart(effectiveUserID: uid_t = geteuid()) -> Bool {
-        !isBundled || effectiveUserID == 0
+    func canStart(effectiveUserID: uid_t = geteuid(), hasHelper: Bool = InstallHelper.requirement() != nil) -> Bool {
+        !isBundled || effectiveUserID == 0 || hasHelper
     }
 
     /// For the bundled copy: ignore PYTHON* variables and the user's

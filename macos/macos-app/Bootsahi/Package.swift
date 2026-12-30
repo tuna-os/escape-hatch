@@ -24,9 +24,14 @@ let package = Package(
             name: "MediaWriterCore",
             path: "Sources/MediaWriterCore"
         ),
+        // The install helper (a root launch daemon), and all of it that can be
+        // tested without root. See ../../docs/adr/0002-elevated-install-backend.md.
+        .target(name: "InstallHelperCore", path: "Sources/InstallHelperCore"),
+        .executableTarget(name: "EscapeHatchInstallHelper", dependencies: ["InstallHelperCore"],
+                          path: "Sources/InstallHelper"),
         .executableTarget(
             name: "Bootsahi",
-            dependencies: ["MediaWriterCore", .product(name: "MacMoveCore", package: "MacMove")],
+            dependencies: ["MediaWriterCore", "InstallHelperCore", .product(name: "MacMoveCore", package: "MacMove")],
             path: "Sources/Bootsahi",
             resources: [
                 .copy("Resources/catalog.json"),
@@ -35,7 +40,7 @@ let package = Package(
         ),
         .testTarget(
             name: "BootsahiTests",
-            dependencies: ["Bootsahi", "MediaWriterCore", .product(name: "MacMoveCore", package: "MacMove")],
+            dependencies: ["Bootsahi", "MediaWriterCore", "InstallHelperCore", .product(name: "MacMoveCore", package: "MacMove")],
             path: "Tests/BootsahiTests"
         ),
     ]

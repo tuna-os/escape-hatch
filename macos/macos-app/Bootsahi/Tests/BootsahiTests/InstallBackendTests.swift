@@ -52,10 +52,11 @@ final class InstallBackendTests: XCTestCase {
 
     func testTheBundledBackendNeedsRootAndTheOverrideDoesNot() {
         let bundled = InstallBackend(mainPath: "/a/main.py", pythonPath: "/p", isBundled: true)
-        XCTAssertFalse(bundled.canStart(effectiveUserID: 501))
-        XCTAssertTrue(bundled.canStart(effectiveUserID: 0))
+        XCTAssertFalse(bundled.canStart(effectiveUserID: 501, hasHelper: false))
+        XCTAssertTrue(bundled.canStart(effectiveUserID: 0, hasHelper: false))
+        XCTAssertTrue(bundled.canStart(effectiveUserID: 501, hasHelper: true))
         let override = InstallBackend(mainPath: "/a/main.py", pythonPath: "/p", isBundled: false)
-        XCTAssertTrue(override.canStart(effectiveUserID: 501))
+        XCTAssertTrue(override.canStart(effectiveUserID: 501, hasHelper: false))
     }
 
     func testTheBundledBackendGetsAFixedEnvironment() throws {
