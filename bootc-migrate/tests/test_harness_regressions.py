@@ -54,7 +54,7 @@ class HarnessRegressions(unittest.TestCase):
         start = HARNESS.index('assert_boot_id_changed "$PRE_FAULT_RECOVERY_BOOT_ID"')
         end = HARNESS.index('assert_system_healthy "boot transaction recovery"', start)
         (karg_re,) = [line for line in HARNESS.splitlines() if line.startswith("CFS_KARG_RE=")]
-        stubs = """
+        stubs = r"""
 set -euo pipefail
 SSH_OPTS=; PRE_FAULT_RECOVERY_BOOT_ID=id
 assert_boot_id_changed() { :; }

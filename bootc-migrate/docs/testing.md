@@ -502,6 +502,11 @@ deployment root immutable. `OstreeDeploy` now writes its cross-family reports to
 the stateroot's `/var/lib/bootc-rebase/`, as the `OstreeInstall` route does. A
 unit test covers the location. The later steps of the cell have not run.
 
+On the same path, `/.autorelabel` was also written after finalization, where a
+failure only warns. This was found in the code, not in a run log. The marker is
+now scheduled before finalization. A unit test covers the order in the helper,
+not the call on a real deployment. The fix is unproven and was not run with KVM.
+
 The logs of run 52799582120 were read for six failed cells only. Other cells
 that failed in that run are not recorded here.
 

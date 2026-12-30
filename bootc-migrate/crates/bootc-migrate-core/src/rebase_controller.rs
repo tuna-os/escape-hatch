@@ -784,6 +784,31 @@ fn apply_cross_family_image_swap_policy(
     )
 }
 
+/// Schedule the cross-family `/.autorelabel`, then finalize, and return whether
+/// the marker was scheduled. Finalization leaves the deployment root immutable,
+/// so the marker cannot be written after it (#912).
+fn relabel_then_finalize(
+    schedule: impl FnOnce() -> Result<bool>,
+    finalize: impl FnOnce() -> Result<()>,
+) -> Result<bool> {
+    let relabel_scheduled = match schedule() {
+        Ok(true) => {
+            println!(
+                "SELinux policy type changed for the cross-family target; \
+                 scheduled /.autorelabel in the staged deployment."
+            );
+            true
+        }
+        Ok(false) => false,
+        Err(e) => {
+            eprintln!("Warning: failed to check SELinux policy compatibility: {e:#}");
+            false
+        }
+    };
+    finalize()?;
+    Ok(relabel_scheduled)
+}
+
 /// Apply the cross-family policy after OSTree finalization has completed the
 /// native merge. Re-running the policy before finalization is unsafe: the
 /// finalization service can recreate `/etc` from the live tree afterwards.
@@ -791,6 +816,7 @@ fn apply_cross_family_ostree_policy(
     staged_root: &Path,
     booted_root: &Path,
     plan: &cross_family::CrossFamilyPlan,
+    relabel_scheduled: bool,
 ) -> Result<()> {
     let source_defaults = source_vendor_etc_dir(booted_root);
     let target_defaults = target_vendor_etc_dir(staged_root);
@@ -812,20 +838,6 @@ fn apply_cross_family_ostree_policy(
         );
     }
 
-    let relabel_scheduled = match selinux::check_and_schedule_autorelabel(staged_root) {
-        Ok(true) => {
-            println!(
-                "SELinux policy type changed for the cross-family target; \
-                 scheduled /.autorelabel in the staged deployment."
-            );
-            true
-        }
-        Ok(false) => false,
-        Err(e) => {
-            eprintln!("Warning: failed to check SELinux policy compatibility: {e:#}");
-            false
-        }
-    };
     write_ostree_cross_family_report(
         staged_root,
         cross_family::CrossFamilyReport {
@@ -1373,8 +1385,13 @@ impl OstreeDeployConfig<'_> {
         if let Some(plan) = &cross_family_plan {
             // libostree performs its native /etc merge while finalizing. The
             // cross-family policy must see that result and run afterwards.
-            finalize_staged_now()?;
-            apply_cross_family_ostree_policy(&staged_root, &booted_root, plan)?;
+            // The relabel marker goes into the deployment root, so it has to
+            // be written before that.
+            let relabel_scheduled = relabel_then_finalize(
+                || selinux::check_and_schedule_autorelabel(&staged_root),
+                finalize_staged_now,
+            )?;
+            apply_cross_family_ostree_policy(&staged_root, &booted_root, plan, relabel_scheduled)?;
         } else {
             if let Some(plan) = cross_base_verdict.plan() {
                 cross_base::apply_cross_base_remap(&staged_root, plan)?;
@@ -1450,6 +1467,25 @@ fn is_same_lineage(cross_base: &CrossBaseVerdict, cross_family: Option<&CrossFam
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cross_family_autorelabel_is_scheduled_before_finalization() {
+        // The finalized root refuses the marker, as on a real system (#912).
+        let finalized = std::cell::Cell::new(false);
+        let scheduled = relabel_then_finalize(
+            || {
+                anyhow::ensure!(!finalized.get(), "Operation not permitted");
+                Ok(true)
+            },
+            || {
+                finalized.set(true);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(scheduled);
+        assert!(finalized.get());
+    }
+
     /// #912: ostree marks a finalized deployment root immutable, and the
     /// OstreeDeploy reports are written after finalization. They must go to
     /// the stateroot's /var.

@@ -56,6 +56,10 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 - A re-base with `bootc-rebase` from an OSTree system to another OS family no
   longer fails with `Operation not permitted` when it writes its reports. They
   are now in `/var/lib/bootc-rebase/` (#912).
+- The same re-base now schedules `/.autorelabel`, when the SELinux policy type
+  changes, before the new deployment becomes read-only. Before, this came too
+  late, so the step could only warn and skip the relabel. This fix is unproven
+  (#912).
 
 ### Fixed (composefs -> ostree boot transaction, #912)
 
