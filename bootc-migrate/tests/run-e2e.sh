@@ -3787,13 +3787,19 @@ VARDIAG
     step "=== composefs-to-ostree: commit dry run ==="
     scp $SCP_OPTS target/debug/bootc-rebase root@localhost:/var/tmp/bootc-rebase
     COMMIT_DRY_RC=0
-    ssh $SSH_OPTS root@localhost "/var/tmp/bootc-rebase commit" > /tmp/commit-dry.log 2>&1 || COMMIT_DRY_RC=$?
+    # Two files: stdout (the report) and stderr (the error) are not ordered
+    # relative to each other, so one file can put the error inside the report.
+    ssh $SSH_OPTS root@localhost "/var/tmp/bootc-rebase commit" \
+        > /tmp/commit-dry.log 2> /tmp/commit-dry.err || COMMIT_DRY_RC=$?
     sed 's/^/[commit-dry] /' /tmp/commit-dry.log
+    sed 's/^/[commit-dry] /' /tmp/commit-dry.err
     if [ "$COMMIT_DRY_RC" != 0 ]; then
         # The annotations carry only the FAIL: lines, so the reason goes there
         # (#912): the error, each failed check, the first missing /var paths.
-        COMMIT_DRY_ERR=$(sed -n '/^Error: /,$p' /tmp/commit-dry.log | tr '\n' ' ')
-        [ -n "$COMMIT_DRY_ERR" ] || COMMIT_DRY_ERR=$(awk 'NF { last = $0 } END { print last }' /tmp/commit-dry.log)
+        COMMIT_DRY_ERR=$(sed -n '/^Error: /,$p' /tmp/commit-dry.err | tr '\n' ' ' | sed 's/ $//')
+        for f in /tmp/commit-dry.err /tmp/commit-dry.log; do
+            [ -n "$COMMIT_DRY_ERR" ] || COMMIT_DRY_ERR=$(awk 'NF { last = $0 } END { print last }' "$f")
+        done
         echo "FAIL: bootc-rebase commit (dry run) exited $COMMIT_DRY_RC: $COMMIT_DRY_ERR"
         sed -n 's/^ *\[FAIL\] /FAIL: commit dry run check: /p' /tmp/commit-dry.log
         awk '/path\(s\) missing from the live \/var:$/ { list = 1; next }
