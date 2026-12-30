@@ -40,6 +40,7 @@ commands:
   check-image (--image REF [SIGNER] | --bootables OWNER/ID)
   build (--target ID | --request FILE | --image REF [SIGNER] | --bootables OWNER/ID) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]
   medium --cell REF --out PATH [--resume] [--layout-name NAME]
+  listings
   systems
   system --id ID [--out PATH]
   drives [--exclude PATH]
@@ -192,6 +193,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 			}
 			return medium(ctx, em, stderr, *cell, *out, *resume, *layoutName)
 		}
+	case "listings":
+		cmd = listListings
 	case "systems":
 		cmd = listSystems
 	case "system":

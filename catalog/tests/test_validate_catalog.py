@@ -67,7 +67,7 @@ def test_dakota_images_do_not_claim_a_fedora_base():
     "windows/README.md",
     "windows/docs/user-guide.md",
     "windows/pages/mok/index.html",
-    "macos/macos-app/Bootsahi/Sources/Bootsahi/Views/WelcomeView.swift",
+    "macos/macos-app/Bootsahi/Sources/Bootsahi/Views/ModeChooserView.swift",
 ])
 def test_user_docs_do_not_name_a_system_the_pickers_lack(path):
     """No picker shows "Dakota", so a guide that names it sends users to a

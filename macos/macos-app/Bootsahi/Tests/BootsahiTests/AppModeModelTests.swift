@@ -26,32 +26,75 @@ final class AppModeModelTests: XCTestCase {
     // MARK: The install choice keeps the hardware gate
 
     func testAnUnlistedMacCannotEnterTheInstall() {
-        let app = AppModeModel(screen: .chooser)
+        let app = AppModeModel(screen: .installCheck)
         let refused = HardwareGate.Status.unsupported(model: "Mac15,3", reason: "not listed")
         XCTAssertFalse(app.chooseInstall(gate: refused, acknowledged: true))
-        XCTAssertEqual(app.screen, .chooser)
+        XCTAssertEqual(app.screen, .installCheck)
         // …and can still write a USB installer.
         app.chooseWrite()
         XCTAssertEqual(app.screen, .write)
     }
 
     func testAListedMacNeedsTheCautionAcknowledged() {
-        let app = AppModeModel(screen: .chooser)
+        let app = AppModeModel(screen: .installCheck)
         XCTAssertFalse(app.chooseInstall(gate: .supported(listed), acknowledged: false))
-        XCTAssertEqual(app.screen, .chooser)
+        XCTAssertEqual(app.screen, .installCheck)
         XCTAssertTrue(app.chooseInstall(gate: .supported(listed), acknowledged: true))
         XCTAssertEqual(app.screen, .install)
     }
 
-    func testWelcomeLeadsToTheChooserAndBack() {
+    func testTheAppOpensOnTheStartPageAndTheFirstRowOpensTheCheck() {
         let app = AppModeModel()
-        XCTAssertEqual(app.screen, .welcome)
-        app.chooseWrite()
-        XCTAssertEqual(app.screen, .welcome, "no mode is chosen from the welcome screen")
-        app.continueFromWelcome()
         XCTAssertEqual(app.screen, .chooser)
-        app.backToWelcome()
-        XCTAssertEqual(app.screen, .welcome)
+        XCTAssertFalse(app.chooseInstall(gate: .supported(listed), acknowledged: true),
+                       "the start page does not skip the check")
+        app.openInstallCheck()
+        XCTAssertEqual(app.screen, .installCheck)
+        app.backToStart()
+        XCTAssertEqual(app.screen, .chooser)
+    }
+
+    func testThePolicyKeepsTheCheckClosed() {
+        let app = AppModeModel(policy: ManagedPolicy(disableMigrate: true))
+        app.openInstallCheck()
+        XCTAssertEqual(app.screen, .chooser)
+        XCTAssertEqual(AppModeModel(screen: .installCheck, policy: ManagedPolicy(disableMigrate: true)).screen, .chooser)
+    }
+
+    // MARK: Back
+
+    func testBackFromTheCatalogReturnsToTheCheckAndTheInstallCanReopen() {
+        let app = AppModeModel(screen: .installCheck)
+        let flow = InstallFlowViewModel()
+        XCTAssertTrue(app.chooseInstall(gate: .supported(listed), acknowledged: true))
+        flow.advanceToCatalog()
+        app.leaveInstall(flow: flow)
+        XCTAssertEqual(app.screen, .installCheck)
+        XCTAssertTrue(app.chooseInstall(gate: .supported(listed), acknowledged: true))
+        flow.advanceToCatalog()
+        XCTAssertEqual(flow.step, .catalog)
+    }
+
+    /// Back exists only before the backend runs.
+    func testBackNeverLeavesALaterInstallStep() {
+        for step: InstallFlowViewModel.Step in [.options, .diskSlider, .installing, .recoveryWalkthrough, .done, .failed("x")] {
+            let app = AppModeModel(screen: .install)
+            let flow = InstallFlowViewModel.fixture(step: step)
+            app.leaveInstall(flow: flow)
+            XCTAssertEqual(app.screen, .install, "\(step)")
+            XCTAssertEqual(flow.step, step)
+        }
+        for step: InstallFlowViewModel.Step in [.installing, .recoveryWalkthrough, .done, .failed("x")] {
+            let flow = InstallFlowViewModel.fixture(step: step)
+            flow.backToOptions()
+            flow.backToCatalog()
+            XCTAssertEqual(flow.step, step)
+        }
+        let flow = InstallFlowViewModel.fixture(step: .diskSlider)
+        flow.backToOptions()
+        XCTAssertEqual(flow.step, .options)
+        flow.backToCatalog()
+        XCTAssertEqual(flow.step, .catalog)
     }
 
     // MARK: Links
@@ -157,7 +200,7 @@ final class AppModeModelTests: XCTestCase {
         let writer = try makeWriter()
         let app = AppModeModel()
         app.open(targetArgument: "", writer: writer, install: InstallFlowViewModel(), installStep: .welcome)
-        XCTAssertEqual(app.screen, .welcome)
+        XCTAssertEqual(app.screen, .chooser)
         XCTAssertEqual(app.linkRefusal, Strings.linkInvalid)
         app.linkRefusal = nil
         app.open(targetArgument: "yellowfin:kde:linux/amd64", writer: writer, install: InstallFlowViewModel(), installStep: .welcome)
@@ -206,14 +249,12 @@ final class AppModeModelTests: XCTestCase {
         let install = try makeInstall()
         let app = AppModeModel()
         app.open(link: migrateLink, writer: writer, install: install, installStep: .welcome)
-        XCTAssertEqual(app.screen, .chooser, "the hardware gate is on the chooser")
-        XCTAssertTrue(app.installLinkWaiting)
+        XCTAssertEqual(app.screen, .installCheck, "the hardware gate is on the check page")
         XCTAssertNil(app.linkRefusal)
         XCTAssertFalse(app.chooseInstall(gate: .supported(listed), acknowledged: false),
                        "a link does not skip the caution")
         XCTAssertTrue(app.chooseInstall(gate: .supported(listed), acknowledged: true))
         XCTAssertEqual(app.screen, .install)
-        XCTAssertFalse(app.installLinkWaiting)
         install.advanceToCatalog()
         XCTAssertEqual(install.step, .catalog)
         XCTAssertEqual(install.selectedEntry?.catalogId, "bonito-gnome")
@@ -221,15 +262,14 @@ final class AppModeModelTests: XCTestCase {
         XCTAssertNil(writer.state.pendingLink, "a migrate link never reaches the writer")
     }
 
-    func testAMigrateLinkOnARefusedMacStaysOnTheChooser() throws {
+    func testAMigrateLinkOnARefusedMacStaysOnTheCheck() throws {
         let install = try makeInstall()
         let app = AppModeModel()
         app.open(link: migrateLink, writer: try makeWriter(), install: install, installStep: .welcome)
         let refused = HardwareGate.Status.unsupported(model: "Mac15,3", reason: "not listed")
         XCTAssertFalse(app.chooseInstall(gate: refused, acknowledged: true))
-        XCTAssertEqual(app.screen, .chooser)
+        XCTAssertEqual(app.screen, .installCheck)
         app.chooseWrite()
-        XCTAssertFalse(app.installLinkWaiting, "another choice drops the link's selection")
     }
 
     func testAMigrateLinkKeepsAnOpenInstallOnScreen() throws {
@@ -237,21 +277,20 @@ final class AppModeModelTests: XCTestCase {
         let app = AppModeModel(screen: .install)
         app.open(link: migrateLink, writer: try makeWriter(), install: install, installStep: .catalog)
         XCTAssertEqual(app.screen, .install)
-        XCTAssertFalse(app.installLinkWaiting)
         XCTAssertEqual(install.selectedEntry?.catalogId, "bonito-gnome")
     }
 
     // MARK: A copy of the app with no installer backend
 
     func testWithNoBackendTheInstallIsRefusedBeforeTheForm() throws {
-        let app = AppModeModel(screen: .chooser, hasInstallBackend: false)
+        let app = AppModeModel(screen: .installCheck, hasInstallBackend: false)
         XCTAssertEqual(app.installChoice(hardware: .supported(listed)), .missingBackend)
         XCTAssertFalse(app.chooseInstall(gate: .supported(listed), acknowledged: true))
-        XCTAssertEqual(app.screen, .chooser)
+        XCTAssertEqual(app.screen, .installCheck)
 
         let install = try makeInstall()
         app.open(link: migrateLink, writer: try makeWriter(), install: install, installStep: .welcome)
-        XCTAssertEqual(app.screen, .chooser)
+        XCTAssertEqual(app.screen, .installCheck)
         XCTAssertEqual(app.linkRefusal, AppModeModel.missingBackendText)
         XCTAssertNil(install.selectedEntry)
 
@@ -270,7 +309,7 @@ final class AppModeModelTests: XCTestCase {
         let install = InstallFlowViewModel()
         let app = AppModeModel()
         app.open(link: migrateLink, writer: writer, install: install, installStep: .welcome)
-        XCTAssertEqual(app.screen, .chooser)
+        XCTAssertEqual(app.screen, .installCheck)
         XCTAssertNil(app.linkRefusal)
         XCTAssertNil(install.selectedEntry, "nothing to match before the catalog loads")
         let url = try Fixture.temporaryDirectory().appendingPathComponent("catalog.json")
@@ -287,7 +326,7 @@ final class AppModeModelTests: XCTestCase {
         let app = AppModeModel()
         app.open(link: URL(string: "tunaos-media-writer://migrate?image=ohio")!,
                  writer: writer, install: install, installStep: .welcome)
-        XCTAssertEqual(app.screen, .chooser)
+        XCTAssertEqual(app.screen, .installCheck)
         XCTAssertEqual(install.linkNotice, Strings.linkUnknownTarget)
     }
 
@@ -341,8 +380,7 @@ final class AppModeModelTests: XCTestCase {
 
         app.linkRefusal = nil
         app.open(link: migrateLink, writer: writer, install: install, installStep: .welcome)
-        XCTAssertEqual(app.screen, .chooser)
-        XCTAssertTrue(app.installLinkWaiting, "DisableWriteMedia leaves the install alone")
+        XCTAssertEqual(app.screen, .installCheck)
         XCTAssertNil(app.linkRefusal)
         XCTAssertEqual(install.selectedEntry?.catalogId, "bonito-gnome")
     }
@@ -352,11 +390,11 @@ final class AppModeModelTests: XCTestCase {
         let install = try makeInstall()
         let app = AppModeModel()
         app.open(migrateArgument: "", install: install, installStep: .welcome)
-        XCTAssertEqual(app.screen, .welcome)
+        XCTAssertEqual(app.screen, .chooser)
         XCTAssertEqual(app.linkRefusal, Strings.linkInvalid)
         app.linkRefusal = nil
         app.open(migrateArgument: "bonito-gnome", install: install, installStep: .welcome)
-        XCTAssertEqual(app.screen, .chooser)
+        XCTAssertEqual(app.screen, .installCheck)
         XCTAssertEqual(install.selectedEntry?.catalogId, "bonito-gnome")
         XCTAssertNil(writer.state.pendingLink)
     }

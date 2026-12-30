@@ -15,9 +15,8 @@ struct MoveWelcomeView: View {
 
     var body: some View {
         WizardPage(
-            symbol: eligibility.isEligible ? "arrow.right.circle" : "exclamationmark.triangle",
-            title: String(localized: "Move this Mac to Linux"),
-            subtitle: MoveCopy.headline(eligibility)
+            title: Text("Move this Mac to Linux"),
+            subtitle: Text(MoveCopy.headline(eligibility))
         ) {
             VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
                 summary
@@ -85,7 +84,7 @@ struct MoveWelcomeView: View {
             }
             .padding(Metrics.itemSpacing)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .wizardSurface()
+            .cardSurface()
         }
     }
 

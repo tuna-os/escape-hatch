@@ -11,11 +11,11 @@ correct.
 **What these images are and are not.** They are captured from the real SwiftUI
 views hosted in an offscreen `NSWindow`, so the controls you see — buttons,
 fields, lists, sliders — are the genuine AppKit controls the app uses. What is
-absent is window chrome: no title bar, and no vibrancy behind the bottom bar,
+absent is window chrome: no title bar with its Back button, and no vibrancy behind the bottom bar,
 because the capture covers the window's content view rather than the window.
 
 Two further caveats, both honest limits rather than bugs. The images are 1x
-(860x640) — the capture follows the CI runner's backing scale, which is not
+(640x720) — the capture follows the CI runner's backing scale, which is not
 Retina. And controls may render in their *inactive* appearance, so an enabled
 primary button can look paler here than on your Mac.
 
@@ -29,33 +29,35 @@ primary button can look paler here than on your Mac.
 
 ---
 
-## 1. What you are about to do
+## 1. What would you like to do?
 
-![Welcome screen](screenshots/01-welcome.png)
+![Start page](screenshots/01-welcome.png)
 
-The first screen tells you what Escape Hatch can do. It can install
-TunaOS beside macOS on this Mac, or write a USB installer for another computer.
-**Continue** leads to the choice between the two.
+The start page has two rows, the same as in the Linux app. Select **Move This
+Computer to a New System**. **Write a USB Installer** makes a USB stick for a
+different computer. Its first page lists the desktops of the
+[Bootables](https://bootables.org) catalog. When you pick one, the window
+takes the logo and the color of that system.
 
-Choose **Install TunaOS on this Mac**. macOS stays installed. The desktop you
-choose downloads on first start-up, not now. The final step happens in
-Apple's recovery environment after a shutdown.
+The next page, **What Will Happen**, lists the steps. macOS stays installed.
+The system you choose downloads on first start-up, not now. The final step
+happens in Apple's recovery environment after a shutdown.
 
-Below that choice the app shows the name of your Mac model and a caution for
+Below the steps the app shows the name of your Mac model and a caution for
 that model. Read the caution, then turn on **I have read this and want to
 continue**. **Continue** stays disabled until you turn it on. If your Mac is
-not on the list of supported models, the app shows the reason, and the install
-choice stays disabled. **Write a USB installer** stays available. The list
+not on the list of supported models, the page shows the reason instead, with
+a button to write a USB installer. The list
 is `macos-app/Bootsahi/Sources/Bootsahi/Resources/supported-models.json`.
 
-## 2. Choose what to install
+## 2. Choose a system
 
-![Choosing an image](screenshots/02-choose-image.png)
+![Choosing a system](screenshots/02-choose-image.png)
 
-Each entry is a desktop that passed our tests on Apple Silicon Macs. The
-`stable` badge means that we tested the combination. `testing` gets new
-versions sooner and changes faster. Select an entry, then open **Details** to
-see the image name. The app installs this image. Copy it into a bug report.
+Each row is a system that passed our tests for Apple Silicon Macs. A
+`Testing` tag means that the system gets new versions sooner and changes
+faster. Select a row to continue. The next page shows the image name under
+**Technical Details**. The app installs this image. Copy it into a bug report.
 
 You can switch to a different image later. You do not have to install again.
 

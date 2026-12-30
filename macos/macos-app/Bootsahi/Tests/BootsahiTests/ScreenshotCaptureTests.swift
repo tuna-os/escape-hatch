@@ -48,7 +48,13 @@ final class ScreenshotCaptureTests: XCTestCase {
         let view: AnyView
     }
 
-    private static let size = CGSize(width: 860, height: 640)
+    private static let size = CGSize(width: 640, height: 720)
+
+    /// Pages whose rows or own controls lead on, so they have no bottom bar.
+    /// Every other page must draw its button there.
+    private static let withoutActionBar: Set<String> = [
+        "01-welcome", "02-choose-image", "04-disk-space", "05-installing",
+    ]
 
     override func setUp() {
         super.setUp()
@@ -249,14 +255,14 @@ final class ScreenshotCaptureTests: XCTestCase {
 
         return [
             Shot(name: "01-welcome",
-                 caption: "What the app can do, before anything is touched.",
-                 view: AnyView(WelcomeView()
-                    .environmentObject(AppModeModel())
-                    .environmentObject(InstallFlowViewModel.fixture(step: .welcome)))),
+                 caption: "What would you like to do?",
+                 view: AnyView(ModeChooserView()
+                    .environmentObject(AppModeModel()))),
 
             Shot(name: "02-choose-image",
-                 caption: "Pick a desktop. The image name is under Details.",
+                 caption: "Pick a system. A click opens the next step.",
                  view: AnyView(CatalogView()
+                    .environmentObject(AppModeModel())
                     .environmentObject(InstallFlowViewModel.fixture(
                         step: .catalog,
                         catalog: catalog,
@@ -329,10 +335,11 @@ final class ScreenshotCaptureTests: XCTestCase {
     /// The region verdict, shared by the capture test and the pixel-fixture
     /// controls so both judge a frame by the same thresholds.
     static func violations(_ f: Finding) -> [String] {
+        let needsBar = !withoutActionBar.contains(f.name)
         var v: [String] = []
         if f.placeholder >= 0.0025 { v.append("placeholder") }
         if f.ink <= 0.04 { v.append("blank") }
-        if f.actionBar <= 0.02 { v.append("action-bar") }
+        if needsBar, f.actionBar <= 0.02 { v.append("action-bar") }
         return v
     }
 
@@ -380,7 +387,7 @@ final class ScreenshotCaptureTests: XCTestCase {
         var barSamples = 0
         var barLuma: [Int] = []
         // The action bar is the bottom ~11% of the page (14pt padding either
-        // side of a large control, against a 640pt page).
+        // side of a large control, against a 720pt page).
         let barTop = Int(Double(h) * 0.89)
 
         for y in stride(from: 0, to: h, by: 3) {

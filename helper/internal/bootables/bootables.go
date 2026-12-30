@@ -257,6 +257,10 @@ func Verify(catalog, bundleJSON []byte, trusted root.TrustedMaterial, opts []ver
 type rawCatalog struct {
 	SchemaVersion int        `json:"schemaVersion"`
 	Entries       []rawEntry `json:"entries"`
+	// Families is the order that the site shows projects in.
+	Families []struct {
+		ID string `json:"id"`
+	} `json:"families"`
 }
 
 type rawEntry struct {
@@ -268,7 +272,23 @@ type rawEntry struct {
 	Tag           string   `json:"tag"`
 	Architectures []string `json:"architectures"`
 	Hidden        bool     `json:"hidden"`
-	Check         *struct {
+	// What a list shows (listings.go).
+	Summary      string `json:"summary"`
+	VariantNote  string `json:"variantNote"`
+	Desktop      string `json:"desktop"`
+	DesktopName  string `json:"desktopName"`
+	Base         string `json:"base"`
+	Experimental bool   `json:"experimental"`
+	Recommended  bool   `json:"recommended"`
+	Logo         string `json:"logo"`
+	LogoDark     string `json:"logoDark"`
+	Color        string `json:"color"`
+	Family       struct {
+		ID      string `json:"id"`
+		Name    string `json:"name"`
+		Summary string `json:"summary"`
+	} `json:"family"`
+	Check *struct {
 		OK bool `json:"ok"`
 	} `json:"check"`
 	EscapeHatch *struct {
@@ -287,12 +307,9 @@ type rawSigner struct {
 
 // Find returns the listing from a catalog that Verify accepted.
 func Find(catalog []byte, l Listing) (*Entry, error) {
-	var c rawCatalog
-	if err := json.Unmarshal(catalog, &c); err != nil {
-		return nil, &CatalogError{err}
-	}
-	if c.SchemaVersion != SchemaVersion {
-		return nil, &CatalogError{fmt.Errorf("schema version %d, not %d", c.SchemaVersion, SchemaVersion)}
+	c, err := parseCatalog(catalog)
+	if err != nil {
+		return nil, err
 	}
 	var match *rawEntry
 	for i := range c.Entries {
@@ -305,10 +322,27 @@ func Find(catalog []byte, l Listing) (*Entry, error) {
 		}
 		match = e
 	}
+	if match == nil {
+		return nil, &RefusedError{l, ReasonUnknown, nil}
+	}
+	return match.entry(l)
+}
+
+func parseCatalog(catalog []byte) (*rawCatalog, error) {
+	var c rawCatalog
+	if err := json.Unmarshal(catalog, &c); err != nil {
+		return nil, &CatalogError{err}
+	}
+	if c.SchemaVersion != SchemaVersion {
+		return nil, &CatalogError{fmt.Errorf("schema version %d, not %d", c.SchemaVersion, SchemaVersion)}
+	}
+	return &c, nil
+}
+
+// entry checks that the catalog offers this listing for Escape Hatch.
+func (match *rawEntry) entry(l Listing) (*Entry, error) {
 	refuse := func(reason string, err error) (*Entry, error) { return nil, &RefusedError{l, reason, err} }
 	switch {
-	case match == nil:
-		return refuse(ReasonUnknown, nil)
 	case match.Hidden:
 		return refuse(ReasonHidden, nil)
 	case match.Check == nil || !match.Check.OK:

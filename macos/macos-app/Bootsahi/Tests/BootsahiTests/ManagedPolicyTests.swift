@@ -164,6 +164,8 @@ final class ManagedPolicyTests: XCTestCase {
         let plain = InstallFlowViewModel()
         plain.loadCatalog(from: url)
         XCTAssertNil(plain.selectedEntry, "no policy: nothing is preselected")
+        XCTAssertEqual(flow.offeredEntries.first?.catalogId, "grouper-gnome", "the default is the first row")
+        XCTAssertEqual(flow.offeredEntries.count, 2)
     }
 
     // MARK: The mode chooser
@@ -210,10 +212,10 @@ final class ManagedPolicyTests: XCTestCase {
     func testBothTurnedOffShowsOnlyTheTurnedOffScreen() throws {
         let writer = try makeWriter()
         let policy = ManagedPolicy(disableMigrate: true, disableWriteMedia: true)
-        for start: AppModeModel.Screen in [.welcome, .chooser, .install, .write] {
+        for start: AppModeModel.Screen in [.chooser, .installCheck, .install, .write] {
             let app = AppModeModel(screen: start, policy: policy)
             XCTAssertEqual(app.screen, .turnedOff, "\(start)")
-            app.continueFromWelcome()
+            app.openInstallCheck()
             app.open(link: link, writer: writer, install: InstallFlowViewModel(), installStep: .welcome)
             XCTAssertEqual(app.screen, .turnedOff, "\(start)")
             XCTAssertEqual(app.linkRefusal, ManagedPolicy.turnedOffText)
