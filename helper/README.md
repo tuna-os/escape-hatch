@@ -144,9 +144,11 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   unsigned image were refused with nothing written, then the ISO was built,
   written to the file-backed device and verified.
   CI job `arm-listing-smoke` (by hand, `arm_listing_smoke` on) builds the
-  ARM stick of the `razorfinos-org/razorfin-arm` listing, writes it and boots
-  it in an emulated ARM VM until the live system prints `TBOX_LIVE_READY`.
-  The ARM boot is unproven: not run.
+  ARM stick of a Bootables listing, writes it and boots it in an emulated ARM
+  VM until the live system prints `TBOX_LIVE_READY`. The `arm_listing` input
+  chooses the listing. The default is `razorfinos-org/razorfin-arm`.
+  The ARM boot is unproven: the one run failed in the build
+  (tuna-os/tacklebox#650).
 
 - **Bootables listings.** `check-image --bootables OWNER/ID` and
   `build --bootables OWNER/ID` take the image and its signer from the
