@@ -45,6 +45,8 @@ type System struct {
 	// names one version of it. Otherwise it is "", and the project's own
 	// checksum file at SHA256URL says it.
 	SHA256, SHA256URL string
+	// Logo and LogoDark (for dark backgrounds) are the project's own, or "".
+	Logo, LogoDark string
 }
 
 // ParseSystemID reads the id of a system. There is no owner, prefix or URL.
@@ -63,6 +65,8 @@ type rawSystem struct {
 	Base          string   `json:"base"`
 	Architectures []string `json:"architectures"`
 	Experimental  bool     `json:"experimental"`
+	Logo          string   `json:"logo"`
+	LogoDark      string   `json:"logoDark"`
 	Installer     *struct {
 		Name      string   `json:"name"`
 		URLs      []string `json:"urls"`
@@ -160,6 +164,7 @@ func (r rawSystem) system() (*System, error) {
 		ID: r.ID, Name: name, Summary: cleanLine(r.Summary), Desktop: cleanText(r.Desktop), Base: cleanText(r.Base),
 		Experimental: r.Experimental, Note: cleanLine(in.Note), From: from, File: in.Name, URLs: in.URLs,
 		Bytes: max(in.Bytes, 0), SHA256: in.SHA256, SHA256URL: in.SHA256URL,
+		Logo: safeLogo(r.Logo), LogoDark: safeLogo(r.LogoDark),
 	}, nil
 }
 

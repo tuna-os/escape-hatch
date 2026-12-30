@@ -35,6 +35,13 @@ func TestFindSystem(t *testing.T) {
 			t.Errorf("%s: %v", id, err)
 		}
 	}
+	// A logo is passed on only from the one host an app may load it from.
+	pinned["logo"] = "https://raw.githubusercontent.com/acme/os/main/logo.svg"
+	pinned["logoDark"] = "https://evil.example/logo.svg"
+	s, err = bootables.FindSystem(bootablestest.SystemCatalog(t, pinned), "acme-os")
+	if err != nil || s.Logo != pinned["logo"] || s.LogoDark != "" {
+		t.Fatalf("%+v %v", s, err)
+	}
 	list, err := bootables.Systems(cat)
 	if err != nil || len(list) != 2 || list[0].ID != "acme-os" || list[1].ID != "other-os" {
 		t.Fatalf("%+v %v", list, err)

@@ -204,14 +204,23 @@ public struct OtherSystem: Codable, Equatable, Identifiable, Sendable {
     public var from: String
     public var file: String
     public var bytes: Int64
+    /// The project's own logo links, or "".
+    public var logo: String
+    public var logoDark: String
 
-    public init(id: String, name: String, note: String = "", from: String, file: String, bytes: Int64 = 0) {
+    /// Its name and logo, as a list draws them.
+    public var look: Listing { Listing(listing: id, name: name, logo: logo, logoDark: logoDark) }
+
+    public init(id: String, name: String, note: String = "", from: String, file: String, bytes: Int64 = 0,
+                logo: String = "", logoDark: String = "") {
         self.id = id
         self.name = name
         self.note = note
         self.from = from
         self.file = file
         self.bytes = bytes
+        self.logo = logo
+        self.logoDark = logoDark
     }
 }
 
