@@ -1,3 +1,4 @@
+using Wootc.Shell.Core.MediaWriter;
 using Wootc.Shell.Core;
 using Wootc.Shell.Engine;
 using Wootc.Shell.Gallery;
@@ -121,4 +122,23 @@ public sealed class GalleryEngineTests
         Assert.Throws<ArgumentException>(() => new GalleryConnector(Fixtures, "real-engine"));
     }
 
+
+    // The gallery's USB write goes to the end without a file or a disk.
+    [Fact]
+    public async Task TheRecordedUsbWriteFinishesAndWritesNoImage()
+    {
+        string cache = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        try
+        {
+            var writer = new MediaWriterFlow(new GalleryMediaHelper(TimeSpan.FromMilliseconds(1)), cache, "linux/amd64");
+            await writer.LoadAsync();
+            Assert.Equal(2, writer.Drives.Count);
+            writer.SelectDrive(writer.Drives[0].Id);
+            writer.Continue();
+            await writer.WriteAsync();
+            Assert.Equal(WriterScreen.Done, writer.Screen);
+            Assert.Empty(Directory.GetFiles(cache));
+        }
+        finally { if (Directory.Exists(cache)) Directory.Delete(cache, true); }
+    }
 }

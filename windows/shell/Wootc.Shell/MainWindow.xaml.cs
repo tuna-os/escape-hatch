@@ -228,7 +228,10 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     {
         string cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Escape Hatch");
 #if NATIVE_GALLERY
-        // The gallery has no helper: a recorded catalog, no USB stick, and no job.
+        // The gallery has no helper: a recorded catalog and recorded USB sticks,
+        // and a job only replays progress. Its own cache folder keeps it away
+        // from a staged image of the real app.
+        cache = Path.Combine(Path.GetTempPath(), "Escape Hatch screen gallery");
         var helper = new Wootc.Shell.Gallery.GalleryMediaHelper();
 #else
         var helper = new MediaHelperClient(Path.Combine(AppContext.BaseDirectory, MediaHelperClient.HelperFileName), new SystemHelperProcessLauncher(), Path.Combine(cache, "runs"));
