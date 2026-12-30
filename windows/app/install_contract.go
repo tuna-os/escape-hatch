@@ -85,7 +85,7 @@ type InstallConfig struct {
 	// it, a 2 GiB /boot and a DiskSizeGB root, for a later move off root.disk
 	// (linux_room.go). Windows and root.disk stay as before.
 	ReplaceWindows bool `json:"replaceWindows"`
-	// AllowExperimental is the person's "Show experimental" choice (#313).
+	// AllowExperimental is the person's "Show untested systems" choice (#313).
 	// On a channel that offers only tested images, it lets the plan name one
 	// of the brand's own catalog entries that has not passed an install test
 	// yet. It never admits a custom ref, an image an organization does not

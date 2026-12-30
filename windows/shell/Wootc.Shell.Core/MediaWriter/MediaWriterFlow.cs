@@ -23,6 +23,7 @@ public sealed class MediaWriterFlow
     private HelperCatalog? catalog;
     private LaunchRequest? pendingLink;
     private LaunchRequest? linkedSource;
+    private string? pendingImage;
     private CancellationTokenSource? job;
     private CancellationTokenSource? bootablesCheck;
     private int bootablesGeneration;
@@ -95,6 +96,7 @@ public sealed class MediaWriterFlow
         SelectedImage = Images.FirstOrDefault(image => image.TargetId == received.DefaultTarget) ?? Images.FirstOrDefault();
         Screen = WriterScreen.Choose;
         if (pendingLink is { } link) { pendingLink = null; Apply(link); }
+        if (pendingImage is { } wanted) { pendingImage = null; Preselect(wanted); }
         Raise();
         await RefreshDrivesAsync();
         await LoadSystemsAsync();
@@ -139,6 +141,22 @@ public sealed class MediaWriterFlow
             return;
         }
         Apply(request);
+        Raise();
+    }
+
+    // "Move this PC" sends a system it cannot install here (#945). It is
+    // selected when the list offers it; otherwise nothing changes.
+    public void Preselect(string imageRef)
+    {
+        if (Screen == WriterScreen.Working) return;
+        if (catalog is null) { pendingImage = imageRef; return; }
+        if (Images.FirstOrDefault(image => image.Target.Image == imageRef) is not { } offered) return;
+        // This choice is newer than a link still being checked.
+        StopBootablesCheck();
+        LinkRefused = false;
+        LinkMessage = "";
+        SelectedImage = offered;
+        Screen = WriterScreen.Choose;
         Raise();
     }
 

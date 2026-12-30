@@ -88,7 +88,7 @@ func TestTunaOSSnapshotProvenance(t *testing.T) {
 }
 
 // The TunaOS brand lists entries of the shared catalog unchanged, the
-// experimental ones after the green ones, so "Show experimental" (#313) has
+// experimental ones after the green ones, so "Show untested systems" (#313) has
 // something to show (#605). catalog_sync.py --check proves each green TunaOS
 // one also has an install run.
 func TestTunaOSBrandCatalogListsSharedImagesGreenFirst(t *testing.T) {

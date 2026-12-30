@@ -30,7 +30,7 @@ func (a *App) GetImages() ([]Image, error) {
 	return imagesAt(wootcDir())
 }
 
-// experimentalImages is what "Show experimental" (#313) adds on a channel
+// experimentalImages is what "Show untested systems" (#313) adds on a channel
 // that offers only tested images.
 func (a *App) experimentalImages() ([]Image, error) {
 	return experimentalImagesAt(wootcDir())

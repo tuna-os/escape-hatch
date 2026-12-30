@@ -70,7 +70,7 @@ type NativeConfigurationImage struct {
 	RequiresMokEnrollment  bool   `json:"requiresMokEnrollment"`
 	ContentVerified        bool   `json:"contentVerified"`
 	// Experimental: the image has not passed an install test, and this
-	// channel offers it only to a person who turns on "Show experimental"
+	// channel offers it only to a person who turns on "Show untested systems"
 	// (#313). Such an image is not Admitted; a plan that sets
 	// AllowExperimental may still name it.
 	Experimental bool `json:"experimental"`
@@ -199,7 +199,7 @@ func readNativeConfigurationTimed(ctx context.Context, roots []string, selectedR
 	if managed.restrictsImages() {
 		brand.HideCustomImage = true
 	}
-	// "Show experimental" (#313): on a channel that offers only tested
+	// "Show untested systems" (#313): on a channel that offers only tested
 	// images, the brand's untested entries are listed too, not admitted,
 	// for a person to opt into. A trusted images.json or an organization's
 	// image list offers none.
@@ -413,8 +413,8 @@ func decodeNativeMetadataObject(data []byte, target any, required []string) erro
 }
 
 // experimentalImageReason is what an experimental image says until the
-// person turns on "Show experimental" and picks it.
-const experimentalImageReason = "This system has not passed an install test yet. Turn on Show experimental to choose it anyway."
+// person turns on "Show untested systems" and picks it.
+const experimentalImageReason = "This system has not passed an install test yet. Turn on Show untested systems to choose it anyway."
 
 func nativeImageAdmission(image Image, brand Branding, policy SupportPolicy) (bool, string) {
 	if _, _, _, err := registryRef(image.ImageRef); err != nil || strings.ContainsAny(image.ImageRef, " \t\r\n") {

@@ -42,6 +42,29 @@ public sealed class MediaWriterFlowTests : IDisposable
     private MediaWriterFlow Flow(FakeHelperLauncher launcher, string bootablesRefusal = "") =>
         new(new MediaHelperClient("tunaos-media-helper.exe", launcher, Path.Combine(cache, "runs"), pollInterval: TimeSpan.FromMilliseconds(10)), cache, "linux/amd64", bootablesRefusal);
 
+    // The move page's USB offer (#945): the writer selects that system when
+    // it lists it, before or after its catalog is read.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheStickOfferPreselectsAListedSystem(bool loaded)
+    {
+        var flow = Flow(Helper());
+        if (loaded) await flow.LoadAsync();
+        flow.Preselect("ghcr.io/tuna-os/bonito:gnome");
+        await flow.LoadAsync();
+        Assert.Equal("bonito:gnome:linux/amd64", flow.SelectedImage!.TargetId);
+    }
+
+    [Fact]
+    public async Task TheStickOfferKeepsTheSelectionForAnUnlistedSystem()
+    {
+        var flow = Flow(Helper());
+        await flow.LoadAsync();
+        flow.Preselect("ghcr.io/example/unlisted:stable");
+        Assert.Equal("yellowfin:gnome:linux/amd64", flow.SelectedImage!.TargetId);
+    }
+
     private const string Listing = "ublue-os/bazzite";
     private const string BazziteLink = "tunaos-media-writer://build?bootables=ublue-os%2Fbazzite";
     private const string Listed = $$"""{"event":"bootables","listing":"ublue-os/bazzite","name":"Bazzite","variant":"GNOME","displayName":"Bazzite GNOME","image":"ghcr.io/ublue-os/bazzite:stable","digest":"{{Digest}}"}""";
