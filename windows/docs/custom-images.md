@@ -143,8 +143,18 @@ either.
   the registry. The move off `root.disk` also gets the tag. The app does not
   check these.
 - Linux in a virtual machine on Windows does not use this check.
-- A full move with the check of a catalog image is **unproven**. The check
-  itself runs against the live services in `TestCatalogImageLive`.
+- A full move with the check of a catalog image is **proven** in a VM for
+  `ghcr.io/ublue-os/bluefin:stable`: `windows-e2e-nightly.yml` run 52783864085
+  (2026-12-30, `gui_install` on, no BitLocker). `WOOTC_PRELOAD=0` was set, so
+  only the check could start the download on Windows. The installer used that
+  download without the registry, and the first Linux start reported its digest,
+  `sha256:48edb7654b72b370d5d4d9e50e965903a0958539015083538076b196bb82fb99`.
+  Someone opened the pictures of the download, the Bluefin desktop and the
+  return to Windows. No log of the run holds the answer of the check itself.
+  `TestCatalogImageLive` shows that answer for the same digest (run
+  52783865010).
+- A refusal of a catalog image in a VM is **unproven**. Only unit tests cover a
+  wrong signer and an unsigned image there.
 - A full move of a Windows PC to a custom image is **unproven**.
   `windows-e2e-nightly.yml` run 51999479087 of the E2E lane below succeeded on
   2026-12-26 (started 20:04 UTC, `engine_install` on, with
