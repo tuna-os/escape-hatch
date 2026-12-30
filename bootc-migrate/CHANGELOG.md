@@ -46,6 +46,14 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   such as your own, set it for that command, dry runs included.
 - A move needs to reach `tuna-os.github.io`, where the catalog is.
 
+### Fixed (composefs -> ostree boot transaction, #912)
+
+- A rerun of `bootc-rebase` after an interrupted composefs -> ostree install can
+  now write the boot journal in the new stateroot while `/sysroot` is read-only.
+  Before, it failed with `Read-only file system` instead of resuming or
+  reporting the rollback. Unproven until the two boot transaction E2E cells run
+  green.
+
 ## [v0.7.0] — 2026-12-29
 
 ### Scope

@@ -800,14 +800,35 @@ fn read_host_transaction() -> Result<Option<BootTransaction>> {
 /// latter is what makes the latest phase visible after the one-shot boot.
 fn persist_transaction(txn: &BootTransaction) -> Result<()> {
     let paths = transaction_paths();
-    boot_txn::write_journal(&paths[0], txn)?;
     let stateroot_var = match txn.source {
         TxnSource::Composefs => OSTREE_STATEROOT_VAR,
         TxnSource::Package => PACKAGE_OSTREE_STATEROOT_VAR,
     };
-    let carried = boot_txn::journal_path(&Path::new(stateroot_var).join("lib/bootc-rebase"));
-    if carried != paths[0] && Path::new(stateroot_var).is_dir() {
-        boot_txn::write_journal(&carried, txn)?;
+    persist_journals(
+        txn,
+        &paths[0],
+        Path::new(stateroot_var),
+        || SysrootWritable::acquire(SYSROOT),
+        boot_txn::write_journal,
+    )
+}
+
+/// [`persist_transaction`] with its mount and write effects passed in.
+fn persist_journals<G>(
+    txn: &BootTransaction,
+    live: &Path,
+    stateroot_var: &Path,
+    writable_sysroot: impl FnOnce() -> Result<G>,
+    mut write: impl FnMut(&Path, &BootTransaction) -> Result<()>,
+) -> Result<()> {
+    write(live, txn)?;
+    let carried = boot_txn::journal_path(&stateroot_var.join("lib/bootc-rebase"));
+    if carried != live && stateroot_var.is_dir() {
+        // `/sysroot` is read-only on a composefs or OSTree boot, and a
+        // resume, repair or commit reaches this without holding it writable.
+        let _sysroot = writable_sysroot()
+            .with_context(|| format!("cannot write the boot journal to {}", carried.display()))?;
+        write(&carried, txn)?;
     }
     Ok(())
 }
@@ -3796,6 +3817,59 @@ fn put_grub_first(target_image: &str) -> Result<Option<String>> {
 }
 #[cfg(test)]
 mod tests {
+    /// A restarted run reaches the journal before the install path has made
+    /// `/sysroot` writable, so the mirror write has to do that itself (#912).
+    #[test]
+    fn the_carried_journal_is_written_with_sysroot_writable() {
+        struct Guard<'a>(&'a std::cell::Cell<bool>);
+        impl Drop for Guard<'_> {
+            fn drop(&mut self) {
+                self.0.set(false);
+            }
+        }
+
+        let stateroot = tempfile::tempdir().unwrap();
+        let live = Path::new("/var/lib/bootc-rebase/boot-transaction.json");
+        let txn = BootTransaction::new(
+            "quay.io/example/image:1",
+            Path::new("/boot"),
+            Path::new("/var/lib/bootc-rebase/esp-snapshot"),
+            std::collections::BTreeMap::new(),
+            "0001".to_string(),
+        );
+        let writable = std::cell::Cell::new(false);
+        let mut written = Vec::new();
+
+        persist_journals(
+            &txn,
+            live,
+            stateroot.path(),
+            || {
+                writable.set(true);
+                Ok(Guard(&writable))
+            },
+            |path, _| {
+                if path.starts_with(stateroot.path()) && !writable.get() {
+                    bail!("Read-only file system");
+                }
+                written.push(path.to_path_buf());
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        assert_eq!(
+            written,
+            [
+                live.to_path_buf(),
+                stateroot
+                    .path()
+                    .join("lib/bootc-rebase/boot-transaction.json"),
+            ]
+        );
+        assert!(!writable.get(), "the guard is released after the write");
+    }
+
     use super::*;
 
     #[test]
