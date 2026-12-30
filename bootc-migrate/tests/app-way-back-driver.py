@@ -73,6 +73,15 @@ def settled():
     return lambda: time.monotonic() > end
 
 
+def dialog_drawn(win):
+    """Waits that end when the window's picture shows its open dialog. With no
+    browser on the display, opening one alone does not draw it (run
+    52783029080: the picture was the page behind it)."""
+    yield settled()
+    win.queue_draw()
+    yield settled()
+
+
 def move(app, out: str, result: dict):
     """The link opened "Move this computer" already: from the marked row to
     the last page. A step may be a (condition, seconds) pair."""
@@ -156,7 +165,7 @@ def scenario(app, action: str, out: str, result: dict):
         # the old system may not see the files of this one.
         migrate.go_back_row.emit("activated")
         yield lambda: getattr(migrate, "go_back_dialog", None) is not None
-        yield settled()
+        yield from dialog_drawn(win)
         capture(win, os.path.join(out, "app-go-back-dialog.png"))
         migrate.go_back_dialog.force_close()
         yield settled()
@@ -170,7 +179,12 @@ def scenario(app, action: str, out: str, result: dict):
         yield lambda: getattr(migrate, "go_back_dialog", None) is not None
         migrate.go_back_dialog.emit("response", "go-back")
         migrate.go_back_dialog.force_close()
-        yield lambda: flow.going_back
+        # A command that fails at once ends before the next look: then only
+        # its notice is there.
+        yield lambda: flow.going_back or notices
+        if notices:
+            result["fail"] = f"go back failed: {notices[-1]}"
+            return
         print(f"go-back started: bootc-rebase {flow.way_back_to.command} --reboot", flush=True)
         # Success restarts the host; a failure clears going_back with a notice.
         yield lambda: not flow.going_back
@@ -179,7 +193,7 @@ def scenario(app, action: str, out: str, result: dict):
     if action == "remove":
         migrate.remove_row.emit("activated")
         yield lambda: getattr(migrate, "remove_dialog", None) is not None
-        yield settled()
+        yield from dialog_drawn(win)
         capture(win, os.path.join(out, "app-remove-dialog.png"))
         migrate.remove_dialog.emit("response", "remove")
         migrate.remove_dialog.force_close()
