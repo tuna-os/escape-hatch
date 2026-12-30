@@ -16,11 +16,10 @@ BASE = (ROOT / "tests/package-base.sh").read_text()
 HARNESS = (ROOT / "tests/run-e2e.sh").read_text()
 
 
-def albacore_xfce_to_gnome(key):
-    """The value of one key of the albacore xfce -> gnome cell."""
+def scenario_value(cell_name, key):
+    """The value of one key of one e2e cell."""
     scenarios = (ROOT / ".github/e2e-scenarios.yml").read_text()
-    name = '- name: "tunaOS albacore xfce -> gnome (OstreeDeploy, --de-migrate)"\n'
-    cell = scenarios.split(name, 1)[1].split("\n- name:", 1)[0]
+    cell = scenarios.split(f"- name: {cell_name}\n", 1)[1].split("\n- name:", 1)[0]
     (value,) = [
         line.split(":", 1)[1].strip().strip('"')
         for line in cell.splitlines()
@@ -902,12 +901,31 @@ E2E_ALLOWED_MISLABELED="{allowed}"
     def test_albacore_xfce_to_gnome_allows_no_path_in_etc(self):
         # #531 allowed the hashes file. The relabel fix is on albacore:gnome
         # (tunaOS#6361), so only /var/home is allowed now.
-        allowed = albacore_xfce_to_gnome("allowed_mislabeled")
+        allowed = scenario_value(
+            '"tunaOS albacore xfce -> gnome (OstreeDeploy, --de-migrate)"',
+            "allowed_mislabeled",
+        )
         for path, expected_rc in [
             (self.HASHES, 1),
             ("/var/home/user/x", 0),
             ("/etc/foomatic/hashes.d/other", 1),
             (self.HASHES + ".bak", 1),
+            ("/etc/passwd", 1),
+        ]:
+            with self.subTest(path):
+                rc, lines = self.run_selinux_section([path], allowed=allowed)
+                self.assertEqual(rc, expected_rc, lines)
+
+    def test_fedora_to_bluefin_allows_only_homebrew(self):
+        # #972: Bluefin's brew-setup.service unpacks Homebrew after the move.
+        allowed = scenario_value(
+            "Fedora Workstation -> Bluefin (package install)", "allowed_mislabeled"
+        )
+        for path, expected_rc in [
+            ("/var/home/linuxbrew", 0),
+            ("/var/home/linuxbrew/.linuxbrew/bin/brew", 0),
+            ("/var/home/linuxbrew-other", 1),
+            ("/var/home/user/x", 1),
             ("/etc/passwd", 1),
         ]:
             with self.subTest(path):
@@ -1111,7 +1129,10 @@ journalctl() {{
         # #531: mcelog fails because of the runner's CPU, and the branding
         # contract fails on the unmigrated image too. libstoragemgmt did not
         # fail there, so it must still fail the cell.
-        allowed = albacore_xfce_to_gnome("allowed_failed_units")
+        allowed = scenario_value(
+            '"tunaOS albacore xfce -> gnome (OstreeDeploy, --de-migrate)"',
+            "allowed_failed_units",
+        )
         for unit, expected_rc in [
             ("mcelog.service", 0),
             ("tunaos-branding-contract.service", 0),
