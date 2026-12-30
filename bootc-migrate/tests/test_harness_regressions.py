@@ -29,6 +29,19 @@ def scenario_value(cell_name, key):
 
 
 class HarnessRegressions(unittest.TestCase):
+    def test_a_cloud_move_to_a_desktop_image_requires_its_display_manager(self):
+        # #974: the move passed with a text login while no cell set expect_dm.
+        name = "Fedora Cloud -> Bonito GNOME (package install)"
+        for key, expected in (
+            ("package_base", "fedora-cloud"),
+            ("mode", "package-install"),
+            ("target", "ghcr.io/tuna-os/bonito:gnome"),
+            ("expect_dm", "gdm"),
+            ("allow_failure", "true"),
+        ):
+            with self.subTest(key=key):
+                self.assertEqual(scenario_value(name, key), expected)
+
     def test_a_move_that_the_app_did_not_finish_fails_the_cell(self):
         # app_drive always exits 0, so the app's own RESULT line decides.
         start = HARNESS.index('    if [ "$E2E_APP_MOVE" = 1 ]; then\n        app_drive move')

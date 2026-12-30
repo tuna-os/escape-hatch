@@ -809,6 +809,7 @@ and push to `main` runs a round-robin slice of the gating cells (see the
 | tunaOS desktop ring, ostree re-base with `--de-migrate` (4 cells, non-gating) | albacore gnome → niri → cosmic → xfce → gnome | btrfs | 40G |
 | package install (exploratory) | Fedora Cloud → fedora-bootc:43 | btrfs | 40G |
 | package install (exploratory) | Fedora Workstation → Bluefin Classic | btrfs + separate /boot | 60G |
+| package install (exploratory, not run) | Fedora Cloud → Bonito GNOME | btrfs | 60G |
 | package install (exploratory) | Ubuntu Cloud → fedora-bootc:43 (cross-family) | ext4 | 40G |
 
 Of the composefs migration cells, only the two `xfs*` cells exercise the

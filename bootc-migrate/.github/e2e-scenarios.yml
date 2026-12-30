@@ -690,6 +690,21 @@
   # migration is done. /etc and every other home stay fully checked.
   allowed_mislabeled: "/var/home/linuxbrew /var/home/linuxbrew/*"
   allow_failure: true
+- name: Fedora Cloud -> Bonito GNOME (package install)
+  # #974: a cloud host boots to multi-user.target. The move to a desktop
+  # image must end at the target's display manager.
+  base: package/fedora-cloud
+  package_base: fedora-cloud
+  target: ghcr.io/tuna-os/bonito:gnome
+  mode: package-install
+  filesystem: btrfs
+  disk_size: 60G
+  expect_dm: gdm
+  # tunaos-branding-contract.service fails on the image (#975).
+  allowed_failed_units: tunaos-branding-contract.service
+  # Not run yet, so non-gating. The default-target fix (#973) is on main;
+  # promote after a green run on main (#974).
+  allow_failure: true
 - name: Ubuntu Cloud -> fedora-bootc (cross-family package install)
   # Ubuntu's official ext4/dpkg cloud image exercises the explicit
   # --accept-cross-base package route into Fedora's bootc image.
