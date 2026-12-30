@@ -64,7 +64,7 @@ use crate::registry::RawCosignSignature;
 pub const SIGSTORE_TRUSTED_ROOT: &[u8] = include_bytes!("sigstore-trusted-root.json");
 
 /// Set to `1` to move to an image that no known project signed. The tool then
-/// skips the signature check. The Escape Hatch app never sets it.
+/// skips the signature check. The the app app never sets it.
 pub const UNSIGNED_OPT_OUT_ENV: &str = "BOOTC_MIGRATE_ALLOW_UNSIGNED";
 
 /// The OIDC issuer of a GitHub Actions run.
