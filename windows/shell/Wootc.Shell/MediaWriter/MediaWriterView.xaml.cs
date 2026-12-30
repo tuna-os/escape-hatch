@@ -4,7 +4,7 @@ using Wootc.Shell.Core.MediaWriter;
 
 namespace Wootc.Shell.MediaWriter;
 
-// The "Write a USB installer" screens. Every state comes from
+// The "Write a USB Installer" screens. Every state comes from
 // MediaWriterFlow; this view renders it and forwards clicks.
 public sealed partial class MediaWriterView : UserControl
 {

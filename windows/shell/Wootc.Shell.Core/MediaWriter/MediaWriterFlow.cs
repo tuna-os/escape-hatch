@@ -11,7 +11,7 @@ public sealed record WriterImage(string TargetId, string Label, CatalogTarget Ta
 public sealed record WriterBootables(string Listing, string Image, string Digest, string SignedBy);
 public sealed record WriterDrive(string Id, string Label, HelperDrive Drive);
 
-// The "Write a USB installer" mode: pick an image and a USB stick, confirm
+// The "Write a USB Installer" mode: pick an image and a USB stick, confirm
 // the erase, then the helper stages the image (medium for a linked cell,
 // system for another project's own installer, build otherwise) and writes it elevated with a read-back check. All state
 // the window shows comes from here; the window only renders it.
@@ -125,7 +125,7 @@ public sealed class MediaWriterFlow
     public void OpenLink(LaunchParse link)
     {
         // A migrate link is not the writer's: the window routes it to
-        // "Move this PC" instead.
+        // "Move This Computer" instead.
         if (link.Migrate is not null) return;
         if (Screen == WriterScreen.Working) { Refuse("A write is running, so the link was not opened."); return; }
         if (link.Request is not { } request) { Refuse(link.Refusal ?? LaunchLink.NotABuildLink); return; }
@@ -455,16 +455,24 @@ public sealed class MediaWriterFlow
 
 public static class MediaWriterText
 {
-    public const string WriteMode = "Write a USB installer";
+    // The two choices of the start page, in the words of the Mac app
+    // (MediaWriterCore/Strings.swift) and the Linux app (strings.py), so a
+    // person sees one app on every computer. Change all three together.
+    // No general screen names a system: the app offers systems of several
+    // projects, and the name shows once a person picks one.
+    //
+    // The move installs beside Windows into root.disk, a file on the Windows
+    // drive, and changes no partition. Its second line says so, because
+    // "move" alone can read as replacing Windows.
+    public const string MigrateMode = "Move This Computer to a New System";
+    public const string MigrateModeDetail = "It goes beside Windows. Your files stay.";
+    public const string WriteMode = "Write a USB Installer";
+    public const string WriteModeDetail = "Make a USB stick that installs a new system on a PC";
+
     public const string Downloading = "Downloading the installer image";
     public const string Building = "Building the installer image";
     public const string Writing = "Writing to the USB stick";
     public const string Verifying = "Checking the USB stick";
-
-    // The mode installs beside Windows into root.disk, a file on the Windows
-    // drive, and changes no partition. "Move this PC to <distribution>" read
-    // as replacing Windows, and named only one distribution.
-    public const string MigrateMode = "Install Linux beside Windows";
 
     public static string Phase(string phase, string current) => phase switch
     {
@@ -486,11 +494,11 @@ public static class MediaWriterText
 
     public const string BootablesNotChecked = "This link cannot be opened. The app could not check the Bootables listing.";
 
-    public static string BootablesSigner(WriterBootables listed) => $"This system does not come from TunaOS. {listed.SignedBy} built and signed it.";
+    public static string BootablesSigner(WriterBootables listed) => $"{listed.SignedBy} built and signed this system. The signature shows who built it, not that it is safe or that it starts.";
 
     public const string SystemNotChecked = "This link cannot be opened. The app could not find that system in the Bootables catalog.";
 
-    public static string SystemSource(HelperSystem system) => $"{system.Name} does not come from TunaOS. Its installer comes from {system.From}.";
+    public static string SystemSource(HelperSystem system) => $"The {system.Name} installer comes from {system.From}.";
 
     public static string SystemAbout(HelperSystem system) =>
         $"{SystemSource(system)} The app downloads it{(system.Bytes > 0 ? $" ({Size(system.Bytes)})" : "")}, compares it with the checksum that the project publishes, then writes it to the USB stick."
