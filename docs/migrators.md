@@ -35,9 +35,9 @@ engines therefore need two parts: a direct switch, and a finish step.
 |---|---|---|---|
 | Check | Proven. Refusal codes in `app/headless_managed.go`. | Unproven in the app. `bootc-rebase scan --json` gives one verdict, the base and desktop changes, and the hardware that stops working. | Partial. Model gate only. FileVault and power checks absent. |
 | Try first | Proven: VM, then a one-time native start. Hosted run 46935387773. | Absent in the app. For a link with `switch=try` or `switch=replace`, the app says that it keeps the old system. | Absent. |
-| Switch now, keep | Proven: the one-time deployer start. Run 38844455285 in tuna-os/wootc. The Windows default stays. | Engine proven for package hosts (run 51010625060), ostree to composefs (run 50968727538), composefs to ostree (run 50983380292), ostree to ostree and niri to COSMIC (run 50784732196), GNOME to KDE (Bluefin to Aurora, run 51062258528) and composefs to composefs (Bluefin to Ohio, runs 51031090479 and 51039441319). Started from the app: a package host (run 51075593520) and ostree to composefs (run 51095260478). XFCE to GNOME is unproven (#531). | Unproven: Bootsahi installs beside macOS. No run on a Mac yet. |
-| Switch now, replace | Absent. `wootc-go-native --reclaim` refuses. | The "Remove" row after the move runs `bootc-rebase commit`. Proven from the app for a package host: run 51049630284. The choice before the move is absent. | Absent. |
-| Undo before step 6 | Proven: the one-time start returns to Windows. Manage page in the app. | "Go back" runs `bootc-rebase undo` for a package host and `bootc-rebase rollback` after ostree to composefs. Proven for a package host, engine (run 51010625060) and app (run 51025108156). Unproven from the app after ostree to composefs. | Absent. |
+| Switch now, keep | Proven: the one-time deployer start. Run 38844455285 in tuna-os/wootc. The Windows default stays. | Engine proven on `main`: Fedora Cloud and Ubuntu Cloud hosts to `fedora-bootc:43` (run 52616253091), ostree to composefs (run 33891928677 in tuna-os/bootc-migrate), ostree to ostree and niri to COSMIC (run 50784732196) and GNOME to KDE (Bluefin to Aurora, run 52616253091). Fedora Workstation to Bluefin fails. Unproven: composefs to ostree and composefs to composefs (Bluefin to Ohio), with green branch runs only, XFCE to GNOME (#531), and a move started from the app. | Unproven: Bootsahi installs beside macOS. No run on a Mac yet. |
+| Switch now, replace | Absent. `wootc-go-native --reclaim` refuses. | The "Remove" row after the move runs `bootc-rebase commit`. Unproven: for a package host it passed from the app on a branch only (run 51049630284). The choice before the move is absent. | Absent. |
+| Undo before step 6 | Proven: the one-time start returns to Windows. Manage page in the app. | "Go back" runs `bootc-rebase undo` for a package host and `bootc-rebase rollback` after ostree to composefs. Unproven: for a package host it passed on a branch only, engine (run 51010625060) and app (run 51025108156). No run from the app after ostree to composefs. | Absent. |
 | Account | A new account, with name and full name from Windows | The existing accounts carry over | A new account |
 | Files | Folders, browsers, Wi-Fi, Office, Steam and WSL | `/home` and `/var` stay in place | Absent |
 | Secure Boot | Shim check; MOK request from Windows (run 46959737137) | Shim check; MOK absent | Apple boot policy, set by the person in recoveryOS |
@@ -69,7 +69,7 @@ The list follows the order of the work. Each item is one PR.
    itself from a bootables.org link (the same input with the
    `E2E_APP_MOVE=1` knob).
 2. Linux: offer "Switch now, replace" as a choice before the move.
-3. Linux: prove GNOME to KDE and composefs to composefs in the nightly run.
+3. Linux: prove composefs to composefs in the nightly run.
 4. All: one format for progress events. The Linux engine gets JSON line events with
    `step`, `percent` and `message`, as the macOS backend already has.
 5. All: the three mode names and their help text come from one shared file, so

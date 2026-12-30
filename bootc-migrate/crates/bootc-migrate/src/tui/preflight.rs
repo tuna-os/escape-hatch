@@ -432,20 +432,20 @@ fn render_package_preview(f: &mut ratatui::Frame, area: Rect) {
             Style::default().fg(TEXT),
         )),
         Line::from(Span::styled(
-            "  Choose an OSTree target, then run the dry-run to see the package-host",
+            "  Choose an OSTree target, then run the dry-run to see the readiness,",
             Style::default().fg(TEXT),
         )),
         Line::from(Span::styled(
-            "  readiness and hardware reports. No system changes are made.",
+            "  software and hardware reports. No system changes are made.",
             Style::default().fg(TEXT),
         )),
         Line::raw(""),
         Line::from(Span::styled(
-            "  Live install (#373), software report (#377), rollback (#374), and",
+            "  To install, run bootc-rebase. After the move, `bootc-rebase undo` goes",
             Style::default().fg(MUTED),
         )),
         Line::from(Span::styled(
-            "  guided commit (#378) are not implemented yet.",
+            "  back and `bootc-rebase commit` removes the old system.",
             Style::default().fg(MUTED),
         )),
         Line::raw(""),
