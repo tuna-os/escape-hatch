@@ -20,9 +20,11 @@ const (
 // failed pull is fatal on purpose, so the user sees an error while Windows
 // can still show one. It then compares this PC's hardware with the staged
 // image, and the room on the ESP with the image's startup files (#715).
-// WOOTC_PRELOAD=0 (and an unbranded build) skips the pull; a shipped offline
-// bundle for the same image is still checked.
-func preloadAndCheckImage(ctx context.Context, cfg InstallConfig, emit func(ProgressEvent)) error {
+// WOOTC_PRELOAD=0 (and an unbranded build) skips the pull of an image that
+// needs no signature check; a shipped offline bundle for the same image is
+// still inspected. It sets cfg.requireBundle for an image that the deployer
+// must not download again.
+func preloadAndCheckImage(ctx context.Context, cfg *InstallConfig, emit func(ProgressEvent)) error {
 	imageRef, signer := cfg.ImageRef, cfg.customImageSigner()
 	// A signed custom image (#212): check the signature first, then download
 	// only the digest that was checked. The deployer installs only that
@@ -54,6 +56,29 @@ func preloadAndCheckImage(ctx context.Context, cfg InstallConfig, emit func(Prog
 			Step: StepInstallerDownloadingYourLinuxSystem, PhaseID: StepInstallerDownloadingYourLinuxSystem,
 			Message: fmt.Sprintf(notice, repository) + " The check does not show that the image is safe or that it starts.", Percent: imageStepPercent,
 		})
+	} else if imageShippedAt(bundleDir(), imageRef) {
+		// An offline installer brought the image and must work without a
+		// network. Whoever made the installer chose these bytes.
+		cfg.requireBundle = true
+	} else if listed, err := listedInstallerImage(imageRef); err != nil {
+		return err
+	} else if listed != nil {
+		// An image of the installer's own catalog (#939), also when a policy
+		// or --managed chose it.
+		emit(ProgressEvent{
+			Step: StepInstallerDownloadingYourLinuxSystem, PhaseID: StepInstallerDownloadingYourLinuxSystem,
+			Message: fmt.Sprintf("Checking who signed %s…", listed.Name), Percent: imageStepPercent,
+		})
+		checked, by, err := runCatalogImageCheck(ctx, *listed)
+		if err != nil {
+			return err
+		}
+		pin, signer, cfg.requireBundle = checked.PlatformDigest, by, true
+		repository, _ := by.repository()
+		emit(ProgressEvent{
+			Step: StepInstallerDownloadingYourLinuxSystem, PhaseID: StepInstallerDownloadingYourLinuxSystem,
+			Message: fmt.Sprintf("%s signed this copy of %s.", repository, listed.Name), Percent: imageStepPercent,
+		})
 	}
 	if pin == "" && !shouldPreloadImage(effectiveBranding()) {
 		if bundle := readBundleInfo(); bundle == nil || bundle.Image != imageRef {
@@ -79,13 +104,13 @@ func preloadAndCheckImage(ctx context.Context, cfg InstallConfig, emit func(Prog
 		Message: "Checking the Linux image for this PC's hardware support…", Percent: imageCheckPercent,
 	})
 	target, inspectErr := inspectOCIBundle(filepath.Join(bundleDir(), "oci"))
-	if err := enforceHardwareCompatibility(assessStagedHardware(cfg, target, inspectErr), StepInstallerDownloadingYourLinuxSystem, imageCheckPercent, emit); err != nil {
+	if err := enforceHardwareCompatibility(assessStagedHardware(*cfg, target, inspectErr), StepInstallerDownloadingYourLinuxSystem, imageCheckPercent, emit); err != nil {
 		return err
 	}
 	if target == nil {
 		return nil // the hardware report just warned that the image is not readable
 	}
-	warning, err := checkPhase2ESPSpace(cfg, target)
+	warning, err := checkPhase2ESPSpace(*cfg, target)
 	if err != nil {
 		return err
 	}

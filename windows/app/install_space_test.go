@@ -297,15 +297,16 @@ func TestValidateInstallConfigRefusesWhenScratchDoesNotFit(t *testing.T) {
 	}
 	cfg := InstallConfig{ImageRef: imgs[0].ImageRef, DiskSizeGB: 40, Encryption: "none", Bootloader: "auto",
 		Username: "u", Password: "p", StorageDrive: "e:"}
-	if _, err := a.validateInstallConfig(cfg); err == nil || !strings.Contains(err.Error(), "36 GB or less") {
+	if _, err := a.validateInstallConfig(cfg); err == nil || !strings.Contains(err.Error(), "29 GB or less") {
 		t.Fatalf("validateInstallConfig accepted or mis-explained an install that cannot fit: %v", err)
 	}
 	if asked != "E" {
 		t.Errorf("free space read from drive %q, want the storage drive E", asked)
 	}
-	cfg.DiskSizeGB = 35
+	// A catalog image is downloaded before the restart, so its copy counts too.
+	cfg.DiskSizeGB = 29
 	if _, err := a.validateInstallConfig(cfg); err != nil {
-		t.Errorf("35 GB + 29 GB on 65 GB free refused: %v", err)
+		t.Errorf("29 GB + 36 GB on 65 GB free refused: %v", err)
 	}
 }
 
