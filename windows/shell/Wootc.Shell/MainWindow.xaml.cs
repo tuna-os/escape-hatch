@@ -1291,13 +1291,14 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         if (VMPanel.Visibility != Visibility.Visible) return;
         var image = ChosenImage;
         string blocked = VMText.PrepareBlockedReason(image?.ImageRef, LinuxUsername.Text, LinuxPassword.Password, LinuxPasswordConfirmation.Password);
-        var view = VMScreen.For(vmGate, BrandIdentity.ForScreens(brand, null), image?.Name, blocked, noSystemYet: shownPage == MigratePage.Review);
+        var view = VMScreen.For(vmGate, BrandIdentity.ForScreens(brand, null), image?.Name, blocked, noSystemYet: VMScreen.NoSystemYet(shownPage, controller.Route));
         VMLines.Children.Clear();
+        bool headed = view.Lines.Any(line => line.Id == "VMHeading");
         foreach (var line in view.Lines)
         {
             var block = new TextBlock { Text = line.Text, TextWrapping = TextWrapping.Wrap };
             if (line.Id == "VMHeading") { block.Style = TextStyle("SubtitleTextBlockStyle"); AutomationProperties.SetHeadingLevel(block, AutomationHeadingLevel.Level2); }
-            if (line.Id == "VMTitle") { block.Style = TextStyle("BodyStrongTextBlockStyle"); AutomationProperties.SetHeadingLevel(block, AutomationHeadingLevel.Level3); }
+            if (line.Id == "VMTitle") { block.Style = TextStyle(headed ? "BodyStrongTextBlockStyle" : "SubtitleTextBlockStyle"); AutomationProperties.SetHeadingLevel(block, headed ? AutomationHeadingLevel.Level3 : AutomationHeadingLevel.Level2); }
             AutomationProperties.SetAutomationId(block, line.Id);
             VMLines.Children.Add(block);
         }

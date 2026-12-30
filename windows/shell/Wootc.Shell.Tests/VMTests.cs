@@ -216,11 +216,24 @@ public sealed class VMScreenTests
     }
 
     [Fact]
-    public async Task ThePanelIsTryFirstBeforeAndAfterTheStatusIsRead()
+    public async Task ThePanelIsTryFirstOnlyWhileThereIsNoSystem()
     {
-        Assert.Equal(VMText.TryFirst, Line(VMScreen.For(null, Brand, null, ""), "VMHeading"));
+        Assert.Equal(VMText.TryFirst, Line(VMScreen.For(null, Brand, null, "", noSystemYet: true), "VMHeading"));
+        Assert.DoesNotContain(VMScreen.For(null, Brand, null, "").Lines, line => line.Id == "VMHeading");
         await using var ready = await Opened(VMGateTests.Status("absent", prepare: new NativeVMCapability { Available = true }));
-        Assert.Equal(VMText.TryFirst, Line(VMScreen.For(ready, Brand, null, ""), "VMHeading"));
+        Assert.Equal(VMText.TryFirst, Line(VMScreen.For(ready, Brand, null, "", noSystemYet: true), "VMHeading"));
+        Assert.DoesNotContain(VMScreen.For(ready, Brand, null, "").Lines, line => line.Id == "VMHeading");
+    }
+
+    [Fact]
+    public void OnlyTheReviewPageOfAFirstInstallationHasNoSystemYet()
+    {
+        foreach (var route in Enum.GetValues<StartupRoute>())
+        {
+            Assert.False(VMScreen.NoSystemYet(null, route));
+            foreach (var page in Enum.GetValues<MigratePage>())
+                Assert.Equal(page == MigratePage.Review && route == StartupRoute.Assessment, VMScreen.NoSystemYet(page, route));
+        }
     }
 
     [Fact]

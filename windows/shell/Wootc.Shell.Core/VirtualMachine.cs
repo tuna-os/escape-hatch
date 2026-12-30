@@ -234,9 +234,15 @@ public static class VMScreen
     public static bool Shown(bool optedIn, ConnectionState connection, MigratePage? page, StartupRoute route) =>
         optedIn && connection == ConnectionState.Ready && (page == MigratePage.Review || page == MigratePage.Manage && route == StartupRoute.Manage);
 
+    // The review page also follows Reinstall and ResumeInstall, where Linux is
+    // already on this PC. Only the assessment route has no system yet.
+    public static bool NoSystemYet(MigratePage? page, StartupRoute route) => page == MigratePage.Review && route == StartupRoute.Assessment;
+
     public static VMView For(VMGate? gate, Branding brand, string? imageName, string prepareBlocked, bool noSystemYet = false)
     {
-        var lines = new List<MaintenanceLine> { new("VMHeading", VMText.TryFirst) };
+        var lines = new List<MaintenanceLine>();
+        // "Try first" and the restart trial are for a PC without Linux only.
+        if (noSystemYet) lines.Add(new("VMHeading", VMText.TryFirst));
         var buttons = new List<MaintenanceButton>();
         var state = gate?.State ?? VMGateState.Idle;
         if (gate is null || !gate.IsOpen && state is not (VMGateState.Granting or VMGateState.Confirming))
