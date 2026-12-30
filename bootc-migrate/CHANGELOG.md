@@ -24,6 +24,11 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 
 ## [Unreleased]
 
+### Fixed
+
+- `rollback` finds the boot entry of the old system when the new system mounts
+  the ESP at `/boot`, as Dakota does. Before, it refused (#947).
+
 ## [v0.7.0] — 2026-12-29
 
 ### Scope
