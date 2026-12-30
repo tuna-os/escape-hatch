@@ -294,6 +294,7 @@
     <p class="quick-sub">Pick a desktop. You get one file to put on a USB stick and install from.</p>
     <div id="quick-desktops" class="quick-desktops" role="radiogroup" aria-label="Desktop"></div>
     <div class="quick-base"><label for="quick-base">Based on</label><select id="quick-base"></select></div>
+    <p id="quick-untested" class="quick-fine" hidden><strong>Not tested.</strong> <span id="quick-untested-why"></span></p>
     <div class="quick-action" id="quick-action">
       <p id="quick-arm" role="note" hidden>This download is for PCs with Intel or AMD processors. Macs with Apple chips (M1, M2 and newer) can’t start TunaOS yet: <a href="https://tunaos.org/docs/apple-silicon">Apple Silicon Macs</a>.</p>
       <button id="quick-download" type="button">Download ISO</button>
@@ -338,6 +339,7 @@
       <p id="quick-next">Next: write the ISO to your USB stick with <a href="https://etcher.balena.io/">balenaEtcher</a> (choose Flash from file). Then <a href="https://tunaos.org/docs/start-from-usb">start the computer from the USB stick</a> and <a href="https://tunaos.org/docs/installer">follow the installer</a>.</p>
       <p id="quick-failed-actions"><a id="quick-alt-prebuilt" class="button">Download the ready-made ISO</a><button type="button" id="quick-alt-local" class="linklike">Build it on your computer instead</button><button type="button" id="quick-retry" class="linklike">Try again</button></p>
     </div>
+    <p class="quick-fine" id="quick-catalog-date" hidden></p>
     <p class="quick-more"><a href="https://tunaos.org/download">Other ways to install TunaOS</a><span id="quick-customize-item"> · <button type="button" id="quick-customize" class="linklike">Customize settings</button></span></p>
   </section>
   <a id="quick-back" href="./" hidden>← Simple download</a>

@@ -31,6 +31,7 @@ hosted_container_workflows() {
     echo windows-e2e-hosted.yml
     echo windows-e2e-snapshot.yml
     echo windows-release.yml
+    echo windows-vm-runtime.yml
 }
 
 @test "every hosted workflow that runs containers wires in the runtime repair" {

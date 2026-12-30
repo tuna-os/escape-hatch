@@ -143,6 +143,10 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   It passed in run 51195327544 on 2026-12-22: the wrong signer and the
   unsigned image were refused with nothing written, then the ISO was built,
   written to the file-backed device and verified.
+  CI job `arm-listing-smoke` (by hand, `arm_listing_smoke` on) builds the
+  ARM stick of the `razorfinos-org/razorfin-arm` listing, writes it and boots
+  it in an emulated ARM VM until the live system prints `TBOX_LIVE_READY`.
+  The ARM boot is unproven: not run.
 
 - **Bootables listings.** `check-image --bootables OWNER/ID` and
   `build --bootables OWNER/ID` take the image and its signer from the

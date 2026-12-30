@@ -27,6 +27,9 @@ import (
 // With FAKE_ENGINE set the test binary stands in for tunaos-media-engine:
 // it copies the request it was given and writes a tiny ISO.
 func TestMain(m *testing.M) {
+	if os.Getenv(standInEnv) != "" {
+		os.Exit(runStandIn(m))
+	}
 	if os.Getenv("FAKE_WRITE_MEDIUM") != "" {
 		os.Exit(fakeWriteMedium())
 	}

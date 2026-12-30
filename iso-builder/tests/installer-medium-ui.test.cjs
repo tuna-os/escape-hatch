@@ -12,7 +12,7 @@ const builderConfig = require('../app/public/builder-config.js').validate(
   structuredClone(require('../app/public/builder-config.json')),
 );
 
-const heldReason = require('../scripts/held-targets.json').reason;
+const heldReason = 'installer-predates-tpm-fix';
 
 const D = (c) => `sha256:${c.repeat(64)}`;
 const PIN = {
@@ -240,6 +240,8 @@ async function runQuickStart({ freeGB = 0.5, deviceMemory = 2, mediaWriter = nul
       leaves: [leaf],
     },
     guidedPicker: { getSelection: () => leaf, select() {} },
+    untestedText: () => null,
+    catalogSnapshot: { targets: [] },
     catalogQualification: (e) => e.qualification,
     isOperationBusy: () => false,
     MutationObserver: class { observe() {} },

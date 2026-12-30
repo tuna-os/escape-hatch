@@ -273,6 +273,11 @@ const TARGET_OWNED_PREFIXES: &[&str] = &[
     "zypp/",
 ];
 
+/// The target starts in its own default target: a cloud image's
+/// `multi-user.target` left a desktop image at a text login (#974). Compared
+/// as a whole path, because `default.target.wants/` is a user's to keep.
+const DEFAULT_TARGET: &str = "systemd/system/default.target";
+
 /// Files that tools regenerate from the installed packages. They are never
 /// a user's work, so the target's copy wins and no sidecar is kept.
 const GENERATED_PREFIXES: &[&str] = &[
@@ -341,7 +346,8 @@ pub fn plan_etc(states: &[EtcPathState], inventory: &PackageEtcInventory) -> Pac
             adjusted.push(state);
             continue;
         }
-        let target_owned = has_prefix(&state.path, TARGET_OWNED_PREFIXES);
+        let target_owned =
+            state.path == DEFAULT_TARGET || has_prefix(&state.path, TARGET_OWNED_PREFIXES);
         let generated = has_prefix(&state.path, GENERATED_PREFIXES);
         if state.in_current && (target_owned || generated) {
             let class = inventory.classify(&state.path);
@@ -1235,6 +1241,33 @@ mod tests {
             PackagePathClass::Unknown
         );
         assert_eq!(inventory.classify("fstab"), PackagePathClass::MachineState);
+    }
+
+    #[test]
+    fn the_target_keeps_its_own_default_target() {
+        let link = "systemd/system/default.target";
+        let wants = "systemd/system/default.target.wants/mine.service";
+        let inventory = PackageEtcInventory {
+            complete: true,
+            ..Default::default()
+        };
+        // The target sets it in /etc, or leaves it to /usr.
+        for in_target_default in [true, false] {
+            let state = |path: &str, in_target_default| EtcPathState {
+                path: path.into(),
+                in_source_default: false,
+                in_current: true,
+                in_target_default,
+                user_modified: true,
+            };
+            let plan = plan_etc(
+                &[state(link, in_target_default), state(wants, false)],
+                &inventory,
+            );
+            assert!(!plan.policy.carried.contains(&link.to_string()));
+            assert!(!plan.rebase_new.contains(&link.to_string()));
+            assert!(plan.policy.carried.contains(&wants.to_string()));
+        }
     }
 
     #[test]

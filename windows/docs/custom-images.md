@@ -153,8 +153,11 @@ either.
   return to Windows. No log of the run holds the answer of the check itself.
   `TestCatalogImageLive` shows that answer for the same digest (run
   52783865010).
-- A refusal of a catalog image in a VM is **unproven**. Only unit tests cover a
-  wrong signer and an unsigned image there.
+- A refusal of a catalog image in a full VM move is **unproven**.
+  `TestCatalogRefusalLive` in `windows-custom-image.yml` covers it on a Windows
+  runner: the engine meets a wrong signer and an unsigned image, and must stop
+  before the download. The images and signatures are real. The Bootables catalog
+  is a stand-in, because the real one names no wrong signer.
 - A full move of a Windows PC to a custom image is **unproven**.
   `windows-e2e-nightly.yml` run 51999479087 of the E2E lane below succeeded on
   2026-12-26 (started 20:04 UTC, `engine_install` on, with

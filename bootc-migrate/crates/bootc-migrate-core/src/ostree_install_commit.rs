@@ -81,6 +81,8 @@ pub const VOLATILE_VAR_PATHS: &[&str] = &[
     // and removes the old one, and ostree's `repo/tmp` is scratch space.
     "lib/flatpak/appstream",
     "lib/flatpak/repo/tmp",
+    // Deployments flatpak has already dropped and is about to delete.
+    "lib/flatpak/.removed",
 ];
 
 /// Where the commit record is written, beside the install report.
@@ -143,6 +145,57 @@ pub fn is_volatile(rel: &str) -> bool {
     VOLATILE_VAR_PATHS
         .iter()
         .any(|v| rel == *v || rel.strip_prefix(v).is_some_and(|r| r.starts_with('/')))
+}
+
+/// Whether a path of the old `/var` belongs to the parts of the system
+/// flatpak installation that any update replaces: repository objects and
+/// state, and under each ref the `active` link and the per-commit deploy
+/// directories. These are not compared; [`lost_flatpak_refs`] checks that
+/// every installed ref is still deployed.
+fn is_flatpak_replaceable(rel: &str) -> bool {
+    let Some(rel) = rel.strip_prefix("lib/flatpak/") else {
+        return false;
+    };
+    match rel.split('/').collect::<Vec<_>>()[..] {
+        ["repo", "objects" | "state", _, ..] => true,
+        // `<commit>`, or `<commit>-<subpaths>` for a partial deployment.
+        ["app" | "runtime", _, _, _, name, ..] => {
+            name == "active"
+                || name
+                    .split('-')
+                    .next()
+                    .is_some_and(|c| c.len() == 64 && c.bytes().all(|b| b.is_ascii_hexdigit()))
+        }
+        _ => false,
+    }
+}
+
+/// The system flatpak apps and runtimes (`<kind>/<id>/<arch>/<branch>`,
+/// relative to `/var`) deployed in the old `/var` but not in the live one.
+fn lost_flatpak_refs(old_var: &Path, live_var: &Path) -> Result<Vec<String>> {
+    let mut refs: Vec<PathBuf> = ["lib/flatpak/app", "lib/flatpak/runtime"]
+        .map(PathBuf::from)
+        .into();
+    // Three levels down: id, arch, branch. Symlinks are not followed.
+    for _ in 0..3 {
+        let mut next = Vec::new();
+        for rel in refs {
+            let dir = old_var.join(&rel);
+            if !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
+                continue;
+            }
+            for entry in fs::read_dir(&dir).with_context(|| format!("reading {}", dir.display()))? {
+                next.push(rel.join(entry?.file_name()));
+            }
+        }
+        refs = next;
+    }
+    let deployed = |var: &Path, rel: &Path| var.join(rel).join("active").is_dir();
+    Ok(refs
+        .iter()
+        .filter(|r| deployed(old_var, r) && !deployed(live_var, r))
+        .map(|r| r.to_string_lossy().into_owned())
+        .collect())
 }
 
 /// Whether a path relative to the physical root may be deleted at all:
@@ -241,6 +294,7 @@ pub struct VarDiff {
 /// Walk the old `/var` and look up every path in the live one. A missing
 /// directory is reported once, not once per child. Symlinks are compared,
 /// never followed, and the walk does not leave the old tree's filesystem.
+/// Flatpak's replaceable files are checked per installed ref instead.
 pub fn diff_var(old_var: &Path, live_var: &Path) -> Result<VarDiff> {
     let mut diff = VarDiff::default();
     if !old_var.is_dir() {
@@ -257,6 +311,9 @@ pub fn diff_var(old_var: &Path, live_var: &Path) -> Result<VarDiff> {
         for entry in names {
             let rel = rel_dir.join(entry.file_name());
             let rel_str = rel.to_string_lossy().into_owned();
+            if is_flatpak_replaceable(&rel_str) {
+                continue;
+            }
             let old_meta = entry.metadata()?;
             // The route's /var copy skips sockets, FIFOs and device nodes
             // (xattr::copy_dir_all_with_xattrs), so they can never be in the
@@ -287,6 +344,12 @@ pub fn diff_var(old_var: &Path, live_var: &Path) -> Result<VarDiff> {
             } else if old_ty.is_dir() && old_meta.dev() == root_dev {
                 stack.push(rel);
             }
+        }
+    }
+    for lost in lost_flatpak_refs(old_var, live_var)? {
+        // A missing parent directory already reports it.
+        if !diff.missing.iter().any(|m| Path::new(&lost).starts_with(m)) {
+            diff.missing.push(lost);
         }
     }
     diff.missing.sort();
@@ -1130,6 +1193,76 @@ mod tests {
 
         let diff = diff_var(&old, &live).unwrap();
         assert_eq!(diff.missing, ["lib/flatpak/app"]);
+    }
+
+    /// A deployed system Flatpak ref: `<branch>/active` -> `<commit>/`.
+    fn deploy_flatpak(var: &Path, reference: &str, commit: &str) {
+        let branch = var.join("lib/flatpak").join(reference);
+        write(&branch.join(commit).join("files/bin"), "x");
+        std::os::unix::fs::symlink(commit, branch.join("active")).unwrap();
+    }
+
+    /// A Flatpak update or cleanup after the move replaces objects and
+    /// builds, which is not a loss (#971).
+    #[test]
+    fn diff_var_allows_a_flatpak_update() {
+        let d = tempdir().unwrap();
+        let (old, live) = (d.path().join("old"), d.path().join("live"));
+        let (was, now) = ("a".repeat(64), "b".repeat(64));
+        let app = "app/org.example.App/x86_64/stable";
+        let locale = "runtime/org.example.Platform.Locale/x86_64/50";
+        deploy_flatpak(&old, app, &was);
+        deploy_flatpak(&live, app, &now);
+        // A partial (subpath) deployment has a suffixed directory name.
+        deploy_flatpak(&old, locale, &format!("{was}-de"));
+        deploy_flatpak(&live, locale, &format!("{now}-de"));
+        write(&old.join("lib/flatpak/repo/objects/ab/cd.filez"), "x");
+        write(&old.join("lib/flatpak/repo/state/abc.commitpartial"), "");
+        write(&old.join("lib/flatpak/.removed/abc-1/files/bin"), "x");
+        for dir in ["repo/objects", "repo/state", ".removed"] {
+            fs::create_dir_all(live.join("lib/flatpak").join(dir)).unwrap();
+        }
+
+        let diff = diff_var(&old, &live).unwrap();
+        assert!(diff.missing.is_empty(), "missing: {:?}", diff.missing);
+    }
+
+    #[test]
+    fn diff_var_refuses_a_lost_flatpak_app_or_runtime() {
+        let d = tempdir().unwrap();
+        let (old, live) = (d.path().join("old"), d.path().join("live"));
+        let commit = "a".repeat(64);
+        let gone = "app/org.example.Gone/x86_64/stable";
+        let no_active = "app/org.example.NoActive/x86_64/stable";
+        let dangling = "runtime/org.example.Dangling/x86_64/50";
+        let old_branch = "runtime/org.example.Platform/x86_64/49";
+        for r in [gone, no_active, dangling, old_branch] {
+            deploy_flatpak(&old, r, &commit);
+        }
+        deploy_flatpak(&live, "runtime/org.example.Platform/x86_64/50", &commit);
+        fs::create_dir_all(live.join("lib/flatpak/app")).unwrap();
+        // The directory is left, with a build but no `active` link.
+        write(
+            &live
+                .join("lib/flatpak")
+                .join(no_active)
+                .join(&commit)
+                .join("x"),
+            "x",
+        );
+        deploy_flatpak(&live, dangling, &commit);
+        fs::remove_dir_all(live.join("lib/flatpak").join(dangling).join(&commit)).unwrap();
+
+        let diff = diff_var(&old, &live).unwrap();
+        assert_eq!(
+            diff.missing,
+            [
+                "lib/flatpak/app/org.example.Gone".to_string(),
+                format!("lib/flatpak/{no_active}"),
+                format!("lib/flatpak/{dangling}"),
+                format!("lib/flatpak/{old_branch}"),
+            ]
+        );
     }
 
     #[test]

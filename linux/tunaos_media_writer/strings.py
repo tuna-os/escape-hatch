@@ -10,6 +10,9 @@ texts take the name of that system (flow.Source.os_name, migrate.Offer.title).
 
 import gettext
 
+# The three switch modes, the same words as the Windows and macOS apps.
+from .switch_strings import SWITCH_MODE_TEXT  # noqa: F401
+
 _translation = gettext.translation("tunaos-media-writer", fallback=True)
 _ = _translation.gettext
 ngettext = _translation.ngettext
