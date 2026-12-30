@@ -375,7 +375,7 @@ The mutating pieces have landed too:
 
 #380 tracks the package-source E2E cells. They are non-gating. The
 [support matrix](docs/support-matrix.md#package-based-source-hosts) records the
-proof; a source row without a green `main` run stays unproven.
+evidence; a source row without a green `main` run stays unproven.
 
 #381 records that boundary and adds evidence rows. It adds an OSTree-only
 **dry-run** entry to the TUI. The TUI stays preview-only: it has no live run.
