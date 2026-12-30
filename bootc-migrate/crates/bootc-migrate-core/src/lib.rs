@@ -49,6 +49,7 @@ pub mod de_controller;
 pub mod de_detect;
 pub mod de_migrate;
 pub mod etc_conflict;
+pub(crate) mod firmware_entry;
 pub mod firstboot_repair;
 pub mod firstboot_verify;
 pub mod flatpak_preinstall;

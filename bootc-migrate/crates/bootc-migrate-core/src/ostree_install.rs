@@ -49,6 +49,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::cross_family;
+use crate::firmware_entry::{self, TargetEntry, target_shim_loader};
 use crate::hardware;
 use crate::mergetc::{self, IdentityMergePolicy, MergePolicy};
 use crate::migration::rollback;
@@ -1214,7 +1215,10 @@ fn resume_package_transaction(txn: &mut BootTransaction) -> Result<()> {
         println!("[esp] {} artifact(s) restored", restored.len());
     }
     drive_journaled_package_rollback(txn)?;
-    let grub_entry = put_grub_first(&txn.target_image)?;
+    let deploy_root = newest_deployment(&deployment_entries(InstallSource::Package)?)
+        .map(|name| Path::new(InstallSource::Package.deploy_dir()).join(name));
+    let target = deploy_root.and_then(|root| target_firmware_entry(&root, &txn.esp));
+    let grub_entry = put_grub_first(&txn.target_image, target.as_ref())?;
     let staging = txn
         .package_rollback
         .clone()
@@ -2153,7 +2157,8 @@ impl InstallConfig<'_> {
                 boot_on_luks.then_some(rollback_id.clone()),
             )
         } else {
-            (put_grub_first(self.target_image)?, None)
+            let target = target_firmware_entry(&deploy_root, &esp);
+            (put_grub_first(self.target_image, target.as_ref())?, None)
         };
 
         let rendered = if self.source == InstallSource::Package {
@@ -3740,39 +3745,62 @@ fn seed_var_from_target(target_image: &str, stateroot_var: &str) {
     }
 }
 
-/// Put the shim/GRUB entry bootupd registered first in `BootOrder`, keeping
-/// every other entry (the composefs "Linux Boot Manager" included) behind
-/// it. Returns the entry id, or `None` with a warning when no such entry
-/// exists — the firmware's removable-media fallback (`EFI/BOOT/BOOTX64.EFI`,
-/// which bootupd also writes) then boots GRUB.
-fn put_grub_first(target_image: &str) -> Result<Option<String>> {
-    let out = efibootmgr(target_image)
-        .arg("-v")
-        .output()
-        .context("running efibootmgr")?;
-    if !out.status.success() {
-        bail!(
-            "efibootmgr failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
-    }
-    let txt = String::from_utf8_lossy(&out.stdout);
-    let Some(id) = rollback::parse_ostree_boot_entry_id(&txt) else {
+/// What the target's firmware entry must look like, or `None` with a warning
+/// when its name or its shim cannot be found.
+fn target_firmware_entry(deploy_root: &Path, esp: &str) -> Option<TargetEntry> {
+    let label = crate::migration::os_release::read_os_release(deploy_root)
+        .ok()
+        .map(|os| os.name)
+        .filter(|name| !name.is_empty());
+    let loader = target_shim_loader(deploy_root, Path::new(esp));
+    let (Some(label), Some(loader)) = (label, loader) else {
         eprintln!(
+            "Warning: the new system's name or its shim on {esp} was not found; its firmware \
+             entry keeps whatever name it has."
+        );
+        return None;
+    };
+    Some(TargetEntry {
+        label,
+        loader,
+        partition: firmware_entry::partition_guid(Path::new(esp)),
+        disk_part: crate::migration::boot::get_esp_disk_and_part(esp),
+    })
+}
+
+/// Put the target's shim entry first in `BootOrder`, keeping every other
+/// entry (the old system's and the composefs "Linux Boot Manager" included)
+/// behind it. Returns the entry id, or `None` with a warning when there is
+/// none — the firmware's removable-media fallback (`EFI/BOOT/BOOTX64.EFI`,
+/// which bootupd also writes) then boots GRUB.
+fn put_grub_first(target_image: &str, target: Option<&TargetEntry>) -> Result<Option<String>> {
+    let id = firmware_entry::put_target_first(
+        &mut |args| {
+            let out = efibootmgr(target_image)
+                .args(args)
+                .output()
+                .context("running efibootmgr")?;
+            if !out.status.success() {
+                bail!(
+                    "efibootmgr {} failed: {}",
+                    args.join(" "),
+                    String::from_utf8_lossy(&out.stderr).trim()
+                );
+            }
+            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        },
+        target,
+    )?;
+    match &id {
+        Some(id) => println!("[nvram] GRUB entry Boot{id} is first in BootOrder"),
+        None => eprintln!(
             "Warning: no shim/GRUB firmware entry found; the new deployment boots through the \
              removable-media fallback unless the firmware prefers systemd-boot's entry."
-        );
-        return Ok(None);
-    };
-    let order = rollback::parse_boot_order(&txt).unwrap_or_default();
-    let new_order = rollback::build_new_boot_order(&order, &id);
-    run_checked(
-        efibootmgr(target_image).args(["--bootorder", &new_order]),
-        "efibootmgr --bootorder",
-    )?;
-    println!("[nvram] BootOrder: {new_order} (GRUB entry Boot{id} first)");
-    Ok(Some(id))
+        ),
+    }
+    Ok(id)
 }
+
 #[cfg(test)]
 mod tests {
     /// A restarted run reaches the journal before the install path has made

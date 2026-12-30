@@ -1,6 +1,6 @@
 //! `bootc-rebase commit` after a package host switched (the "replace" half
 //! of "Switch now, keep"): delete the old system's own files from the
-//! physical root and its "Previous system" boot entry.
+//! physical root, its "Previous system" boot entry and its firmware entry.
 //!
 //! `bootc install to-existing-root` puts the OSTree deployment beside the
 //! old system on the same filesystem. The old `/usr`, `/etc` and friends
@@ -15,11 +15,13 @@
 //!   rollback snapshot, which proves that the package route installed it.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
+use crate::boot_audit::{BootEntry, read_efibootmgr_verbose};
+use crate::firmware_entry;
 use crate::ostree_install_commit::{format_bytes, remount_command, tree_usage};
 use crate::package_rollback::{self, ROLLBACK_DIR, ROLLBACK_ENTRY, ROLLBACK_ENTRY_ID};
 
@@ -328,6 +330,24 @@ fn run(argv: &[String]) -> Result<bool> {
         .success())
 }
 
+/// The old system's firmware entries that commit removes. Read before
+/// [`execute`] deletes the snapshot that names them.
+fn old_firmware_entries(layout: &Layout) -> Result<Vec<BootEntry>> {
+    let Some(before) = package_rollback::read_snapshot(&layout.state_dir)?.nvram else {
+        return Ok(Vec::new());
+    };
+    let name = crate::migration::os_release::read_os_release(Path::new("/"))?.name;
+    let partition = ["/boot/efi", "/efi", "/boot"]
+        .iter()
+        .find_map(|dir| firmware_entry::partition_guid(Path::new(dir)));
+    Ok(firmware_entry::old_system_entries(
+        &read_efibootmgr_verbose()?,
+        &name,
+        partition.as_deref(),
+        &before.entries,
+    ))
+}
+
 /// `bootc-rebase commit` on a package host that switched. Without `apply`
 /// it only prints the plan. `confirm` gets the total size and says whether
 /// to go ahead.
@@ -341,6 +361,13 @@ pub fn run_host(apply: bool, confirm: &dyn Fn(&str) -> Result<bool>) -> Result<(
     plan.print();
     if let Some(why) = &plan.refusal {
         bail!("commit refused: {why}");
+    }
+    let old_entries = old_firmware_entries(&layout).unwrap_or_else(|e| {
+        eprintln!("Warning: the old system's firmware entry stays: {e:#}");
+        Vec::new()
+    });
+    for entry in &old_entries {
+        println!("  delete firmware entry Boot{} ({})", entry.id, entry.label);
     }
     if !apply {
         println!("Dry run complete: nothing was deleted. Re-run with --apply to delete.");
@@ -360,6 +387,16 @@ pub fn run_host(apply: bool, confirm: &dyn Fn(&str) -> Result<bool>) -> Result<(
     let result = execute(&layout, &plan);
     let _ = run(&remount_command(&physical, true));
     let outcome = result?;
+    for entry in &old_entries {
+        let id = &entry.id;
+        let argv = ["efibootmgr", "-b", id, "-B"].map(str::to_string);
+        if !matches!(run(&argv), Ok(true)) {
+            eprintln!(
+                "Warning: could not delete firmware entry Boot{id}; run `{}`.",
+                argv.join(" ")
+            );
+        }
+    }
     println!(
         "Commit complete: {} old-system path(s) deleted, {} reclaimed. The previous system \
          is gone, and this system is the only one installed.",
@@ -372,7 +409,6 @@ pub fn run_host(apply: bool, confirm: &dyn Fn(&str) -> Result<bool>) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
     use tempfile::tempdir;
 
     const OSTREE_CMDLINE: &str =

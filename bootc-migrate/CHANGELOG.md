@@ -24,6 +24,12 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 
 ## [Unreleased]
 
+### Fixed (package-host move, firmware entry name, tuna-os/escape-hatch#975)
+
+- The move now starts a firmware entry named after the new system. Before, an
+  old entry such as `Fedora`, which loads the same shim, could stay the only one.
+  `commit --apply` removes the old entry. Unproven until a VM run passes.
+
 ### Fixed (composefs -> ostree boot transaction, #912)
 
 - A rerun of `bootc-rebase` after an interrupted composefs -> ostree install can
