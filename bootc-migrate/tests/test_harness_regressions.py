@@ -1490,6 +1490,57 @@ journalctl() { :; }
                 fails = [line for line in out.splitlines() if line.startswith("FAIL:")]
                 self.assertTrue(any(expected in line for line in fails), out)
 
+    def run_commit_dry_run(self, log, rc):
+        # The real dry-run block, with ssh replaced by a stub that prints the
+        # given guest output and exits with the given code.
+        start = HARNESS.index("    COMMIT_DRY_RC=0\n")
+        end = HARNESS.index("    grep -q 'Dry run complete", start)
+        with tempfile.TemporaryDirectory() as directory:
+            script = HARNESS[start:end].replace("/tmp/", f"{directory}/")
+            stub = 'set -euo pipefail\nSSH_OPTS=\nssh() { printf "%s" "$LOG"; return "$RC"; }\n'
+            result = subprocess.run(
+                ["bash", "-c", stub + script],
+                env={**os.environ, "LOG": log, "RC": str(rc)},
+                capture_output=True,
+                text=True,
+            )
+        # The job's annotations carry only the lines that hold "FAIL:".
+        return result.returncode, [l for l in result.stdout.splitlines() if l.startswith("FAIL:")]
+
+    def test_a_refused_commit_dry_run_names_its_reason_in_the_fail_lines(self):
+        rc, fails = self.run_commit_dry_run(
+            textwrap.dedent("""\
+                === Preconditions ===
+                  [ok  ] booted from OSTree: sample-ok-detail
+                  [FAIL] sample check: sample-detail
+                === /var verification (old stateroot vs live) ===
+                  2 path(s) missing from the live /var:
+                    lib/sample/first
+                    lib/sample/second
+                  1 path(s) different size (informational):
+                    lib/sample/resized
+                Error: commit refused, failed check(s): sample check.
+                """),
+            1,
+        )
+        self.assertEqual(rc, 1)
+        reported = "\n".join(fails)
+        for expected in (
+            "exited 1",
+            "failed check(s): sample check",
+            "sample-detail",
+            "lib/sample/first",
+            "lib/sample/second",
+        ):
+            self.assertIn(expected, reported)
+        self.assertNotIn("sample-ok-detail", reported)
+        self.assertNotIn("lib/sample/resized", reported)
+
+    def test_a_commit_dry_run_that_never_reported_an_error_shows_its_last_line(self):
+        rc, fails = self.run_commit_dry_run("sample: command not found\n\n", 127)
+        self.assertEqual(rc, 1)
+        self.assertIn("exited 127: sample: command not found", "\n".join(fails))
+
 
 if __name__ == "__main__":
     unittest.main()

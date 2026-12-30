@@ -3789,7 +3789,19 @@ VARDIAG
     COMMIT_DRY_RC=0
     ssh $SSH_OPTS root@localhost "/var/tmp/bootc-rebase commit" > /tmp/commit-dry.log 2>&1 || COMMIT_DRY_RC=$?
     sed 's/^/[commit-dry] /' /tmp/commit-dry.log
-    [ "$COMMIT_DRY_RC" = 0 ] || { echo "FAIL: bootc-rebase commit (dry run) exited $COMMIT_DRY_RC"; exit 1; }
+    if [ "$COMMIT_DRY_RC" != 0 ]; then
+        # The annotations carry only the FAIL: lines, so the reason goes there
+        # (#912): the error, each failed check, the first missing /var paths.
+        COMMIT_DRY_ERR=$(sed -n '/^Error: /,$p' /tmp/commit-dry.log | tr '\n' ' ')
+        [ -n "$COMMIT_DRY_ERR" ] || COMMIT_DRY_ERR=$(awk 'NF { last = $0 } END { print last }' /tmp/commit-dry.log)
+        echo "FAIL: bootc-rebase commit (dry run) exited $COMMIT_DRY_RC: $COMMIT_DRY_ERR"
+        sed -n 's/^ *\[FAIL\] /FAIL: commit dry run check: /p' /tmp/commit-dry.log
+        awk '/path\(s\) missing from the live \/var:$/ { list = 1; next }
+             list && /^    / && ++n <= 8 { sub(/^ +/, ""); paths = paths " " $0; next }
+             { list = 0 }
+             END { if (paths != "") print "FAIL: commit dry run, missing from /var:" paths }' /tmp/commit-dry.log
+        exit 1
+    fi
     grep -q 'Dry run complete: nothing was deleted' /tmp/commit-dry.log || {
         echo "FAIL: the commit dry run did not report completion"; exit 1; }
     for p in /sysroot/state/os/default/var /sysroot/composefs; do
