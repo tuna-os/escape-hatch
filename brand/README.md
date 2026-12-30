@@ -8,7 +8,7 @@ in one file, and a script applies it.
 
 | Field | TunaOS value | What it controls |
 |---|---|---|
-| `osName` | `TunaOS` | The name of the system in the app text ("Move this computer to TunaOS") |
+| `osName` | `TunaOS` | The name of your system in the app text, after the user picks it ("TunaOS GNOME", "Downloading TunaOS"). The general screens name no system |
 | `productName` | `Escape Hatch` | The window titles, the installer names and the release names |
 | `appId` | `org.tunaos.MediaWriter` | The Flatpak ID, the macOS bundle ID and the cache folder names |
 | `urlScheme` | `tunaos-media-writer` | The link scheme (`<scheme>://build?target=…` and `<scheme>://migrate?image=…`) and the Linux command |
@@ -30,6 +30,13 @@ The script replaces each old value with the new one in the files that
 app ID or the link scheme, for example `linux/<appId>.yml`. It does not change
 copyright or licence lines: your fork keeps the original notices. Read the
 diff, then commit it.
+
+## Shared words
+
+`brand/strings.json` holds the words that all three apps share: for now, the
+name and help text of each switch mode. They name no system. After a change,
+run `python3 brand/gen_strings.py` and commit the generated files. CI runs it
+with `--check` and fails when a generated file is out of date.
 
 ## 3. Replace what a script cannot
 

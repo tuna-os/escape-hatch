@@ -90,7 +90,7 @@ type InstallConfig struct {
 	// BootOrder. Windows stays in the list. Default false: Windows stays the
 	// default. The app does not offer it yet, and no VM run has proven it.
 	SwitchKeep bool `json:"switchKeep,omitempty"`
-	// AllowExperimental is the person's "Show experimental" choice (#313).
+	// AllowExperimental is the person's "Show untested systems" choice (#313).
 	// On a channel that offers only tested images, it lets the plan name one
 	// of the brand's own catalog entries that has not passed an install test
 	// yet. It never admits a custom ref, an image an organization does not
@@ -117,6 +117,10 @@ type InstallConfig struct {
 	SignedBy    string `json:"signedBy,omitempty"`
 	SignedByKey string `json:"signedByKey,omitempty"`
 	KeySHA256   string `json:"keySha256,omitempty"`
+	// requireBundle is set only by the engine, when the image step checked
+	// the image or found it in an offline installer: the deployer then
+	// installs only the bundle on this PC (requireBundleCmdline).
+	requireBundle bool
 	// newVolume is set only by the engine, from the observed storage the
 	// plan is bound to (nativeInstallPlanBinding.apply), never from a
 	// request: the install first makes a new, unencrypted volume from free

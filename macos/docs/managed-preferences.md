@@ -9,10 +9,10 @@ have the same names and meanings as the Group Policy settings on Windows.
 
 | Key | Type | Effect |
 |---|---|---|
-| `DisableMigrate` | Boolean | `true` turns off **Install TunaOS on this Mac**. The app shows the choice as disabled, with the text "Turned off by your organization." |
-| `DisableWriteMedia` | Boolean | `true` turns off **Write a USB installer**. The app also refuses `tunaos-media-writer://` links, with the same text. |
+| `DisableMigrate` | Boolean | `true` turns off **Move This Computer to a New System**. The app shows the choice as disabled, with the text "Turned off by your organization." |
+| `DisableWriteMedia` | Boolean | `true` turns off **Write a USB Installer**. The app also refuses `tunaos-media-writer://` links, with the same text. |
 | `AllowedImages` | Array of strings | Each string is a catalog ID, such as `bonito-gnome`, or an exact image reference. An empty or absent array sets no limit. Otherwise the app offers only the images in the array. |
-| `DefaultImage` | String | The catalog ID that the app selects first. The app ignores this key when `AllowedImages` does not allow the image. |
+| `DefaultImage` | String | The catalog ID that the app shows first in the list. The app ignores this key when `AllowedImages` does not allow the image. |
 
 When both `DisableMigrate` and `DisableWriteMedia` are `true`, the app shows
 one screen only. That screen tells the user that the organization turned off

@@ -123,7 +123,7 @@ func startsOwnKernel(bootloader string, secureBootOn, secureBootKnown bool) bool
 
 // selectableImages lists the images this installer lets the user pick: the
 // active brand's catalog after the channel, bundle and AllowedImages rules,
-// plus the ones "Show experimental" adds. An unreadable list offers nothing.
+// plus the ones "Show untested systems" adds. An unreadable list offers nothing.
 func selectableImages() []Image {
 	root := wootcDir()
 	images, err := imagesAt(root)

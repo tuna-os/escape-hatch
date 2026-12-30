@@ -10,13 +10,13 @@
   </developer>
   <description>
     <p>
-      Escape Hatch moves this computer to TunaOS. Pick a system, and the
+      Escape Hatch moves this computer to a new system. Pick one, and the
       app checks that it works on this computer. Your files and settings
       stay. Restart to finish. Your current system stays in the start-up
       menu, so you can go back to it.
     </p>
     <p>
-      It can also make a USB stick that installs TunaOS on any computer.
+      It can also make a USB stick that installs a new system on any computer.
       Pick the desktop you want, plug in a USB stick, and the app writes
       the installer to it. You can also save the installer as a file.
     </p>

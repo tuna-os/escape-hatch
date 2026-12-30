@@ -2,6 +2,7 @@ name: brand
 
 # brand/brand.json must be applied everywhere, and no product identity may be
 # hard-coded outside the files brand/apply.py rewrites (brand/README.md).
+# The strings generated from brand/strings.json must be up to date.
 # Cheap and repository-wide, so it runs on every pull request.
 
 on:
@@ -27,4 +28,5 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 brand/apply.py --check
+      - run: python3 brand/gen_strings.py --check
       - run: python3 -m pip install pytest==9.2.0 && python3 -m pytest -q brand

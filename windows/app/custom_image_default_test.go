@@ -274,7 +274,7 @@ func TestCheckedCustomImageNoticeNamesTheRepositoryOnce(t *testing.T) {
 			return checkedImage{PlatformDigest: testDigest}, nil
 		}
 		cfg := InstallConfig{ImageRef: testImage, SignedBy: signer.SignedBy, SignedByKey: signer.SignedByKey, KeySHA256: signer.KeySHA256}
-		err := preloadAndCheckImage(context.Background(), cfg, func(e ProgressEvent) {
+		err := preloadAndCheckImage(context.Background(), &cfg, func(e ProgressEvent) {
 			if checked && strings.Contains(e.Message, repository) {
 				notices++
 			}

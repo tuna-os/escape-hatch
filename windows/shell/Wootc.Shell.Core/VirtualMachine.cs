@@ -199,6 +199,9 @@ public static class VMText
     public const string ForceStopConfirm = "Force stop Linux? You can lose work that you did not save. Linux must repair its disk before it starts again.";
     public const string StoppedTitle = "Linux is shut down. Your work is saved on the same disk.";
     public const string StartAgain = "Start Linux again";
+    public const string TryFirst = "Try first";
+    public static string RestartTrial(Branding brand) =>
+        $"You can try {brand.Name} with a restart instead: choose {InstallDisclosure.ActionLabel(brand)}. Windows stays your default system.";
     public const string TryTitle = "Try Linux in a window";
     public static string TryBody(Branding brand, string accelerator) =>
         $"Boot your installed {brand.Name} in a window using {(accelerator.Length != 0 ? accelerator : "hardware acceleration").Split(',')[0].ToUpperInvariant()}. Changes persist — it's the same system.";
@@ -231,9 +234,15 @@ public static class VMScreen
     public static bool Shown(bool optedIn, ConnectionState connection, MigratePage? page, StartupRoute route) =>
         optedIn && connection == ConnectionState.Ready && (page == MigratePage.Review || page == MigratePage.Manage && route == StartupRoute.Manage);
 
-    public static VMView For(VMGate? gate, Branding brand, string? imageName, string prepareBlocked)
+    // The review page also follows Reinstall and ResumeInstall, where Linux is
+    // already on this PC. Only the assessment route has no system yet.
+    public static bool NoSystemYet(MigratePage? page, StartupRoute route) => page == MigratePage.Review && route == StartupRoute.Assessment;
+
+    public static VMView For(VMGate? gate, Branding brand, string? imageName, string prepareBlocked, bool noSystemYet = false)
     {
         var lines = new List<MaintenanceLine>();
+        // "Try first" and the restart trial are for a PC without Linux only.
+        if (noSystemYet) lines.Add(new("VMHeading", VMText.TryFirst));
         var buttons = new List<MaintenanceButton>();
         var state = gate?.State ?? VMGateState.Idle;
         if (gate is null || !gate.IsOpen && state is not (VMGateState.Granting or VMGateState.Confirming))
@@ -294,6 +303,9 @@ public static class VMScreen
             }
             if (prepare.RuntimeNeeded) buttons.Add(new("SetUpRuntime", VMText.SetUpRuntime, idle));
             if (!prepare.Available && prepare.Reason.Length != 0) lines.Add(new("VMReason", prepare.Reason));
+            // This PC cannot run the window: offer the one-time install start.
+            if (noSystemYet && status is not null && !prepare.Available && !prepare.RuntimeNeeded)
+                lines.Add(new("VMRestartTrial", VMText.RestartTrial(brand)));
         }
         else if (status?.Error.Length > 0) lines.Add(new("VMReason", status.Error));
         if (state == VMGateState.Granting) lines.Add(new("VMStatus", Checking));

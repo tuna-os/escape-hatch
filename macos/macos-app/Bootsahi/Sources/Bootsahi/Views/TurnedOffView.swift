@@ -1,20 +1,16 @@
 import AppKit
+import MediaWriterCore
 import SwiftUI
 
 /// The only screen when the organization's policy turns off both modes
 /// (DisableMigrate and DisableWriteMedia). It offers nothing but Quit.
 struct TurnedOffView: View {
     var body: some View {
-        WizardPage(
-            symbol: "lock",
-            title: ManagedPolicy.appTurnedOffTitle,
-            subtitle: ManagedPolicy.appTurnedOffDetail
-        ) {
-            ManagedNote()
-                .frame(maxWidth: 560, alignment: .leading)
-        } actions: {
-            Button("Quit") { NSApplication.shared.terminate(nil) }
+        StatusPage(symbol: "lock", title: Text(ManagedPolicy.appTurnedOffTitle),
+                   message: Text(ManagedPolicy.appTurnedOffDetail)) {
+            Button(Strings.quitButton) { NSApplication.shared.terminate(nil) }
                 .primaryAction()
+            ManagedNote()
         }
     }
 }

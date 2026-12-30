@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Wootc.Shell.Tests;
 
-// "Show experimental" (#313): untested systems stay hidden and unpickable
+// "Show untested systems" (#313): untested systems stay hidden and unpickable
 // until the person turns the switch on, and the plan then says so.
 public sealed class ShowExperimentalTests
 {

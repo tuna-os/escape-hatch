@@ -76,6 +76,9 @@ type ArmedBootParams struct {
 	SignedByKey string `json:"signedByKey,omitempty"`
 	KeySHA256   string `json:"keySha256,omitempty"`
 	SwitchKeep  bool   `json:"switchKeep,omitempty"`
+	// RequireBundle is InstallConfig.requireBundle: a checked image of the
+	// installer's catalog has no signer fields here.
+	RequireBundle bool `json:"requireBundle,omitempty"`
 }
 
 // RecoveryVerdict is persisted at C:\wootc\install\recovery-verdict.json.
@@ -107,6 +110,8 @@ func armedBootParams(cfg InstallConfig) *ArmedBootParams {
 		SignedByKey: cfg.SignedByKey,
 		KeySHA256:   cfg.KeySHA256,
 		SwitchKeep:  cfg.SwitchKeep,
+
+		RequireBundle: cfg.requireBundle,
 	}
 	if p.Encryption == "" {
 		p.Encryption = "none"
@@ -149,11 +154,13 @@ func repairConfigFromArmed(armed ArmedState) (InstallConfig, error) {
 		SignedByKey:  p.SignedByKey,
 		KeySHA256:    p.KeySHA256,
 		SwitchKeep:   p.SwitchKeep,
+
+		requireBundle: p.RequireBundle,
 	}
 	if cfg.Bootloader == "" {
 		cfg.Bootloader = "auto"
 	}
-	if requireBundleCmdline(cfg) != "" {
+	if cfg.SignedBy != "" || cfg.SignedByKey != "" || cfg.KeySHA256 != "" {
 		if _, ok := cfg.customImageSigner().repository(); !ok {
 			return refuse("the recorded signer of the system image is not valid")
 		}

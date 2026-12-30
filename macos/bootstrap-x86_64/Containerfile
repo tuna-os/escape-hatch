@@ -56,6 +56,7 @@ COPY fisherman /usr/bin/fisherman
 
 COPY bootsahi-agent /usr/libexec/bootsahi-agent
 COPY bootsahi-agent-recipe.sh /usr/libexec/bootsahi-agent-recipe.sh
+COPY bootsahi-agent-bootc.sh /usr/libexec/bootsahi-agent-bootc.sh
 COPY bootsahi-agent-policy.sh /usr/libexec/bootsahi-agent-policy.sh
 COPY bootsahi-agent-device.sh /usr/libexec/bootsahi-agent-device.sh
 COPY install-config.schema.json /usr/share/bootsahi/install-config.schema.json
@@ -69,7 +70,7 @@ COPY migration /usr/lib/wootc/migration
 RUN chmod 0755 /usr/libexec/bootsahi-agent /usr/bin/fisherman \
         /usr/lib/dracut/modules.d/95bootsahi/*.sh && \
     chmod 0644 /usr/libexec/bootsahi-agent-recipe.sh /usr/libexec/bootsahi-agent-policy.sh \
-        /usr/libexec/bootsahi-agent-device.sh && \
+        /usr/libexec/bootsahi-agent-device.sh /usr/libexec/bootsahi-agent-bootc.sh && \
     printf 'intel-mac\n' > /usr/share/bootsahi/platform
 
 ARG BOOTSTRAP_REVISION=unknown
@@ -103,6 +104,7 @@ RUN for bin in bootsahi-agent fisherman podman skopeo conmon crun cosign jq sgdi
     for f in usr/share/bootsahi/platform usr/share/bootsahi/install-config.schema.json \
              usr/share/bootsahi/trusted-signers.json usr/libexec/bootsahi-agent-policy.sh \
              usr/libexec/bootsahi-agent-device.sh usr/libexec/bootsahi-agent-recipe.sh \
+             usr/libexec/bootsahi-agent-bootc.sh \
              usr/libexec/bootsahi-intel etc/pki/tls/certs/ca-bundle.crt \
              etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem etc/containers/policy.json \
              usr/lib/dracut/hooks/initqueue/settled/99-bootsahi.sh etc/mke2fs.conf usr/libexec/podman/netavark \

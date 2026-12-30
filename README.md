@@ -10,8 +10,8 @@ under the same name.
 
 The apps have two modes:
 
-- **Move this computer to TunaOS** — migrate this machine to a TunaOS bootc
-  image.
+- **Move this computer to a new system** — migrate this machine to a bootc
+  image, such as TunaOS or Bluefin.
   This also works from older Universal Blue Bluefin systems (the
   `ghcr.io/ublue-os/bluefin*` images).
   [`docs/migrators.md`](docs/migrators.md#from-older-universal-blue-bluefin-systems)
@@ -103,7 +103,7 @@ which shows every screen of every app.
 
 | Linux | macOS |
 |---|---|
-| <img src="https://raw.githubusercontent.com/tuna-os/escape-hatch/refs/heads/screenshots/linux/7-start.png" width="380" alt="Linux app: the start page"> | <img src="https://raw.githubusercontent.com/tuna-os/escape-hatch/refs/heads/screenshots/macos/01-welcome.png" width="380" alt="macOS app: the welcome page"> |
+| <img src="https://raw.githubusercontent.com/tuna-os/escape-hatch/refs/heads/screenshots/linux/7-start.png" width="380" alt="Linux app: the start page"> | <img src="https://raw.githubusercontent.com/tuna-os/escape-hatch/refs/heads/screenshots/macos/01-welcome.png" width="380" alt="macOS app: the start page"> |
 | **Windows** | **Website** |
 | <img src="https://raw.githubusercontent.com/tuna-os/escape-hatch/refs/heads/screenshots/windows/startup.png" width="380" alt="Windows app: the start page"> | <img src="https://raw.githubusercontent.com/tuna-os/escape-hatch/refs/heads/screenshots/website/01-home.png" width="380" alt="iso.tunaos.org: the download page"> |
 

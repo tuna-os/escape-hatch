@@ -4,6 +4,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -37,9 +38,10 @@ const usage = `usage: tunaos-media-helper <command> [flags]
 commands:
   version
   catalog [--base-url URL]
-  check-image (--image REF [SIGNER] | --bootables OWNER/ID)
-  build (--target ID | --request FILE | --image REF [SIGNER] | --bootables OWNER/ID) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]
+  check-image (--image REF [SIGNER] | --bootables OWNER/ID) [--platform linux/amd64|linux/arm64]
+  build (--target ID | --request FILE | --image REF [SIGNER] | --bootables OWNER/ID) --out PATH [--platform linux/amd64|linux/arm64] [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]
   medium --cell REF --out PATH [--resume] [--layout-name NAME]
+  listings
   systems
   system --id ID [--out PATH]
   drives [--exclude PATH]
@@ -114,6 +116,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		request := fs.String("request", "", "build-request.json exported from iso.tunaos.org")
 		image, sf := signerFlags(fs)
 		listing := bootablesFlag(fs)
+		platform := platformFlag(fs)
 		out := fs.String("out", "", "where to save the ISO")
 		workdir := fs.String("workdir", "", "parent directory for temporary files (default: the user cache directory)")
 		flatpaks := fs.String("flatpaks", "default", "default | none | comma-separated Flatpak IDs")
@@ -132,12 +135,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 			if *image == "" && sf.given() {
 				return protocol.Errorf(protocol.KindUsage, "--signed-by, --signed-by-key and --key-sha256 go only with --image.")
 			}
+			if *platform != "" && *image == "" && *listing == "" {
+				return protocol.Errorf(protocol.KindUsage, "--platform goes only with --image or --bootables.")
+			}
+			if err := checkPlatform(*platform); err != nil {
+				return err
+			}
 			if *listing != "" {
-				entry, err := resolveBootables(ctx, em, *listing)
+				entry, err := resolveBootables(ctx, em, *listing, *platform)
 				if err != nil {
 					return err
 				}
-				return buildCustom(ctx, em, stderr, entry.Image, entry.Digest, entry.Signer, *out, *workdir, *flatpaks, *baseURL, *clean)
+				return buildCustom(ctx, em, stderr, entry.Image, entry.Digest, *platform, entry.Signer, *out, *workdir, *flatpaks, *baseURL, *clean)
 			}
 			if *image == "" {
 				return build(ctx, em, stderr, *target, *request, *out, *workdir, *flatpaks, *baseURL, *clean)
@@ -146,21 +155,25 @@ func run(args []string, stdout, stderr io.Writer) int {
 			if err != nil {
 				return err
 			}
-			return buildCustom(ctx, em, stderr, *image, "", signer, *out, *workdir, *flatpaks, *baseURL, *clean)
+			return buildCustom(ctx, em, stderr, *image, "", *platform, signer, *out, *workdir, *flatpaks, *baseURL, *clean)
 		}
 	case "check-image":
 		image, sf := signerFlags(fs)
 		listing := bootablesFlag(fs)
+		platform := platformFlag(fs)
 		cmd = func(ctx context.Context, em *protocol.Emitter) error {
+			if err := checkPlatform(*platform); err != nil {
+				return err
+			}
 			if *listing != "" {
 				if *image != "" || sf.given() {
 					return protocol.Errorf(protocol.KindUsage, "--bootables goes alone: the catalog names the image and its signer.")
 				}
-				entry, err := resolveBootables(ctx, em, *listing)
+				entry, err := resolveBootables(ctx, em, *listing, *platform)
 				if err != nil {
 					return err
 				}
-				res, err := checkImage(ctx, stderr, entry.Image, entry.Digest, entry.Signer)
+				res, err := checkImage(ctx, stderr, entry.Image, entry.Digest, *platform, entry.Signer)
 				if err != nil {
 					return err
 				}
@@ -174,7 +187,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			if err != nil {
 				return err
 			}
-			res, err := checkImage(ctx, stderr, *image, "", signer)
+			res, err := checkImage(ctx, stderr, *image, "", *platform, signer)
 			if err != nil {
 				return err
 			}
@@ -192,6 +205,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 			}
 			return medium(ctx, em, stderr, *cell, *out, *resume, *layoutName)
 		}
+	case "listings":
+		cmd = listListings
 	case "systems":
 		cmd = listSystems
 	case "system":
@@ -276,6 +291,9 @@ func build(ctx context.Context, em *protocol.Emitter, stderr io.Writer, target, 
 		c, err := catalog.Load(ctx, baseURL, em.Warn)
 		if err != nil {
 			return protocol.Wrap(protocol.KindNetwork, err, "Could not load the list of images.")
+		}
+		if note, held := c.WithheldNote(target); held {
+			return protocol.Errorf(protocol.KindUsage, "%s is not offered. %s", target, note)
 		}
 		t, ok := c.Lookup(target)
 		if !ok {
@@ -491,8 +509,9 @@ var customChecker = func() (*imagesig.Checker, error) {
 // checkImage resolves a custom image and checks that signer signed it
 // (tuna-os/escape-hatch#212, #236). Nothing but manifests, signatures and
 // the signer's key file is downloaded. A pin ("" for none) is the manifest
-// digest to check instead of the one the tag names now.
-func checkImage(ctx context.Context, stderr io.Writer, image, pin string, signer imagesig.Signer) (*imagesig.Resolved, error) {
+// digest to check instead of the one the tag names now. platform is the
+// value of --platform.
+func checkImage(ctx context.Context, stderr io.Writer, image, pin, platform string, signer imagesig.Signer) (*imagesig.Resolved, error) {
 	host, _, _, err := imagesig.ParseRef(image)
 	if err != nil {
 		return nil, protocol.Wrap(protocol.KindUsage, err, "Write the image as ghcr.io/owner/name:tag or quay.io/owner/name:tag.")
@@ -502,6 +521,7 @@ func checkImage(ctx context.Context, stderr io.Writer, image, pin string, signer
 		return nil, setupError(err)
 	}
 	checker.KeyBase = customKeyBase
+	checker.Platform = platform
 	var res *imagesig.Resolved
 	if pin != "" {
 		res, err = checker.ResolvePinned(ctx, registry.New(customRegistry(host)), image, pin, signer)
@@ -511,6 +531,11 @@ func checkImage(ctx context.Context, stderr io.Writer, image, pin string, signer
 	if err == nil {
 		fmt.Fprintf(stderr, "%s: signed by %s (%s), building %s\n", res.Image, signer.Spec(), res.SignedDigest, res.PlatformDigest)
 		return res, nil
+	}
+	if platform != "" && errors.Is(err, registry.PlatformNotFound) {
+		return nil, &protocol.Error{Kind: protocol.KindUsage, Err: err,
+			Message: fmt.Sprintf("This image has no version for %s.", computers(platform)),
+			Extra:   map[string]any{"reason": "no-" + architecture(platform)}}
 	}
 	return nil, signatureFailure(ctx, err, signer)
 }
@@ -687,12 +712,12 @@ func signatureEvent(r *imagesig.Resolved) any {
 // buildCustom builds an ISO from a custom image after checkImage, pinned to
 // the digest that was checked: the engine fetches that manifest by digest
 // and never reads the tag again.
-func buildCustom(ctx context.Context, em *protocol.Emitter, stderr io.Writer, image, pin string, signer imagesig.Signer, out, workdir, flatpaks, baseURL string, clean bool) error {
+func buildCustom(ctx context.Context, em *protocol.Emitter, stderr io.Writer, image, pin, platform string, signer imagesig.Signer, out, workdir, flatpaks, baseURL string, clean bool) error {
 	enginePath, err := engine.Locate()
 	if err != nil {
 		return err
 	}
-	res, err := checkImage(ctx, stderr, image, pin, signer)
+	res, err := checkImage(ctx, stderr, image, pin, platform, signer)
 	if err != nil {
 		return err
 	}
@@ -714,7 +739,7 @@ func buildCustom(ctx context.Context, em *protocol.Emitter, stderr io.Writer, im
 	if err != nil {
 		return protocol.Wrap(protocol.KindUsage, err, "The app list is not valid.")
 	}
-	req := buildreq.FromForm(c, buildreq.Form{Image: res.Image, Platform: imagesig.Platform, Flatpaks: ids})
+	req := buildreq.FromForm(c, buildreq.Form{Image: res.Image, Platform: cmp.Or(platform, imagesig.Platform), Flatpaks: ids})
 	if !req.CustomImage {
 		return protocol.Errorf(protocol.KindUsage, "%s is a TunaOS image. Choose it from the list of images instead.", res.Image)
 	}
@@ -730,7 +755,7 @@ func buildCustom(ctx context.Context, em *protocol.Emitter, stderr io.Writer, im
 	fmt.Fprintf(stderr, "engine %s (tacklebox %s)\nrequest:\n%s\n", enginePath, engineVersion(), native)
 	built, err := engine.Build(ctx, engine.Options{
 		Engine: enginePath, Request: native, Out: out, WorkParent: workdir, Clean: clean,
-		CompressedSize: res.CompressedSize, Emitter: em, Stderr: stderr,
+		CompressedSize: res.CompressedSize, Platform: platform, Emitter: em, Stderr: stderr,
 	})
 	if err != nil {
 		return err
@@ -746,6 +771,31 @@ func bootablesFlag(fs *flag.FlagSet) *string {
 	return fs.String("bootables", "", "Bootables listing (owner/id): the signed Bootables catalog names the image and who must have signed it")
 }
 
+func platformFlag(fs *flag.FlagSet) *string {
+	return fs.String("platform", "", "processor type to build --image or --bootables for: linux/amd64 (default) or linux/arm64")
+}
+
+func checkPlatform(platform string) error {
+	switch platform {
+	case "", "linux/amd64", "linux/arm64":
+		return nil
+	}
+	return protocol.Errorf(protocol.KindUsage, "--platform is linux/amd64 or linux/arm64, not %q.", platform)
+}
+
+// architecture is "amd64" or "arm64"; "" is the default platform.
+func architecture(platform string) string {
+	return strings.TrimPrefix(cmp.Or(platform, imagesig.Platform), "linux/")
+}
+
+// computers names the computers of a platform in a message.
+func computers(platform string) string {
+	if architecture(platform) == "arm64" {
+		return "ARM computers (arm64)"
+	}
+	return "64-bit PCs (amd64)"
+}
+
 // bootablesFetcher downloads the Bootables catalog; tests replace it.
 var bootablesFetcher = func() bootables.Fetcher {
 	return bootables.Fetcher{UserAgent: "tunaos-media-helper/" + version + " (+https://github.com/tuna-os/escape-hatch)"}
@@ -755,7 +805,7 @@ var bootablesFetcher = func() bootables.Fetcher {
 // (tuna-os/escape-hatch#226) and emits the `bootables` event. The catalog
 // decides only which image digest and which signer to expect: the caller
 // checks the image signature after this.
-func resolveBootables(ctx context.Context, em *protocol.Emitter, spec string) (*bootables.Entry, error) {
+func resolveBootables(ctx context.Context, em *protocol.Emitter, spec, platform string) (*bootables.Entry, error) {
 	listing, err := bootables.ParseListing(spec)
 	if err != nil {
 		return nil, protocol.Wrap(protocol.KindUsage, err, "Write the Bootables listing as owner/name, as in its address on the Bootables site.")
@@ -764,7 +814,7 @@ func resolveBootables(ctx context.Context, em *protocol.Emitter, spec string) (*
 	if err != nil {
 		return nil, err
 	}
-	entry, err := bootables.Find(raw, listing)
+	entry, err := bootables.Find(raw, listing, architecture(platform))
 	var re *bootables.RefusedError
 	switch {
 	case errors.As(err, &re):
@@ -833,7 +883,9 @@ func refusedListing(err error, re *bootables.RefusedError) error {
 	case bootables.ReasonCheckFailed:
 		msg = fmt.Sprintf("The latest Bootables check of %s did not pass. The app does not open it.", l)
 	case bootables.ReasonNoAMD64:
-		msg = fmt.Sprintf("%s has no image for 64-bit PCs (amd64).", l)
+		msg = fmt.Sprintf("%s has no image for %s.", l, computers("linux/amd64"))
+	case bootables.ReasonNoARM64:
+		msg = fmt.Sprintf("%s has no image for %s.", l, computers("linux/arm64"))
 	default:
 		msg = fmt.Sprintf("Bootables does not offer %s for Escape Hatch.", l)
 	}

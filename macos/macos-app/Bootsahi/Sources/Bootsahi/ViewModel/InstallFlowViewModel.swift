@@ -239,9 +239,12 @@ final class InstallFlowViewModel: ObservableObject {
     }
 
     /// The entries a user may pick: harness-verified, signed by a trusted
-    /// signer, and allowed by the organization's policy.
+    /// signer, and allowed by the organization's policy. The organization's
+    /// default comes first: the list has no selection to show it with.
     var offeredEntries: [CatalogEntry] {
-        (catalog?.entries ?? []).filter { $0.isOfferable && policy.allows($0) }
+        let offered = (catalog?.entries ?? []).filter { $0.isOfferable && policy.allows($0) }
+        guard let first = policy.preselection(in: offered) else { return offered }
+        return [first] + offered.filter { $0 != first }
     }
 
     func advanceToCatalog() {
@@ -258,6 +261,27 @@ final class InstallFlowViewModel: ObservableObject {
         config.targetImgref = effectiveImgref(for: entry)
         config.cosignIdentity = entry.cosignIdentity
         config.cosignIssuer = entry.cosignIssuer
+        step = .options
+    }
+
+    /// Back from the catalog, before anything is collected. Returns whether
+    /// it moved.
+    @discardableResult
+    func backToStart() -> Bool {
+        guard step == .catalog else { return false }
+        step = .welcome
+        return true
+    }
+
+    func backToCatalog() {
+        guard step == .options else { return }
+        step = .catalog
+    }
+
+    /// Back from the start screen. Never once the backend has run: `step`
+    /// stays `.diskSlider` only until then.
+    func backToOptions() {
+        guard step == .diskSlider, process == nil else { return }
         step = .options
     }
 

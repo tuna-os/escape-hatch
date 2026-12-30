@@ -143,6 +143,10 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   It passed in run 51195327544 on 2026-12-22: the wrong signer and the
   unsigned image were refused with nothing written, then the ISO was built,
   written to the file-backed device and verified.
+  CI job `arm-listing-smoke` (by hand, `arm_listing_smoke` on) builds the
+  ARM stick of the `razorfinos-org/razorfin-arm` listing, writes it and boots
+  it in an emulated ARM VM until the live system prints `TBOX_LIVE_READY`.
+  The ARM boot is unproven: not run.
 
 - **Bootables listings.** `check-image --bootables OWNER/ID` and
   `build --bootables OWNER/ID` take the image and its signer from the
@@ -150,6 +154,9 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   uses the catalog only when the `publish.yml` workflow of tuna-os/bootables
   on main signed it. Then it checks the image signature as for `--image`
   (`internal/bootables`, `PROTOCOL.md` item 8, tuna-os/escape-hatch#226).
+  `--platform linux/arm64` builds the ARM version of a listing or of a
+  `--image` image (`PROTOCOL.md` item 7, tuna-os/escape-hatch#946). No app
+  passes it yet, and an ARM boot of such a stick is unproven.
 
 - **Other image-based systems.** `systems` and `system --id ID` read the
   systems of the Bootables catalog that are not bootc images, from the same

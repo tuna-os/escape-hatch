@@ -26,3 +26,16 @@ func vmResourceBudget(hostGiB float64) (memoryMiB, cpus int, err error) {
 	}
 	return memoryMiB, cpus, nil
 }
+
+// limitFreshVMCapability applies the memory floor of a fresh preparation. It
+// returns true when this PC is below it.
+func limitFreshVMCapability(capability VMCapability, hostGiB float64) (VMCapability, bool) {
+	if hostGiB >= 6 {
+		return capability, false
+	}
+	capability.Available = false
+	// Setting up the runtime cannot help this PC, so do not offer it.
+	capability.RuntimeNeeded = false
+	capability.Reason = "This preparation profile needs at least 6 GB RAM so Windows retains memory. A lighter profile is not verified yet."
+	return capability, true
+}

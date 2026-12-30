@@ -2,7 +2,8 @@
 # bootsahi-agent — D1 first-boot agent for the "bootsahi" bootstrap image.
 #
 # Reads install-config.json (written by the Bootsahi macOS app onto the ESP)
-# and drives `bootc install to-filesystem` via fisherman — NOT
+# and drives `bootc install to-filesystem` via fisherman (or, on Apple silicon
+# with BOOTSAHI_INSTALL_BACKEND=bootc, directly; docs/adr/0001) — NOT
 # `bootc install to-disk`, which is debug/QEMU-only (see D0's make-payload.sh /
 # test-payload.sh). By the time this agent runs, the asahi-installer backend
 # has already partitioned the disk (stub macOS, ESP, root partition); fisherman
@@ -40,6 +41,10 @@ source "$AGENT_LIB_DIR/bootsahi-agent-recipe.sh"
 # into an independently testable library behind an explicit resolution interface.
 # shellcheck source=components/bootsahi-agent/bootsahi-agent-device.sh
 source "$AGENT_LIB_DIR/bootsahi-agent-device.sh"
+
+# The install path that calls bootc itself, without fisherman.
+# shellcheck source=components/bootsahi-agent/bootsahi-agent-bootc.sh
+source "$AGENT_LIB_DIR/bootsahi-agent-bootc.sh"
 
 # Write to both the log file and stderr WITHOUT a pipeline. The obvious
 # `echo ... | tee -a "$LOG_FILE" >&2` puts a pipe on the hot path of every
@@ -109,7 +114,8 @@ main() {
     # failure, and it is already protected by the 0600 mode and 0700 RUN_DIR.
     # The recipe is the dangerous artifact — it carries the LUKS passphrase and
     # password — and it is derived, so there is no retry argument for keeping it.
-    trap 'shred -u "$RECIPE_FILE" 2>/dev/null || rm -f "$RECIPE_FILE" 2>/dev/null || true' EXIT
+    # The bootc path's mounts and scratch directory go on every exit too.
+    trap 'shred -u "$RECIPE_FILE" 2>/dev/null || rm -f "$RECIPE_FILE" 2>/dev/null || true; bootc_cleanup || true' EXIT
 
     check_apple_hardware
 
@@ -155,6 +161,14 @@ main() {
     if ! reject_unsupported_encryption "$cfg"; then
         exit 1
     fi
+    local backend
+    if ! backend=$(bootsahi_install_backend "$(bootsahi_platform)"); then
+        exit 1
+    fi
+    if [ "$backend" = "bootc" ] && ! bootc_preflight "$cfg"; then
+        exit 1
+    fi
+
     # Resolve and verify the devices to operate on via the extracted device subsystem.
     local resolved_devices TARGET_DEV ESP_DEV
     if ! resolved_devices=$(resolve_install_devices "$cfg"); then
@@ -177,7 +191,9 @@ main() {
         exit 1
     fi
 
-    build_recipe "$cfg" "$TARGET_DEV" "$ESP_DEV" "$deploy_ref" "$(bootsahi_platform)"
+    if [ "$backend" = "fisherman" ]; then
+        build_recipe "$cfg" "$TARGET_DEV" "$ESP_DEV" "$deploy_ref" "$(bootsahi_platform)"
+    fi
     # Optional: a command the bootstrap sets to adjust the kernel's view of
     # the disk after the type claim and before the install. It gets the ESP
     # device. A failed hook only warns: it narrows what the install can see.
@@ -186,10 +202,18 @@ main() {
         $BOOTSAHI_PRE_FISHERMAN_HOOK "$ESP_DEV" >>"$LOG_FILE" 2>&1 ||
             log "warning: the pre-install hook failed"
     fi
-    log "running fisherman against $deploy_ref"
-    if ! "$FISHERMAN_BIN" "$RECIPE_FILE" >>"$LOG_FILE" 2>&1; then
-        log "fisherman install failed; see $LOG_FILE"
-        exit 1
+    if [ "$backend" = "bootc" ]; then
+        log "running bootc install against $deploy_ref"
+        if ! bootc_install "$cfg" "$TARGET_DEV" "$ESP_DEV" "$deploy_ref"; then
+            log "bootc install failed; see $LOG_FILE"
+            exit 1
+        fi
+    else
+        log "running fisherman against $deploy_ref"
+        if ! "$FISHERMAN_BIN" "$RECIPE_FILE" >>"$LOG_FILE" 2>&1; then
+            log "fisherman install failed; see $LOG_FILE"
+            exit 1
+        fi
     fi
 
     log "install complete"

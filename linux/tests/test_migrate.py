@@ -1,4 +1,4 @@
-""""Move this computer to TunaOS": parsers, MigrateFlow, and the
+""""Move this computer to a new system": parsers, MigrateFlow, and the
 MigrateController against a fake host (tests/fake_host.py) on a real GLib
 main loop. The controller runs its real command lines; only the host
 programs are fake."""
@@ -954,3 +954,37 @@ def test_go_back_and_remove_exclude_each_other():
     flow.go_back_started()
     with pytest.raises(InvalidTransition):
         flow.remove_started()
+
+
+# -- the way to a USB stick ------------------------------------------------
+USB_OFFERS = [Offer("bluefin", "Bluefin", "", BLUEFIN, backend="ostree"),
+              Offer("dakota", "Dakota", "", DAKOTA, backend="composefs")]
+
+
+def refused(image, booted=None, package_host=True):
+    flow = MigrateFlow()
+    flow.set_link(image)
+    flow.probed(booted, USB_OFFERS, package_host=package_host)
+    return flow
+
+
+def test_flow_offers_a_usb_stick_for_a_linked_system_this_host_cannot_reach():
+    flow = refused("dakota")
+    assert flow.usb_only_offer is USB_OFFERS[1]
+    assert "Dakota" in flow.usb_only_reason
+
+
+@pytest.mark.parametrize("image, booted", [("ohio", None), ("bluefin", BLUEFIN), ("bluefin", None)],
+                         ids=["unknown", "already-running", "reachable"])
+def test_flow_offers_no_usb_stick_without_a_usb_only_refusal(image, booted):
+    assert refused(image, booted, package_host=booted is None).usb_only_offer is None
+
+
+def test_flow_the_usb_offer_ends_with_the_next_link_or_pick():
+    flow = refused("dakota")
+    flow.set_link("ohio")
+    assert flow.usb_only_offer is None
+    flow.set_link("dakota")
+    assert flow.usb_only_offer is USB_OFFERS[1]
+    flow.select(USB_OFFERS[0])
+    assert flow.usb_only_offer is None and flow.usb_only_reason == ""
