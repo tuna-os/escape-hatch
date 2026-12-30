@@ -1347,6 +1347,8 @@ jobs:
             /tmp/evidence/msix-package-version.txt
             /tmp/evidence/*/msix-usb-boot/screen.png
             /tmp/evidence/*/msix-usb-boot/screen.ppm
+            /tmp/evidence/*/msix-gui-*.png
+            /tmp/evidence/*/msix-gui-*.ppm
           retention-days: 90
           if-no-files-found: warn
 

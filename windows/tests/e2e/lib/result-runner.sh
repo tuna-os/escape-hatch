@@ -56,14 +56,16 @@ wootc_report_failure() {
 
 # "; MSIX checklist: 4=PASS 6=PASS 6 boot=FAIL" from the lines that msix_item
 # recorded (lib/msix.sh), or nothing. A FAIL stays when an item is recorded
-# again. "6 boot" is the boot claim of item 6, apart from its write claims.
+# again. "6 boot" is the boot claim of item 6, apart from its write claims; "N gui" is
+# the check of item N on the VM desktop.
 wootc_msix_checklist_summary() {
     [ -f "${WOOTC_MSIX_CHECKLIST:-}" ] || return 0
     awk -F= '
-        /^[1-9][0-9]?( boot)?=(PASS|FAIL|NOT_RUN)$/ { if (seen[$1] != "FAIL") seen[$1] = $2 }
+        /^[1-9][0-9]?( boot| gui)?=(PASS|FAIL|NOT_RUN)$/ { if (seen[$1] != "FAIL") seen[$1] = $2 }
         END {
             for (i = 1; i < 100; i++) {
                 if (i in seen) out = out " " i "=" seen[i]
+                if ((i " gui") in seen) out = out " " i " gui=" seen[i " gui"]
                 if ((i " boot") in seen) out = out " " i " boot=" seen[i " boot"]
             }
             if (out != "") printf "; MSIX checklist:%s", out

@@ -13,6 +13,8 @@ name: E2E MSIX (manual)
 #   7 the uninstall flow, then Remove-AppxPackage (when uninstall_check is set)
 #   8 a higher version installed over the first one while the move is armed
 #     (only when update_check is set; it is off by default)
+# It also checks items 1, 2 and 3 on the desktop (Settings, the Start menu, a
+# link in Edge), with pictures in the msix-results artifact.
 # Item 6 without usb_write, and item 8 without update_check, print
 # "NOT RUN: manual checklist item N". The dev certificate is made in the run
 # and never ships; no secret is used.

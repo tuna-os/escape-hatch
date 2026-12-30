@@ -908,6 +908,83 @@ class MsixChecklistTests(unittest.TestCase):
         self.assertIn('PRODUCT:', result.stdout)
 
 
+class MsixGuiCheckTests(unittest.TestCase):
+    """Items 1 to 3 on the VM desktop: a PASS needs an observed result."""
+    LINK = 'tunaos-media-writer://build/?target=yellowfin%3Agnome%3Alinux%2Famd64'
+
+    def verdict(self, name, out):
+        result = msix_shell(f'set -euo pipefail; msix_gui_{name}_verdict "$OUT"', OUT=out.replace('\n', '\r\n'))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.split()[0]
+
+    def test_the_settings_entry_needs_a_searched_settings_window(self):
+        seen = 'settings-window: found\nsettings-search: done\n'
+        self.assertEqual(self.verdict('settings', seen + 'settings-entry: present\nsettings-done'), 'PASS')
+        self.assertEqual(self.verdict('settings', seen + 'settings-entry: absent\nsettings-done'), 'FAIL')
+        for out in ('', 'settings-done', 'settings-window: found\nsettings-done', seen):
+            self.assertEqual(self.verdict('settings', out), 'NOT_RUN', out)
+
+    def test_the_start_menu_needs_a_new_packaged_process_with_a_window(self):
+        process = 'app-process: pid=41 cmd="Wootc.Shell.exe"\napp-observed\n'
+        self.assertEqual(self.verdict('start', process + 'app-window: pid=41 handle=66\nwindow-observed'), 'PASS')
+        self.assertEqual(self.verdict('start', 'app-observed'), 'FAIL')
+        for window in ('app-window: pid=41 handle=0', 'app-window: pid=4 handle=66'):
+            self.assertEqual(self.verdict('start', process + window + '\nwindow-observed'), 'FAIL', window)
+        for out in ('', process, 'app-process: pid=41 cmd=x'):
+            self.assertEqual(self.verdict('start', out), 'NOT_RUN', out)
+
+    def test_the_browser_link_needs_the_link_on_the_app_command_line(self):
+        page = 'edge-page: shown\nedge-link: clicked\nedge-prompt: accepted\n'
+        app = lambda cmd: f'app-process: pid=41 cmd="Wootc.Shell.exe" {cmd}\napp-observed'
+        self.assertEqual(self.verdict('link', page + app(self.LINK)), 'PASS')
+        self.assertEqual(self.verdict('link', page + app('')), 'FAIL')
+        self.assertEqual(self.verdict('link', page + app(self.LINK.replace('yellowfin', 'bonito'))), 'FAIL')
+        self.assertEqual(self.verdict('link', page + 'app-observed'), 'FAIL')
+        for out in ('', app(self.LINK), 'edge-page: shown\n' + app(self.LINK), page):
+            self.assertEqual(self.verdict('link', out), 'NOT_RUN', out)
+
+    def checks(self, **stubs):
+        body = {'qga_powershell': 'printf "app-observed\\n"', 'msix_user_run': 'MSIX_USER_OUT=""; return 1',
+                'demo_sendkeys': 'return 1', 'vm_screendump': ':', 'step': ':', 'sleep': ':',
+                'product_fail': 'printf "PRODUCT: %s\\n" "$*"',
+                'infra_fail': ':', 'info': ':', **stubs}
+        return msix_shell('set -Eeuo pipefail; trap "echo ABORTED" ERR; '
+                          + ''.join(f'{name}() {{ {code}; }}; ' for name, code in body.items())
+                          + 'msix_gui_checks; echo DONE')
+
+    def test_a_guest_that_cannot_be_driven_is_not_run_and_never_passes(self):
+        result = self.checks()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for item in (1, 2, 3):
+            self.assertRegex(result.stdout, re.compile(rf'^NOT RUN: checklist item {item} gui:', re.MULTILINE))
+        self.assertNotIn('PASS', result.stdout)
+        self.assertNotIn('ABORTED', result.stdout)
+        self.assertIn('DONE', result.stdout)
+
+    def test_a_check_that_started_nothing_on_the_desktop_never_passes(self):
+        result = self.checks(qga_powershell='printf "msix-gui-closed\\napp-observed\\n"', demo_sendkeys=':')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for status, item in (('NOT RUN', 1), ('FAIL', 2), ('NOT RUN', 3)):
+            self.assertRegex(result.stdout, re.compile(rf'^{status}: checklist item {item} gui:', re.MULTILINE))
+        self.assertNotIn('PASS', result.stdout)
+        self.assertIn('PRODUCT: MSIX checklist item 2', result.stdout)
+        self.assertIn('DONE', result.stdout)
+
+    def test_the_results_are_apart_from_items_1_to_3_in_the_summary(self):
+        reporter = ROOT / 'tests/e2e/lib/result-runner.sh'
+        with tempfile.TemporaryDirectory() as tmp:
+            record = Path(tmp) / 'checklist'
+            record.write_text('1=PASS\n1 gui=FAIL\n3=NOT_RUN\n3 gui=PASS\n')
+            result = subprocess.run(['bash', '-c', f"source '{reporter}'; wootc_msix_checklist_summary"],
+                                    env=dict(os.environ, WOOTC_MSIX_CHECKLIST=str(record)),
+                                    text=True, capture_output=True)
+            self.assertEqual(result.stdout, '; MSIX checklist: 1=PASS 1 gui=FAIL 3=NOT_RUN 3 gui=PASS')
+
+    def test_the_pictures_are_in_the_small_results_artifact(self):
+        upload = WORKFLOW.split('- name: Upload the MSIX checklist results', 1)[1].split('- name:', 1)[0]
+        self.assertIn('/tmp/evidence/*/msix-gui-*.png', upload)
+
+
 class MsixReadinessWarningTests(unittest.TestCase):
     """An MSIX run that misses readiness says what the guest shows, in one
     annotation, and the original failure stands."""

@@ -7,6 +7,8 @@
 #
 #   1  trust the dev certificate and install (this file: msix_install)
 #   2  start through the package application id (the GUI launch; run-e2e.sh)
+#   1, 2 and 3 again on the desktop, with pictures: Settings, the Start menu
+#      and a link in Edge (msix_gui_checks)
 #   4  the elevated engine runs from the package folder (gui-native.sh)
 #   5  C:\wootc state, the ESP entries, the one-time BCD entry and the
 #      deployer boot: the existing Phase-1 and Phase-2 checks, not copied here
@@ -623,9 +625,230 @@ msix_usb_check() {
     return 1
 }
 
+# ── Items 1, 2 and 3 on the VM desktop (#927) ──────────────────────────────
+# These drive the desktop as a person does and take a picture of each result.
+# Their lines are "1 gui", "2 gui" and "3 gui", apart from items 1 to 3 above.
+# PASS needs the result to be observed. NOT RUN: the run could not drive or
+# read the desktop. An agent opens the pictures (msix-gui-*.png).
+MSIX_GUI_TARGET='yellowfin%3Agnome%3Alinux%2Famd64'
+
+# The verdicts print "<PASS|FAIL|NOT_RUN> <reason>" for the evidence $1.
+msix_gui_settings_verdict() {
+    local out="${1//$'\r'/}"
+    if ! grep -qx 'settings-window: found' <<< "$out" || ! grep -qx 'settings-search: done' <<< "$out" \
+        || ! grep -qx 'settings-done' <<< "$out"; then
+        echo "NOT_RUN Settings, Installed apps could not be opened and searched"
+    elif grep -qx 'settings-entry: present' <<< "$out"; then
+        echo "PASS Settings, Installed apps shows an Escape Hatch entry after a search for it"
+    else
+        echo "FAIL Settings, Installed apps shows no Escape Hatch entry after a search for it"
+    fi
+}
+
+msix_gui_start_verdict() {
+    local out="${1//$'\r'/}" pid
+    if ! grep -qx 'app-observed' <<< "$out"; then
+        echo "NOT_RUN the processes of the guest could not be read"
+        return 0
+    fi
+    pid=$(sed -n 's/^app-process: pid=\([0-9]*\) .*/\1/p' <<< "$out")
+    if [ -z "$pid" ]; then
+        echo "FAIL no app process from the package folder started after Start, a search for Escape Hatch and Enter"
+    elif ! grep -qx 'window-observed' <<< "$out"; then
+        echo "NOT_RUN the app process started, but its window could not be read"
+    elif grep -qxF -f <(sed 's/.*/app-window: pid=&/' <<< "$pid") <(sed -n 's/ handle=[1-9][0-9]*$//p' <<< "$out"); then
+        echo "PASS Start, a search for Escape Hatch and Enter started the app from the package folder, and it has a window"
+    else
+        echo "FAIL the app process started from the Start menu has no window"
+    fi
+}
+
+msix_gui_link_verdict() {
+    local out="${1//$'\r'/}" prompt='no browser prompt was accepted'
+    ! grep -qx 'edge-prompt: accepted' <<< "$out" || prompt='the browser prompt was accepted'
+    if ! grep -qx 'edge-page: shown' <<< "$out" || ! grep -qx 'edge-link: clicked' <<< "$out"; then
+        echo "NOT_RUN Edge did not show the test page, or its link could not be clicked"
+    elif ! grep -qx 'app-observed' <<< "$out"; then
+        echo "NOT_RUN the processes of the guest could not be read"
+    elif grep -qiE "^app-process: .*tunaos-media-writer://build/?\?target=${MSIX_GUI_TARGET//'%3A'/(%3A|:)}( |\"|$)" <<< "$out"; then
+        echo "PASS a link on a page in Edge started the app from the package folder with that link ($prompt)"
+    elif grep -q '^app-process: ' <<< "$out"; then
+        echo "FAIL the app started from the Edge link, but its command line does not have that link ($prompt)"
+    else
+        echo "FAIL no app process from the package folder started from the Edge link ($prompt)"
+    fi
+}
+
+# msix_gui_report N "<status> <reason>"
+msix_gui_report() {
+    local status="${2%% *}" reason="${2#* }"
+    msix_item "$status" "$1 gui" "$reason"
+    [ "$status" != FAIL ] || product_fail "MSIX checklist item $1 on the VM desktop: $reason"
+}
+
+# Closes the app, Edge and Settings, so that each check sees only what it
+# started and the later items find none of them. "msix-gui-closed" is printed
+# only when no process runs from the package folder.
+msix_gui_close() {
+    local out
+    # shellcheck disable=SC2016
+    out=$(qga_powershell '$ErrorActionPreference = "Stop"
+$root = (Get-AppxPackage -AllUsers -Name EscapeHatch.EscapeHatch | Select-Object -First 1).InstallLocation
+if (-not $root) { throw "the MSIX is not registered" }
+Remove-Item -LiteralPath C:\wootc\e2e-drive.json -Force -ErrorAction SilentlyContinue
+Stop-Process -Name msedge,SystemSettings -Force -ErrorAction SilentlyContinue
+function Get-AppProcess { Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($root + "\", [StringComparison]::OrdinalIgnoreCase) } }
+foreach ($p in @(Get-AppProcess)) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+Start-Sleep -Seconds 2
+if (@(Get-AppProcess).Count -ne 0) { throw "the app still runs" }
+Write-Output "msix-gui-closed"' 2>&1) || true
+    grep -qx 'msix-gui-closed' <<< "${out//$'\r'/}"
+}
+
+# Waits up to 60 s for an app process from the package folder, and prints it.
+msix_gui_observe_app() {
+    # shellcheck disable=SC2016
+    qga_powershell '$ErrorActionPreference = "Stop"
+$root = (Get-AppxPackage -AllUsers -Name EscapeHatch.EscapeHatch | Select-Object -First 1).InstallLocation
+if (-not $root) { throw "the MSIX is not registered" }
+$deadline = (Get-Date).AddSeconds(60)
+do {
+    $found = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq "Wootc.Shell.exe" -and $_.ExecutablePath -and $_.ExecutablePath.StartsWith($root + "\", [StringComparison]::OrdinalIgnoreCase) })
+    if ($found.Count -eq 0) { Start-Sleep -Seconds 2 }
+} while ($found.Count -eq 0 -and (Get-Date) -lt $deadline)
+foreach ($p in $found) { Write-Output ("app-process: pid=" + $p.ProcessId + " cmd=" + $p.CommandLine) }
+Write-Output "app-observed"' 2>/dev/null | tr -d '\r' || true
+}
+
+# PowerShell (in the user's session) for the UI Automation of a window.
+msix_gui_uia_ps() {
+    cat <<'PS'
+$ErrorActionPreference = "Stop"
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$Automation = [System.Windows.Automation.AutomationElement]
+function Find-Window([string]$like) {
+    $Automation::RootElement.FindAll("Children", [System.Windows.Automation.Condition]::TrueCondition) |
+        Where-Object { $_.Current.Name -like $like } | Select-Object -First 1
+}
+function Find-In($window, [string]$type, [string]$like) {
+    $window.FindAll("Descendants", [System.Windows.Automation.Condition]::TrueCondition) |
+        Where-Object { $_.Current.ControlType.ProgrammaticName -like "ControlType.$type" -and $_.Current.Name -like $like } | Select-Object -First 1
+}
+function Wait-For([scriptblock]$find) {
+    foreach ($i in 1..30) { $found = & $find; if ($found) { return $found }; Start-Sleep -Seconds 1 }
+}
+PS
+}
+
+msix_gui_settings_ps() {
+    msix_gui_uia_ps
+    cat <<'PS'
+Start-Process "ms-settings:appsfeatures"
+$window = Wait-For { Find-Window "Settings" }
+if ($window) {
+    Write-Output "settings-window: found"
+    $box = Wait-For { Find-In $window "Edit" "*Search apps*" }
+    if ($box) {
+        $box.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue("Escape Hatch")
+        Write-Output "settings-search: done"
+        Start-Sleep -Seconds 3
+        $entry = Wait-For { $window.FindAll("Descendants", [System.Windows.Automation.Condition]::TrueCondition) |
+            Where-Object { $_.Current.Name -eq "Escape Hatch" -and $_.Current.ControlType -ne [System.Windows.Automation.ControlType]::Edit } | Select-Object -First 1 }
+        if ($entry) { Write-Output "settings-entry: present" } else { Write-Output "settings-entry: absent" }
+    }
+}
+Write-Output "settings-done"
+PS
+}
+
+msix_gui_link_ps() {
+    msix_gui_uia_ps
+    printf '$dir = "%s"\n$link = "tunaos-media-writer://build?target=%s"\n' "$MSIX_GUEST_DIR" "$MSIX_GUI_TARGET"
+    cat <<'PS'
+Set-Content -LiteralPath "$dir\link.html" -Encoding ascii -Value "<title>wootc link test</title><a href=`"$link`">Open the test link</a>"
+Start-Process -FilePath msedge.exe -ArgumentList "--no-first-run", ([Uri]"$dir\link.html").AbsoluteUri
+$window = Wait-For { Find-Window "wootc link test*" }
+if (-not $window) { return }
+Write-Output "edge-page: shown"
+$anchor = Wait-For { Find-In $window "Hyperlink" "Open the test link" }
+if (-not $anchor) { return }
+$anchor.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+Write-Output "edge-link: clicked"
+$open = Wait-For { Find-In $window "Button" "Open" }
+if ($open) {
+    # Edge ignores a click on a prompt that has only just appeared.
+    Start-Sleep -Seconds 2
+    $open.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Write-Output "edge-prompt: accepted"
+}
+PS
+}
+
+# Always returns 0: the lines and the failure ledger carry the verdicts. It
+# runs after item 5 and closes what it starts.
+msix_gui_checks() {
+    local out app
+    step "MSIX checklist items 1, 2 and 3 on the VM desktop..."
+    demo_sendkeys shift || true
+
+    if msix_gui_close; then
+        msix_user_run settings "$(msix_gui_settings_ps)" || true
+        sleep 3
+        vm_screendump msix-gui-settings
+        msix_gui_report 1 "$(msix_gui_settings_verdict "$MSIX_USER_OUT")"
+    else
+        msix_gui_report 1 "NOT_RUN the app, Edge and Settings could not be closed before the check"
+    fi
+
+    if ! msix_gui_close; then
+        msix_gui_report 2 "NOT_RUN the app could not be closed before the check"
+    elif ! { demo_sendkeys esc && demo_sendkeys meta_l && sleep 3 && demo_sendkeys e s c a p e spc h a t c h && sleep 5; }; then
+        msix_gui_report 2 "NOT_RUN the keys could not be sent to the VM"
+    else
+        vm_screendump msix-gui-start-search
+        if ! demo_sendkeys ret; then
+            msix_gui_report 2 "NOT_RUN the keys could not be sent to the VM"
+        else
+            app=$(msix_gui_observe_app)
+            out=""
+            if grep -q '^app-process: ' <<< "$app"; then
+                sleep 20
+                # shellcheck disable=SC2016
+                msix_user_run window 'foreach ($p in @(Get-Process -Name Wootc.Shell -ErrorAction SilentlyContinue)) { Write-Output ("app-window: pid=" + $p.Id + " handle=" + $p.MainWindowHandle) }
+Write-Output "window-observed"' || true
+                out="$MSIX_USER_OUT"
+                sleep 3
+            fi
+            vm_screendump msix-gui-start-app
+            msix_gui_report 2 "$(msix_gui_start_verdict "$app"$'\n'"$out")"
+        fi
+    fi
+
+    if msix_gui_close; then
+        # Edge's first-run pages would cover the test page.
+        qga_powershell 'New-Item -Path HKLM:\SOFTWARE\Policies\Microsoft\Edge -Force | Out-Null
+Set-ItemProperty -Path HKLM:\SOFTWARE\Policies\Microsoft\Edge -Name HideFirstRunExperience -Value 1 -Type DWord' >/dev/null 2>&1 || true
+        msix_user_run link "$(msix_gui_link_ps)" || true
+        out="$MSIX_USER_OUT"
+        app=""
+        if grep -q '^edge-link: clicked' <<< "$out"; then
+            app=$(msix_gui_observe_app)
+            sleep 20
+        fi
+        vm_screendump msix-gui-browser-link
+        msix_gui_report 3 "$(msix_gui_link_verdict "$out"$'\n'"$app")"
+        qga_powershell 'Remove-ItemProperty -Path HKLM:\SOFTWARE\Policies\Microsoft\Edge -Name HideFirstRunExperience -ErrorAction SilentlyContinue' >/dev/null 2>&1 || true
+    else
+        msix_gui_report 3 "NOT_RUN the app and Edge could not be closed before the check"
+    fi
+
+    msix_gui_close || infra_fail "MSIX checklist items 1 to 3: the app could not be closed after the desktop checks"
+    return 0
+}
+
 # The items no VM run does. Never a silent skip.
 msix_not_run_items() {
-    msix_item NOT_RUN 3 "the tunaos-media-writer link is proven by the windows-msix-spike install job on a hosted runner, not repeated in the VM"
+    msix_item NOT_RUN 3 "the tunaos-media-writer link without a browser is proven by the windows-msix-spike install job on a hosted runner, not repeated in the VM; the link from a browser is the line of item 3 gui"
     # With --msix-usb-write, msix_usb_check printed the line of item 6.
     [ "${MSIX_USB_WRITE:-false}" = true ] || { msix_record 6 NOT_RUN; printf 'NOT RUN: manual checklist item 6: the helper writes a real USB device, and the device starts a computer (the VM has no USB stick to sacrifice)\n'; }
     [ "${MSIX_UPDATE:-false}" = true ] || { msix_record 8 NOT_RUN; printf 'NOT RUN: manual checklist item 8: a higher-version package installed over this one, then the recovery task paths checked (needs --msix-update, the update_check input of windows-e2e-msix.yml; see "Updates and the recovery tasks" under Open problems in windows/docs/msix.md)\n'; }
