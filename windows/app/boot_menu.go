@@ -91,6 +91,14 @@ func luksCmdline(cfg InstallConfig) string {
 	return " wootc.luks=" + cfg.Encryption
 }
 
+// switchCmdline asks the deployer for "switch and keep" (InstallConfig.SwitchKeep).
+func switchCmdline(cfg InstallConfig) string {
+	if !cfg.SwitchKeep {
+		return ""
+	}
+	return " wootc.switch=keep"
+}
+
 // deployerInstallMenu is install\grub.install.cfg, the first-boot menu kept
 // beside the deployer files on the Windows drive.
 func deployerInstallMenu(label, imageRef, hostname string) string {
