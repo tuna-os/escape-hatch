@@ -17,6 +17,7 @@ public sealed partial class MediaWriterView : UserControl
     public MediaWriterView()
     {
         InitializeComponent();
+        WriterHeading.Text = MediaWriterText.WriteMode;
         WriterOtherComputerHeading.Text = MediaWriterText.ForOtherComputer;
         WriterRunsOn.Text = MediaWriterText.StickRunsOn(MediaWriterFlow.HostPlatform());
         WriterThisComputerHeading.Text = MediaWriterText.ForThisComputer;
