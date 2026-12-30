@@ -186,7 +186,13 @@ func TestRealArchive(t *testing.T) {
 		t.Skip("no real runtime fixture supplied")
 	}
 	key := os.Getenv("WOOTC_TEST_RUNTIME_PUBLIC_KEY")
-	parent := t.TempDir()
+	// CI sets this to keep the installed tree for the QEMU probe tests.
+	parent := os.Getenv("WOOTC_TEST_RUNTIME_INSTALL_DIR")
+	if parent == "" {
+		parent = t.TempDir()
+	} else if err := os.MkdirAll(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
 	if err := Install(context.Background(), archive, parent, archiveHash(t, archive), key); err != nil {
 		t.Fatal(err)
 	}
