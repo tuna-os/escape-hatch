@@ -59,13 +59,13 @@ fn cross_family_remap_plan(staged_root: &Path, target_vendor_etc: &Path) -> rema
 }
 
 fn write_cross_family_report(
-    staged_root: &Path,
+    report_dir: &Path,
     report: cross_family::CrossFamilyReport,
 ) -> Result<()> {
-    let remap_report = staged_root.join("bootc-migrate-remap-report.json");
+    let remap_report = report_dir.join("bootc-migrate-remap-report.json");
     std::fs::write(&remap_report, report.remap.to_json())
         .with_context(|| format!("failed to write {}", remap_report.display()))?;
-    let report_path = staged_root.join(cross_family::REPORT_FILE);
+    let report_path = report_dir.join(cross_family::REPORT_FILE);
     std::fs::write(
         &report_path,
         serde_json::to_string_pretty(&report).expect("CrossFamilyReport serialization cannot fail"),
@@ -73,6 +73,19 @@ fn write_cross_family_report(
     .with_context(|| format!("failed to write {}", report_path.display()))?;
     println!("Cross-family report written to {}", report_path.display());
     Ok(())
+}
+
+/// The OstreeDeploy route writes its reports after finalization, when ostree
+/// has made the deployment root immutable. They go to the stateroot's `/var`,
+/// as on the OstreeInstall route.
+fn write_ostree_cross_family_report(
+    staged_root: &Path,
+    report: cross_family::CrossFamilyReport,
+) -> Result<()> {
+    let report_dir = cross_base::shared_var_dir(staged_root)?.join("lib/bootc-rebase");
+    std::fs::create_dir_all(&report_dir)
+        .with_context(|| format!("failed to create {}", report_dir.display()))?;
+    write_cross_family_report(&report_dir, report)
 }
 
 /// Best-effort SELinux labels for first-boot units, their wants links,
@@ -813,7 +826,7 @@ fn apply_cross_family_ostree_policy(
             false
         }
     };
-    write_cross_family_report(
+    write_ostree_cross_family_report(
         staged_root,
         cross_family::CrossFamilyReport {
             host: plan.host.clone(),
@@ -1437,6 +1450,41 @@ fn is_same_lineage(cross_base: &CrossBaseVerdict, cross_family: Option<&CrossFam
 
 #[cfg(test)]
 mod tests {
+    /// #912: ostree marks a finalized deployment root immutable, and the
+    /// OstreeDeploy reports are written after finalization. They must go to
+    /// the stateroot's /var.
+    #[test]
+    fn ostree_cross_family_reports_stay_out_of_the_deployment_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let stateroot = tmp.path().join("ostree/deploy/default");
+        let staged_root = stateroot.join("deploy/abc.0");
+        std::fs::create_dir_all(&staged_root).unwrap();
+        let base = || scan::BaseInfo {
+            id: "os".to_string(),
+            id_like: None,
+            version_id: None,
+            pkg_family: None,
+        };
+        let report = cross_family::CrossFamilyReport {
+            host: base(),
+            target: base(),
+            etc: Default::default(),
+            remap: Default::default(),
+            rechowned_now: 0,
+            var_remap_deferred: false,
+            relabel_scheduled: false,
+            firstboot_unit_installed: false,
+            flatpak_preinstalls_kept: Vec::new(),
+        };
+
+        write_ostree_cross_family_report(&staged_root, report).unwrap();
+
+        assert_eq!(std::fs::read_dir(&staged_root).unwrap().count(), 0);
+        let state = stateroot.join("var/lib/bootc-rebase");
+        assert!(state.join(cross_family::REPORT_FILE).is_file());
+        assert!(state.join("bootc-migrate-remap-report.json").is_file());
+    }
+
     /// #531: only a checked, shared lineage gets the target's missing
     /// accounts. The files show that the step ran, not only the decision.
     #[test]

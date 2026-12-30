@@ -415,6 +415,12 @@ if command -v getenforce >/dev/null 2>&1 && [ "$(getenforce 2>/dev/null)" = Enfo
         etc_dirs=$(echo "$new_mislabeled" | sed -n 's|^\(/etc.*\)/[^/]*$|\1|p' \
             | sort | uniq -c | awk '{printf " %s=%s", $2, $1}')
         [ -z "$etc_dirs" ] || echo "  mislabeled /etc directories:$etc_dirs"
+        # The label and write time of a few of them. Compared with the boot
+        # time, they show if the path was written before or after the reboot.
+        echo "  booted at: $(uptime -s 2>&1)"
+        echo "$new_mislabeled" | grep '^/etc/' | head -5 | while IFS= read -r path; do
+            ls -ldZ --time-style=full-iso "$path" 2>&1 | sed 's/^/    written: /'
+        done || true
         # A home directory the policy maps to default_t means the policy's
         # /var/home -> /home equivalence (file_contexts.subs*) or its home
         # contexts (file_contexts.homedirs) did not survive the /etc merge.

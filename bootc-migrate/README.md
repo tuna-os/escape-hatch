@@ -596,9 +596,9 @@ leaves it staged and unfinalized. Remove it before you try again. Do not reboot.
 The tool prints the report and keeps it across the reboot. A composefs
 deployment stores it at
 `/sysroot/state/deploy/<verity>/bootc-migrate-cross-family-report.json`.
-The composefs → OSTree route stores it in the new stateroot's
+The composefs → OSTree route and `OstreeDeploy` store it in the stateroot's
 `/var/lib/bootc-rebase/bootc-migrate-cross-family-report.json`, because an
-OSTree deployment root is immutable after installation. Non-gating E2E cells
+OSTree deployment root is immutable. Non-gating E2E cells
 test the conversion route and `OstreeDeploy`. See [ROADMAP.md](ROADMAP.md) and issues
 [#258](https://github.com/tuna-os/bootc-migrate/issues/258),
 [#256](https://github.com/tuna-os/bootc-migrate/issues/256), and

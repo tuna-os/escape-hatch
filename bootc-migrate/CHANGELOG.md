@@ -53,6 +53,9 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 - A move from a package-based host takes the default target of the new system.
   Before, a move from Fedora Cloud to a desktop image started without the
   desktop (#974).
+- A re-base with `bootc-rebase` from an OSTree system to another OS family no
+  longer fails with `Operation not permitted` when it writes its reports. They
+  are now in `/var/lib/bootc-rebase/` (#912).
 
 ### Fixed (composefs -> ostree boot transaction, #912)
 
