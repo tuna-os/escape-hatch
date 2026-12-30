@@ -699,7 +699,7 @@ WOOTC_RESULT_LEDGER="$ARTIFACT_DIR/results.jsonl"
 export WOOTC_RESULT_LEDGER
 # The MSIX checklist results for the failure annotation (msix_record, lib/msix.sh).
 WOOTC_MSIX_CHECKLIST="$ARTIFACT_DIR/msix-checklist.txt"
-rm -f -- "$WOOTC_MSIX_CHECKLIST" || WOOTC_MSIX_CHECKLIST=""
+rm -f -- "$WOOTC_MSIX_CHECKLIST" "${WOOTC_MSIX_CHECKLIST%.txt}-reasons.txt" || WOOTC_MSIX_CHECKLIST=""
 
 # ── artifact retention ──────────────────────────────────────────────────────
 # Each run writes a full artifact set — container logs, screenshots, video, a
