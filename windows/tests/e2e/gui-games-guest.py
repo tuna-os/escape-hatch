@@ -466,7 +466,8 @@ class Accessibility:
                     continue
                 if n_role in roles and flags["visible"]:
                     seen_buttons.append({"name": name, **flags})
-                    if name == target and flags["enabled"] and flags["sensitive"]:
+                    # GTK 4 never sets ENABLED; an insensitive button lacks SENSITIVE.
+                    if name == target and flags["sensitive"]:
                         matches.append((node, flags))
 
         if not proc:

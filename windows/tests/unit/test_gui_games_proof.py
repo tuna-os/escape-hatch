@@ -65,32 +65,33 @@ class FakeGamesDesktop:
         return f'{self._game_root()}/prefix/drive_c/users/wootc'
 
     def _buttons(self):
+        # GTK 4 over AT-SPI never sets ENABLED (run 52633832246); SENSITIVE says whether a button works.
         if self.dialog == 'prepare-confirm':
-            return [{'name': 'Cancel', 'showing': True, 'visible': True, 'enabled': True, 'sensitive': True},
-                    {'name': 'Prepare', 'showing': True, 'visible': True, 'enabled': True, 'sensitive': True}]
+            return [{'name': 'Cancel', 'showing': True, 'visible': True, 'enabled': False, 'sensitive': True},
+                    {'name': 'Prepare', 'showing': True, 'visible': True, 'enabled': False, 'sensitive': True}]
         if self.dialog == 'allow-confirm':
-            return [{'name': 'Cancel', 'showing': True, 'visible': True, 'enabled': True, 'sensitive': True},
-                    {'name': 'Allow Access', 'showing': True, 'visible': True, 'enabled': True, 'sensitive': True}]
+            return [{'name': 'Cancel', 'showing': True, 'visible': True, 'enabled': False, 'sensitive': True},
+                    {'name': 'Allow Access', 'showing': True, 'visible': True, 'enabled': False, 'sensitive': True}]
         if self.dialog == 'copy-confirm':
-            return [{'name': 'Cancel', 'showing': True, 'visible': True, 'enabled': True, 'sensitive': True},
-                    {'name': 'Copy to Linux', 'showing': True, 'visible': True, 'enabled': True, 'sensitive': True}]
+            return [{'name': 'Cancel', 'showing': True, 'visible': True, 'enabled': False, 'sensitive': True},
+                    {'name': 'Copy to Linux', 'showing': True, 'visible': True, 'enabled': False, 'sensitive': True}]
         if self.dialog == 'copied-ok':
-            return [{'name': 'OK', 'showing': True, 'visible': True, 'enabled': True, 'sensitive': True}]
+            return [{'name': 'OK', 'showing': True, 'visible': True, 'enabled': False, 'sensitive': True}]
         if self.dialog == 'heroic-error':
-            return [{'name': 'OK', 'showing': True, 'visible': True, 'enabled': True, 'sensitive': True}]
+            return [{'name': 'OK', 'showing': True, 'visible': True, 'enabled': False, 'sensitive': True}]
         buttons = []
         if not self.prepared:
             buttons.append({'name': 'Prepare Wootc Quest', 'showing': True, 'visible': True,
-                            'enabled': True, 'sensitive': self.polkit is None})
+                            'enabled': False, 'sensitive': self.polkit is None})
         else:
             if not self.override_allowed:
                 buttons.append({'name': 'Allow Access to the prepared games for Heroic', 'showing': True,
-                                'visible': True, 'enabled': True, 'sensitive': True})
+                                'visible': True, 'enabled': False, 'sensitive': True})
             if not self.native_copied:
                 buttons.append({'name': 'Copy the prepared games to Linux', 'showing': True,
-                                'visible': True, 'enabled': True, 'sensitive': self.polkit is None})
+                                'visible': True, 'enabled': False, 'sensitive': self.polkit is None})
             buttons.append({'name': 'Open Heroic to sign in to GOG', 'showing': True,
-                            'visible': True, 'enabled': True, 'sensitive': True})
+                            'visible': True, 'enabled': False, 'sensitive': True})
         return buttons
 
     def _texts(self):
@@ -165,7 +166,7 @@ class FakeGamesDesktop:
             return {'gui': gui, 'polkit': polkit, 'rejected': []}
         if action == 'click':
             target = kwargs['target']
-            if not any(b['name'] == target and b['sensitive'] and b['enabled'] for b in self._buttons()):
+            if not any(b['name'] == target and b['sensitive'] and b['visible'] for b in self._buttons()):
                 raise RuntimeError(f'Button {target!r} not clickable')
             if target == 'Prepare Wootc Quest':
                 self.dialog = 'prepare-confirm'
@@ -629,7 +630,70 @@ class GuestIdentityTests(unittest.TestCase):
             self.assertNotIn('-t', seen_cmds[1])
 
 
+# A button as run 52633832246 reported it: usable, but without the ENABLED state.
+OBSERVED_FLAGS = {'editable': False, 'enabled': False, 'focused': False,
+                  'sensitive': True, 'showing': True, 'visible': True}
+
+
 class DiagnosticTests(unittest.TestCase):
+    def test_observed_gtk4_button_matches_only_while_sensitive_and_visible(self):
+        mod = load_module('gui_games_proof', PROOF_SOURCE)
+        guest = load_module('gui_games_guest', GUEST_SOURCE)
+        for change, usable in (({}, True), ({'sensitive': False}, False), ({'visible': False}, False)):
+            with self.subTest(change=change):
+                flags = {**OBSERVED_FLAGS, **change}
+                probe = {'gui': {'buttons': [{'name': 'Prepare Wootc Quest', **flags}]}}
+                self.assertEqual(mod.has_button(probe, 'Prepare Wootc Quest'), usable)
+
+                acc = guest.Accessibility.__new__(guest.Accessibility)
+                acc._desktop_apps = lambda: (1000, ['app'])
+                acc._walk = lambda root, limit, deadline: ['node']
+                acc._flags = lambda node: flags
+                acc.call = lambda name, *args: 1
+                acc.string = lambda name, *args: {
+                    'atspi_accessible_get_role_name': 'button',
+                    'atspi_accessible_get_name': 'Prepare Wootc Quest',
+                    'atspi_action_get_action_name': 'click'}[name]
+                acc.lib = type('Lib', (), {
+                    'atspi_accessible_get_component_iface': staticmethod(lambda node: None),
+                    'atspi_accessible_get_action_iface': staticmethod(lambda node: 'action')})()
+                with patch.object(guest, 'games_gui_identity', lambda pid, uid: {'pid': pid}), \
+                        patch.object(guest, 'verify_process', lambda snapshot: None):
+                    if usable:
+                        self.assertEqual(acc.click('Prepare Wootc Quest')['action'], 'click')
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, 'found 0'):
+                            acc.click('Prepare Wootc Quest')
+
+    def test_failed_probe_wait_reports_button_flags_and_takes_a_screenshot(self):
+        mod = load_module('gui_games_proof', PROOF_SOURCE)
+        probe = {'gui': {'windows': [], 'buttons': [{'name': 'Prepare Wootc Quest', **OBSERVED_FLAGS,
+                                                     'sensitive': False}]},
+                 'polkit': {'showing': False}, 'rejected': []}
+
+        for broken in (False, True):
+            shots = []
+
+            class Desktop:
+                def observe(self, action, **kwargs):
+                    return probe
+
+                def screenshot(self, stage):
+                    shots.append(stage)
+                    if broken:
+                        raise OSError('monitor gone')
+
+            now = [0]
+            with self.subTest(broken=broken), tempfile.TemporaryDirectory() as directory:
+                evidence = Path(directory) / 'obs.jsonl'
+                proof = mod.Proof(Desktop(), RUN_ID, PASSWORD, evidence,
+                                  lambda s: now.__setitem__(0, now[0] + s), lambda: now[0])
+                with self.assertRaisesRegex(RuntimeError, 'initial: required observation absent') as raised:
+                    proof.wait('initial', 'probe', lambda v: False, 2)
+                self.assertIn("'enabled': False, 'sensitive': False", str(raised.exception))
+                self.assertEqual(shots, ['initial-failed'])
+                self.assertEqual('monitor gone' in evidence.read_text(), broken)
+
     def test_both_button_role_names_are_probed_and_clicked(self):
         guest = load_module('gui_games_guest', GUEST_SOURCE)
         for reported in ('push button', 'button'):
