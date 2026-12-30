@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import SwiftUI
 import XCTest
 @testable import Bootsahi
@@ -19,6 +20,13 @@ import XCTest
 final class WriterScreenshotTests: XCTestCase {
 
     private static let picked = "tuna-os/bonito-gnome"
+
+    /// brand/ at the root of the repository.
+    private static let brand: URL = {
+        var root = Fixture.fakeHelper
+        for _ in 0..<5 { root.deleteLastPathComponent() }
+        return root.appendingPathComponent("brand", isDirectory: true)
+    }()
 
     func testCaptureWriter() async throws {
         guard let dir = ProcessInfo.processInfo.environment["BOOTSAHI_CAPTURE_DIR"] else {
@@ -89,6 +97,17 @@ final class WriterScreenshotTests: XCTestCase {
     /// Without a network the app shows letters, so a missing logo is no failure.
     private func loadLogos(of listings: [Listing]) async throws {
         let urls = Set(listings.compactMap { BrandLook.safeLogo($0.logo) })
+        // The fish of TunaOS is the same file as brand/icon.svg. Put it where
+        // the app keeps the logos that it has loaded, so that the picked
+        // system has its logo in each picture.
+        if let fish = urls.first(where: { $0.lastPathComponent == "fish.svg" }) {
+            let name = SHA256.hash(data: Data(fish.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
+            let folder = try XCTUnwrap(FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first)
+                .appendingPathComponent("org.tunaos.MediaWriter/logos", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(contentsOf: Self.brand.appendingPathComponent("icon.svg"))
+                .write(to: folder.appendingPathComponent(name), options: .atomic)
+        }
         let end = Date().addingTimeInterval(60)
         while Date() < end, urls.contains(where: { LogoStore.shared.images[$0] == nil }) {
             // Asks again for a logo that failed: GitHub limits a busy runner.
@@ -142,9 +161,7 @@ final class WriterScreenshotTests: XCTestCase {
     /// shows a folder, so put in the picture that build-app.sh makes the
     /// app's icon from.
     private static func showAppIcon(in sheet: NSWindow) throws {
-        var root = Fixture.fakeHelper
-        for _ in 0..<5 { root.deleteLastPathComponent() }
-        let icon = try XCTUnwrap(NSImage(contentsOf: root.appendingPathComponent("brand/icon-192.png")))
+        let icon = try XCTUnwrap(NSImage(contentsOf: brand.appendingPathComponent("icon-192.png")))
         var views = [try XCTUnwrap(sheet.contentView)]
         while let view = views.popLast() {
             if let image = view as? NSImageView { image.image = icon }
