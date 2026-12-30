@@ -375,6 +375,10 @@ $gogInfo = @'
 Write-TextFile "$gogFolder\DOSBOX\dosbox.exe" "MOCK_GOG_GAME_EXE" "ASCII"
 Write-TextFile "$gogFolder\quest.conf" "[dosbox]`nmemsize=16" "ASCII"
 [System.IO.File]::WriteAllText("$gogFolder\goggame-1000000079.info", $gogInfo, $utf8NoBom)
+$gogSaveFolder = "$docsDir\My Games\Wootc Quest"
+$gogSaveFile = "$gogSaveFolder\save01.sav"
+Ensure-Directory $gogSaveFolder
+[System.IO.File]::WriteAllText($gogSaveFile, "wootc-quest-save $RunId`n", $utf8NoBom)
 
 # ── 4b. Printers ─────────────────────────────────────────────────────────────
 # A network printer at an address the Linux side can answer driverless IPP
@@ -571,6 +575,7 @@ foreach ($b in $binaries) {
     Write-RandomFile $b[0] $b[1]
     $corpusFiles.Add($b[0])
 }
+$corpusFiles.Add($gogSaveFile)
 foreach ($f in $corpusFiles) { Set-FixedStamp $f }
 $corpusFiles.Add("$docsDir\wootc-e2e-userdata.txt")
 

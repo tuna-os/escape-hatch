@@ -271,6 +271,23 @@
     "status": "experimental"
   },
   {
+    "id": "ohio-nvidia",
+    "name": "Ohio (NVIDIA)",
+    "emoji": "🐟",
+    "logo": "https://raw.githubusercontent.com/tuna-os/tunaOS/d12a9bc6b393793ade6caffdf4616086c916cf78/installer-medium/frontends/gnome/app-icon/fish.svg",
+    "color": "#2f9e8f",
+    "base": "GNOME OS (composefs)",
+    "desktop": "tuna",
+    "desktopName": "Tuna Desktop (NVIDIA)",
+    "imageRef": "ghcr.io/tuna-os/ohio-nvidia:stable",
+    "description": "Ohio for NVIDIA RTX 20-series, GTX 16-series and newer, with the NVIDIA driver. Experimental: not fully tested yet.",
+    "bootloader": "systemd-boot",
+    "composeFs": true,
+    "family": "custom",
+    "status": "experimental",
+    "minDiskGiB": 40
+  },
+  {
     "id": "bonito-xfce",
     "name": "Bonito",
     "emoji": "🎣",

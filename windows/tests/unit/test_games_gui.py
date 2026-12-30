@@ -4,6 +4,7 @@
 Run with: python3 tests/unit/test_games_gui.py
 The engine runs the real wootc-games-report against a fixture home. No GTK.
 """
+import ast
 import importlib.machinery
 import importlib.util
 import json
@@ -952,6 +953,59 @@ class AmazonTest(EpicTest):
         page = engine.page()
         self.assertIsNone(engine.store_row(page, 'epic'))
         self.assertEqual(engine.store_row(page, 'amazon')['title'], 'Amazon Games')
+
+
+class ButtonNameTest(unittest.TestCase):
+    """GTK names a labelled button after its label, unless that relation is reset.
+    CI has no GTK for Python, so this reads the source."""
+
+    def setUp(self):
+        self.tree = ast.parse(GUI.read_text(encoding='utf-8'))
+
+    def blocks(self):
+        for node in ast.walk(self.tree):
+            for field in ('body', 'orelse', 'finalbody'):
+                block = getattr(node, field, None)
+                if isinstance(block, list):
+                    yield block
+
+    @staticmethod
+    def named(statement):
+        """The button that the statement names through the helper, or None."""
+        call = getattr(statement, 'value', None)
+        if isinstance(call, ast.Call) and ast.unparse(call.func) == 'self._name':
+            return ast.unparse(call.args[0])
+
+    def test_the_helper_drops_the_label_relation_before_it_names(self):
+        helper, = (n for n in ast.walk(self.tree) if isinstance(n, ast.FunctionDef) and n.name == '_name')
+        self.assertEqual([ast.unparse(statement) for statement in helper.body], [
+            'button.reset_relation(Gtk.AccessibleRelation.LABELLED_BY)',
+            'button.update_property([Gtk.AccessibleProperty.LABEL], [name])'])
+
+    def test_every_new_label_is_followed_by_the_name(self):
+        relabelled = 0
+        for block in self.blocks():
+            for statement, after in zip(block, [*block[1:], None]):
+                call = getattr(statement, 'value', None)
+                if isinstance(call, ast.Call) and getattr(call.func, 'attr', None) == 'set_label':
+                    relabelled += 1
+                    self.assertEqual(self.named(after), ast.unparse(call.func.value), ast.unparse(statement))
+        self.assertTrue(relabelled)
+
+    def test_every_new_button_is_named(self):
+        created = 0
+        for block in self.blocks():
+            for index, statement in enumerate(block):
+                if isinstance(statement, ast.Assign) and ast.unparse(statement.value).startswith('Gtk.Button('):
+                    created += 1
+                    self.assertIn(ast.unparse(statement.targets[0]),
+                                  [self.named(later) for later in block[index + 1:]], ast.unparse(statement))
+        self.assertTrue(created)
+
+    def test_nothing_else_names_a_button(self):
+        others = [ast.unparse(node.func.value) for node in ast.walk(self.tree)
+                  if isinstance(node, ast.Call) and getattr(node.func, 'attr', None) == 'update_property']
+        self.assertEqual(sorted(others), ['button', 'row'])  # the helper and _row
 
 
 if __name__ == '__main__':

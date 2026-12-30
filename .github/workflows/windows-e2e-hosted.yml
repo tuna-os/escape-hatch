@@ -56,6 +56,10 @@ on:
       gui_install: { type: boolean, default: false }
       # Ordinary-user editor acceptance, separate from the Windows installer GUI.
       gui_documents: { type: boolean, default: false }
+      # Ordinary-user Your Games Case A acceptance (#842): prepares a seeded
+      # standalone/GOG game, grants Heroic Flatpak access, verifies sandbox
+      # read/write, reboots Phase 2 to verify remount, and drives Copy to Linux.
+      gui_games: { type: boolean, default: false }
       # Which GUI gui_install drives: 'native', the shipped WinUI shell (the
       # only frontend since the Wails build was removed, #346). Native publishes the shell
       # on a Windows runner (the XAML compiler needs Windows), then the E2E job
@@ -824,6 +828,7 @@ jobs:
           # WOOTC_E2E_SNAPSHOT_IN is set by the pull step above on a cache hit.
           # Drive mode gate for the app's E2E bindings (inert otherwise).
           WOOTC_E2E_GUI_DOCUMENTS: ${{ inputs.gui_documents && '1' || '0' }}
+          WOOTC_E2E_GUI_GAMES: ${{ inputs.gui_games && '1' || '0' }}
           WOOTC_E2E_DRIVE: ${{ inputs.gui_install && '1' || '' }}
           # Which GUI the drive operates; run-e2e.sh refuses anything else.
           # Only a GUI install has a frontend: run-e2e.sh refuses native
@@ -1271,6 +1276,23 @@ jobs:
 
       # The verdicts and records of the 200 MiB ESP lane (#715), apart from the
       # very large evidence artifact, so that a person can open them.
+      # Small enough to read as an input, unlike the whole evidence artifact.
+      # The harness's artifacts/<run id>/ becomes /tmp/evidence/<run id>/.
+      - name: Upload the GUI Games evidence
+        if: always() && inputs.gui_games && steps.safe_logs.outcome == 'success'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: gui-games-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            /tmp/evidence/*/gui-games/**
+            /tmp/evidence/*/gui-games-first.json
+            /tmp/evidence/*/gui-games-second.json
+            /tmp/evidence/*/results.jsonl
+            /tmp/evidence/run-e2e-console.log
+            /tmp/evidence/failure-ledger.txt
+          retention-days: 30
+          if-no-files-found: warn
+
       - name: Upload the small ESP refusal records
         if: always() && inputs.small_esp_refusal && steps.safe_logs.outcome == 'success'
         uses: actions/upload-artifact@v7.0.2

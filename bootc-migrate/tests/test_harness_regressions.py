@@ -2,9 +2,12 @@
 
 import configparser
 import os
+import socket
 import subprocess
 import tempfile
 import textwrap
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -45,6 +48,65 @@ class HarnessRegressions(unittest.TestCase):
                     capture_output=True,
                 )
                 self.assertEqual(Path(directory, "e2e-migrate.rc").read_text(), f"MIGRATE_RC={expected}\n")
+
+    def boot_state(self, grubenv):
+        # The real boot_state_snapshot (#167), with ssh replaced by a local
+        # shell and the guest's tools by stubs that read the given GRUB env.
+        start = HARNESS.index("boot_state_snapshot() {")
+        function = HARNESS[start : HARNESS.index("\n}\n", start) + 3]
+        stubs = """
+ostree() { :; }; lsblk() { :; }; efibootmgr() { :; }; find() { :; }
+grub2-editenv() { cat "$GRUBENV"; }
+sha256sum() { case "$1" in */grubenv) command sha256sum "$GRUBENV" ;; esac; }
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            env_file = Path(directory, "grubenv")
+            env_file.write_text(grubenv)
+            result = subprocess.run(
+                ["bash", "-c", 'SSH_OPTS=\nssh() { { echo "$STUBS"; cat; } | bash; }\n' + function + "boot_state_snapshot"],
+                env={**os.environ, "STUBS": stubs, "GRUBENV": str(env_file)},
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+        return result.stdout
+
+    def test_grub_marking_the_boot_good_is_not_a_boot_state_change(self):
+        # Run 52440730114, B7: only grubenv differed after a refusal that took
+        # two minutes. A user session's grub-boot-success.timer writes it.
+        before = self.boot_state("saved_entry=ostree-1\nboot_success=0\nboot_indeterminate=1\n")
+        self.assertEqual(self.boot_state("saved_entry=ostree-1\nboot_success=1\n"), before)
+        for changed in ("saved_entry=other\n", "saved_entry=ostree-1\nnext_entry=other\n"):
+            with self.subTest(changed):
+                self.assertNotEqual(self.boot_state(changed), before)
+
+    def test_a_busy_guest_that_is_slow_to_greet_is_not_a_lost_guest(self):
+        # Run 52440730114, E4: the first command after the second migration
+        # gave up after 2 s without an SSH banner. The real SSH options, against
+        # a server that sends its banner after 5 s.
+        (options,) = [line for line in HARNESS.splitlines() if line.startswith("SSH_OPTS=")]
+        with socket.create_server(("127.0.0.1", 0)) as server:
+
+            def greet_late():
+                connection, _ = server.accept()
+                with connection:
+                    time.sleep(5)
+                    try:
+                        connection.sendall(b"SSH-2.0-late\r\n")
+                    except OSError:
+                        pass
+
+            thread = threading.Thread(target=greet_late)
+            thread.start()
+            result = subprocess.run(
+                ["bash", "-c", f"SSH_PORT={server.getsockname()[1]}\n{options}\nssh $SSH_OPTS -o BatchMode=yes root@127.0.0.1 true"],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=60,
+            )
+            thread.join()
+        self.assertNotIn("timed out", result.stderr)
 
     def test_a_tool_that_reads_stdin_cannot_end_the_health_check(self):
         # The real assert_system_healthy, with ssh replaced by a local shell
@@ -130,6 +192,27 @@ class HarnessRegressions(unittest.TestCase):
     def test_baseline_summary_of_a_clean_image(self):
         baseline, _ = self.run_baseline("echo 'OK: fine'\nexit 0\n")
         self.assertEqual(baseline[1:], ["[baseline] no findings"])
+
+    def test_baseline_summary_repeats_the_contract_fail_lines(self):
+        fail = "TUNAOS_BRANDING_FAIL image=example failed=os-release,logo"
+        long = "TUNAOS_BASE_FAIL failed=" + "x" * 600
+        others = [f"TUNAOS_C{i}_FAIL failed=a" for i in range(6)]
+        journal = "".join(
+            f"echo '      [ 12.3] host check[1]: {line}'\n"
+            for line in [fail, fail, long, *others]
+        )
+        baseline, _ = self.run_baseline(
+            f"echo 'FAIL: unit failed: a.service'\n{journal}exit 1\n"
+        )
+        self.assertEqual(
+            baseline[1:],
+            [
+                "[baseline] FAIL: unit failed: a.service",
+                f"[baseline] {fail}",
+                f"[baseline] {long[:500]}...",
+                *[f"[baseline] {line}" for line in others[:3]],
+            ],
+        )
 
     def test_baseline_summary_of_a_broken_check_is_incomplete(self):
         for label, health in [
@@ -781,11 +864,12 @@ E2E_ALLOWED_MISLABELED="{allowed}"
                     [f"  label of {self.HASHES}: {expected}"],
                 )
 
-    def test_albacore_xfce_to_gnome_allows_only_the_hashes_file_in_etc(self):
-        # #531: the unmigrated image has the wrong label on this one file.
+    def test_albacore_xfce_to_gnome_allows_no_path_in_etc(self):
+        # #531 allowed the hashes file. The relabel fix is on albacore:gnome
+        # (tunaOS#6361), so only /var/home is allowed now.
         allowed = albacore_xfce_to_gnome("allowed_mislabeled")
         for path, expected_rc in [
-            (self.HASHES, 0),
+            (self.HASHES, 1),
             ("/var/home/user/x", 0),
             ("/etc/foomatic/hashes.d/other", 1),
             (self.HASHES + ".bak", 1),
@@ -1405,6 +1489,84 @@ journalctl() { :; }
                 self.assertEqual(rc, 1, out)
                 fails = [line for line in out.splitlines() if line.startswith("FAIL:")]
                 self.assertTrue(any(expected in line for line in fails), out)
+
+    def run_commit_dry_run(self, rc, stdout="", stderr="", stdout_after=""):
+        # The real dry-run block, with ssh replaced by a stub that writes the
+        # guest's two streams and exits with the given code. The streams are
+        # not ordered, so stdout_after is what arrives behind stderr.
+        start = HARNESS.index("    COMMIT_DRY_RC=0\n")
+        end = HARNESS.index("    grep -q 'Dry run complete", start)
+        stub = textwrap.dedent("""\
+            set -euo pipefail
+            SSH_OPTS=
+            ssh() {
+                printf '%s' "$OUT"
+                printf '%s' "$ERR" >&2
+                printf '%s' "$OUT_AFTER"
+                return "$RC"
+            }
+            """)
+        guest = {"OUT": stdout, "ERR": stderr, "OUT_AFTER": stdout_after, "RC": str(rc)}
+        with tempfile.TemporaryDirectory() as directory:
+            script = HARNESS[start:end].replace("/tmp/", f"{directory}/")
+            result = subprocess.run(
+                ["bash", "-c", stub + script],
+                env={**os.environ, **guest},
+                capture_output=True,
+                text=True,
+            )
+        # The job's annotations carry only the lines that hold "FAIL:".
+        fails = [line for line in result.stdout.splitlines() if line.startswith("FAIL:")]
+        return result, fails
+
+    def test_a_refused_commit_dry_run_names_its_reason_in_the_fail_lines(self):
+        report = textwrap.dedent("""\
+            === Preconditions ===
+              [ok  ] booted from OSTree: sample-ok-detail
+              [FAIL] sample check: sample-detail
+            === /var verification (old stateroot vs live) ===
+              2 path(s) missing from the live /var:
+                lib/sample/first
+                lib/sample/second
+              1 path(s) different size (informational):
+                lib/sample/resized
+            """)
+        error = "Error: commit refused, failed check(s): sample check.\n"
+        # The error can arrive after the report or in the middle of it.
+        for split in (len(report), report.index("    lib/sample/second")):
+            with self.subTest(split=split):
+                result, fails = self.run_commit_dry_run(
+                    1,
+                    stdout=report[:split],
+                    stderr="Warning: sample notice\n" + error,
+                    stdout_after=report[split:],
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(
+                    fails,
+                    [
+                        "FAIL: bootc-rebase commit (dry run) exited 1: " + error.strip(),
+                        "FAIL: commit dry run check: sample check: sample-detail",
+                        "FAIL: commit dry run, missing from /var:"
+                        " lib/sample/first lib/sample/second",
+                    ],
+                )
+                # The job log keeps both streams whole.
+                for line in (report + error).splitlines():
+                    self.assertIn(f"[commit-dry] {line}\n", result.stdout)
+
+    def test_a_commit_dry_run_that_never_reported_an_error_shows_its_last_line(self):
+        for streams in (
+            {"stderr": "sample: command not found\n\n", "stdout_after": "sample-report\n"},
+            {"stdout": "sample: command not found\n\n"},
+        ):
+            with self.subTest(streams=list(streams)):
+                result, fails = self.run_commit_dry_run(127, **streams)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(
+                    fails,
+                    ["FAIL: bootc-rebase commit (dry run) exited 127: sample: command not found"],
+                )
 
 
 class SideBySidePrototype(unittest.TestCase):

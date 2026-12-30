@@ -95,7 +95,7 @@ const REPOSITORY_SIGNERS: &[(&[&str], &[Signer])] = &[
         ],
     ),
     (
-        &["ghcr.io/tuna-os/ohio"],
+        &["ghcr.io/tuna-os/ohio", "ghcr.io/tuna-os/ohio-nvidia"],
         &[Signer {
             identity: "https://github.com/tuna-os/ohio/.github/workflows/build-ohio.yml@refs/heads/testing",
             issuer: GITHUB_ACTIONS,
@@ -1002,6 +1002,10 @@ mod tests {
         );
         assert_eq!(
             names("ghcr.io/tuna-os/ohio"),
+            ["https://github.com/tuna-os/ohio"]
+        );
+        assert_eq!(
+            names("ghcr.io/tuna-os/ohio-nvidia"),
             ["https://github.com/tuna-os/ohio"]
         );
         for other in [

@@ -23,6 +23,13 @@ ignore = [
   # through composefs-oci -> ocidir. The move to jiff or time is tracked in
   # #501; drop this entry when ocidir drops chrono.
   { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, no patched release; via composefs-oci -> ocidir — migrate to jiff or time (#501); review by 2027-01-01" },
+  # RUSTSEC-2026-0728: zlink < 0.11.0 DoS on Varlink servers accepting untrusted
+  # clients. Reached via composefs-oci 0.10.1 and composefs-storage 0.10.1
+  # (latest on crates.io), which both constrain zlink = '^0.8' and preclude
+  # updating to >= 0.11.0. composefs-storage only runs CstorLayerService over
+  # private UnixStream::pair() sockets (no untrusted clients). Drop when
+  # composefs-oci / composefs-storage release with zlink >= 0.11.0.
+  { id = "RUSTSEC-2026-0728", reason = "zlink < 0.11.0 via composefs-oci/composefs-storage 0.10.1 (^0.8); private UnixStream::pair() only, no untrusted clients; review by 2027-02-01" },
 ]
 
 [licenses]

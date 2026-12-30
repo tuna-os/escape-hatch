@@ -358,8 +358,9 @@ assert_system_healthy() {
 # Report only: it never fails the run.
 print_health_baseline() {
     local max_relabels=3 max_fails=10 max_dirs_length=300 max_fail_length=200
+    local max_contracts=5 max_contract_length=500
     local home dirs label line
-    local -a relabels fails lsm
+    local -a relabels fails lsm contracts
     echo "[baseline] health findings of $BASE_IMAGE with no migration:"
     label=$(sed -n 's/^  \(label of \/etc\/foomatic\/hashes\.d\/hashes\.new: .*\)/\1/p' "$HEALTH_REPORT")
     # The facts about libstoragemgmt.service (#531), to compare with the
@@ -395,6 +396,13 @@ print_health_baseline() {
     if [ "${#fails[@]}" -gt "$max_fails" ]; then
         echo "[baseline] $((${#fails[@]} - max_fails)) more FAIL line(s) in the [health] lines above"
     fi
+    # The check IDs that a failed contract unit wrote to its journal.
+    mapfile -t contracts < <(grep -ao 'TUNAOS_[A-Z0-9_]*_FAIL.*' "$HEALTH_REPORT" \
+        | awk -v max="$max_contracts" '!seen[$0]++ && ++n <= max')
+    for line in "${contracts[@]}"; do
+        if [ "${#line}" -gt "$max_contract_length" ]; then line="${line:0:max_contract_length}..."; fi
+        echo "[baseline] $line"
+    done
     [ -z "$label" ] || echo "[baseline] $label"
     # e2e-health.sh exits 1 after at least one FAIL line. Anything else means
     # that it did not run to its end, for example because ssh broke.
@@ -2052,8 +2060,10 @@ else
     MAX_ATTEMPTS=60
 fi
 ATTEMPT=1
-SSH_OPTS="-i ./test_key -p $SSH_PORT -o ConnectTimeout=2 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
-SCP_OPTS="-i ./test_key -P $SSH_PORT -o ConnectTimeout=2 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+# ConnectTimeout also bounds the wait for sshd's banner, and a guest that is
+# busy after a migration can take more than a few seconds to send it.
+SSH_OPTS="-i ./test_key -p $SSH_PORT -o ConnectTimeout=20 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+SCP_OPTS="-i ./test_key -P $SSH_PORT -o ConnectTimeout=20 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
 
 # A reachable SSH socket after `reboot` does not prove that a reboot happened:
 # systemctl can refuse or a reconnect can land on the old boot.  Every reboot
@@ -2143,13 +2153,15 @@ ANAMOUNTS
 # #167: everything a refused migration must leave as it was, printed in a
 # stable order so that two captures compare with diff: the OSTree
 # deployments, the BLS entries, the GRUB environment, every file on the ESP,
-# the NVRAM boot entries and the composefs state.
+# the NVRAM boot entries and the composefs state. The GRUB environment leaves
+# out boot_success and boot_indeterminate: the guest writes them by itself
+# (grub-boot-success.timer, and grub.cfg on each boot).
 boot_state_snapshot() {
     ssh $SSH_OPTS root@localhost bash <<'BOOTSTATE'
 set -u
 echo "## ostree"; ostree admin status 2>&1
 echo "## bls"; sha256sum /boot/loader/entries/*.conf 2>/dev/null
-echo "## grubenv"; sha256sum /boot/grub2/grubenv 2>/dev/null
+echo "## grubenv"; grub2-editenv /boot/grub2/grubenv list 2>&1 | grep -Ev '^boot_(success|indeterminate)=' | sort
 echo "## esp"
 esp=$(lsblk -lnpo NAME,PARTTYPE | awk 'tolower($2)=="c12a7328-f81f-11d2-ba4b-00a0c93ec93b" {print $1; exit}')
 if [ -n "$esp" ]; then
@@ -3780,9 +3792,27 @@ VARDIAG
     step "=== composefs-to-ostree: commit dry run ==="
     scp $SCP_OPTS target/debug/bootc-rebase root@localhost:/var/tmp/bootc-rebase
     COMMIT_DRY_RC=0
-    ssh $SSH_OPTS root@localhost "/var/tmp/bootc-rebase commit" > /tmp/commit-dry.log 2>&1 || COMMIT_DRY_RC=$?
+    # Two files: stdout (the report) and stderr (the error) are not ordered
+    # relative to each other, so one file can put the error inside the report.
+    ssh $SSH_OPTS root@localhost "/var/tmp/bootc-rebase commit" \
+        > /tmp/commit-dry.log 2> /tmp/commit-dry.err || COMMIT_DRY_RC=$?
     sed 's/^/[commit-dry] /' /tmp/commit-dry.log
-    [ "$COMMIT_DRY_RC" = 0 ] || { echo "FAIL: bootc-rebase commit (dry run) exited $COMMIT_DRY_RC"; exit 1; }
+    sed 's/^/[commit-dry] /' /tmp/commit-dry.err
+    if [ "$COMMIT_DRY_RC" != 0 ]; then
+        # The annotations carry only the FAIL: lines, so the reason goes there
+        # (#912): the error, each failed check, the first missing /var paths.
+        COMMIT_DRY_ERR=$(sed -n '/^Error: /,$p' /tmp/commit-dry.err | tr '\n' ' ' | sed 's/ $//')
+        for f in /tmp/commit-dry.err /tmp/commit-dry.log; do
+            [ -n "$COMMIT_DRY_ERR" ] || COMMIT_DRY_ERR=$(awk 'NF { last = $0 } END { print last }' "$f")
+        done
+        echo "FAIL: bootc-rebase commit (dry run) exited $COMMIT_DRY_RC: $COMMIT_DRY_ERR"
+        sed -n 's/^ *\[FAIL\] /FAIL: commit dry run check: /p' /tmp/commit-dry.log
+        awk '/path\(s\) missing from the live \/var:$/ { list = 1; next }
+             list && /^    / && ++n <= 8 { sub(/^ +/, ""); paths = paths " " $0; next }
+             { list = 0 }
+             END { if (paths != "") print "FAIL: commit dry run, missing from /var:" paths }' /tmp/commit-dry.log
+        exit 1
+    fi
     grep -q 'Dry run complete: nothing was deleted' /tmp/commit-dry.log || {
         echo "FAIL: the commit dry run did not report completion"; exit 1; }
     for p in /sysroot/state/os/default/var /sysroot/composefs; do

@@ -479,7 +479,6 @@
       "desktopName": "Tuna Desktop (NVIDIA)",
       "family": "custom",
       "backend": "composefs",
-      "held": "ghcr.io/tuna-os/ohio-nvidia has no :stable tag yet. Delete this field when it does.",
       "platforms": {
         "windows-x86_64": {
           "imageRef": "ghcr.io/tuna-os/ohio-nvidia:stable",

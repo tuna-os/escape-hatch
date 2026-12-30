@@ -50,6 +50,12 @@ have durable evidence linked from the release notes:
       only an interim guard: `scripts/validate-catalog.sh` checks each
       `verified: true` entry against the hand-written
       `docs/harness-results.json`. CI generation is still to do.
+- [ ] Give the install backend root rights safely. This needs a Developer ID
+      and a decision ([ADR 0002](docs/adr/0002-elevated-install-backend.md)).
+      Until then, the bundled backend does not start without root.
+- [ ] Put the backend in the release app (`BACKEND_DIR` in `build-app.sh`),
+      only after the hardware checks above pass. It is off by default, and a
+      CI check keeps it out of the workflows.
 - [ ] State that Alpha ships GNOME only, so single-desktop coverage is a
       recorded scope decision rather than an unexamined default.
 - [ ] Publish a signed and notarized DMG, checksums, supported-host statement,

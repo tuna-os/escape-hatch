@@ -111,23 +111,32 @@ validation named in that issue's own scope never shipped.
 | `migrate-bootloader` live GRUB2→sd-boot | implemented: stages ESP kernels/BLS entries, leaves GRUB as fallback, arms a one-boot `BootNext` trial, and supports guarded `--promote`, `--undo`, plus a `kernel-install` resync hook | the gating `bootloader-trial` cell swaps OVMF `BootOrder` around the trial reboot and asserts resync, promotion, and undo | #65, #189, #382 |
 | Boot-entry cleanup (`efibootmgr` executor) | implemented, dry-run default, typed confirmation, NVRAM snapshot + `--undo` | live rename + snapshot restore run in the gating OSTree re-base cell; real-hardware validation remains advisable | #31, #189, #204 |
 | Cross-base remap + `/etc` conflict policy | implemented in `OstreeDeploy` | #191 covers the gate; same-family E2E remains; #259 covers the cross-family path | #67, #187, #259 |
-| DE stash/restore (`--de-migrate`) | implemented, detection table-tested | the non-gating Bluefin→Aurora cell passes `--de-migrate` and asserts the stash; evidence depends on the exploratory cell and target registry scan succeeding | #68, #188 |
+| DE stash/restore (`--de-migrate`) | implemented, detection table-tested | the non-gating Bluefin→Aurora and four tunaOS albacore cells pass `--de-migrate` and assert the stash; evidence depends on these exploratory cells and on the target registry scan | #68, #188 |
 | Identity-DB merge across families | implemented in `cross_family` for conversion, `OstreeDeploy` and `ImageSwap` | composefs and OstreeDeploy cells cover identity preservation; on a same-lineage `OstreeDeploy`, `identity_supplement` adds the target-only accounts to the staged `/etc`, first green on the albacore xfce → gnome cell in run 51270795525 on `main` (`libstoragemgmt.service` active, `/run/lsm/ipc` in group `libstoragemgmt`) | #80, #256, #259, #531 |
-| composefs → ostree (`ostree_install`, `Strategy::OstreeInstall`) | implemented: alongside install through the target's bootc, atomically journaled boot transaction, hash-verified ESP snapshot/restore, `/etc` merge, `/var` copy, rollback-first `BootOrder`, one-shot target `BootNext`, and target promotion only after an observed boot; the classifier and snapshot/journal round trip are table-tested | two route cells plus two non-gating fault cells assert resume before arming and rollback after the destructive ESP wipe; real-hardware validation remains advisable | #260, #387 |
-| Package-host rollback artifacts (`package_rollback`, `bootc-rebase undo`) | implemented as a reusable snapshot/stage/undo core; rollback wiring into `Strategy::PackageInstall` remains separate | no E2E cell exercises package-host installation, reboot into `Previous system`, or retention after `bootc upgrade`; wire through #373 and cover in the package-based matrix #380 | #374, #373, #380 |
-| package → ostree (`Strategy::PackageInstall`) | implemented on the shared alongside-install engine: `/` is bound at `/target` with `rslave`, root-mount kargs are retained, and the old kernel/initramfs/BLS/GRUB paths are snapshotted before bootc empties `/boot`; argv, karg and snapshot selection are table-tested | package-host E2E cells are tracked by #380; the old-system boot entry, package-aware `/etc`, selective data carry and commit remain separate #374–#378 slices | #373, #380 |
+| composefs → ostree (`ostree_install`, `Strategy::OstreeInstall`) | implemented: alongside install through the target's bootc, atomically journaled boot transaction, hash-verified ESP snapshot/restore, `/etc` merge, `/var` copy, rollback-first `BootOrder`, one-shot target `BootNext`, and target promotion only after an observed boot; the classifier and snapshot/journal round trip are table-tested | three route cells and two fault cells, all non-gating; the fault cells assert resume before arming and rollback after the destructive ESP wipe; real-hardware validation remains advisable | #260, #387 |
+| Package-host rollback artifacts (`package_rollback`, `bootc-rebase undo`) | implemented: `Strategy::PackageInstall` stages the `Previous system` entry as journaled steps of its cutover, and `bootc-rebase undo` goes back to it | the three `package-install` cells boot `Previous system` and check the old OS id and the home fixture, but are non-gating; no matrix cell runs `bootc-rebase undo` or checks retention after `bootc upgrade` | #374, #380 |
+| package → ostree (`Strategy::PackageInstall`) | implemented on the shared alongside-install engine: `/` is bound at `/target` with `rslave`, root-mount kargs are retained, and the old kernel/initramfs/BLS/GRUB paths are snapshotted before bootc empties `/boot`; argv, karg and snapshot selection are table-tested | the three #380 cells (checksum-pinned Fedora Cloud, synthesized Workstation and Ubuntu Cloud disks) are exploratory (non-gating), and no matrix cell runs `commit`; the Fedora Cloud cell must be promoted to gating after its first green run on `main` | #370–#381 |
 | composefs → ostree with `/boot` on an encrypted root (`ostree_install::esp_resident`) | implemented: the route detects `/boot` without its own partition on a dm-crypt or `rd.luks.` root, copies the new kernel and initrd to the ESP with a BLS entry that keeps the `ostree=` argument, makes that entry the systemd-boot default and puts systemd-boot first in `BootOrder`; detection, entry parsing, the ESP plan and the staging are table-tested | no E2E cell installs a composefs host with `/boot` on LUKS; the hand-made equivalent was staged on a real host, but its boot is not yet recorded; after `bootc upgrade`, the ESP copy does not follow the new kernel | #305 |
-| composefs → composefs image swap (`Strategy::ImageSwap`) | implemented; cross-family swaps apply policy after finalization and preserve first-boot repair | one ordinary non-gating cell runs; dedicated cross-family image-swap coverage remains | #66, #259 |
-| Cross-family migration on the `bootc switch` routes (`cross_family`) | implemented for `OstreeDeploy` and `ImageSwap`; target defaults, identity remap and first-boot repair are covered | five non-gating cells cover refusal, staged `/etc` and booted identity; community images remain unvalidated | #256, #259, #261 |
+| composefs → composefs image swap (`Strategy::ImageSwap`) | implemented; cross-family swaps apply policy after finalization and preserve first-boot repair | the `dakota` → `utah` and cross-family `marlin` → `utah` cells are non-gating | #66, #259 |
+| Cross-family migration on the `bootc switch` routes (`cross_family`) | implemented for `OstreeDeploy` and `ImageSwap`; target defaults, identity remap and first-boot repair are covered | two non-gating cells (Bluefin → openSUSE on `OstreeDeploy`, Marlin → Utah on `ImageSwap`); community and pre-alpha images remain unvalidated | #256, #259, #261 |
 | First-boot repair (`firstboot_repair`, L3) | implemented on the `CoreMigration` and `OstreeInstall` routes; each class and the unit are table-tested on fixture roots | the `CoreMigration` cells break a canary tree after staging and assert the ownership repair after the reboot; the `flatpak` and `selinux-label` classes run in no cell, and `selinux-label` gets input only when the verify probe reports that class | #309 |
-| package → ostree (`PackageInstall`) | source detection, route planning, package-host readiness and hardware reports implemented; TUI exposes an OSTree-only read-only preview | install, `/etc` classification, data carry, rollback, software report, commit, first-boot verification and every E2E cell remain open; no package-host source is supported | #370–#381 |
+| `CoreMigration` on LVM-on-LUKS with a separate `/var` | implemented | the gating cell is red on the `main` run that [`docs/support-matrix.md`](docs/support-matrix.md) cites and green on a PR branch: flaky, unproven | #167 |
+| `CoreMigration` from NVIDIA Bluefin (`bluefin-nvidia-open`, `bluefin-dx-nvidia-open` → `dakota-nvidia`) | offered by the TUI on NVIDIA hosts | the A6 and A7 cells are non-gating and unproven; the VM has no NVIDIA GPU | #167 |
+| `CoreMigration` from `bluefin:gts` → `dakota` | same pipeline as `bluefin:stable` | the A2 cell is non-gating | #167 |
+| Cross-family `CoreMigration` (`--accept-cross-base`) to openSUSE, Debian, Ubuntu and Arch | implemented in `cross_family` | four non-gating cells with community images | #256, #261 |
+| `CoreMigration` from Utah (`utah` → `utah`, `utah` → `ohio`, btrfs on LUKS) | implemented | both cells are non-gating | #167 |
+| `CoreMigration` with `--bootloader grub2`, and every source and target pair with no gating cell | accepted by the CLI | no gating cell; see [`docs/support-matrix.md`](docs/support-matrix.md) | #167 |
 | `NativeStore` (`composefs-native`) | behind a feature flag, off by default | default path still pins a legacy-CLI builder | #13 |
 | TUI composefs-host route step (#312) | implemented: background scan, dual-capable route choice, honest notes, bootc-rebase execution | covered by state-machine tests only; tui-migrate cell runs on an ostree host and does not exercise the composefs-host screens or launch bootc-rebase | #312 |
-| Package-managed source → OSTree (`Strategy::PackageInstall`) | harness support is implemented: checksum-pinned Fedora Cloud, synthesized Workstation, and Ubuntu Cloud disks, cloud-init SSH, package fixtures and Previous system assertions | the three #380 cells are exploratory until the package route and its readiness/report/bootloader pieces (#373–#379) land; the Fedora Cloud cell must be promoted to gating after its first green run on `main` | #373–#380 |
 | postmarketOS-family ARM64 laptops (apk, LUKS root, ESP at /boot, devicetree) | implemented: apk host detection, LUKS root preflight, whole-ESP snapshot and restore, bind plan for ESP at /boot, devicetree & arm64 kargs policy, per-board DTB match against the host's `compatible`, and a Previous system rollback entry that also restores the pre-install `BootOrder` | no arm64 E2E cell exists, and none can run in the lanes this repo has: the whole matrix needs `/dev/kvm`, GitHub's arm64 hosted fleet does not surface nested virtualization ([actions/runner-images#14062](https://github.com/actions/runner-images/issues/14062)), and `.github/runs-on.yml` defines x86_64 families only. The cell (LUKS2 argon2id ext4, ESP at /boot, systemd-boot with a `devicetree` entry) therefore needs an arm64 KVM host — a self-hosted arm64 runner or an EC2 Graviton bare-metal RunsOn profile — before it can be written; X13s hardware qualification remains open behind it | #461 |
 
-Everything not in this table — the OSTree→ComposeFS migrator itself, including
-rollback and commit — is covered by the seven-cell E2E matrix.
+A path counts as covered only when a gating cell in
+[`e2e-scenarios.yml`](.github/e2e-scenarios.yml) (one without
+`allow_failure: true`) runs it, and a cell alone is not proof:
+[`docs/support-matrix.md`](docs/support-matrix.md) records what is proven. For
+the OSTree→ComposeFS migrator, those cells move Bluefin images to
+`dakota:stable` in virtual machines. A path that is missing from this table is
+not proven by its absence.
 
 ## Milestones
 
@@ -317,8 +326,8 @@ still advisable before treating firmware-specific behavior as universal.
   migration through the wizard on a pty inside the VM
   (`tests/tui-e2e-driver.py`; see docs/testing.md "TUI testing"). The
   cell is gating as of 2026-08-27 and publishes an asciicast/GIF/screenshot
-  walkthrough artifact on every run. The full seven-cell matrix runs on
-  GitHub-hosted runners (run 33071608765, all green).
+  walkthrough artifact on every run. The matrix, seven cells at that time,
+  passed on GitHub-hosted runners (run 33071608765, all green).
 - [#31](https://github.com/tuna-os/bootc-migrate/issues/31) — the
   UEFI boot-entry audit (dead/generic-label/duplicate/firmware-managed
   classification) is done, read-only, exposed as `bootc-rebase boot-entries`.
@@ -340,7 +349,7 @@ still advisable before treating firmware-specific behavior as universal.
 data untouched, stashes/restores DE state, swaps DE-scoped flatpaks on
 request; non-experts can read what will happen before it happens.
 
-### M6 — Package-host onboarding — **detection and readiness only**
+### M6 — Package-host onboarding — **engine landed, exit criteria open**
 
 [#370](https://github.com/tuna-os/bootc-migrate/issues/370) extends the engine
 to regular rpm-, dpkg-, and pacman-managed installs. We use this order because
@@ -354,24 +363,27 @@ The two read-only pieces have landed:
 - #372 reports boot mode, filesystems, LUKS/LVM, btrfs subvolumes, `/boot`,
   `/home`, free space, active package managers, SELinux, and target hardware.
 
-Mutation and completion remain open. Tracked work includes:
+The mutating pieces have landed too:
 
-- #373: install engine.
-- #374: old-system rollback and undo.
+- #373: install engine (`bootc-rebase`).
+- #374: `Previous system` entry and `bootc-rebase undo`.
 - #375: package-database `/etc` classification.
 - #376: home and data carry.
 - #377: software report.
-- #378: guided commit.
-- #379: first-boot verification.
-- #380: package-source E2E cells.
+- #378: guided commit (`bootc-rebase commit`).
+- #379: first-boot verification probe.
+
+#380 tracks the package-source E2E cells. They are non-gating. The
+[support matrix](docs/support-matrix.md#package-based-source-hosts) records the
+evidence; a source row without a green `main` run is not proven.
 
 #381 records that boundary and adds evidence rows. It adds an OSTree-only
-**dry-run** entry to the TUI. Live confirmation and software reports need #373
-and #377.
+**dry-run** entry to the TUI. The TUI stays preview-only: it has no live run.
 
-**Exit criteria (not yet met):**
+**Exit criteria (not all met):**
 
-- The Fedora Cloud → fedora-bootc cell is green on `main`.
+- Met: the Fedora Cloud → fedora-bootc cell is green on `main`
+  (for example run 52616253091, 2026-12-29).
 - The TUI shows target-specific readiness and software reports before live confirmation.
 - The old OS boots after staging and after undo.
 - First-boot verification passes.
@@ -427,7 +439,7 @@ graph TD
   M1 --> M5A["M5 #68 DE stash/restore — detection+wiring landed, cross-DE E2E cell deferred"]
   M1 --> M5B["M5 #15 etc-drift report + TUI + Phase 4 wiring — done, TUI unit-tested + tui-migrate E2E cell gating"]
   M1 --> M5C["M5 #31 boot-entry audit + cleanup/branding — planner tested, NVRAM path needs a UEFI VM"]
-  M1 --> M6["M6 #370 package hosts — detection + readiness landed; install, reports, rollback and E2E open"]
+  M1 --> M6["M6 #370 package hosts — engine, reports, rollback and commit landed; TUI live run, red Workstation cell, undo and commit E2E open"]
 ```
 
 ## Risks & standing mitigations

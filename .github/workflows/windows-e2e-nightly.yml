@@ -30,6 +30,7 @@ on:
       image:       { description: bootc image, default: 'ghcr.io/tuna-os/yellowfin:gnome' }
       win_version: { description: 'Dockur version (11, 10, 11e, 11l)', default: '11' }
       gui_documents: { description: 'Require GNOME editor save and persistence proof (BitLocker on)', type: boolean, default: false }
+      gui_games:   { description: 'Require Your Games Case A GUI, polkit, Heroic access, reboot remount and Copy to Linux proof', type: boolean, default: false }
       bitlocker:   { description: 'BitLocker/FDE axis (on|off)', default: 'off' }
       use_base_image: { description: 'Restore cached Windows base image (false = full install)', type: boolean, default: true }
       gui_install: { description: 'Run native install through the Windows GUI', type: boolean, default: false }
@@ -75,6 +76,7 @@ jobs:
       # full install with use_base_image=false.
       use_base_image: ${{ github.event.inputs.use_base_image != 'false' }}
       gui_documents: ${{ (github.event_name == 'schedule' && github.event.schedule != '3 10 * * 4' && github.event.schedule != '13 10 * * 6') || github.event.inputs.gui_documents == 'true' }}
+      gui_games: ${{ github.event.inputs.gui_games == 'true' }}
       gui_install: ${{ github.event.inputs.gui_install == 'true' || github.event.schedule == '3 10 * * 4' || github.event.schedule == '13 10 * * 6' }}
       # Scheduled runs (no inputs) drive the shipped installer.
       gui_frontend: ${{ github.event.inputs.gui_frontend || 'native' }}

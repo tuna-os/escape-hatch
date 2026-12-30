@@ -94,6 +94,7 @@ class NightlySchedule(unittest.TestCase):
                   'engine_install': True}
         self.assertEqual(self.ask(**chosen)[0], self.expected(**chosen))
         self.assertEqual(self.ask(gui_documents=True)[0], self.expected(gui_documents=True, bitlocker='on'))
+        self.assertEqual(self.ask(gui_games=True)[0], self.expected(gui_games=True, bitlocker='off'))
 
     def test_no_secret_and_no_write_permission(self):
         self.assertNotIn('secrets', self.text)

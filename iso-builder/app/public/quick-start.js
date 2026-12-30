@@ -181,6 +181,8 @@
       leaf.facets.base?.length === 1 && leaf.facets.desktop[0] !== 'none');
   }
 
+  // Offered from its installer image only: no build request and no local build.
+  const installerOnly = (leaf) => Boolean(globalThis.TboxSiblings?.installerOnly?.(leaf?.entry));
   const installerForLeaf = (leaf) => leaf ? globalThis.TboxWriteMedium?.installerForEntry?.(leaf.entry) ?? null : null;
   const prebuiltFor = (leaf) => leaf && downloads.prebuilt[`${leaf.entry.target.variant}-${leaf.entry.target.flavor}`];
   function appAsset() { return (OS.asset && downloads.mediaWriter?.assets?.[OS.asset]) || null; }
@@ -337,7 +339,8 @@
     const showCustomize = !installer;
     $q('quick-arm').hidden = busy || !(OS.id === 'macos' && macArch === 'arm');
     $q('quick-mac').hidden = !(OS.id === 'macos' && macArch === null);
-    $q('quick-download').hidden = busy || (r.kind !== 'browser' && r.kind !== 'installer' && r.kind !== 'local');
+    const noLocalBuild = r.kind === 'local' && installerOnly(leaf);
+    $q('quick-download').hidden = busy || noLocalBuild || (r.kind !== 'browser' && r.kind !== 'installer' && r.kind !== 'local');
     $q('quick-download').textContent = r.kind === 'local' ? 'Build on your computer'
       : r.kind === 'installer' ? 'Download the installer image' : 'Download ISO';
     $q('quick-download').disabled = busy;
@@ -369,14 +372,18 @@
       $q('quick-prebuilt').href = r.iso.url;
       meta.textContent = `${gb(r.iso.size)} file. For 64-bit Intel and AMD PCs.`;
     } else if (r.kind === 'app') {
-      meta.textContent = `The app builds ${BUILDER_CONFIG.brand.name} ${facetLabel('desktop', desktop)}, based on ${facetLabel('base', base)}, and puts it on your USB stick. Free.`;
+      // A pinned image is downloaded, not built.
+      const what = `${BUILDER_CONFIG.brand.name} ${facetLabel('desktop', desktop)}, based on ${facetLabel('base', base)}`;
+      meta.textContent = `The app ${installer ? 'downloads' : 'builds'} ${what}, and puts it on your USB stick. Free.`;
     } else if (r.kind === 'held') {
       meta.textContent = leaf.unavailableReason;
     } else if (r.kind === 'mobile') {
       meta.textContent = '';
     } else {
       const blocked = installer ? mediumBlockReason(installer) : legacyBlockReason();
-      meta.textContent = blocked
+      meta.textContent = noLocalBuild
+        ? blocked || 'Not available as a download in this browser.'
+        : blocked
         ? `${blocked} You can build it on your computer instead.`
         : 'Not available as a one-click download yet. You can build it on your computer.';
     }
@@ -385,16 +392,21 @@
     if (leaf?.selectable && !busy && guidedPicker && guidedPicker.getSelection()?.id !== leaf.id) guidedPicker.select(leaf.id);
   }
 
-  // Next to Download ISO and the app: the free disk space a build needs.
-  // Routes that build nothing (installer image, ready-made ISO) say their
-  // file size in the meta line instead.
+  // Next to Download ISO and the app: the free disk space a build needs. The
+  // app downloads an image with an installer pin and builds nothing, so it
+  // needs that file's size. Routes that build nothing here (installer image,
+  // ready-made ISO) say their file size in the meta line instead.
   function renderSpace(leaf, r) {
     const line = $q('quick-space');
     const compressed = leaf?.entry.facts?.compressedSize;
-    line.hidden = !(compressed > 0) || !['browser', 'app', 'local'].includes(r.kind);
+    line.hidden = !(compressed > 0) || !['browser', 'app', 'local'].includes(r.kind) ||
+      (r.kind === 'local' && installerOnly(leaf));
     if (line.hidden) return;
-    const need = buildSpaceGB(compressed);
-    line.textContent = r.kind === 'app'
+    const installer = r.kind === 'app' ? installerForLeaf(leaf) : null;
+    const need = installer ? Math.ceil(installer.sizeBytes / 1e9) : buildSpaceGB(compressed);
+    line.textContent = installer
+      ? `The app needs about ${need} GB of free disk space to download it.`
+      : r.kind === 'app'
       ? `The app needs about ${need} GB of free disk space to build it.`
       : r.kind === 'browser' && appAsset()
         ? `Building it needs about ${need} GB of free disk space, in this tab or in the app.`
@@ -409,10 +421,12 @@
     if (!installer || r.kind === 'mobile') { pin.hidden = true; flats.hidden = true; return; }
     pin.hidden = false;
     pin.textContent = `Installer image ${installer.ref} · digest ${installer.manifestDigest} · ` +
-      `sha256 ${installer.sha256} · ${gb(installer.sizeBytes)} · receipt ${installer.receiptDigest} · signed ${installer.cosignIdentity}. ` +
-      `The tab verifies the digest and receipt before it saves.`;
+      `sha256 ${installer.sha256} · ${gb(installer.sizeBytes)} · receipt ${installer.receiptDigest} · signed ${installer.cosignIdentity}.` +
+      (r.kind === 'installer' ? ' The tab verifies the digest and receipt before it saves.' : '');
     const ids = (BUILDER_CONFIG.desktops.find((d) => d.id === leaf?.facets.desktop?.[0])?.default_flatpaks) || [];
-    flats.hidden = false;
+    // No app set is known for an image built elsewhere, or for a desktop the
+    // builder config does not configure.
+    flats.hidden = installerOnly(leaf);
     flats.textContent = ids.length
       ? `Fixed apps for this desktop: ${ids.join(', ')}. Add more from Flathub after you install.`
       : 'This desktop ships no extra apps. Add more from Flathub after you install.';
@@ -438,13 +452,16 @@
     $q('quick-app-download').textContent = `Get ${APP_NAME} for ${OS_NAMES[OS.id]}`;
     $q('quick-app-download').href = appUrl(asset);
     const links = appOpensLinks();
-    $q('quick-app-links').hidden = !leaf;
     $q('quick-app-open').hidden = !links;
-    $q('quick-app-sep').hidden = !links;
+    $q('quick-app-request').hidden = installerOnly(leaf);
+    $q('quick-app-sep').hidden = !links || installerOnly(leaf);
+    $q('quick-app-links').hidden = !leaf || (!links && installerOnly(leaf));
     if (leaf) $q('quick-app-open').href = `tunaos-media-writer://build?target=${encodeURIComponent(leaf.entry.targetKey)}`;
     $q('quick-app-how').textContent = links
       ? 'Already installed? Open in Media Writer. Otherwise install it, then choose Open in Media Writer again.'
-      : 'Install it, then pick this desktop in the app, or choose Open build request… with the file above.';
+      : installerOnly(leaf)
+        ? 'Install it, then pick this desktop in the app.'
+        : 'Install it, then pick this desktop in the app, or choose Open build request… with the file above.';
     appLinks(asset);
     const hint = appIsTrusted(asset) ? '' : FIRST_LAUNCH_HINTS[OS.id] || '';
     const hintElement = $q('quick-app-hint');
@@ -535,6 +552,7 @@
     if (iso) $q('quick-alt-prebuilt').href = iso.url;
     const asset = appAsset();
     $q('quick-alt-local').textContent = asset ? `Get ${APP_NAME} instead` : 'Build it on your computer instead';
+    $q('quick-alt-local').hidden = !asset && installerOnly(leaf);
   }
 
   // Mirror the full builder's live status, so both views tell the same story.

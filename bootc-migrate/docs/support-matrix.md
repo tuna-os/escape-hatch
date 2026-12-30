@@ -19,15 +19,22 @@ Every status below carries its proof. There are exactly three statuses:
   This applies to docs, TUI copy and refusal messages. The honest word is
   "unknown", plus what would prove it.
 
-Reference runs used below (both `e2e-tests.yml`, run in `tuna-os/bootc-migrate`
-before the move to `bootc-migrate-e2e-tests.yml` in `tuna-os/media-writer`):
+Reference runs used below. The first two ran `e2e-tests.yml` in
+`tuna-os/bootc-migrate`, before the move to `bootc-migrate-e2e-tests.yml` in
+`tuna-os/media-writer`. The others are runs of the latter:
 
 - `main` 33891928677 (2026-09-04): the last main run when we wrote this.
   It shows all gating cells green, except LVM-on-LUKS (red).
 - PR 36215098705 (2026-09-26): recent branch run, cited only to show
   flakiness where a cell disagrees with `main`.
 - nightly 51034481926 (2026-12-22, `main`, in this repository): cited only for
-  the Bluefin Anaconda + LUKS2 cell (#167 B3). A nightly runs half of the cells.
+  the Bluefin Anaconda + LUKS2 cell (#167 B3) and the Fedora Workstation
+  package cell. A nightly runs half of the cells.
+- `main` 51069946214 (2026-12-22), 52440730114 and 52616253091 (both
+  2026-12-29): cited for the package-install cells and the Aurora cell.
+  52567133627 (`main`) agrees for the Fedora Cloud, Ubuntu and Aurora cells.
+- `main` 50270146255, 50470680719, 50608222604 and 50784732196: earlier runs,
+  cited only to show where the Workstation and Aurora cells changed.
 
 Non-gating cells disagree between runs (image-swap, opensuse, one tunaOS
 cell each flipped). A status changes only on a new `main` run. When you
@@ -45,16 +52,17 @@ Source of truth for the table shape:
 | Route | Strategy | Status | Proof |
 |---|---|---|---|
 | ostree → composefs | CoreMigration | **PROVEN** | `bluefin -> dakota` btrfs + ext4 cells green on main 33891928677 (gating) |
-| composefs → composefs | ImageSwap | **PROVEN** for `dakota -> ohio`; `dakota -> utah` flaky | `dakota -> ohio` green twice with the first-boot ordering fix (#552): 51031090479, 51039441319. `dakota -> utah` red on main 33891928677, green on PR 36215098705 |
+| composefs → composefs | ImageSwap | **RED** for `dakota -> utah`; **UNPROVEN** for `dakota -> ohio` | `dakota -> utah` red on main 33891928677, green on PR 36215098705. The matrix has no `dakota -> ohio` cell; green on branch `fix/firstboot-order-cycle` (signal only) with the first-boot ordering fix (#552): 51031090479, 51039441319 |
 | ostree → ostree | OstreeDeploy | **PROVEN** | `bluefin ostree re-base` green on main 33891928677 (gating) |
-| composefs → ostree | OstreeInstall | **PROVEN** for `dakota -> bluefin` | `dakota -> bluefin` with commit green: 50983380292. `dakota -> fedora-bootc` red on main 33891928677 and on PR 36215098705, untriaged |
-| package → ostree | PackageInstall | **PROVEN** for Fedora Cloud to Bonito | move and undo 51010625060; undo from the app 51025108156; commit from the app 51049630284 |
+| composefs → ostree | OstreeInstall | **RED** for `dakota -> fedora-bootc`; **UNPROVEN** for `dakota -> bluefin` | `dakota -> fedora-bootc` red on main 33891928677 and on PR 36215098705, untriaged. The matrix has no `dakota -> bluefin` cell; with commit green on branch `test/linux-migration-combined` (signal only): 50983380292 |
+| package → ostree | PackageInstall | **PROVEN** (non-gating) for Fedora Cloud and Ubuntu Cloud to `fedora-bootc:43`; **RED** for Fedora Workstation to Bluefin; **UNPROVEN** for Fedora Cloud to Bonito, `undo` and `commit` | both `fedora-bootc:43` cells green on main 51069946214 (2026-12-22), 52440730114 and 52616253091 (2026-12-29), and in all 11 `main` runs that ran them from 2026-12-19 to 2026-12-29. The Workstation cell is red on main 51034481926 (2026-12-22) and 52616253091 (2026-12-29). Fedora Cloud to Bonito, `undo` and `commit` are green only on branch `test/linux-migration-combined` (signal only): move and undo 51010625060; undo from the app 51025108156; commit from the app 51049630284 |
 
-What RED means for the two red routes: nobody triaged the failure, so
+What RED means for the red pairs: nobody triaged the failure, so
 this file makes no claim about *why*. The image-swap red does not prove
 "Utah cannot boot composefs". The OstreeInstall red does not prove that the
 route has a defect. The cause of each can be the harness or the image. Triage first,
-claim after.
+claim after. The red Workstation cell fails its health check (see
+[testing.md](testing.md#e2e-runs-of-2026-12-28-and-2026-12-29-899)).
 
 Route availability by frontend (mechanism fact, not a support claim):
 
@@ -64,7 +72,7 @@ Route availability by frontend (mechanism fact, not a support claim):
 | ImageSwap | automatic fallback when already composefs | `-t … --target-backend composefs` | same wizard, swap path |
 | OstreeDeploy | no | `-t … --target-backend ostree` on ostree hosts | no |
 | OstreeInstall | no (`--target-backend` does not exist) | `-t … --target-backend ostree` on composefs hosts | no |
-| PackageInstall | no | package hosts get a read-only `--dry-run` readiness preview; live install refuses (#373) | OSTree-only target picker and read-only readiness preview |
+| PackageInstall | no | package hosts run it with `-t …` (auto); `--dry-run` previews | OSTree-only target picker and read-only readiness preview |
 
 ## Package-based source hosts
 
@@ -75,23 +83,29 @@ cell turns green on `main`. Issue #380 owns these cells.
 A green Fedora row does not promote Ubuntu, Debian, Arch, or postmarketOS.
 A green UEFI/ext4 row does not promote btrfs, XFS, or BIOS.
 
-| Source | Package database | Root filesystem | Boot mode | Storage stack | Status | Proof needed |
+| Source | Package database | Root filesystem | Boot mode | Storage stack | Status | Proof, or proof needed |
 |---|---|---|---|---|---|---|
-| Fedora Workstation | rpm | btrfs subvolume | UEFI | plain | **UNPROVEN** | Fedora Workstation → Bluefin cell green on `main` |
-| Fedora Cloud | rpm | ext4 | UEFI | plain | **UNPROVEN** | first #380 Fedora Cloud → fedora-bootc cell green on `main` |
+| Fedora Workstation | rpm | btrfs subvolume | UEFI | plain | **RED** (non-gating) | Fedora Workstation → Bluefin cell red on main 52616253091 (2026-12-29) and in every completed attempt since 51034481926 (2026-12-22); green earlier in 50270146255 and 50608222604 |
+| Fedora Cloud | rpm | btrfs subvolume | UEFI | plain | **PROVEN** (non-gating) | Fedora Cloud → `fedora-bootc:43` cell green on main 52440730114 and 52616253091 (2026-12-29) |
 | Fedora Server | rpm | XFS | UEFI | plain | **UNPROVEN** | Fedora Server → fedora-bootc cell green on `main` |
-| Ubuntu | dpkg | ext4 | UEFI | plain | **UNPROVEN** | Ubuntu cross-family cell green on `main` |
+| Ubuntu | dpkg | ext4 | UEFI | plain | **PROVEN** (non-gating) | Ubuntu Cloud → `fedora-bootc:43` cross-family cell green on main 52440730114 and 52616253091 (2026-12-29) |
 | Debian | dpkg | ext4 | UEFI | plain | **UNPROVEN** | Debian cross-family cell green on `main` |
 | Arch Linux | pacman | ext4 | UEFI | plain | **UNPROVEN** | Arch cross-family cell green on `main` |
 | postmarketOS / Alpine | apk | ext4 | UEFI | LUKS root with unencrypted ESP at /boot | **UNPROVEN** | arm64 VM cell with pmOS layout green on `main` (#461) |
 | Fedora, Ubuntu, Debian or Arch | matching database above | btrfs, XFS or ext4 | BIOS/CSM | plain | **UNPROVEN; preflight refuses** | per-distribution BIOS cell plus implementation that passes preflight |
 | Fedora, Ubuntu, Debian or Arch | matching database above | btrfs, XFS or ext4 | UEFI | LUKS and/or LVM | **UNPROVEN; preflight refuses** | per-layout cell plus implementation that passes preflight |
 
+A **PROVEN** row here covers the move, the boot of the target, and a one-shot
+boot of `Previous system` in a VM. It does not cover `bootc-rebase undo` or
+`commit`: no cell runs them. Fedora Cloud on ext4 has no cell and stays
+**UNPROVEN**.
+
 Package-host readiness now allows only UEFI, btrfs/XFS/ext4, and no LUKS/LVM.
 That gate does not claim support.
 PackageInstall alone cannot make a row PROVEN.
 The software report (#377), rollback entry (#374), guided commit (#378), and
-first-boot verification (#379) are not ready.
+first-boot verification probe (#379) are implemented. That code does not
+promote a row.
 
 ## Bootloader
 
@@ -158,7 +172,7 @@ the standard merge ([cross_family.rs](../crates/bootc-migrate-core/src/cross_fam
 |---|---|---|
 | Same DE, any green route | **PROVEN** | gating cells (all GNOME→GNOME) green on main 33891928677 |
 | Cross-DE GNOME → KDE, no `--de-migrate` (aurora) | **PROVEN** (non-gating) | green on main 33891928677 |
-| Cross-DE GNOME → KDE with `--de-migrate` (aurora) | **PROVEN** (non-gating) | 51062258528, with the runner's `mcelog.service` failure allowed |
+| Cross-DE GNOME → KDE with `--de-migrate` (aurora) | **PROVEN** (non-gating) | green on main 51069946214 (2026-12-22), 52440730114 and 52616253091 (2026-12-29), and in all 9 `main` runs that ran it from 51069946214, with the runner's `mcelog.service` failure allowed; red earlier in 50470680719 and 50784732196 |
 | Cross-DE + `--de-migrate` stash/restore (tunaOS ring, 4 cells) | **PROVEN** (non-gating) | all four green on main 33891928677 |
 | `--de-migrate` on CoreMigration / ImageSwap / OstreeInstall | **UNPROVEN** | `--de-migrate` is exercised only in `ostree-rebase` E2E mode |
 

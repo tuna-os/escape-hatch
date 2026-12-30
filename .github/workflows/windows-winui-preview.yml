@@ -195,8 +195,9 @@ jobs:
       matrix:
         os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    # Provisional: p95 not measured yet.
-    timeout-minutes: 60
+    # 9/9 runs from 2026-12-22 to 2026-12-29 took 0.5-0.7 min. 10 is the floor
+    # for a dotnet test job in .github/scripts/test_job_timeouts.py.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
