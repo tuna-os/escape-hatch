@@ -80,6 +80,8 @@ SURFACE: list[tuple[tuple[str, ...], frozenset[str]]] = [
     # The Store package's release artifact carries the asset prefix, so
     # release.yml's TunaOS-Media-Writer-* download collects it.
     ((".github/workflows/windows-msix-spike.yml",), frozenset({"assetPrefix"})),
+    # The MSIX desktop checks search Settings and Start for the product name.
+    (("windows/tests/e2e/lib/msix.sh",), frozenset({"productName"})),
     # The package-route E2E installs the Linux app's Flatpak and drives it.
     ((".github/workflows/bootc-migrate-e2e-single.yml", "bootc-migrate/tests/run-e2e.sh",
       "bootc-migrate/tests/app-way-back-driver.py"), frozenset({"appId", "assetPrefix"})),

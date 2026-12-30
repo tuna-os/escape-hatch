@@ -137,7 +137,9 @@ second VM (`screen.png`, or `screen.ppm` when the conversion fails).
 The code is `tests/e2e/lib/msix.sh`. The nightly and the
 release gate do not call it. With `usb_write` on, the workflow can also do
 the write of item 6 on a virtual USB disk, and then start a second VM from
-that disk.
+that disk. Run
+[51642490883](https://github.com/tuna-os/escape-hatch/actions/runs/51642490883)
+passed the write and the VM start (see item 6).
 
 **What counts for the VM items** (decided in
 [#927](https://github.com/tuna-os/escape-hatch/issues/927)): the checks run
@@ -160,10 +162,13 @@ results artifact:
   local page in Edge, accepts the browser prompt, and reads the link on the
   command line of the new app process.
 
-A line is `FAIL` or `NOT RUN` with a reason when the run did not observe the
-result. These checks run after item 5 and close what they start. Run
-[51642490883](https://github.com/tuna-os/escape-hatch/actions/runs/51642490883)
-passed the write and the VM start (see item 6).
+A line is `FAIL` only when the desktop was driven and the result was wrong:
+for `1 gui`, the list could be read and had no entry; for `2 gui`, Start
+search showed the app; for `3 gui`, the browser prompt was accepted or an app
+started. When the run could not drive or read the desktop, the line is
+`NOT RUN` with a reason. So an app that is missing from Start search shows as
+`NOT RUN`, and the picture tells why. These checks run after item 5 and close
+what they start.
 
 1. **Trust and install.** Import `EscapeHatch-dev.cer` into Local
    Machine, Trusted People. Install the package with

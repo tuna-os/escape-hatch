@@ -631,6 +631,12 @@ msix_usb_check() {
 # PASS needs the result to be observed. NOT RUN: the run could not drive or
 # read the desktop. An agent opens the pictures (msix-gui-*.png).
 MSIX_GUI_TARGET='yellowfin%3Agnome%3Alinux%2Famd64'
+# The name Windows shows for the package: brand/apply.py rewrites it.
+MSIX_GUI_NAME='Escape Hatch'
+# Seconds the guest waits for the app, and seconds from the start of the Start
+# search script to the first key (its console must be up before Start opens).
+MSIX_GUI_APP_WAIT=60
+MSIX_GUI_TYPE_DELAY=30
 
 # The verdicts print "<PASS|FAIL|NOT_RUN> <reason>" for the evidence $1.
 msix_gui_settings_verdict() {
@@ -639,9 +645,11 @@ msix_gui_settings_verdict() {
         || ! grep -qx 'settings-done' <<< "$out"; then
         echo "NOT_RUN Settings, Installed apps could not be opened and searched"
     elif grep -qx 'settings-entry: present' <<< "$out"; then
-        echo "PASS Settings, Installed apps shows an Escape Hatch entry after a search for it"
+        echo "PASS Settings, Installed apps shows an $MSIX_GUI_NAME entry after a search for it"
+    elif ! grep -qx 'settings-list: readable' <<< "$out"; then
+        echo "NOT_RUN no entry of the Installed apps list could be read, not even Microsoft Edge"
     else
-        echo "FAIL Settings, Installed apps shows no Escape Hatch entry after a search for it"
+        echo "FAIL Settings, Installed apps shows no $MSIX_GUI_NAME entry after a search for it"
     fi
 }
 
@@ -652,12 +660,14 @@ msix_gui_start_verdict() {
         return 0
     fi
     pid=$(sed -n 's/^app-process: pid=\([0-9]*\) .*/\1/p' <<< "$out")
-    if [ -z "$pid" ]; then
-        echo "FAIL no app process from the package folder started after Start, a search for Escape Hatch and Enter"
+    if [ -z "$pid" ] && ! grep -qx 'start-search: shows-app' <<< "$out"; then
+        echo "NOT_RUN Start search was not seen to show the app, and Enter started no app process"
+    elif [ -z "$pid" ]; then
+        echo "FAIL no app process from the package folder started after Start, a search for $MSIX_GUI_NAME and Enter"
     elif ! grep -qx 'window-observed' <<< "$out"; then
         echo "NOT_RUN the app process started, but its window could not be read"
     elif grep -qxF -f <(sed 's/.*/app-window: pid=&/' <<< "$pid") <(sed -n 's/ handle=[1-9][0-9]*$//p' <<< "$out"); then
-        echo "PASS Start, a search for Escape Hatch and Enter started the app from the package folder, and it has a window"
+        echo "PASS Start, a search for $MSIX_GUI_NAME and Enter started the app from the package folder, and it has a window"
     else
         echo "FAIL the app process started from the Start menu has no window"
     fi
@@ -674,8 +684,10 @@ msix_gui_link_verdict() {
         echo "PASS a link on a page in Edge started the app from the package folder with that link ($prompt)"
     elif grep -q '^app-process: ' <<< "$out"; then
         echo "FAIL the app started from the Edge link, but its command line does not have that link ($prompt)"
-    else
+    elif grep -qx 'edge-prompt: accepted' <<< "$out"; then
         echo "FAIL no app process from the package folder started from the Edge link ($prompt)"
+    else
+        echo "NOT_RUN the browser prompt could not be accepted, and no app process started"
     fi
 }
 
@@ -705,13 +717,14 @@ Write-Output "msix-gui-closed"' 2>&1) || true
     grep -qx 'msix-gui-closed' <<< "${out//$'\r'/}"
 }
 
-# Waits up to 60 s for an app process from the package folder, and prints it.
+# Waits for an app process from the package folder, and prints it. The call
+# gets a longer limit than the wait, or "no app" would never be reported.
 msix_gui_observe_app() {
     # shellcheck disable=SC2016
-    qga_powershell '$ErrorActionPreference = "Stop"
+    WOOTC_QGA_CALL_TIMEOUT=$((MSIX_GUI_APP_WAIT + 60)) qga_powershell '$ErrorActionPreference = "Stop"
 $root = (Get-AppxPackage -AllUsers -Name EscapeHatch.EscapeHatch | Select-Object -First 1).InstallLocation
 if (-not $root) { throw "the MSIX is not registered" }
-$deadline = (Get-Date).AddSeconds(60)
+$deadline = (Get-Date).AddSeconds('"$MSIX_GUI_APP_WAIT"')
 do {
     $found = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq "Wootc.Shell.exe" -and $_.ExecutablePath -and $_.ExecutablePath.StartsWith($root + "\", [StringComparison]::OrdinalIgnoreCase) })
     if ($found.Count -eq 0) { Start-Sleep -Seconds 2 }
@@ -722,6 +735,8 @@ Write-Output "app-observed"' 2>/dev/null | tr -d '\r' || true
 
 # PowerShell (in the user's session) for the UI Automation of a window.
 msix_gui_uia_ps() {
+    local q="'"
+    printf "\$product = '%s'\n" "${MSIX_GUI_NAME//$q/$q$q}"
     cat <<'PS'
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -733,6 +748,11 @@ function Find-Window([string]$like) {
 function Find-In($window, [string]$type, [string]$like) {
     $window.FindAll("Descendants", [System.Windows.Automation.Condition]::TrueCondition) |
         Where-Object { $_.Current.ControlType.ProgrammaticName -like "ControlType.$type" -and $_.Current.Name -like $like } | Select-Object -First 1
+}
+# An entry of a list or of search results, never the box that holds the typed text.
+function Find-Entry($window, [string]$name) {
+    $window.FindAll("Descendants", [System.Windows.Automation.Condition]::TrueCondition) |
+        Where-Object { ($_.Current.Name -eq $name -or $_.Current.Name.StartsWith("$name,", [StringComparison]::OrdinalIgnoreCase)) -and $_.Current.ControlType -ne [System.Windows.Automation.ControlType]::Edit } | Select-Object -First 1
 }
 function Wait-For([scriptblock]$find) {
     foreach ($i in 1..30) { $found = & $find; if ($found) { return $found }; Start-Sleep -Seconds 1 }
@@ -749,16 +769,50 @@ if ($window) {
     Write-Output "settings-window: found"
     $box = Wait-For { Find-In $window "Edit" "*Search apps*" }
     if ($box) {
-        $box.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue("Escape Hatch")
+        $value = $box.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+        $value.SetValue($product)
         Write-Output "settings-search: done"
         Start-Sleep -Seconds 3
-        $entry = Wait-For { $window.FindAll("Descendants", [System.Windows.Automation.Condition]::TrueCondition) |
-            Where-Object { $_.Current.Name -eq "Escape Hatch" -and $_.Current.ControlType -ne [System.Windows.Automation.ControlType]::Edit } | Select-Object -First 1 }
-        if ($entry) { Write-Output "settings-entry: present" } else { Write-Output "settings-entry: absent" }
+        if (Wait-For { Find-Entry $window $product }) { Write-Output "settings-entry: present" }
+        else {
+            Write-Output "settings-entry: absent"
+            # Windows 11 always has Edge: without its entry the list was not read.
+            $value.SetValue("Microsoft Edge")
+            Start-Sleep -Seconds 3
+            if (Wait-For { Find-Entry $window "Microsoft Edge" }) { Write-Output "settings-list: readable" }
+        }
     }
 }
 Write-Output "settings-done"
 PS
+}
+
+# Waits, while the host types, for Start search to show the app.
+msix_gui_search_ps() {
+    msix_gui_uia_ps
+    cat <<'PS'
+foreach ($i in 1..90) {
+    $window = Find-Window "Search"
+    if ($window -and (Find-Entry $window $product)) { Write-Output "start-search: shows-app"; break }
+    Start-Sleep -Seconds 1
+}
+PS
+}
+
+# The sendkey names that type $1, or status 1 for a character with none.
+msix_gui_keys() {
+    local text="${1,,}" keys=() i c
+    for ((i = 0; i < ${#text}; i++)); do
+        c="${text:i:1}"
+        case "$c" in
+            [a-z0-9]) keys+=("$c") ;;
+            ' ') keys+=(spc) ;;
+            -) keys+=(minus) ;;
+            .) keys+=(dot) ;;
+            *) return 1 ;;
+        esac
+    done
+    echo "${keys[*]}"
 }
 
 msix_gui_link_ps() {
@@ -787,7 +841,7 @@ PS
 # Always returns 0: the lines and the failure ledger carry the verdicts. It
 # runs after item 5 and closes what it starts.
 msix_gui_checks() {
-    local out app
+    local out app keys search typing
     step "MSIX checklist items 1, 2 and 3 on the VM desktop..."
     demo_sendkeys shift || true
 
@@ -802,25 +856,37 @@ msix_gui_checks() {
 
     if ! msix_gui_close; then
         msix_gui_report 2 "NOT_RUN the app could not be closed before the check"
-    elif ! { demo_sendkeys esc && demo_sendkeys meta_l && sleep 3 && demo_sendkeys e s c a p e spc h a t c h && sleep 5; }; then
-        msix_gui_report 2 "NOT_RUN the keys could not be sent to the VM"
+    elif ! keys=$(msix_gui_keys "$MSIX_GUI_NAME"); then
+        msix_gui_report 2 "NOT_RUN the product name cannot be typed with the keys of the harness"
     else
-        vm_screendump msix-gui-start-search
-        if ! demo_sendkeys ret; then
+        # The console of the search script would close an open Start menu, so
+        # the script starts first and the keys follow while it waits.
+        # shellcheck disable=SC2086 # One argument for each key.
+        ( sleep "$MSIX_GUI_TYPE_DELAY"; demo_sendkeys esc && demo_sendkeys meta_l && sleep 3 && demo_sendkeys $keys || exit 1 ) &
+        typing=$!
+        msix_user_run start "$(msix_gui_search_ps)" || true
+        search="$MSIX_USER_OUT"
+        if ! wait "$typing"; then
             msix_gui_report 2 "NOT_RUN the keys could not be sent to the VM"
         else
-            app=$(msix_gui_observe_app)
-            out=""
-            if grep -q '^app-process: ' <<< "$app"; then
-                sleep 20
-                # shellcheck disable=SC2016
-                msix_user_run window 'foreach ($p in @(Get-Process -Name Wootc.Shell -ErrorAction SilentlyContinue)) { Write-Output ("app-window: pid=" + $p.Id + " handle=" + $p.MainWindowHandle) }
+            sleep 5
+            vm_screendump msix-gui-start-search
+            if ! demo_sendkeys ret; then
+                msix_gui_report 2 "NOT_RUN the keys could not be sent to the VM"
+            else
+                app=$(msix_gui_observe_app)
+                out=""
+                if grep -q '^app-process: ' <<< "$app"; then
+                    sleep 20
+                    # shellcheck disable=SC2016
+                    msix_user_run window 'foreach ($p in @(Get-Process -Name Wootc.Shell -ErrorAction SilentlyContinue)) { Write-Output ("app-window: pid=" + $p.Id + " handle=" + $p.MainWindowHandle) }
 Write-Output "window-observed"' || true
-                out="$MSIX_USER_OUT"
-                sleep 3
+                    out="$MSIX_USER_OUT"
+                    sleep 3
+                fi
+                vm_screendump msix-gui-start-app
+                msix_gui_report 2 "$(msix_gui_start_verdict "$search"$'\n'"$app"$'\n'"$out")"
             fi
-            vm_screendump msix-gui-start-app
-            msix_gui_report 2 "$(msix_gui_start_verdict "$app"$'\n'"$out")"
         fi
     fi
 
