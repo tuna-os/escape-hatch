@@ -62,6 +62,11 @@ def _target_reference(target_id: str, platform: str) -> str:
     return f"ghcr.io/tuna-os/{variant}:{flavor}"
 
 
+def catalog_reference(target_id: str) -> str:
+    """The image of a Linux target id of any platform."""
+    return _target_reference(target_id, target_id.rsplit(":", 1)[-1])
+
+
 class Rules:
     def __init__(self, policy: Policy | None = None, catalog_path: str = CATALOG_PATH, platform: str = "") -> None:
         self.policy = policy  # None: not loaded yet

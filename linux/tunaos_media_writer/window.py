@@ -4,7 +4,6 @@ USB installer) or MigrateFlow (move this computer to a new system)."""
 
 from __future__ import annotations
 
-import json
 
 import gi
 
@@ -17,7 +16,7 @@ from . import APP_ID, logos, strings
 from .catalog import Target, host_platform
 from .controller import Controller, DriveChoice
 from .custom_image import default_signer
-from .flow import DriveDestination, FileDestination, Flow, Notice, Part, Source, Stage, Step, error_text
+from .flow import DriveDestination, FileDestination, Flow, Notice, Part, Source, Stage, Step, error_text, load_request
 from .migrate import RUN_STAGE_COUNT, MigrateFlow, MigrateStep, Offer, Unavailable
 from .migrate_controller import MigrateController
 from .modes import Mode, Modes
@@ -214,6 +213,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._render_drives(controller.drives)
         self._render(flow)
         self._render_mode(modes.mode)
+        self._apply_policy()  # until the policy is here, no mode takes a click
         flow.rules.when_loaded(self._apply_policy)
 
     # -- the organization's policy -----------------------------------
@@ -897,8 +897,7 @@ class MainWindow(Adw.ApplicationWindow):
         try:
             if not path:
                 raise ValueError("no local path")
-            with open(path, encoding="utf-8") as fh:
-                source = Source.from_request(path, json.load(fh))
+            source = load_request(path)
         except (OSError, ValueError) as exc:
             self.controller.details.append(f"{path}: {exc}")
             self.toasts.add_toast(Adw.Toast(title=strings.REQUEST_UNREADABLE))

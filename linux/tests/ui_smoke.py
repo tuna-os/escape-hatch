@@ -19,6 +19,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import tempfile
 import time
 from urllib.parse import quote
@@ -58,6 +59,14 @@ from gi.repository import Gdk, GLib, Graphene  # noqa: E402
 TIMEOUT = 60
 LAUNCH_TARGET = "yellowfin:gnome:linux/amd64"  # the catalog default: step 1 looks as without a link
 LINK_TARGET = "yellowfin:kde:linux/amd64"
+_policy_gate = threading.Event()
+
+
+def load_policy() -> Policy:
+    """Empty, never the host's /etc, and held until the walk has looked at
+    the window without it."""
+    _policy_gate.wait(TIMEOUT)
+    return Policy()
 
 
 def launch_again(*args: str) -> subprocess.Popen:
@@ -105,6 +114,11 @@ def scenario(app: Application, out: str):
     shown = []
     add_toast = win.toasts.add_toast
     win.toasts.add_toast = lambda toast: (toasts.append(toast.get_title()), shown.append(toast), add_toast(toast))
+
+    # Until the policy is here, neither choice of the start page takes a click.
+    assert not flow.rules.loaded
+    assert not any(row.get_sensitive() for row in win.mode_rows.values())
+    _policy_gate.set()
 
     # Started with --target: the linked system is picked; step 2 waits for the user.
     yield lambda: flow.step is Step.DESTINATION
@@ -569,7 +583,7 @@ def main() -> int:
     os.makedirs(out, exist_ok=True)
     print(f"testing {tunaos_media_writer.__file__}", flush=True)
 
-    app = Application(load_policy=Policy)  # empty: never the host's /etc
+    app = Application(load_policy=load_policy)
     state = {"steps": None, "wait": None, "since": 0.0, "deadline": 0.0, "failed": None}
 
     def tick() -> bool:

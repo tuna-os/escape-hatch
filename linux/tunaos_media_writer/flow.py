@@ -19,7 +19,7 @@ from .catalog import DEFAULT_EDITION, DEFAULT_HARDWARE, Catalog, Target, host_pl
 from .custom_image import valid_image
 from .policy import Policy
 from .protocol import Drive
-from .rules import Rules, full_reference
+from .rules import Rules, catalog_reference, full_reference
 
 # A manifest digest pins the exact image bytes a cell link means.
 _DIGEST = re.compile(r"sha256:[0-9a-fA-F]{64}")
@@ -255,6 +255,25 @@ def _pins_image(data: dict) -> bool:
         key.casefold().endswith("digest") and value not in (None, "") for key, value in inputs.items())
 
 
+def _unique_keys(pairs: list[tuple[str, object]]) -> dict:
+    keys = dict(pairs)
+    if len(keys) != len(pairs):
+        raise ValueError("repeated key")
+    return keys
+
+
+def load_request(path: str) -> Source:
+    """The build-request.json at path. Raises OSError or ValueError. A
+    repeated key is refused: this app would keep the last value, and the
+    helper keeps an earlier string when the last one is null."""
+    with open(path, encoding="utf-8") as fh:
+        try:
+            data = json.load(fh, object_pairs_hook=_unique_keys)
+        except RecursionError as exc:
+            raise ValueError("nested too deeply") from exc
+    return Source.from_request(path, data)
+
+
 @dataclass(frozen=True)
 class DriveDestination:
     drive: Drive
@@ -434,12 +453,15 @@ class Flow:
 
     @property
     def can_type_image(self) -> bool:
-        """Some image that a person can type is allowed."""
+        """Some image that a person can type is allowed. The helper does not
+        build a typed image of the catalog, so those do not count."""
         if not self.rules.limited:
             return True
-        targets = self.offered.targets if self.catalog is not None else ()
-        refs = self.rules.listed_references | {t.image for t in targets}
-        return any(valid_image(ref) and self.rules.allows(ref) for ref in refs)
+        refs = self.rules.listed_references
+        if self.catalog is not None:
+            refs -= {full_reference(t.image) for t in self.catalog.targets}
+            refs -= set(map(catalog_reference, self.catalog.withheld))
+        return any(map(valid_image, refs))
 
     def refusal(self, source: Source) -> Notice | None:
         """Why the policy does not let this app install source, or None."""
@@ -477,8 +499,7 @@ class Flow:
         if not source.request_path or not self.rules.limited:
             return False
         try:
-            with open(source.request_path, encoding="utf-8") as fh:
-                return Source.from_request(source.request_path, json.load(fh)) != source
+            return load_request(source.request_path) != source
         except (OSError, ValueError):
             return True
 

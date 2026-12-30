@@ -14,7 +14,7 @@ from test_controller import controller
 
 from tunaos_media_writer import strings
 from tunaos_media_writer.catalog import Base, Catalog, Desktop, InstallerPin, Target
-from tunaos_media_writer.flow import FileDestination, Flow, Notice, Source, Step
+from tunaos_media_writer.flow import FileDestination, Flow, Notice, Source, Step, load_request
 from tunaos_media_writer.host import Host
 from tunaos_media_writer.migrate import MigrateFlow, MigrateStep, load_offers
 from tunaos_media_writer.migrate_controller import MigrateController
@@ -193,8 +193,11 @@ def test_nothing_allowed_offers_nothing():
 
 def test_the_typed_image_entry_is_off_when_it_cannot_succeed():
     assert App(Policy()).flow.can_type_image
-    assert App(only("yellowfin-kde")).flow.can_type_image
+    # The helper refuses to build a typed image of the catalog.
+    for entry in (KDE, KDE_REF, "yellowfin-kde", "tuna-os/yellowfin:kde"):
+        assert not App(only(entry)).flow.can_type_image, entry
     assert App(only("ghcr.io/fake/own-os:latest")).flow.can_type_image
+    assert App(only(KDE_REF, "ghcr.io/fake/own-os")).flow.can_type_image
 
 
 @pytest.mark.parametrize("cell,digest", [(PIN.ref, DIGEST), ("", "")])
@@ -222,11 +225,6 @@ def request(tmp_path, **fields):
     return str(path)
 
 
-def from_request(path):
-    with open(path, encoding="utf-8") as fh:
-        return Source.from_request(path, json.load(fh))
-
-
 @pytest.mark.parametrize("fields,allowed", [
     ({"image": KDE_REF}, True),
     ({"image": "tuna-os/yellowfin:kde"}, True),  # the helper reads it from ghcr.io
@@ -237,7 +235,7 @@ def from_request(path):
 def test_a_request_file_obeys_the_limit(tmp_path, fields, allowed):
     flow = Flow(rules=Rules(only(KDE_REF)))
     flow.catalog_loaded(catalog(PIN))
-    flow.choose(from_request(request(tmp_path, **fields)))
+    flow.choose(load_request(request(tmp_path, **fields)))
     assert (flow.step is Step.DESTINATION) is allowed
     assert flow.take_notice() is (None if allowed else Notice.NOT_ALLOWED)
 
@@ -246,14 +244,14 @@ def test_a_request_file_obeys_the_limit(tmp_path, fields, allowed):
 def test_a_request_file_with_a_key_that_the_helper_reads_differently(tmp_path, key):
     # Go matches JSON keys without case; this app does not.
     with pytest.raises(ValueError):
-        from_request(request(tmp_path, image=KDE_REF, **{key: GNOME_REF}))
+        load_request(request(tmp_path, image=KDE_REF, **{key: GNOME_REF}))
 
 
 def test_a_request_file_that_changed_is_refused_at_the_start(tmp_path):
     flow = Flow(rules=Rules(only(KDE_REF)))
     flow.catalog_loaded(catalog())
     path = request(tmp_path, image=KDE_REF)
-    flow.choose(from_request(path))
+    flow.choose(load_request(path))
     request(tmp_path, image=GNOME_REF)
     assert not flow.start(FileDestination(str(tmp_path / "out.iso")))
     assert flow.take_notice() is Notice.NOT_ALLOWED and flow.step is Step.DESTINATION
@@ -356,10 +354,9 @@ def test_every_form_counts_without_a_target_of_the_writer(tmp_path, entry):
     assert rules.allows(KDE_REF) and not rules.allows(GNOME_REF)
     flow = Flow(rules=rules)
     flow.catalog_loaded(catalog())
-    assert flow.can_type_image
     signed = Source(label="x", save_name="x.iso", image=KDE_REF, ref=KDE_REF)
     listing = Source(label="x", save_name="x.iso", bootables="fake/kde", ref=KDE_REF)
-    for source in (signed, listing, from_request(request(tmp_path, image=KDE_REF))):
+    for source in (signed, listing, load_request(request(tmp_path, image=KDE_REF))):
         assert flow.refusal(source) is None
 
 
@@ -402,7 +399,7 @@ def test_a_reference_without_a_tag_means_latest(tmp_path, entry, typed):
     ctl._spawn = lambda args, *_a, **_k: ran.append(args) or object()
     ctl.open_image(typed, "fake/own-os")
     assert ran and flow.take_notice() is Notice.IMAGE_CHECKING
-    assert flow.refusal(from_request(request(tmp_path, image=typed))) is None
+    assert flow.refusal(load_request(request(tmp_path, image=typed))) is None
     assert not flow.rules.allows("ghcr.io/fake/own-os:other")
 
 
@@ -455,7 +452,7 @@ OTHER = "sha256:" + "c" * 64
     {"registry": "https://registry.example"},
 ])
 def test_a_request_file_cannot_pin_what_installs_under_a_limit(tmp_path, fields):
-    source = from_request(request(tmp_path, image=KDE_REF, **fields))
+    source = load_request(request(tmp_path, image=KDE_REF, **fields))
     for policy, refused in ((only(KDE_REF), Notice.NOT_ALLOWED), (Policy(), None)):
         flow = Flow(rules=Rules(policy))
         flow.catalog_loaded(catalog())
@@ -471,19 +468,19 @@ def test_a_request_file_cannot_pin_what_installs_under_a_limit(tmp_path, fields)
 def test_a_request_file_that_pins_nothing(tmp_path, fields):
     flow = Flow(rules=Rules(only(KDE_REF)))
     flow.catalog_loaded(catalog())
-    assert flow.refusal(from_request(request(tmp_path, image=KDE_REF, **fields))) is None
+    assert flow.refusal(load_request(request(tmp_path, image=KDE_REF, **fields))) is None
 
 
 @pytest.mark.parametrize("key", ["Registry", "ResolvedInputs", "resolvedinputs"])
 def test_a_request_file_with_a_pin_key_that_the_helper_reads_differently(tmp_path, key):
     with pytest.raises(ValueError):
-        from_request(request(tmp_path, image=KDE_REF, **{key: ""}))
+        load_request(request(tmp_path, image=KDE_REF, **{key: ""}))
 
 
 def test_a_request_file_with_the_cell_of_another_allowed_image(tmp_path):
     flow = Flow(rules=Rules(only(KDE_REF, GNOME_REF)))
     flow.catalog_loaded(catalog(PIN))
-    source = from_request(request(tmp_path, image=GNOME_REF, cell=PIN.ref, digest=DIGEST))
+    source = load_request(request(tmp_path, image=GNOME_REF, cell=PIN.ref, digest=DIGEST))
     assert flow.refusal(source) is Notice.NOT_ALLOWED
 
 
@@ -505,3 +502,45 @@ def test_an_untested_default_image_is_still_preselected():
     offered = flow.offered
     assert offered.default_desktop("linux/amd64") == "kde"
     assert offered.default_base_for("kde", "linux/amd64") == "yellowfin"
+
+
+# -- a request file that the helper reads differently -------------------
+@pytest.mark.parametrize("fields", [
+    # Python keeps the last value; Go leaves a string as it is on null.
+    f'"image": "{KDE_REF}", "cell": "ghcr.io/x/other:y", "cell": null',
+    f'"image": "{GNOME_REF}", "image": null',
+    f'"image": "{KDE_REF}", "registry": "https://registry.example", "registry": null',
+    f'"image": "{KDE_REF}", "resolvedInputs": {{"indexDigest": "{DIGEST}", "indexDigest": null}}',
+])
+def test_a_request_file_with_a_repeated_key(tmp_path, fields):
+    path = tmp_path / "request.json"
+    path.write_text(f'{{"schemaVersion": 1, {fields}}}', encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_request(str(path))
+
+
+def test_a_request_file_nested_too_deep(tmp_path):
+    path = tmp_path / "request.json"
+    path.write_text("[" * 100_000, encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_request(str(path))
+
+
+def test_a_request_file_that_gained_a_repeated_key_is_refused_at_the_start(tmp_path):
+    flow = Flow(rules=Rules(only(KDE_REF)))
+    flow.catalog_loaded(catalog())
+    path = request(tmp_path, image=KDE_REF)
+    flow.choose(load_request(path))
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(f'{{"schemaVersion": 1, "image": "{KDE_REF}", "cell": "ghcr.io/x/other:y", "cell": null}}')
+    assert not flow.start(FileDestination(str(tmp_path / "out.iso")))
+    assert flow.take_notice() is Notice.NOT_ALLOWED and flow.step is Step.DESTINATION
+
+
+def test_the_typed_image_entry_does_not_count_a_withheld_target():
+    # It is not in the list, and the helper still reads it as a TunaOS image.
+    held = catalog()
+    held.withheld = {"skipjack:kde:linux/amd64": "It failed."}
+    app = App(only("ghcr.io/tuna-os/skipjack:kde"), loaded_catalog=False)
+    app.flow.catalog_loaded(held)
+    assert not app.flow.can_type_image
