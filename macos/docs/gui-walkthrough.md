@@ -37,7 +37,9 @@ The start page has two rows, the same as in the Linux app. Select **Move This
 Computer to a New System**. **Write a USB Installer** makes a USB stick for a
 different computer. Its first page lists the desktops of the
 [Bootables](https://bootables.org) catalog. When you pick one, the window
-takes the logo and the color of that system.
+takes the logo and the color of that system. The **ARM Computers** row at the
+end of the list makes an installer for a computer with an ARM processor. It
+offers TunaOS systems only.
 
 The next page, **What Will Happen**, lists the steps. macOS stays installed.
 The system you choose downloads on first start-up, not now. The final step
