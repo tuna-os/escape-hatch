@@ -330,10 +330,13 @@ class FailureReportingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             old = Path(tmp) / 'msix-checklist.txt'
             old.write_text('6=PASS\n')
+            reasons = Path(tmp) / 'msix-checklist-reasons.txt'
+            reasons.write_text('6=PASS from another run\n')
             result = subprocess.run(['bash', '-euc', '\n'.join([*lines, 'echo "$WOOTC_MSIX_CHECKLIST"'])],
                                     env=dict(os.environ, ARTIFACT_DIR=tmp), text=True, capture_output=True)
             self.assertEqual(result.stdout.strip(), str(old), result.stderr)
             self.assertFalse(old.exists())
+            self.assertFalse(reasons.exists())
 
     def test_nonzero_run_annotation_names_the_step_and_first_ledger_entry(self):
         reporter = ROOT / 'tests/e2e/lib/result-runner.sh'
@@ -947,10 +950,86 @@ class MsixGuiCheckTests(unittest.TestCase):
                 (window + 'settings-failed: set-text\nsettings-done', 'set-text'),
                 (searched + 'settings-entry: absent\nsettings-failed: set-text\nsettings-done', 'set-text'),
                 (searched + 'settings-entry: absent\nsettings-done', 'list-not-readable'),
+                (searched + 'settings-failed: read-list\nsettings-done', 'list-not-readable'),
                 (searched, 'list-not-readable')):
             with self.subTest(out=out):
                 result = msix_shell('set -euo pipefail; msix_gui_settings_verdict "$OUT"', OUT=out)
                 self.assertEqual(result.stdout.split()[:2], ['NOT_RUN', f'step={step}:'], result.stderr)
+
+    # Stands in for UI Automation, which only Windows has. $env:FAULT says what
+    # breaks. An element tree that changes under a read throws.
+    SETTINGS_FAKES = r'''
+function El($type, $name) { [pscustomobject]@{ Current = [pscustomobject]@{ ControlType = [pscustomobject]@{ ProgrammaticName = "ControlType.$type" }; Name = $name; AutomationId = "" } } }
+$tree = [pscustomobject]@{}
+$tree | Add-Member ScriptMethod FindAll { El "Button" "Back"; El "Text" ""; El "Text" "Apps heading"; El "ListItem" "Some App, 1.0"; El "Edit" "Search apps" }
+$Automation = [pscustomobject]@{ RootElement = $tree }
+$script:calls = @{}
+function Test-Fault([string]$step) {
+    $script:calls[$step]++
+    if ($env:FAULT -eq "$step-throws" -or ($env:FAULT -eq "$step-flaky" -and $script:calls[$step] -le 2)) { throw "gone: $step" }
+}
+function Start-Sleep { }
+function Start-Process { Test-Fault "start" }
+function Find-Window { Test-Fault "window"; $tree }
+function Find-SearchBox { $tree }
+function Set-Search($box, [string]$text) { if ($text -eq "Microsoft Edge") { Test-Fault "set-edge" } else { Test-Fault "set" } }
+function Find-Entry($window, [string]$name) {
+    if ($name -eq "Microsoft Edge") { Test-Fault "edge"; if ($env:FAULT -ne "edge-missing") { $true } }
+    else { Test-Fault "entry"; if ($env:FAULT -notlike "*edge*" -and $env:FAULT -ne "entry-flaky") { $true } }
+}
+'''
+
+    def settings_run(self, fault):
+        script = msix_shell('msix_gui_settings_ps').stdout
+        script = re.sub(r'(?m)^(Add-Type|\$Automation =).*\n', '', script)
+        script = script.replace('[System.Windows.Automation.Condition]::TrueCondition', '$null')
+        script = script.replace('$Automation::RootElement', '$Automation.RootElement')
+        head, start, flow = script.partition('Start-Process "ms-settings:appsfeatures"')
+        self.assertTrue(start)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'settings.ps1'
+            path.write_text(head + self.SETTINGS_FAKES + start + flow)
+            result = subprocess.run(['pwsh', '-NoProfile', '-File', str(path)], text=True, capture_output=True,
+                                    env=dict(os.environ, FAULT=fault), timeout=120)
+        verdict = msix_shell('set -euo pipefail; msix_gui_settings_verdict "$OUT"', OUT=result.stdout)
+        return ' '.join(verdict.stdout.split()[:2]), result.stdout
+
+    @unittest.skipUnless(shutil.which('pwsh'), 'pwsh not installed')
+    def test_each_settings_failure_names_its_step_and_keeps_its_cause(self):
+        for fault, step, cause in (
+                ('start-throws', 'window', 'gone: start'),
+                ('window-throws', 'window', 'gone: window'),
+                ('set-throws', 'set-text', 'gone: set'),
+                ('entry-throws', 'list-not-readable', 'gone: entry'),
+                ('set-edge-throws', 'set-text', 'gone: set-edge'),
+                ('edge-throws', 'list-not-readable', 'gone: edge'),
+                ('edge-missing', 'list-not-readable', None)):
+            with self.subTest(fault):
+                verdict, out = self.settings_run(fault)
+                self.assertEqual(verdict, f'NOT_RUN step={step}:', out)
+                # Before a window there is no tree to list.
+                if fault != 'start-throws':
+                    self.assertIn('settings-diag: candidates=', out)
+                if cause:
+                    self.assertRegex(out, rf'(?m)^settings-diag: error=.*{cause}')
+
+    @unittest.skipUnless(shutil.which('pwsh'), 'pwsh not installed')
+    def test_a_list_that_cannot_be_read_shows_what_the_page_has(self):
+        _, out = self.settings_run('edge-missing')
+        entries = [line for line in out.splitlines() if line.startswith('settings-diag: type=')]
+        # The list entries first, so that the limit of 30 does not cut them off.
+        self.assertIn('type=ControlType.ListItem name=Some App, 1.0 ', entries[0])
+        self.assertIn('name=Apps heading ', out)
+        self.assertNotIn('type=ControlType.Text name= ', out)
+
+    @unittest.skipUnless(shutil.which('pwsh'), 'pwsh not installed')
+    def test_a_settings_tree_that_settles_is_read_again(self):
+        for fault, verdict in (('', 'PASS'), ('window-flaky', 'PASS'),
+                               # Read cleanly after the errors, and not there.
+                               ('entry-flaky', 'FAIL'), ('edge-flaky', 'FAIL')):
+            with self.subTest(fault=fault):
+                seen, out = self.settings_run(fault)
+                self.assertEqual(seen.split()[0], verdict, out)
 
     def test_the_settings_diagnostics_are_kept_and_bounded(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1296,6 +1375,17 @@ class MsixUpdateTests(unittest.TestCase):
         script = msix_shell('msix_update_prepare_ps').stdout
         self.assertIn('before-recovery-task: ', script)
         self.assertIn('"wootc-recovery","wootc-recovery-prompt"', script)
+
+    @unittest.skipUnless(shutil.which('pwsh'), 'pwsh not installed')
+    def test_a_task_that_cannot_be_read_leaves_its_error_in_the_task_lines(self):
+        script = msix_shell('msix_recovery_tasks_ps before-').stdout
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'tasks.ps1'
+            path.write_text('$ErrorActionPreference = "Stop"\nfunction Get-ScheduledTask { throw "access`ndenied" }\n' + script)
+            out = subprocess.run(['pwsh', '-NoProfile', '-File', str(path)], text=True, capture_output=True,
+                                 timeout=120).stdout.splitlines()
+        self.assertEqual(out, [f'before-recovery-task-error: {name} access denied'
+                               for name in ('wootc-recovery', 'wootc-recovery-prompt')])
 
     def test_the_task_lines_of_before_and_after_are_kept(self):
         with tempfile.TemporaryDirectory() as tmp:

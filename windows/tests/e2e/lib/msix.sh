@@ -653,6 +653,8 @@ msix_gui_settings_verdict() {
         echo "NOT_RUN step=window: the Settings window was not found"
     elif grep -qx 'settings-failed: set-text' <<< "$out"; then
         echo "NOT_RUN step=set-text: the text of the search box of Installed apps could not be set"
+    elif grep -qx 'settings-failed: read-list' <<< "$out"; then
+        echo "NOT_RUN step=list-not-readable: an error stopped the read of the Installed apps list"
     elif ! grep -qx 'settings-search: done' <<< "$out"; then
         echo "NOT_RUN step=search-box: the search box of Installed apps was not found"
     elif ! grep -qx 'settings-done' <<< "$out"; then
@@ -788,12 +790,16 @@ function Limit([string]$text) {
     $text = $text -replace "\s+", " "
     $text.Substring(0, [Math]::Min(80, $text.Length))
 }
-# At most 30 candidates, for a run that could not drive the page.
-function Write-Diag($root, [string]$scope, [string]$problem) {
+# At most 30 candidates, for a run that could not drive the page. With -entries
+# they are the list entries and then the other named elements.
+function Write-Diag($root, [string]$scope, [string]$problem, [switch]$entries) {
     if ($problem) { Write-Output ("settings-diag: error=" + (Limit $problem)) }
     try {
         $found = @($root.FindAll($scope, [System.Windows.Automation.Condition]::TrueCondition))
-        if ($scope -eq "Descendants") {
+        if ($entries) {
+            $found = @($found | Where-Object { $_.Current.ControlType.ProgrammaticName -eq "ControlType.ListItem" }) +
+                @($found | Where-Object { $_.Current.ControlType.ProgrammaticName -ne "ControlType.ListItem" -and $_.Current.Name })
+        } elseif ($scope -eq "Descendants") {
             $found = @($found | Where-Object { $_.Current.ControlType.ProgrammaticName -match "Edit|ComboBox" -or $_.Current.Name -like "*Search*" -or $_.Current.AutomationId -like "*Search*" })
         }
         Write-Output ("settings-diag: candidates=" + $found.Count)
@@ -805,39 +811,56 @@ function Write-Diag($root, [string]$scope, [string]$problem) {
 function Set-Search($box, [string]$text) {
     $box.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($text)
 }
+# An error that no step below expects still reaches the reasons file.
+trap { Write-Output ("settings-diag: error=" + (Limit $_.Exception.Message)); Write-Output "settings-done"; exit 1 }
+# Waits as Wait-For does, and reads again after an error. $script:problem keeps
+# the error of the last read, and is empty when that read was clean.
+# Its parameter is not $find: Wait-For has one, which would hide it.
+function Wait-Read([scriptblock]$read) {
+    $script:problem = ""
+    Wait-For { try { & $read; $script:problem = "" } catch { $script:problem = $_.Exception.Message } }
+}
 Start-Process "ms-settings:appsfeatures"
-$window = Wait-For { Find-Window "Settings" }
+$window = Wait-Read { Find-Window "Settings" }
 if ($window) {
     Write-Output "settings-window: found"
     # The page loads after its window appears; a tree that still changes throws.
-    $problem = ""
-    $box = Wait-For { try { Find-SearchBox $window } catch { $script:problem = $_.Exception.Message } }
+    $box = Wait-Read { Find-SearchBox $window }
     if ($box) {
         try {
             Set-Search $box $product
             Write-Output "settings-search: done"
-            Start-Sleep -Seconds 3
         } catch {
             Write-Output "settings-failed: set-text"
             Write-Diag $window "Descendants" $_.Exception.Message
             Write-Output "settings-done"
             return
         }
-        if (Wait-For { Find-Entry $window $product }) { Write-Output "settings-entry: present" }
-        else {
+        Start-Sleep -Seconds 3
+        if (Wait-Read { Find-Entry $window $product }) { Write-Output "settings-entry: present" }
+        elseif ($script:problem) {
+            # Not read is not absent.
+            Write-Output "settings-failed: read-list"
+            Write-Diag $window "Descendants" $script:problem -entries
+        } else {
             Write-Output "settings-entry: absent"
             # Windows 11 always has Edge: without its entry the list was not read.
+            $set = $false
             try {
                 Set-Search $box "Microsoft Edge"
-                Start-Sleep -Seconds 3
-                if (Wait-For { Find-Entry $window "Microsoft Edge" }) { Write-Output "settings-list: readable" }
+                $set = $true
             } catch {
                 Write-Output "settings-failed: set-text"
                 Write-Diag $window "Descendants" $_.Exception.Message
             }
+            if ($set) {
+                Start-Sleep -Seconds 3
+                if (Wait-Read { Find-Entry $window "Microsoft Edge" }) { Write-Output "settings-list: readable" }
+                else { Write-Diag $window "Descendants" $script:problem -entries }
+            }
         }
-    } else { Write-Diag $window "Descendants" $problem }
-} else { Write-Diag $Automation::RootElement "Children" "" }
+    } else { Write-Diag $window "Descendants" $script:problem }
+} else { Write-Diag $Automation::RootElement "Children" $script:problem }
 Write-Output "settings-done"
 PS
 }
@@ -1127,10 +1150,12 @@ PS
 msix_recovery_tasks_ps() {
     sed "s/@P@/${1:-}/" <<'PS'
 foreach ($name in "wootc-recovery","wootc-recovery-prompt") {
-    $task = Get-ScheduledTask -TaskName $name -TaskPath "\" -ErrorAction SilentlyContinue
-    if ($null -eq $task) { Write-Output ("@P@recovery-task-missing: " + $name); continue }
-    $actions = @($task.Actions)
-    Write-Output ("@P@recovery-task: " + $name + " actions=" + $actions.Count + " execute=" + $actions[0].Execute + " arguments=" + $actions[0].Arguments)
+    try {
+        $task = Get-ScheduledTask -TaskName $name -TaskPath "\" -ErrorAction SilentlyContinue
+        if ($null -eq $task) { Write-Output ("@P@recovery-task-missing: " + $name); continue }
+        $actions = @($task.Actions)
+        Write-Output ("@P@recovery-task: " + $name + " actions=" + $actions.Count + " execute=" + $actions[0].Execute + " arguments=" + $actions[0].Arguments)
+    } catch { Write-Output ("@P@recovery-task-error: " + $name + " " + ($_.Exception.Message -replace "\s+", " ")) }
 }
 PS
 }
