@@ -40,6 +40,8 @@ type customImageError struct {
 	Kind    string `json:"kind"`
 	Message string `json:"message"`
 	Reason  string `json:"reason"`
+	// SignedBy is the repository that should have signed the image.
+	SignedBy string `json:"signedBy"`
 }
 
 func (e *customImageError) Error() string { return e.Message }
@@ -130,16 +132,25 @@ var mediaHelperPath = func() (string, error) {
 	return filepath.Join(filepath.Dir(exe), name), nil
 }
 
+// foundMediaHelper is mediaHelperPath for a helper that exists.
+func foundMediaHelper() (string, error) {
+	helper, err := mediaHelperPath()
+	if err != nil {
+		return "", fmt.Errorf("finding the image check: %w", err)
+	}
+	if _, err := os.Stat(helper); err != nil {
+		return "", fmt.Errorf("the image check (%s) is missing; install the app again", filepath.Base(helper))
+	}
+	return helper, nil
+}
+
 // helperCheckImage runs `tunaos-media-helper check-image` and reads its JSON
 // Lines answer. Anything but one well-formed `signature` event for this
 // image and signer is a refusal: the check fails closed.
 func helperCheckImage(ctx context.Context, imageRef string, signer customImageSigner) (checkedImage, error) {
-	helper, err := mediaHelperPath()
+	helper, err := foundMediaHelper()
 	if err != nil {
-		return checkedImage{}, fmt.Errorf("finding the image check: %w", err)
-	}
-	if _, err := os.Stat(helper); err != nil {
-		return checkedImage{}, fmt.Errorf("the image check (%s) is missing; install the app again", filepath.Base(helper))
+		return checkedImage{}, err
 	}
 	var stdout bytes.Buffer
 	args := []string{"check-image", "--image", imageRef}
@@ -162,7 +173,6 @@ func helperCheckImage(ctx context.Context, imageRef string, signer customImageSi
 
 // parseCheckImageOutput is the testable core of helperCheckImage.
 func parseCheckImageOutput(out []byte, runErr error, imageRef string, signer customImageSigner) (checkedImage, error) {
-	var found *checkedImage
 	repository, valid := signer.repository()
 	if !valid {
 		return checkedImage{}, errors.New("the image check needs exactly one valid signer")
@@ -176,6 +186,35 @@ func parseCheckImageOutput(out []byte, runErr error, imageRef string, signer cus
 	} else if _, branch, hasBranch := strings.Cut(signer.SignedBy, "@"); hasBranch {
 		expectedBranch = branch
 	}
+	found, _, err := readCheckImageEvents(out, runErr)
+	if err != nil {
+		return checkedImage{}, err
+	}
+	keySHA256Matches := found.KeySHA256 == expectedKeySHA256
+	if expectedKeySHA256 != "" {
+		keySHA256Matches = keyHashPattern.MatchString(found.KeySHA256) &&
+			strings.EqualFold(found.KeySHA256, expectedKeySHA256)
+	}
+	if found.Image != imageRef || !strings.EqualFold(found.SignedBy, repository) ||
+		found.Method != expectedMethod || found.Branch != expectedBranch ||
+		found.KeyPath != expectedKeyPath || !keySHA256Matches ||
+		!digestPattern.MatchString(found.PlatformDigest) {
+		return checkedImage{}, errors.New("the image check did not match the requested image and signer")
+	}
+	return *found, nil
+}
+
+// checkedListing is the helper's `bootables` event.
+type checkedListing struct {
+	Listing string `json:"listing"`
+	Image   string `json:"image"`
+}
+
+// readCheckImageEvents reads the JSON Lines of `check-image`: exactly one
+// `signature` event of a run that succeeded, and its `bootables` event if any.
+func readCheckImageEvents(out []byte, runErr error) (*checkedImage, *checkedListing, error) {
+	var found *checkedImage
+	var listed *checkedListing
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	for sc.Scan() {
@@ -193,41 +232,39 @@ func parseCheckImageOutput(out []byte, runErr error, imageRef string, signer cus
 		case "error":
 			var e customImageError
 			if err := json.Unmarshal(line, &e); err != nil || e.Message == "" {
-				return checkedImage{}, errors.New("the image check failed")
+				return nil, nil, errors.New("the image check failed")
 			}
-			return checkedImage{}, &e
+			return nil, nil, &e
 		case "signature":
 			if found != nil {
-				return checkedImage{}, errors.New("the image check returned more than one signature")
+				return nil, nil, errors.New("the image check returned more than one signature")
 			}
 			var c checkedImage
 			if err := json.Unmarshal(line, &c); err != nil {
-				return checkedImage{}, fmt.Errorf("reading the image check: %w", err)
+				return nil, nil, fmt.Errorf("reading the image check: %w", err)
 			}
 			found = &c
+		case "bootables":
+			if listed != nil {
+				return nil, nil, errors.New("the image check returned more than one listing")
+			}
+			var l checkedListing
+			if err := json.Unmarshal(line, &l); err != nil {
+				return nil, nil, fmt.Errorf("reading the image check: %w", err)
+			}
+			listed = &l
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return checkedImage{}, fmt.Errorf("reading the image check: %w", err)
+		return nil, nil, fmt.Errorf("reading the image check: %w", err)
 	}
 	if runErr != nil {
-		return checkedImage{}, fmt.Errorf("the image check failed: %w", runErr)
+		return nil, nil, fmt.Errorf("the image check failed: %w", runErr)
 	}
 	if found == nil {
-		return checkedImage{}, errors.New("the image check gave no answer")
+		return nil, nil, errors.New("the image check gave no answer")
 	}
-	keySHA256Matches := found.KeySHA256 == expectedKeySHA256
-	if expectedKeySHA256 != "" {
-		keySHA256Matches = keyHashPattern.MatchString(found.KeySHA256) &&
-			strings.EqualFold(found.KeySHA256, expectedKeySHA256)
-	}
-	if found.Image != imageRef || !strings.EqualFold(found.SignedBy, repository) ||
-		found.Method != expectedMethod || found.Branch != expectedBranch ||
-		found.KeyPath != expectedKeyPath || !keySHA256Matches ||
-		!digestPattern.MatchString(found.PlatformDigest) {
-		return checkedImage{}, errors.New("the image check did not match the requested image and signer")
-	}
-	return *found, nil
+	return found, listed, nil
 }
 
 // pinnedRef is imageRef's repository at digest: what the engine downloads
@@ -243,8 +280,9 @@ func pinnedRef(imageRef, digest string) (string, error) {
 	return host + "/" + repo + "@" + digest, nil
 }
 
-// imageSources says which images this installer trusts without a signature
-// check. A nil reader is a source that holds no image.
+// imageSources says which images need no signer from the caller. The engine
+// still checks an image of its own catalog, with the signer that Bootables
+// names (catalog_signature.go). A nil reader is a source that holds no image.
 type imageSources struct {
 	// catalog is the images.json override or the compiled brand catalog,
 	// with its experimental entries (policyCatalogAt).
@@ -253,8 +291,9 @@ type imageSources struct {
 	managed func() (ManagedPolicy, error)
 }
 
-// trust reports whether ref needs no signature: the catalog lists it, the
-// installer shipped with it, or the organization's AllowedImages allows it.
+// trust reports whether ref needs no signer from the caller: the catalog lists
+// it, the installer shipped with it, or the organization's AllowedImages
+// allows it.
 // A source that exists but cannot be read is an error, never trust.
 func (s imageSources) trust(ref string) (bool, error) {
 	var catalog []Image
@@ -342,11 +381,11 @@ func customImageGate(cfg InstallConfig, pol SupportPolicy) error {
 	return nil
 }
 
-// requireBundleCmdline tells the deployer to install a signed custom image
-// only from the bundle that the engine checked and downloaded, never from
-// the network. bundle.json records the signer for menus without it.
+// requireBundleCmdline tells the deployer to install a checked image, or one
+// that the installer brought, only from the bundle, never from the network.
+// bundle.json records the signer for menus without it.
 func requireBundleCmdline(cfg InstallConfig) string {
-	if cfg.SignedBy == "" && cfg.SignedByKey == "" && cfg.KeySHA256 == "" {
+	if !cfg.requireBundle && cfg.SignedBy == "" && cfg.SignedByKey == "" && cfg.KeySHA256 == "" {
 		return ""
 	}
 	return " wootc.require_bundle=1"

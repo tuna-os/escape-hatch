@@ -112,6 +112,10 @@ type InstallConfig struct {
 	SignedBy    string `json:"signedBy,omitempty"`
 	SignedByKey string `json:"signedByKey,omitempty"`
 	KeySHA256   string `json:"keySha256,omitempty"`
+	// requireBundle is set only by the engine, when the image step checked
+	// the image or found it in an offline installer: the deployer then
+	// installs only the bundle on this PC (requireBundleCmdline).
+	requireBundle bool
 	// newVolume is set only by the engine, from the observed storage the
 	// plan is bound to (nativeInstallPlanBinding.apply), never from a
 	// request: the install first makes a new, unencrypted volume from free

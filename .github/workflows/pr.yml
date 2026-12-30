@@ -214,6 +214,7 @@ jobs:
           - '.github/workflows/windows-offline-image-bundle.yml'
         windows-custom-image:
           - 'windows/app/custom_image*.go'
+          - 'windows/app/catalog_signature*.go'
           - 'windows/app/ocipull.go'
           - 'windows/app/hardware_preflight.go'
           - 'helper/cmd/tunaos-media-helper/**'

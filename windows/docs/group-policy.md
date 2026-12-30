@@ -134,6 +134,7 @@ It also obeys `DisableMigrate`, `AllowedImages` and `DiskSizeGB`.
 To install a custom image signed by your GitHub repository, use
 `--signed-by owner/name[@branch]` for a keyless signature or
 `--signed-by-key owner/name@branch:path --key-sha256 HEX` for a pinned cosign key.
+The engine always checks the signature of an image in the catalog of the installer, also with `--managed`. The PC then needs access to `tuna-os.github.io`, `raw.githubusercontent.com` and the registry. See [custom-images.md](custom-images.md#images-in-the-catalog-of-the-installer).
 Without these flags, an image that is not in the catalog and that `AllowedImages` does not allow must have the signature of the GitHub repository with its own name.
 See [Custom images on Windows](custom-images.md).
 

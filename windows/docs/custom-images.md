@@ -78,17 +78,52 @@ The engine refuses the install and changes nothing when:
 - you gave no signer, and the image reference does not name one
 - you gave no signer, and the image has no tag or is given as a digest
 
-## Images that need no signer
+## Images in the catalog of the installer
 
-The engine installs these images without a signature check when you give no
-signer. The image reference must match exactly:
+You give no signer for an image that the installer lists itself, also an
+experimental one. The engine checks it all the same (issue #939):
 
-- an image in the catalog of the installer, also an experimental one
-- an image in the `C:\wootc\images.json` file of your organization
-- the image that an offline installer includes
-- an image that the `AllowedImages` policy allows
+1. The engine finds the image in the
+   [Bootables](https://github.com/tuna-os/bootables) catalog, by its exact
+   reference.
+2. The bundled helper checks the signature of the Bootables catalog. That
+   catalog names who must have signed the image, and the digest that Bootables
+   checked. The helper checks that signature on that digest.
+3. The engine downloads that digest, and the installer on the next start
+   installs only that download. This is as for a custom image. It also applies
+   to an unbranded build and when `WOOTC_PRELOAD=0` is set.
 
-An image that the engine downloaded for an earlier install is not on this list.
+The digest can be older than the one that the tag names now. The first update
+of the installed system gets the newer one.
+
+The engine stops before it changes Windows, with a sentence that names the
+system, when:
+
+- the image has no signature from the project that Bootables names. The
+  sentence also names that project.
+- Bootables has no listing for the image. On 2026-12-30 these are
+  `ghcr.io/tuna-os/ohio-nvidia:stable` and `ghcr.io/tuna-os/flounder:gnome`,
+  both experimental.
+- Bootables hides the listing, or its latest check of the image failed.
+- the Bootables catalog has no valid signature
+- there is no network, or `tuna-os.github.io`, the registry or
+  `raw.githubusercontent.com` does not answer. An image that is already
+  downloaded does not change this: each install checks again.
+
+A brand can have its own catalog. Each image in it needs a Bootables listing.
+
+## Images that your organization or the installer brings
+
+| Image | Check |
+|---|---|
+| In the catalog of the installer, and also in `C:\wootc\images.json`, in `AllowedImages`, or named by `--managed` | Checked as above. A policy chooses an image. It does not turn off the check. |
+| Only in `C:\wootc\images.json`, `AllowedImages` or `--managed` | Not checked. The administrator chose the image, and Bootables does not say who must sign it. |
+| Included with an offline installer | Not checked, because it must install without a network. Who made the installer chose these bytes. The installer on the next start installs only the included copy. |
+
+An offline installer with the old `store` format does not count as included.
+The app checks and downloads its image when the catalog of the installer lists
+it. An image that the engine downloaded for an earlier install does not count
+either.
 
 ## Where you can use it
 
@@ -97,8 +132,8 @@ An image that the engine downloaded for an earlier install is not on this list.
 | Alpha channel | Refused | Refused |
 | Beta and stable channels | Allowed | `ghcr.io/owner/name:tag` must have the signature of `owner/name`; others refused |
 | Branded installer (`hideCustomImage`) | Refused | Refused |
-| `AllowedImages` policy | Refused. An image that the policy allows needs no signer | Refused, because the policy does not allow the image |
-| `--managed` | Refused, as for all install flags | Not checked: the administrator chose the image |
+| `AllowedImages` policy | Refused. You give no signer for an image that the policy allows | Refused, because the policy does not allow the image |
+| `--managed` | Refused, as for all install flags | Not checked, unless the catalog of the installer lists the image |
 
 ## Limits
 
@@ -107,6 +142,9 @@ An image that the engine downloaded for an earlier install is not on this list.
 - Later updates of the installed system (`bootc upgrade`) get the tag from
   the registry. The move off `root.disk` also gets the tag. The app does not
   check these.
+- Linux in a virtual machine on Windows does not use this check.
+- A full move with the check of a catalog image is **unproven**. The check
+  itself runs against the live services in `TestCatalogImageLive`.
 - A full move of a Windows PC to a custom image is **unproven**.
   `windows-e2e-nightly.yml` run 51999479087 of the E2E lane below succeeded on
   2026-12-26 (started 20:04 UTC, `engine_install` on, with
