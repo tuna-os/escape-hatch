@@ -331,8 +331,43 @@ public struct FlowState: Equatable, Sendable {
 
     public var selectedTarget: Catalog.Target? {
         guard let desktopID, let baseID else { return nil }
-        let matches = targets(desktop: desktopID, base: baseID, platform: platform)
+        return target(desktop: desktopID, base: baseID)
+    }
+
+    /// What picking this base for this desktop gives.
+    private func target(desktop: String, base: String) -> Catalog.Target? {
+        let matches = targets(desktop: desktop, base: base, platform: platform)
         return matches.first(where: \.isStandardGeneric) ?? matches.first
+    }
+
+    /// Every image of this desktop for the chosen computer type is untested.
+    public func isUntested(desktop: String) -> Bool {
+        targets(desktop: desktop, platform: platform).allSatisfy(\.isUntested)
+    }
+
+    /// A choice in the base picker: "Fedora 44 (not tested)".
+    public func label(of base: Catalog.Base) -> String {
+        guard let desktopID, target(desktop: desktopID, base: base.id)?.isUntested == true else { return base.label }
+        return Strings.baseNotTested(base.label)
+    }
+
+    /// The day the test results were read, for people. nil when unknown.
+    public var testedOn: String? {
+        guard catalog?.targets.contains(where: { $0.tested != nil }) == true,
+              let text = catalog?.generatedAt, let date = ISO8601DateFormatter().date(from: text) else { return nil }
+        let formatter = DateFormatter()
+        formatter.dateStyle = .long
+        formatter.timeStyle = .none
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        return formatter.string(from: date)
+    }
+
+    /// The chosen system is not tested.
+    public var isUntestedSource: Bool {
+        switch source {
+        case .target(let target)?, .cell(let target, _, _)?: return target.isUntested
+        default: return false
+        }
     }
 
     public var source: BuildSource? {
@@ -417,15 +452,19 @@ public struct FlowState: Equatable, Sendable {
         if availableDesktops.isEmpty, let first = catalog?.targets.first(where: \.isStandardGeneric) ?? catalog?.targets.first {
             platform = first.platform
         }
+        // Where the app chooses, it takes a tested image before an untested one.
         let desktops = availableDesktops.map(\.id)
         if desktopID == nil || !desktops.contains(desktopID!) {
+            let tested = desktops.filter { !isUntested(desktop: $0) }
             let preferred = defaultParts.desktop
-            desktopID = desktops.contains(preferred ?? "") ? preferred : desktops.first
+            desktopID = (tested.isEmpty ? desktops : tested).first { $0 == preferred }
+                ?? tested.first ?? desktops.first
         }
         let bases = availableBases.map(\.id)
         if baseID == nil || !bases.contains(baseID!) {
+            let tested = bases.filter { target(desktop: desktopID ?? "", base: $0)?.isUntested == false }
             let preferred = defaultParts.base
-            baseID = bases.contains(preferred ?? "") ? preferred : bases.first
+            baseID = (tested.isEmpty ? bases : tested).first { $0 == preferred } ?? tested.first ?? bases.first
         }
     }
 
@@ -498,6 +537,10 @@ public struct FlowState: Equatable, Sendable {
             }
             guard let catalog else {
                 pendingLink = link
+                return nil
+            }
+            if let withheld = catalog.withheld?.first(where: { $0.id == link.target }) {
+                linkError = Strings.linkWithheld(reason: withheld.note)
                 return nil
             }
             guard let target = catalog.targets.first(where: { $0.id == link.target }) else {
