@@ -496,5 +496,23 @@
     "status": "experimental",
     "mokEnroll": "universalblue",
     "minDiskGiB": 45
+  },
+  {
+    "id": "bazzite-gnome",
+    "name": "Bazzite (GNOME)",
+    "emoji": "🐧",
+    "logo": "https://raw.githubusercontent.com/ublue-os/bazzite/90e2611e76215e414593646712c655e1b0fe5392/system_files/desktop/shared/usr/share/ublue-os/bazzite/logo.svg",
+    "color": "#8a2be2",
+    "base": "Fedora",
+    "desktop": "gnome",
+    "desktopName": "GNOME",
+    "imageRef": "ghcr.io/ublue-os/bazzite-gnome:stable",
+    "description": "The Bazzite gaming desktop with GNOME instead of KDE Plasma.",
+    "bootloader": "grub2",
+    "composeFs": false,
+    "family": "fedora",
+    "status": "experimental",
+    "mokEnroll": "universalblue",
+    "minDiskGiB": 35
   }
 ]
