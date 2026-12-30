@@ -242,6 +242,9 @@ The window shows one page at a time, in the order of the Linux and macOS apps.
    that system selected when the writer lists it (#945). When it does not, the
    writer selects nothing and says that the system is not available there. The
    button is absent where policy turns the writer off.
+   The list is headed **For This Computer**. Below it, **For a Different
+   Computer** leads to the writer, unless the blocked system's own button
+   already shows.
 3. Apps and appearance: the familiar Windows appearance, and the apps that
    the engine detected on this PC.
 4. Account and disk: user name, password, computer name, drive, disk size
@@ -280,13 +283,19 @@ The first screen offers two modes: "Move This Computer to a New System" (the
 migration flow above, selected at start) and "Write a USB Installer". Every
 brand has both; the TunaOS build is named "Escape Hatch".
 
+The writer's first step is headed **For a Different Computer** and says which
+processor type the stick starts, this PC included. Below the step, **For This
+Computer** leads back to the move, where the move is allowed.
+
 The writer never writes anything itself. It runs `tunaos-media-helper.exe`
 from beside `Wootc.Shell.exe` as [`helper/PROTOCOL.md`](../../helper/PROTOCOL.md) specifies, always
 with `--events PATH --cancel-file PATH` in
 `%LOCALAPPDATA%\Escape Hatch\runs`:
 
 1. `catalog`, then `drives --exclude <cache>` (unelevated).
-2. The person picks an image and a USB stick and confirms the erase.
+2. The person picks an image and a USB stick and confirms the erase. An
+   image that no installation test covers has "not tested" in the list and a
+   warning with the reason. An image that failed its test is never listed.
 3. `medium --cell REF --out <cache>\staged.img` for a linked cell (the
    manifest must equal the link's `digest`), otherwise
    `build --target ID --out <cache>\staged.iso` (unelevated).
@@ -508,7 +517,9 @@ One screen is also shown with the Windows high-contrast setting on.
 The screens are `startup` (the mode page), `system`, `apps`, `account`, `review`,
 `install-confirm`, `progress`, `done-mok-guide`, `done`,
 `done-restart-failed` (the gallery refuses the restart),
-`install-failed` (the install stopped with an error, with ✖ at the failed step and Back in place of Cancel), `interrupted` (with Details open),
+`install-failed` (the install stopped with an error, with ✖ at the failed step and Back in place of Cancel),
+`writer` and `writer-untested` (the USB installer, with a tested and an untested
+image; the gallery has no USB stick and writes nothing), `interrupted` (with Details open),
 `manage`, `manage-uninstall-confirm`, `linux-window` (the manage page with
 `WOOTC_EXPERIMENTAL_VM=1`), `recovery` and
 `startup-high-contrast` (the system step).

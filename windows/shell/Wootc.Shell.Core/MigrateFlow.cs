@@ -29,12 +29,12 @@ public static class MigrateFlow
     public const string Back = "Back";
     public const string CheckAgain = "Check again";
     public const string Stable = "Stable";
-    public const string Experimental = "Experimental";
+    public const string NotTested = "Not tested";
     // "Show untested systems" (#313): the switch above the list, and what it says
     // once it is on, and under each untested system.
     public const string ShowExperimental = "Show untested systems";
     public const string ExperimentalWarningTitle = "These systems have not passed an install test";
-    public const string ExperimentalWarning = "An experimental system may not install or start. Back up your files before you choose one.";
+    public const string ExperimentalWarning = "An untested system may not install or start. Back up your files before you choose one.";
     public const string ExperimentalNote = "Not tested yet: this system has not passed an install test.";
 
     public static MigratePage Page(MigrateView view)
@@ -136,7 +136,7 @@ public static class MigrateFlow
     public static IReadOnlyList<ConfigurationImage> Ordered(IEnumerable<ConfigurationImage> images) =>
         images.OrderBy(image => image.Status == "green" ? 0 : 1).ToArray();
 
-    public static string StatusLabel(ConfigurationImage image) => image.Status == "green" ? Stable : Experimental;
+    public static string StatusLabel(ConfigurationImage image) => image.Status == "green" ? Stable : NotTested;
 
     // The display rule (catalog/README.md "Display names" in the monorepo):
     // the desktop first for a TunaOS image, the product name first for any other.

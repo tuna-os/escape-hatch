@@ -77,7 +77,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/albacore:cosmic-hwe",
    "compressedSize": 2073540906,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Hardware enablement",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "albacore:cosmic-nvidia:linux/amd64",
@@ -88,7 +91,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/albacore:cosmic-nvidia",
    "compressedSize": 2678894815,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "NVIDIA",
+   "tested": "untested",
+   "testNote": "No test has installed this system with the NVIDIA driver. The same system without the driver passed on 21 December 2026."
   },
   {
    "id": "albacore:cosmic:linux/amd64",
@@ -99,7 +105,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/albacore:cosmic",
    "compressedSize": 2073614940,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "albacore:gnome-hwe:linux/amd64",
@@ -110,7 +118,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/albacore:gnome-hwe",
    "compressedSize": 2057271635,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Hardware enablement",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "albacore:gnome-hwe:linux/amd64/v2",
@@ -121,7 +132,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/albacore:gnome-hwe",
    "compressedSize": 2054375333,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Hardware enablement, x86-64 v2",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "albacore:gnome-nvidia:linux/amd64",
@@ -132,7 +146,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/albacore:gnome-nvidia",
    "compressedSize": 2662189636,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "NVIDIA",
+   "tested": "untested",
+   "testNote": "No test has installed this system with the NVIDIA driver. The same system without the driver passed on 21 December 2026."
   },
   {
    "id": "albacore:gnome:linux/amd64",
@@ -143,7 +160,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/albacore:gnome",
    "compressedSize": 2057394460,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "albacore:gnome:linux/amd64/v2",
@@ -154,7 +173,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/albacore:gnome",
    "compressedSize": 2054344146,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "x86-64 v2",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "albacore:kde-hwe:linux/amd64",
@@ -165,7 +187,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/albacore:kde-hwe",
    "compressedSize": 2136818084,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Hardware enablement",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "albacore:kde-hwe:linux/amd64/v2",
@@ -176,7 +201,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/albacore:kde-hwe",
    "compressedSize": 2132731974,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Hardware enablement, x86-64 v2",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "albacore:kde-hwe:linux/arm64",
@@ -187,7 +215,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/albacore:kde-hwe",
    "compressedSize": 2036537351,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Hardware enablement, ARM64",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "albacore:kde-nvidia:linux/amd64",
@@ -198,7 +229,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/albacore:kde-nvidia",
    "compressedSize": 2741924679,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "NVIDIA",
+   "tested": "untested",
+   "testNote": "No test has installed this system with the NVIDIA driver. The same system without the driver passed on 21 December 2026."
   },
   {
    "id": "albacore:kde:linux/amd64",
@@ -209,7 +243,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/albacore:kde",
    "compressedSize": 2136816503,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "albacore:kde:linux/amd64/v2",
@@ -220,7 +256,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/albacore:kde",
    "compressedSize": 2132731597,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "x86-64 v2",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "albacore:kde:linux/arm64",
@@ -231,7 +270,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/albacore:kde",
    "compressedSize": 2036550703,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "ARM64",
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "albacore:niri-hwe:linux/amd64",
@@ -242,7 +284,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/albacore:niri-hwe",
    "compressedSize": 1938823020,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Hardware enablement",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "albacore:niri-hwe:linux/amd64/v2",
@@ -253,7 +298,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/albacore:niri-hwe",
    "compressedSize": 1947764531,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Hardware enablement, x86-64 v2",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "albacore:niri-hwe:linux/arm64",
@@ -264,7 +312,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/albacore:niri-hwe",
    "compressedSize": 1834454957,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Hardware enablement, ARM64",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "albacore:niri-nvidia:linux/amd64",
@@ -275,7 +326,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/albacore:niri-nvidia",
    "compressedSize": 2543523586,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "NVIDIA",
+   "tested": "untested",
+   "testNote": "No test has installed this system with the NVIDIA driver. The same system without the driver passed on 21 December 2026."
   },
   {
    "id": "albacore:niri:linux/amd64",
@@ -286,7 +340,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/albacore:niri",
    "compressedSize": 1938845569,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "albacore:niri:linux/amd64/v2",
@@ -297,7 +353,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/albacore:niri",
    "compressedSize": 1947795276,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "x86-64 v2",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "albacore:niri:linux/arm64",
@@ -308,7 +367,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/albacore:niri",
    "compressedSize": 1834436060,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "ARM64",
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "albacore:xfce-hwe:linux/amd64",
@@ -319,7 +381,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/albacore:xfce-hwe",
    "compressedSize": 1737081862,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Hardware enablement",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "albacore:xfce-hwe:linux/amd64/v2",
@@ -330,7 +395,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/albacore:xfce-hwe",
    "compressedSize": 1737787756,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Hardware enablement, x86-64 v2",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "albacore:xfce-nvidia:linux/amd64",
@@ -341,7 +409,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/albacore:xfce-nvidia",
    "compressedSize": 2341618411,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "NVIDIA",
+   "tested": "untested",
+   "testNote": "No test has installed this system with the NVIDIA driver. The same system without the driver passed on 21 December 2026."
   },
   {
    "id": "albacore:xfce:linux/amd64",
@@ -352,7 +423,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/albacore:xfce",
    "compressedSize": 1737067588,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "albacore:xfce:linux/amd64/v2",
@@ -363,7 +436,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/albacore:xfce",
    "compressedSize": 1737776451,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "x86-64 v2",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "bonito:cosmic-nvidia:linux/amd64",
@@ -374,7 +450,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/bonito:cosmic-nvidia",
    "compressedSize": 3254730697,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "NVIDIA",
+   "tested": "untested",
+   "testNote": "No test has installed this system with the NVIDIA driver. The same system without the driver passed on 21 December 2026."
   },
   {
    "id": "bonito:cosmic:linux/amd64",
@@ -385,7 +464,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/bonito:cosmic",
    "compressedSize": 2636801300,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "bonito:cosmic:linux/arm64",
@@ -396,7 +477,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/bonito:cosmic",
    "compressedSize": 2502270363,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "ARM64",
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "bonito:gnome-asahi:linux/arm64",
@@ -407,7 +491,10 @@
    "hardware": "apple-silicon",
    "image": "ghcr.io/tuna-os/bonito:gnome-asahi",
    "compressedSize": 2552231261,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Apple Silicon, ARM64",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "bonito:gnome-hwe:linux/amd64",
@@ -418,7 +505,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/bonito:gnome-hwe",
    "compressedSize": 2610984410,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Hardware enablement",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "bonito:gnome-hwe:linux/arm64",
@@ -429,7 +519,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/bonito:gnome-hwe",
    "compressedSize": 2481401190,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Hardware enablement, ARM64",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "bonito:gnome-nvidia:linux/amd64",
@@ -440,7 +533,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/bonito:gnome-nvidia",
    "compressedSize": 3229431253,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "NVIDIA",
+   "tested": "untested",
+   "testNote": "No test has installed this system with the NVIDIA driver. The same system without the driver passed on 21 December 2026."
   },
   {
    "id": "bonito:gnome-t2:linux/amd64",
@@ -451,7 +547,10 @@
    "hardware": "apple-t2",
    "image": "ghcr.io/tuna-os/bonito:gnome-t2",
    "compressedSize": 2618661562,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Apple T2",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "bonito:gnome-x13s:linux/arm64",
@@ -462,7 +561,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/bonito:gnome-x13s",
    "compressedSize": 2666099073,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "x13s, ARM64",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "bonito:gnome:linux/amd64",
@@ -473,7 +575,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/bonito:gnome",
    "compressedSize": 2610875093,
-   "browserQualified": true
+   "browserQualified": true,
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "bonito:gnome:linux/arm64",
@@ -484,7 +588,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/bonito:gnome",
    "compressedSize": 2481376617,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "ARM64",
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "bonito:kde-nvidia:linux/amd64",
@@ -495,7 +602,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/bonito:kde-nvidia",
    "compressedSize": 3972081843,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "NVIDIA",
+   "tested": "untested",
+   "testNote": "No test has installed this system with the NVIDIA driver. The same system without the driver passed on 21 December 2026."
   },
   {
    "id": "bonito:kde:linux/amd64",
@@ -506,7 +616,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/bonito:kde",
    "compressedSize": 3352578109,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "bonito:kde:linux/arm64",
@@ -517,7 +629,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/bonito:kde",
    "compressedSize": 3195625435,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "ARM64",
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "bonito:niri-nvidia:linux/amd64",
@@ -528,7 +643,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/bonito:niri-nvidia",
    "compressedSize": 2821424220,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "NVIDIA",
+   "tested": "untested",
+   "testNote": "No test has installed this system with the NVIDIA driver. The same system without the driver passed on 21 December 2026."
   },
   {
    "id": "bonito:niri:linux/amd64",
@@ -539,7 +657,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/bonito:niri",
    "compressedSize": 2203748884,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "bonito:niri:linux/arm64",
@@ -550,7 +670,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/bonito:niri",
    "compressedSize": 2077163807,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "ARM64",
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "bonito:xfce-nvidia:linux/amd64",
@@ -561,7 +684,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/bonito:xfce-nvidia",
    "compressedSize": 3356641041,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "NVIDIA",
+   "tested": "untested",
+   "testNote": "No test has installed this system with the NVIDIA driver. The same system without the driver passed on 21 December 2026."
   },
   {
    "id": "bonito:xfce:linux/amd64",
@@ -572,7 +698,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/bonito:xfce",
    "compressedSize": 2736335264,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "bonito:xfce:linux/arm64",
@@ -583,7 +711,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/bonito:xfce",
    "compressedSize": 2589478830,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "ARM64",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "flounder:kde-nvidia:linux/amd64",
@@ -594,7 +725,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/flounder:kde-nvidia",
    "compressedSize": 1833747809,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "NVIDIA",
+   "tested": "untested",
+   "testNote": "No test has installed this system with the NVIDIA driver. The same system without the driver passed on 21 December 2026."
   },
   {
    "id": "flounder:kde:linux/amd64",
@@ -605,7 +739,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/flounder:kde",
    "compressedSize": 1351263343,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "flounder:xfce-nvidia:linux/amd64",
@@ -616,7 +752,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/flounder:xfce-nvidia",
    "compressedSize": 1603202484,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "NVIDIA",
+   "tested": "untested",
+   "testNote": "No test has installed this system with the NVIDIA driver. The same system without the driver passed on 21 December 2026."
   },
   {
    "id": "flounder:xfce:linux/amd64",
@@ -627,7 +766,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/flounder:xfce",
    "compressedSize": 1120741271,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "grouper:cosmic:linux/amd64",
@@ -638,7 +779,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/grouper:cosmic",
    "compressedSize": 2102268711,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "grouper:gnome-asahi:linux/arm64",
@@ -649,7 +792,10 @@
    "hardware": "apple-silicon",
    "image": "ghcr.io/tuna-os/grouper:gnome-asahi",
    "compressedSize": 2103887014,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Apple Silicon, ARM64",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "grouper:gnome-zfs:linux/amd64",
@@ -660,7 +806,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/grouper:gnome-zfs",
    "compressedSize": 2142531382,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "ZFS",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "grouper:gnome-zfs:linux/arm64",
@@ -671,7 +820,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/grouper:gnome-zfs",
    "compressedSize": 2132982634,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "ZFS, ARM64",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "grouper:gnome:linux/amd64",
@@ -682,7 +834,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/grouper:gnome",
    "compressedSize": 2244812209,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "grouper:gnome:linux/arm64",
@@ -693,7 +847,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/grouper:gnome",
    "compressedSize": 2234672006,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "ARM64",
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "grouper:kde:linux/amd64",
@@ -704,7 +861,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/grouper:kde",
    "compressedSize": 1989358186,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "grouper:kde:linux/arm64",
@@ -715,7 +874,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/grouper:kde",
    "compressedSize": 1982211059,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "ARM64",
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "grouper:xfce:linux/amd64",
@@ -726,7 +888,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/grouper:xfce",
    "compressedSize": 1815673215,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "grouper:xfce:linux/arm64",
@@ -737,7 +901,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/grouper:xfce",
    "compressedSize": 1810702037,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "ARM64",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "guppy:gnome:linux/amd64",
@@ -748,7 +915,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/guppy:gnome",
    "compressedSize": 3030706306,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "guppy:kde:linux/amd64",
@@ -759,7 +928,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/guppy:kde",
    "compressedSize": 3695549843,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "guppy:xfce:linux/amd64",
@@ -770,7 +941,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/guppy:xfce",
    "compressedSize": 2841523017,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "marlin:cosmic-cachyos:linux/amd64",
@@ -781,7 +954,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/marlin:cosmic-cachyos",
    "compressedSize": 2984420658,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "CachyOS kernel",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "marlin:cosmic-nvidia:linux/amd64",
@@ -792,7 +968,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/marlin:cosmic-nvidia",
    "compressedSize": 3560164337,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "NVIDIA",
+   "tested": "untested",
+   "testNote": "No test has installed this system with the NVIDIA driver. The same system without the driver passed on 21 December 2026."
   },
   {
    "id": "marlin:cosmic:linux/amd64",
@@ -803,7 +982,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/marlin:cosmic",
    "compressedSize": 2359067238,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "marlin:gnome-cachyos:linux/amd64",
@@ -814,7 +995,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/marlin:gnome-cachyos",
    "compressedSize": 3053038522,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "CachyOS kernel",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "marlin:gnome-nvidia:linux/amd64",
@@ -825,7 +1009,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/marlin:gnome-nvidia",
    "compressedSize": 3628739767,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "NVIDIA",
+   "tested": "untested",
+   "testNote": "No test has installed this system with the NVIDIA driver. The same system without the driver passed on 21 December 2026."
   },
   {
    "id": "marlin:gnome-x13s:linux/arm64",
@@ -836,7 +1023,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/marlin:gnome-x13s",
    "compressedSize": 2907593907,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "x13s, ARM64",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "marlin:gnome:linux/amd64",
@@ -847,7 +1037,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/marlin:gnome",
    "compressedSize": 2408366596,
-   "browserQualified": true
+   "browserQualified": true,
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "marlin:gnome:linux/arm64",
@@ -858,7 +1050,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/marlin:gnome",
    "compressedSize": 2368599514,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "ARM64",
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "marlin:kde-cachyos:linux/amd64",
@@ -869,7 +1064,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/marlin:kde-cachyos",
    "compressedSize": 3013750193,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "CachyOS kernel",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "marlin:kde-nvidia:linux/amd64",
@@ -880,7 +1078,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/marlin:kde-nvidia",
    "compressedSize": 3589883455,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "NVIDIA",
+   "tested": "untested",
+   "testNote": "No test has installed this system with the NVIDIA driver. The same system without the driver passed on 21 December 2026."
   },
   {
    "id": "marlin:kde:linux/amd64",
@@ -891,7 +1092,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/marlin:kde",
    "compressedSize": 2370117273,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "marlin:niri-cachyos:linux/amd64",
@@ -902,7 +1105,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/marlin:niri-cachyos",
    "compressedSize": 2536838458,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "CachyOS kernel",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "marlin:niri-nvidia:linux/amd64",
@@ -913,7 +1119,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/marlin:niri-nvidia",
    "compressedSize": 3113443472,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "NVIDIA",
+   "tested": "untested",
+   "testNote": "No test has installed this system with the NVIDIA driver. The same system without the driver passed on 21 December 2026."
   },
   {
    "id": "marlin:niri:linux/amd64",
@@ -924,7 +1133,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/marlin:niri",
    "compressedSize": 1912476391,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "marlin:xfce-cachyos:linux/amd64",
@@ -935,7 +1146,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/marlin:xfce-cachyos",
    "compressedSize": 2662512068,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "CachyOS kernel",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "marlin:xfce-nvidia:linux/amd64",
@@ -946,7 +1160,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/marlin:xfce-nvidia",
    "compressedSize": 3238004153,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "NVIDIA",
+   "tested": "untested",
+   "testNote": "No test has installed this system with the NVIDIA driver. The same system without the driver passed on 21 December 2026."
   },
   {
    "id": "marlin:xfce:linux/amd64",
@@ -957,7 +1174,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/marlin:xfce",
    "compressedSize": 2037208498,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "sailfin:cosmic:linux/amd64",
@@ -968,7 +1187,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/sailfin:cosmic",
    "compressedSize": 1755569978,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "sailfin:gnome:linux/amd64",
@@ -979,7 +1200,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/sailfin:gnome",
    "compressedSize": 1880566871,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "sailfin:gnome:linux/arm64",
@@ -990,7 +1213,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/sailfin:gnome",
    "compressedSize": 1890107846,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "ARM64",
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "sailfin:kde:linux/amd64",
@@ -1001,7 +1227,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/sailfin:kde",
    "compressedSize": 2273754357,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "sailfin:niri:linux/amd64",
@@ -1012,7 +1240,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/sailfin:niri",
    "compressedSize": 1638440369,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "sailfin:xfce:linux/amd64",
@@ -1023,7 +1253,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/sailfin:xfce",
    "compressedSize": 1693336538,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "skipjack:cosmic-hwe:linux/amd64",
@@ -1034,7 +1266,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/skipjack:cosmic-hwe",
    "compressedSize": 1906611780,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Hardware enablement",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "skipjack:cosmic-nvidia:linux/amd64",
@@ -1045,7 +1280,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/skipjack:cosmic-nvidia",
    "compressedSize": 2544030142,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "NVIDIA",
+   "tested": "untested",
+   "testNote": "No test has installed this system with the NVIDIA driver. The same system without the driver passed on 21 December 2026."
   },
   {
    "id": "skipjack:cosmic:linux/amd64",
@@ -1056,7 +1294,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/skipjack:cosmic",
    "compressedSize": 1906590732,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "skipjack:gnome-hwe:linux/amd64",
@@ -1067,7 +1307,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/skipjack:gnome-hwe",
    "compressedSize": 1890908979,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Hardware enablement",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "skipjack:gnome-hwe:linux/amd64/v2",
@@ -1078,7 +1321,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/skipjack:gnome-hwe",
    "compressedSize": 1890907179,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Hardware enablement, x86-64 v2",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "skipjack:gnome-nvidia:linux/amd64",
@@ -1089,7 +1335,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/skipjack:gnome-nvidia",
    "compressedSize": 2527740224,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "NVIDIA",
+   "tested": "untested",
+   "testNote": "No test has installed this system with the NVIDIA driver. The same system without the driver passed on 21 December 2026."
   },
   {
    "id": "skipjack:gnome:linux/amd64",
@@ -1100,7 +1349,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/skipjack:gnome",
    "compressedSize": 1890696817,
-   "browserQualified": true
+   "browserQualified": true,
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "skipjack:gnome:linux/amd64/v2",
@@ -1111,7 +1362,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/skipjack:gnome",
    "compressedSize": 1890694100,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "x86-64 v2",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "skipjack:kde-hwe:linux/amd64",
@@ -1122,7 +1376,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/skipjack:kde-hwe",
    "compressedSize": 1984663501,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Hardware enablement",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "skipjack:kde-hwe:linux/arm64",
@@ -1133,7 +1390,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/skipjack:kde-hwe",
    "compressedSize": 1876595548,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Hardware enablement, ARM64",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "skipjack:kde-nvidia:linux/amd64",
@@ -1144,7 +1404,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/skipjack:kde-nvidia",
    "compressedSize": 2621959858,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "NVIDIA",
+   "tested": "untested",
+   "testNote": "No test has installed this system with the NVIDIA driver. The same system without the driver passed on 21 December 2026."
   },
   {
    "id": "skipjack:kde:linux/amd64",
@@ -1155,7 +1418,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/skipjack:kde",
    "compressedSize": 1984606572,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "skipjack:kde:linux/arm64",
@@ -1166,7 +1431,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/skipjack:kde",
    "compressedSize": 1876615962,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "ARM64",
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "skipjack:niri-hwe:linux/amd64",
@@ -1177,7 +1445,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/skipjack:niri-hwe",
    "compressedSize": 1773500019,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Hardware enablement",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "skipjack:niri-hwe:linux/arm64",
@@ -1188,7 +1459,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/skipjack:niri-hwe",
    "compressedSize": 1659619192,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Hardware enablement, ARM64",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "skipjack:niri-nvidia:linux/amd64",
@@ -1199,7 +1473,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/skipjack:niri-nvidia",
    "compressedSize": 2409877820,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "NVIDIA",
+   "tested": "untested",
+   "testNote": "No test has installed this system with the NVIDIA driver. The same system without the driver passed on 21 December 2026."
   },
   {
    "id": "skipjack:niri:linux/amd64",
@@ -1210,7 +1487,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/skipjack:niri",
    "compressedSize": 1773510682,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "skipjack:niri:linux/arm64",
@@ -1221,7 +1500,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/skipjack:niri",
    "compressedSize": 1659678641,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "ARM64",
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "skipjack:xfce:linux/amd64",
@@ -1232,7 +1514,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/skipjack:xfce",
    "compressedSize": 1569890698,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "yellowfin:cosmic-hwe:linux/amd64",
@@ -1243,7 +1527,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/yellowfin:cosmic-hwe",
    "compressedSize": 1883335432,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Hardware enablement",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "yellowfin:cosmic-nvidia:linux/amd64",
@@ -1254,7 +1541,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/yellowfin:cosmic-nvidia",
    "compressedSize": 2589764791,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "NVIDIA",
+   "tested": "untested",
+   "testNote": "No test has installed this system with the NVIDIA driver. The same system without the driver passed on 21 December 2026."
   },
   {
    "id": "yellowfin:cosmic:linux/amd64",
@@ -1265,7 +1555,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/yellowfin:cosmic",
    "compressedSize": 1883298154,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "yellowfin:gnome-hwe:linux/amd64",
@@ -1276,7 +1568,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/yellowfin:gnome-hwe",
    "compressedSize": 1866267630,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Hardware enablement",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "yellowfin:gnome-hwe:linux/amd64/v2",
@@ -1287,7 +1582,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/yellowfin:gnome-hwe",
    "compressedSize": 1863502120,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Hardware enablement, x86-64 v2",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "yellowfin:gnome-nvidia:linux/amd64",
@@ -1298,7 +1596,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/yellowfin:gnome-nvidia",
    "compressedSize": 2565233640,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "NVIDIA",
+   "tested": "untested",
+   "testNote": "No test has installed this system with the NVIDIA driver. The same system without the driver passed on 21 December 2026."
   },
   {
    "id": "yellowfin:gnome:linux/amd64",
@@ -1309,7 +1610,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/yellowfin:gnome",
    "compressedSize": 1866266386,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "yellowfin:gnome:linux/amd64/v2",
@@ -1320,7 +1623,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/yellowfin:gnome",
    "compressedSize": 1863546483,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "x86-64 v2",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "yellowfin:kde-hwe:linux/amd64",
@@ -1331,7 +1637,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/yellowfin:kde-hwe",
    "compressedSize": 1960610866,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Hardware enablement",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "yellowfin:kde-hwe:linux/amd64/v2",
@@ -1342,7 +1651,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/yellowfin:kde-hwe",
    "compressedSize": 1956299386,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Hardware enablement, x86-64 v2",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "yellowfin:kde-hwe:linux/arm64",
@@ -1353,7 +1665,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/yellowfin:kde-hwe",
    "compressedSize": 1857788447,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Hardware enablement, ARM64",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "yellowfin:kde-nvidia:linux/amd64",
@@ -1364,7 +1679,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/yellowfin:kde-nvidia",
    "compressedSize": 2659323502,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "NVIDIA",
+   "tested": "untested",
+   "testNote": "No test has installed this system with the NVIDIA driver. The same system without the driver passed on 21 December 2026."
   },
   {
    "id": "yellowfin:kde:linux/amd64",
@@ -1375,7 +1693,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/yellowfin:kde",
    "compressedSize": 1960621902,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "yellowfin:kde:linux/amd64/v2",
@@ -1386,7 +1706,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/yellowfin:kde",
    "compressedSize": 1956346114,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "x86-64 v2",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "yellowfin:kde:linux/arm64",
@@ -1397,7 +1720,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/yellowfin:kde",
    "compressedSize": 1857794513,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "ARM64",
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "yellowfin:niri-hwe:linux/amd64",
@@ -1408,7 +1734,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/yellowfin:niri-hwe",
    "compressedSize": 1749754340,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Hardware enablement",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "yellowfin:niri-hwe:linux/amd64/v2",
@@ -1419,7 +1748,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/yellowfin:niri-hwe",
    "compressedSize": 1758712818,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Hardware enablement, x86-64 v2",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "yellowfin:niri-hwe:linux/arm64",
@@ -1430,7 +1762,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/yellowfin:niri-hwe",
    "compressedSize": 1640832152,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Hardware enablement, ARM64",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "yellowfin:niri-nvidia:linux/amd64",
@@ -1441,7 +1776,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/yellowfin:niri-nvidia",
    "compressedSize": 2454934463,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "NVIDIA",
+   "tested": "untested",
+   "testNote": "No test has installed this system with the NVIDIA driver. The same system without the driver passed on 21 December 2026."
   },
   {
    "id": "yellowfin:niri:linux/amd64",
@@ -1452,7 +1790,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/yellowfin:niri",
    "compressedSize": 1749775718,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "yellowfin:niri:linux/amd64/v2",
@@ -1463,7 +1803,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/yellowfin:niri",
    "compressedSize": 1758746702,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "x86-64 v2",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "yellowfin:niri:linux/arm64",
@@ -1474,7 +1817,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/yellowfin:niri",
    "compressedSize": 1640729954,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "ARM64",
+   "tested": "passed",
+   "testNote": "This system passed its installation test on 21 December 2026. It used a ready-made installer, not the one that this app makes."
   },
   {
    "id": "yellowfin:xfce-hwe:linux/amd64",
@@ -1485,7 +1831,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/yellowfin:xfce-hwe",
    "compressedSize": 1546489198,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Hardware enablement",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "yellowfin:xfce-hwe:linux/amd64/v2",
@@ -1496,7 +1845,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/yellowfin:xfce-hwe",
    "compressedSize": 1547642982,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "Hardware enablement, x86-64 v2",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "yellowfin:xfce-nvidia:linux/amd64",
@@ -1507,7 +1859,10 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/yellowfin:xfce-nvidia",
    "compressedSize": 2251309785,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "NVIDIA",
+   "tested": "untested",
+   "testNote": "No test has installed this system with the NVIDIA driver. The same system without the driver passed on 21 December 2026."
   },
   {
    "id": "yellowfin:xfce:linux/amd64",
@@ -1518,7 +1873,9 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/yellowfin:xfce",
    "compressedSize": 1546491242,
-   "browserQualified": false
+   "browserQualified": false,
+   "tested": "untested",
+   "testNote": "No test has installed this system."
   },
   {
    "id": "yellowfin:xfce:linux/amd64/v2",
@@ -1529,7 +1886,17 @@
    "hardware": "generic",
    "image": "ghcr.io/tuna-os/yellowfin:xfce",
    "compressedSize": 1547621940,
-   "browserQualified": false
+   "browserQualified": false,
+   "variant": "x86-64 v2",
+   "tested": "untested",
+   "testNote": "No test has installed this system."
+  }
+ ],
+ "generatedAt": "2026-12-22T10:47:00Z",
+ "withheld": [
+  {
+   "id": "wahoo:gnome:linux/amd64",
+   "note": "It failed its installation test on 21 December 2026."
   }
  ]
 }

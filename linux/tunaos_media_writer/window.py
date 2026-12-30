@@ -14,7 +14,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from . import APP_ID, logos, strings
-from .catalog import host_platform
+from .catalog import Target, host_platform
 from .controller import Controller, DriveChoice
 from .custom_image import default_signer
 from .flow import DriveDestination, FileDestination, Flow, Notice, Part, Source, Stage, Step, error_text
@@ -246,6 +246,18 @@ class MainWindow(Adw.ApplicationWindow):
         box.append(_label(strings.CHOOSE_TITLE, "title-1"))
         box.append(_label(strings.CHOOSE_DESCRIPTION, "dim-label"))
 
+        this_computer = Adw.PreferencesGroup(title=strings.FOR_THIS_COMPUTER)
+        self.move_row = Adw.ActionRow(title=strings.MODE_MIGRATE, subtitle=strings.THIS_COMPUTER_ROW_SUBTITLE,
+                                      activatable=True)
+        self.move_row.add_prefix(Gtk.Image(icon_name="computer-symbolic"))
+        self.move_row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
+        self.move_row.connect("activated", lambda *_: self.modes.set(Mode.MIGRATE))
+        this_computer.add(self.move_row)
+        box.append(this_computer)
+        box.append(Adw.PreferencesGroup(
+            title=strings.FOR_OTHER_COMPUTER,
+            description=strings.OTHER_COMPUTER_ARM if self.platform == "linux/arm64" else strings.OTHER_COMPUTER_PC))
+
         self.desktop_flow = Gtk.FlowBox(
             selection_mode=Gtk.SelectionMode.SINGLE, homogeneous=True, min_children_per_line=2,
             max_children_per_line=3, column_spacing=12, row_spacing=12, activate_on_single_click=True,
@@ -253,10 +265,12 @@ class MainWindow(Adw.ApplicationWindow):
         self.desktop_flow.connect("selected-children-changed", self._on_desktop_selected)
         box.append(self.desktop_flow)
 
-        group = Adw.PreferencesGroup(title=strings.BASE_GROUP)
-        self.base_row = Adw.ComboRow(title=strings.BASE_ROW, model=Gtk.StringList())
-        group.add(self.base_row)
-        box.append(group)
+        self.base_group = Adw.PreferencesGroup(title=strings.BASE_GROUP)
+        # The subtitle says which test passed, or why the image is not tested.
+        self.base_row = Adw.ComboRow(title=strings.BASE_ROW, model=Gtk.StringList(), subtitle_lines=0)
+        self.base_row.connect("notify::selected", self._on_base_selected)
+        self.base_group.add(self.base_row)
+        box.append(self.base_group)
 
         others = Adw.PreferencesGroup()
         self.systems_row = Adw.ActionRow(title=strings.SYSTEMS_ROW, subtitle=strings.SYSTEMS_ROW_SUBTITLE,
@@ -414,6 +428,9 @@ class MainWindow(Adw.ApplicationWindow):
                 self.drives_group.set_description(GLib.markup_escape_text(" ".join(filter(None, (about, system.note)))))
             else:
                 self.drives_group.set_description(strings.DRIVES_GROUP_DESCRIPTION)
+            if flow.source is not None and flow.source.untested:
+                self.drives_group.set_description(GLib.markup_escape_text(
+                    f"{strings.ERASE_UNTESTED} {strings.DRIVES_GROUP_DESCRIPTION}"))
             if flow.source != self._rendered_source:
                 self._rendered_source = flow.source
                 if self.systems_dialog is not None:
@@ -438,8 +455,8 @@ class MainWindow(Adw.ApplicationWindow):
         notice = flow.take_notice()
         if self.image_dialog is not None and self._render_own_image(notice):
             return
-        if notice in (Notice.LINK_REFUSED, Notice.IMAGE_REFUSED):
-            # The helper's sentence: why the listing or its image was refused.
+        if notice in (Notice.LINK_REFUSED, Notice.LINK_WITHHELD, Notice.IMAGE_REFUSED):
+            # The helper's sentence: why the system, the listing or its image was refused.
             self.toasts.add_toast(Adw.Toast(title=GLib.markup_escape_text(flow.link_message), timeout=10))
         elif notice is not None:
             self.toasts.add_toast(Adw.Toast(title=_NOTICES[notice]))
@@ -459,6 +476,9 @@ class MainWindow(Adw.ApplicationWindow):
     def _fill_choose(self) -> None:
         catalog = self.flow.catalog
         if self.desktop_flow.get_child_at_index(0) is None and catalog is not None:
+            if catalog.tested_on is not None:
+                shown = GLib.DateTime.new_local(*catalog.tested_on.timetuple()[:3], 0, 0, 0).format("%-d %B %Y")
+                self.base_group.set_description(strings.TESTED_ON.format(date=shown))
             desktops = catalog.desktops_for(self.platform)
             self._desktop_ids = [d.id for d in desktops]
             for desktop in desktops:
@@ -467,6 +487,11 @@ class MainWindow(Adw.ApplicationWindow):
                 card.add_css_class("desktop-card")
                 card.append(_label(desktop.label, "heading", xalign=0))
                 card.append(_label(desktop.description, "dim-label", xalign=0))
+                if all(catalog.target_for(b.id, desktop.id, self.platform).untested
+                       for b in catalog.bases_for(desktop.id, self.platform)):
+                    tag = _label(strings.NOT_TESTED, "tag", "caption", xalign=0)
+                    tag.set_halign(Gtk.Align.START)
+                    card.append(tag)
                 self.desktop_flow.append(card)
             default = catalog.default_desktop(self.platform)
             if default is None:
@@ -476,6 +501,16 @@ class MainWindow(Adw.ApplicationWindow):
                 self.desktop_flow.select_child(self.desktop_flow.get_child_at_index(self._desktop_ids.index(default)))
         self.choose_stack.set_visible_child_name("content")
         self.choose_view.set_reveal_bottom_bars(True)
+
+    def selected_target(self) -> Target | None:
+        catalog, desktop, index = self.flow.catalog, self.selected_desktop(), self.base_row.get_selected()
+        if catalog is None or desktop is None or index >= len(self._base_ids):
+            return None
+        return catalog.target_for(self._base_ids[index], desktop, self.platform)
+
+    def _on_base_selected(self, *_args) -> None:
+        target = self.selected_target()
+        self.base_row.set_subtitle(GLib.markup_escape_text(target.note) if target is not None else "")
 
     def selected_desktop(self) -> str | None:
         selected = self.desktop_flow.get_selected_children()
@@ -488,13 +523,17 @@ class MainWindow(Adw.ApplicationWindow):
         catalog, desktop = self.flow.catalog, self.selected_desktop()
         if catalog is None or desktop is None:
             return
-        previous = self._base_ids[self.base_row.get_selected()] if self._base_ids else None
+        index = self.base_row.get_selected()
+        previous = self._base_ids[index] if index < len(self._base_ids) else None
         bases = catalog.bases_for(desktop, self.platform)
         self._base_ids = [b.id for b in bases]
-        self.base_row.set_model(Gtk.StringList.new([b.label for b in bases]))
+        labels = [strings.BASE_NOT_TESTED.format(base=b.label)
+                  if catalog.target_for(b.id, desktop, self.platform).untested else b.label for b in bases]
+        self.base_row.set_model(Gtk.StringList.new(labels))
         keep = catalog.default_base_for(desktop, self.platform, keep=previous)
         if keep is not None:
             self.base_row.set_selected(self._base_ids.index(keep))
+        self._on_base_selected()  # the index can be the same as before
         self.continue_button.set_sensitive(bool(bases))
 
     def _render_drives(self, drives: list[DriveChoice]) -> None:
@@ -657,12 +696,9 @@ class MainWindow(Adw.ApplicationWindow):
 
     # -- actions -----------------------------------------------------
     def _continue(self) -> None:
-        catalog, desktop = self.flow.catalog, self.selected_desktop()
-        if catalog is None or desktop is None or not self._base_ids:
-            return
-        target = catalog.target_for(self._base_ids[self.base_row.get_selected()], desktop, self.platform)
-        if target is not None:
-            self.flow.choose(Source.from_target(catalog, target))
+        target = self.selected_target()
+        if self.flow.catalog is not None and self.selected_desktop() is not None and target is not None:
+            self.flow.choose(Source.from_target(self.flow.catalog, target))
 
     def make_usb(self, image: str) -> None:
         """The way on for a system that this computer cannot move to."""
@@ -693,7 +729,7 @@ class MainWindow(Adw.ApplicationWindow):
                     row.set_subtitle(GLib.markup_escape_text(
                         "\n".join(filter(None, (system.summary, " · ".join(filter(None, (system.base, size))))))))
                     if system.experimental:
-                        tag = _label(strings.MIGRATE_EXPERIMENTAL, "caption", "tag", wrap=False)
+                        tag = _label(strings.PREVIEW, "caption", "tag", wrap=False)
                         tag.set_valign(Gtk.Align.CENTER)
                         row.add_suffix(tag)
                     row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
@@ -838,6 +874,8 @@ class MainWindow(Adw.ApplicationWindow):
     def confirm_erase(self, choice: DriveChoice) -> None:
         source = self.flow.source
         body = strings.ERASE_BODY_CONTENTS.format(summary=choice.summary) if choice.summary else strings.ERASE_BODY
+        if source is not None and source.untested:
+            body = f"{strings.ERASE_UNTESTED} {body}"
         if source is not None and source.cell:
             body = f"{body} {strings.ERASE_CELL.format(digest=source.cell_text)}"
         if source is not None and (source.bootables or source.image):
@@ -1065,8 +1103,16 @@ class MigratePages:
         self.offers_group.add(self.no_offers_row)
         box.append(self.offers_group)
         self.experimental_group = Adw.PreferencesGroup(
-            title=strings.MIGRATE_EXPERIMENTAL, description=strings.MIGRATE_EXPERIMENTAL_DESCRIPTION)
+            title=strings.MIGRATE_UNTESTED, description=strings.MIGRATE_UNTESTED_DESCRIPTION)
         box.append(self.experimental_group)
+        other_computer = Adw.PreferencesGroup(title=strings.FOR_OTHER_COMPUTER)
+        self.other_computer_row = Adw.ActionRow(
+            title=strings.MODE_WRITE, subtitle=strings.OTHER_COMPUTER_ROW_SUBTITLE, activatable=True)
+        self.other_computer_row.add_prefix(Gtk.Image(icon_name="media-removable-symbolic"))
+        self.other_computer_row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
+        self.other_computer_row.connect("activated", lambda *_: self.window.modes.set(Mode.WRITE))
+        other_computer.add(self.other_computer_row)
+        box.append(other_computer)
         self.start_stack.add_named(_scrolled(box), "choose")
 
         page, header = _page("m-start", strings.MIGRATE_PAGE_TITLE, self.start_stack, can_pop=False)
@@ -1347,7 +1393,7 @@ class MigratePages:
         self.no_offers_row.set_visible(not offers)
         link = linked if linked in offers else None
         self.linked_group.set_visible(link is not None)
-        self.offers_group.set_title(strings.MIGRATE_OTHERS_GROUP if link else "")
+        self.offers_group.set_title(strings.MIGRATE_OTHERS_GROUP if link else strings.FOR_THIS_COMPUTER)
         self.experimental_group.set_visible(any(offer.experimental and offer != link for offer in offers))
         for offer in offers:
             row = Adw.ActionRow(title=GLib.markup_escape_text(offer.title), activatable=True)
@@ -1369,7 +1415,7 @@ class MigratePages:
                 tag.set_valign(Gtk.Align.CENTER)
                 row.add_suffix(tag)
             if offer.experimental:
-                tag = _label(strings.MIGRATE_EXPERIMENTAL, "caption", "tag", wrap=False)
+                tag = _label(strings.MIGRATE_UNTESTED, "caption", "tag", wrap=False)
                 tag.set_valign(Gtk.Align.CENTER)
                 row.add_suffix(tag)
             if warning:

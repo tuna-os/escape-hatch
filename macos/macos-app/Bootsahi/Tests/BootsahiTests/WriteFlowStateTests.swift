@@ -47,7 +47,7 @@ final class WriteFlowStateTests: XCTestCase {
         XCTAssertEqual(state.baseID, "yellowfin")
         // Standard/generic wins over the nvidia variant of the same base+desktop.
         XCTAssertEqual(state.selectedTarget?.id, "yellowfin:gnome:linux/amd64")
-        XCTAssertEqual(state.availableDesktops.map(\.id), ["gnome", "kde", "niri"])
+        XCTAssertEqual(state.availableDesktops.map(\.id), ["gnome", "kde", "niri", "xfce"])
         XCTAssertEqual(state.availableBases.map(\.id), ["yellowfin", "albacore"])
     }
 
@@ -72,11 +72,55 @@ final class WriteFlowStateTests: XCTestCase {
         XCTAssertEqual(state.availablePlatforms, ["linux/amd64", "linux/arm64"])
         state.reduce(.selectPlatform("linux/arm64"))
         XCTAssertEqual(state.availableDesktops.map(\.id), ["gnome"])
-        XCTAssertEqual(state.availableBases.map(\.id), ["yellowfin"])
+        XCTAssertEqual(state.availableBases.map(\.id), ["yellowfin", "albacore"])
         XCTAssertEqual(state.selectedTarget?.id, "yellowfin:gnome:linux/arm64")
         XCTAssertEqual(state.defaultISOFilename, "tunaos-yellowfin-gnome-arm64.iso")
         state.reduce(.selectPlatform("linux/riscv64"))
         XCTAssertEqual(state.platform, "linux/arm64")
+    }
+
+    // MARK: Untested images
+
+    func testUntestedImagesAreListedAndATestedOneIsChosen() throws {
+        var state = try loaded()
+        XCTAssertEqual(state.availableDesktops.map(\.id), ["gnome", "kde", "niri", "xfce"])
+        XCTAssertTrue(state.isUntested(desktop: "xfce"))
+        XCTAssertFalse(state.isUntested(desktop: "gnome"))
+        XCTAssertEqual(state.selectedTarget?.isUntested, false)
+        XCTAssertFalse(state.isUntestedSource)
+
+        state.reduce(.selectDesktop("xfce"))
+        let target = try XCTUnwrap(state.selectedTarget)
+        XCTAssertTrue(target.isUntested)
+        XCTAssertNotNil(target.testNote)
+        let base = try XCTUnwrap(state.availableBases.first)
+        XCTAssertNotEqual(state.label(of: base), base.label)
+        state.reduce(.continueToDestination)
+        XCTAssertTrue(state.isUntestedSource)
+    }
+
+    /// A catalog without test results behaves as before; a result this app
+    /// does not know is not a pass.
+    func testOnlyAPassCountsAsTested() throws {
+        var target = Catalog.Target(id: "a:gnome:linux/amd64", base: "a", desktop: "gnome", platform: "linux/amd64")
+        XCTAssertFalse(target.isUntested)
+        target.tested = "passed"
+        XCTAssertFalse(target.isUntested)
+        target.tested = "something new"
+        XCTAssertTrue(target.isUntested)
+    }
+
+    func testLinksObeyTheTestResults() throws {
+        var state = try loaded()
+        state.reduce(link("albacore:gnome-nvidia:linux/amd64"))
+        XCTAssertEqual(state.step, .destination)
+        XCTAssertTrue(state.isUntestedSource)
+
+        state.reduce(.back)
+        let failed = try XCTUnwrap(state.catalog?.withheld?.first)
+        state.reduce(link(failed.id, cell: "ghcr.io/tuna-os/skipjack-installer:gnome"))
+        XCTAssertEqual(state.step, .choose)
+        XCTAssertEqual(state.linkError?.contains(failed.note), true)
     }
 
     func testContinueNeedsASource() {
