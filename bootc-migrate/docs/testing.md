@@ -182,6 +182,22 @@ Each cell sets `de_from` to the base desktop. The harness will write one config
 file and asserts that `--de-migrate` stashes it. After reboot, it restores
 the file and checks the target display manager.
 
+Status on `main`, from the 17 E2E runs from 50270146255 (2026-12-18) to
+52616253091 (2026-12-29). A nightly runs half of the cells, and a cancelled run
+can still hold finished cells. A cell that both passed and failed is **RED**, by
+the flaky rule of [support-matrix.md](support-matrix.md#maintenance).
+
+| Cell | Status | Runs |
+|---|---|---|
+| GNOME → niri | **RED** | failed in all 11 runs that ran it, the latest 52616253091 |
+| niri → COSMIC | **PROVEN** (non-gating) | passed in all 11 runs that ran it, the latest 52616253091 |
+| COSMIC → XFCE | **PROVEN** (non-gating) | passed in all 11 runs that ran it, the latest 52616253091 |
+| XFCE → GNOME | **RED** (flaky) | failed in 51069946214, 51136437728, 52567133627 and 52616253091; passed in 7 others, among them 52440730114 |
+
+The annotations of 52616253091 give the same health check for both red cells:
+paths under `/etc` or `/var/home` are mislabeled for the target's policy (2 for
+GNOME → niri, 1 for XFCE → GNOME). The cause is not classified.
+
 ### Post-reboot health check (every mode)
 
 The per-mode assertions verify that user data survived. They do not prove that
