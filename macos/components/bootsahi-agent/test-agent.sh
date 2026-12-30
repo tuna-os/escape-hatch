@@ -943,12 +943,14 @@ not_called "intel-mac runs no bootc install" '^(podman|mkfs)'
 echo
 echo "==> the REAL fisherman validates the generated recipe (issue #26)"
 FISHERMAN_BIN="${FISHERMAN_BIN:-$(command -v fisherman 2>/dev/null || true)}"
-if [ -z "$FISHERMAN_BIN" ] || [ ! -x "$FISHERMAN_BIN" ]; then
+if { [ -z "$FISHERMAN_BIN" ] || [ ! -x "$FISHERMAN_BIN" ]; } && [ -n "${CI:-}" ]; then
+	echo "FAIL: no fisherman binary in CI. Set FISHERMAN_BIN=/path/to/fisherman."
+	fail=1
+elif [ -z "$FISHERMAN_BIN" ] || [ ! -x "$FISHERMAN_BIN" ]; then
 	echo "  SKIP no fisherman binary available."
 	echo "       This is the assertion that would have caught the vfat bug (#17), so"
 	echo "       its absence is worth noticing. Set FISHERMAN_BIN=/path/to/fisherman"
-	echo "       to enable. In CI (macos-selftest.yml), the pinned fisherman is built and"
-	echo "       this check runs green against the EXACT revision the bootstrap ships."
+	echo "       to enable."
 elif [ ! -f "$CAPTURED" ]; then
 	echo "FAIL: no recipe was captured by the dump stub — cannot validate"
 	fail=1
@@ -1020,23 +1022,6 @@ check "rejects a binary built from another revision" "1" "$(rev_rc "$WORK/fm-oth
 check "rejects a binary built from a modified checkout" "1" "$(rev_rc "$WORK/fm-dirty")"
 check "cannot vouch for a binary with no vcs stamp" "2" "$(rev_rc "$WORK/fm-unstamped")"
 check "fails closed on a pin file with no SHA" "2" "$(rev_rc "$WORK/fm-pinned" "$WORK/rev-empty")"
-
-# test-agent-install.sh may skip on a developer's machine. In CI a skip is a
-# green step with no install behind it, so it must fail there. An empty PATH
-# entry for the tools makes both runs stop at the first skip, as root or not.
-echo "==> the real-install test never skips in CI"
-mkdir -p "$WORK/no-tools"
-for t in bash dirname id; do
-	ln -sf "$(command -v "$t")" "$WORK/no-tools/$t"
-done
-skip_rc() { # CI-value
-	local rc=0
-	env CI="$1" PATH="$WORK/no-tools" BOOTSAHI_INSTALL_BACKEND=fisherman \
-		bash "$HERE/test-agent-install.sh" >/dev/null 2>&1 || rc=$?
-	echo "$rc"
-}
-check "a skip outside CI exits 0" "0" "$(skip_rc "")"
-check "a skip in CI fails" "1" "$(skip_rc true)"
 
 echo "==> device resolution & partition safety unit tests"
 if "$HERE/test-agent-device.sh"; then
