@@ -29,6 +29,10 @@ code without a passed run, and **absent** has no code.
 "Switch now, replace" is "Switch now, keep" plus step 6 right away. The
 engines therefore need two parts: a direct switch, and a finish step.
 
+The names and help texts that the apps use are in
+[`brand/strings.json`](../brand/strings.json). After a change, run
+`python3 brand/gen_strings.py`. No app shows them on a screen yet.
+
 ## Where each app stands
 
 | Part | Windows (`windows/`) | Linux (`linux/`, `bootc-migrate/`) | macOS (`macos/`) |
@@ -72,8 +76,8 @@ The list follows the order of the work. Each item is one PR.
 3. Linux: prove composefs to composefs in the nightly run.
 4. All: one format for progress events. The Linux engine gets JSON line events with
    `step`, `percent` and `message`, as the macOS backend already has.
-5. All: the three mode names and their help text come from one shared file, so
-   the words match.
+5. All: show the three mode names and their help text from
+   `brand/strings.json`, so the words match.
 6. Windows: offer "Switch now, keep" next to "Try first" in the WinUI app. The
    deployer path already does the switch.
 7. Windows: the finish step on the same disk. The engine plans it today, but

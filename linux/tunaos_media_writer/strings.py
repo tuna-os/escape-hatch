@@ -6,6 +6,9 @@ output goes under "Technical details" or "Show details", never on the page.
 
 import gettext
 
+# The three switch modes, the same words as the Windows and macOS apps.
+from .switch_strings import SWITCH_MODE_TEXT  # noqa: F401
+
 _translation = gettext.translation("tunaos-media-writer", fallback=True)
 _ = _translation.gettext
 ngettext = _translation.ngettext

@@ -31,6 +31,13 @@ app ID or the link scheme, for example `linux/<appId>.yml`. It does not change
 copyright or licence lines: your fork keeps the original notices. Read the
 diff, then commit it.
 
+## Shared words
+
+`brand/strings.json` holds the words that all three apps share: for now, the
+name and help text of each switch mode. They name no system. After a change,
+run `python3 brand/gen_strings.py` and commit the generated files. CI runs it
+with `--check` and fails when a generated file is out of date.
+
 ## 3. Replace what a script cannot
 
 - **Icons.** `brand/icon.svg` is the Linux icon. `brand/icon-192.png` is the
