@@ -129,7 +129,7 @@ func TestOhioGPUSteering(t *testing.T) {
 }
 
 // Each warning names the image by its catalog name, and only when the active
-// brand lets the user pick it, "Show experimental" included. The TunaOS catalog
+// brand lets the user pick it, "Show untested systems" included. The TunaOS catalog
 // lists the same NVIDIA images as the shared one.
 func TestGPUSteeringActiveBrandCatalog(t *testing.T) {
 	const (

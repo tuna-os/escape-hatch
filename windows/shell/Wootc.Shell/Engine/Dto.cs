@@ -111,7 +111,7 @@ public class NativeConfigurationImage
 
     /// <summary>
     /// Experimental: the image has not passed an install test, and this
-    /// channel offers it only to a person who turns on "Show experimental"
+    /// channel offers it only to a person who turns on "Show untested systems"
     /// (#313). Such an image is not Admitted; a plan that sets
     /// AllowExperimental may still name it.
     /// </summary>
@@ -876,7 +876,7 @@ public class InstallConfig
     public bool ReplaceWindows { get; set; }
 
     /// <summary>
-    /// AllowExperimental is the person's "Show experimental" choice (#313).
+    /// AllowExperimental is the person's "Show untested systems" choice (#313).
     /// On a channel that offers only tested images, it lets the plan name one
     /// of the brand's own catalog entries that has not passed an install test
     /// yet. It never admits a custom ref, an image an organization does not

@@ -177,7 +177,7 @@ every proven system, not TunaOS alone.
 
 The experimental `windows-x86_64` offers come last, TunaOS ones too, in
 catalog order. They keep `"status": "experimental"`, so the alpha channel hides
-them until a person turns on **Show experimental** (`winui-shell.md`).
+them until a person turns on **Show untested systems** (`winui-shell.md`).
 
 `--candidates` lists each candidate as proven or unproven. Use the list to
 pick the next E2E runs.

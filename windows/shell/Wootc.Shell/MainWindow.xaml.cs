@@ -117,6 +117,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         foreach (var next in new[] { ModeNextButton, SystemNextButton, AppsNextButton, PrepareInstallButton }) next.Content = MigrateFlow.Next;
         foreach (var back in new[] { ModeBackButton, SystemBackButton, AppsBackButton, AccountBackButton, ReviewBackButton, ProgressBackButton }) back.Content = MigrateFlow.Back;
         RecheckButton.Content = MigrateFlow.CheckAgain;
+        SystemWriteUsbButton.Content = MediaWriterText.WriteMode;
         RebootLaterButton.Content = InstallProgressText.RebootLater;
         RebootNowButton.Content = InstallProgressText.RebootNow;
         RebootFailure.Title = InstallProgressText.RebootFailedTitle;
@@ -881,7 +882,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         SelectImageItem(model.SelectedImage);
     }
 
-    // The person turned "Show experimental" on or off: list the systems
+    // The person turned "Show untested systems" on or off: list the systems
     // again, keeping the chosen one where it is still offered.
     private void ShowExperimental_Toggled(object sender, RoutedEventArgs e)
     {
@@ -1181,6 +1182,16 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         requestedPage = MigratePage.Review;
         RenderPage();
         await PrepareInstallAsync();
+    }
+
+    private void SystemWriteUsb_Click(object sender, RoutedEventArgs args)
+    {
+        if (configuration is null || MigrateFlow.StickImageRef(configuration) is not { } imageRef) return;
+        writer.Preselect(imageRef);
+        ModeChoice.SelectedIndex = 1;
+        // A migrate link never shows the mode page, and a RadioButtons that
+        // was never shown raises no SelectionChanged.
+        ShowMode();
     }
 
     private void ModeNext_Click(object sender, RoutedEventArgs args) => GoNext(MigratePage.Mode);
@@ -1627,6 +1638,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         RenderStatus();
         SystemProblem.Text = configuration is null ? "" : MigrateFlow.SystemProblem(configuration);
         SystemNextButton.IsEnabled = configuration is not null && SystemProblem.Text.Length == 0;
+        // No offer where policy turns the writer off.
+        Show(SystemWriteUsbButton, modes.WriteAvailable && configuration is not null && MigrateFlow.StickImageRef(configuration) is not null);
         ManageNote.Text = MigrateFlow.ManageNote(controller.Route);
         Show(ManageNote, ManageNote.Text.Length != 0);
         if (page == MigratePage.Review && configuration is not null)

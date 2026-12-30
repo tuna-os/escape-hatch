@@ -172,7 +172,7 @@ class ProvenOnlyBrandTests(unittest.TestCase):
         self.assertEqual([image["id"] for image in shown], ["yellowfin-xfce", "amyos", "aurora"])
 
     def test_experimental_offers_follow_the_green_ones_and_keep_their_status(self):
-        # "Show experimental" (#313) needs them in the brand catalog (#605). A
+        # "Show untested systems" (#313) needs them in the brand catalog (#605). A
         # TunaOS one needs no install run and no snapshot target: it claims none.
         ohio = entry("ohio", "ghcr.io/tuna-os/ohio:stable", backend="composefs", bootloader="systemd-boot")
         aurora = entry("aurora", "ghcr.io/ublue-os/aurora:stable", status="green", evidence=RUN + "8")
