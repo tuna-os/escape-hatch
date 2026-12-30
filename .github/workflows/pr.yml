@@ -247,6 +247,13 @@ jobs:
           - 'windows/app/vm_display*.go'
           - 'windows/app/vm_process*.go'
           - '.github/workflows/windows-vm-qmp-controls.yml'
+        windows-vm-runtime:
+          - 'windows/payload/builder/**'
+          - 'windows/platform/dracut/99wootc-boot/**'
+          - 'windows/packaging/build-vm-runtime.py'
+          - 'windows/packaging/qemu-windows-source.json'
+          - 'windows/app/internal/runtimebundle/**'
+          - '.github/workflows/windows-vm-runtime.yml'
         windows-winui-preview:
           - 'windows/shell/**'
           - 'windows/packaging/brand.py'
@@ -545,6 +552,14 @@ jobs:
       (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"windows-vm-qmp-controls"'))
     uses: $/.github/workflows/windows-vm-qmp-controls.yml
 
+  windows-vm-runtime:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"windows-vm-runtime"'))
+    uses: $/.github/workflows/windows-vm-runtime.yml
+
   windows-winui-preview:
     needs: changes
     if: >-
@@ -599,6 +614,7 @@ jobs:
       - windows-vm-first-hosted
       - windows-vm-guest-observer-controls
       - windows-vm-qmp-controls
+      - windows-vm-runtime
       - windows-winui-preview
     if: ${{ !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     runs-on: ubuntu-slim

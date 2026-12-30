@@ -29,7 +29,7 @@ func TestOhioOffered(t *testing.T) {
 	if d := ev.Desktops[len(ev.Desktops)-1]; d.ID != "tuna" || d.Label == "" || d.Description == "" {
 		t.Errorf("Tuna is not a labelled desktop: %+v", ev.Desktops)
 	}
-	if ev.DefaultTarget != c.Config.DefaultSelection.LeafID {
+	if ev.DefaultTarget != wantDefault(c) {
 		t.Errorf("default target changed to %q", ev.DefaultTarget)
 	}
 }

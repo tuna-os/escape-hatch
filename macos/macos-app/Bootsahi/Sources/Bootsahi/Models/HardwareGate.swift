@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 #if os(macOS)
 import Darwin
@@ -53,7 +54,15 @@ enum HardwareGate {
     enum Status: Equatable {
         case supported(SupportedModel)
         case unsupported(model: String, reason: String)
+
+        /// `current()` found no Apple silicon.
+        var isIntel: Bool {
+            if case .unsupported(HardwareGate.intelModel, _) = self { return true }
+            return false
+        }
     }
+
+    static let intelModel = "non-Apple-Silicon"
 
     static func classify(model: String, in list: SupportedModels?) -> Status {
         guard let list else {
@@ -79,7 +88,7 @@ enum HardwareGate {
         var arm64 = Int32(0)
         var arm64Size = MemoryLayout<Int32>.size
         guard sysctlbyname("hw.optional.arm64", &arm64, &arm64Size, nil, 0) == 0, arm64 != 0 else {
-            return .unsupported(model: "non-Apple-Silicon", reason: String(localized: "This app can install a new system only on a Mac with Apple silicon. You can still write a USB installer."))
+            return .unsupported(model: intelModel, reason: String(localized: "This app can install a new system only on a Mac with Apple silicon. You can still write a USB installer."))
         }
         var size = 0
         guard sysctlbyname("hw.model", nil, &size, nil, 0) == 0, size > 1 else {
@@ -97,5 +106,18 @@ enum HardwareGate {
         #else
         return .unsupported(model: "non-macOS", reason: String(localized: "This app can install a new system only on a Mac with Apple silicon."))
         #endif
+    }
+}
+
+private struct HardwareKey: EnvironmentKey {
+    static let defaultValue = HardwareGate.current()
+}
+
+extension EnvironmentValues {
+    /// The Mac that the app runs on, for the lists that say what it can do.
+    /// Screenshots set a listed model.
+    var hardware: HardwareGate.Status {
+        get { self[HardwareKey.self] }
+        set { self[HardwareKey.self] = newValue }
     }
 }

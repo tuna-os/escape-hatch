@@ -32,5 +32,14 @@ catalog={schemaVersion:1,kind:'guided-image-catalog',catalogId:'stock',generated
 model.validate(catalog,snapshot,{flavorMetadata,isOffered:e=>Boolean(e.scheduled||e.availability?.available)});
 }
 const out=option('--output-dir',root);
-const files={'guided-catalog-omissions.json':JSON.stringify(omitted.sort((a,b)=>a.targetKey.localeCompare(b.targetKey)),null,2)+'\n','guided-catalog.json':JSON.stringify(catalog,null,2)+'\n','guided-catalog-data.js':'// Generated from validated guided catalog inputs; do not edit.\nglobalThis.TBOX_GUIDED_CATALOG = '+JSON.stringify(catalog)+';\nglobalThis.TBOX_FLAVOR_METADATA = '+JSON.stringify(flavorMetadata)+';\n'};
+// The desktop app reads guided-catalog.json and offers every leaf in it. So the
+// targets that failed their test or have a known defect (offer.app in the
+// snapshot, tunaOS#5971) are apart in withheldLeaves, which apps from before
+// that field ignore. The page gets every leaf: it says "No download yet" for
+// them. An untested target stays among the leaves: the apps label it.
+const offerState=new Map(args.includes('--catalog-input')?[]:read(option('--snapshot',path.join(root,'catalog-snapshot.json'))).targets.map(e=>[e.targetKey,e.offer?.app?.state]));
+const withheld=leaf=>offerState.get(leaf.id)==='withheld';
+const withheldLeaves=catalog.leaves.filter(withheld);
+const forApps=withheldLeaves.length?{...catalog,leaves:catalog.leaves.filter(leaf=>!withheld(leaf)),withheldLeaves}:catalog;
+const files={'guided-catalog-omissions.json':JSON.stringify(omitted.sort((a,b)=>a.targetKey.localeCompare(b.targetKey)),null,2)+'\n','guided-catalog.json':JSON.stringify(forApps,null,2)+'\n','guided-catalog-data.js':'// Generated from validated guided catalog inputs; do not edit.\nglobalThis.TBOX_GUIDED_CATALOG = '+JSON.stringify(catalog)+';\nglobalThis.TBOX_FLAVOR_METADATA = '+JSON.stringify(flavorMetadata)+';\n'};
 for(const [name,content]of Object.entries(files)){const file=path.join(out,name);if(args.includes('--check')){if(fs.readFileSync(file,'utf8')!==content)throw Error(`${name} has drifted`);}else fs.writeFileSync(file,content);}

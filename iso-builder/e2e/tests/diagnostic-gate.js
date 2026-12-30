@@ -84,8 +84,11 @@ function installStrictObservedGrant(grant) {
 const GATE_STAGE = /^Browser build unavailable: (.+?) — use local fallback below\.?$/;
 
 function parseGateRefusal(stageText) {
-  const m = GATE_STAGE.exec(String(stageText || "").trim());
-  return m ? m[1] : null;
+  const text = String(stageText || "").trim();
+  const m = GATE_STAGE.exec(text);
+  if (m) return m[1];
+  // An image without a passed test shows a sentence for people instead.
+  return /^No download yet\./.test(text) ? text : null;
 }
 
 function gateRefusalMessage({ image, platform, reason, diagnosticRequested }) {

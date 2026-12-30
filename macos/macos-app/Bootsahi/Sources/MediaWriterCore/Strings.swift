@@ -22,7 +22,9 @@ public enum Strings {
     //
     // One rule on top: no text names TunaOS before the person has picked a
     // TunaOS system. The app offers other systems too, and other projects can
-    // ship it. After the choice, texts take the system's own name.
+    // ship it. After the choice, texts take the system's own name. The one
+    // exception is `armSubtitle`: that row leads to TunaOS systems only, and the
+    // person must know it before they pick the row.
 
     // Start page
     public static let startTitle = String(localized: "What would you like to do?")
@@ -64,6 +66,18 @@ public enum Strings {
     /// The guide the recovery steps continue in, on a phone.
     public static let macRecoveryURL = URL(string: "https://tunaos.org/docs/bootc-installer-asahi/gui-walkthrough#6-finish-in-recoveryos")!
 
+    // This computer and a different one: each list of systems says which
+    // computer it is for, and leads to the other list.
+    public static let forThisMac = String(localized: "For This Mac")
+    public static let forThisMacBody = String(localized: "These go beside macOS on this Mac.")
+    public static let forOtherComputer = String(localized: "For a Different Computer")
+    public static let otherComputerBody = String(localized: "These systems are for an Intel or AMD PC, or an ARM computer under More. None starts on a Mac with Apple silicon. You put one on a USB stick here.")
+    /// On an Intel Mac, where nobody has tried these systems.
+    public static let otherComputerBodyIntel = String(localized: "These systems are for an Intel or AMD PC, or an ARM computer under More. They are not tested on Macs. You put one on a USB stick here.")
+    public static let thisMacCannot = String(localized: "This app cannot install a new system on this Mac.")
+    public static let otherComputerRow = String(localized: "Make a USB Stick")
+    public static let otherComputerRowSubtitle = String(localized: "More systems, for a different computer. They do not start on this Mac.")
+
     // 1. Choose: the words of bootables.org, where the systems come from
     public static let pickTitle = String(localized: "Try a new desktop")
     public static let pickSubtitle = String(localized: "These are complete Linux desktops. Pick one you like. Each one is signed by the people who build it.")
@@ -83,7 +97,7 @@ public enum Strings {
     public static let seeScreenshots = String(localized: "See Screenshots on Bootables")
     public static let checkingSignature = String(localized: "Checking who signed it…")
     public static let armLabel = String(localized: "ARM Computers")
-    public static let armSubtitle = String(localized: "Build an installer for a computer with an ARM processor")
+    public static let armSubtitle = String(localized: "Build an installer for a computer with an ARM processor. TunaOS systems only.")
     public static func systemFacts(_ system: Listing) -> String {
         [system.desktopName, system.base].filter { !$0.isEmpty }.joined(separator: " · ")
     }
