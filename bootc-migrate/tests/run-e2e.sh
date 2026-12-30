@@ -342,6 +342,8 @@ assert_system_healthy() {
     if [ "$rc" != 0 ] && [ "${2:-}" = "report" ]; then
         echo "NOTE: baseline health findings above are reported, not asserted"
     elif [ "$rc" != 0 ]; then
+        # Temporary diagnostic for #975 (branch only, never merged).
+        ssh $SSH_OPTS root@localhost "efibootmgr -v; cat /etc/system-release; journalctl -b --no-pager -u bootloader-update -u bootc-migrate-repair-firstboot; bootupctl status; rpm -q bootupd; ls -R /boot/efi/EFI /usr/lib/efi 2>/dev/null | head -60" </dev/null 2>&1 | sed 's/^/[diag975] /' || true
         echo "FAIL: the migrated system is not healthy (see the [health] lines above)"
         exit 1
     fi
