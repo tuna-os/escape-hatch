@@ -687,8 +687,9 @@ impl App {
             &nvidia_gpus_from(Path::new("/")),
         );
         if self.is_package_source() {
-            // PackageInstall is still preview-only (#373). The wizard offers
-            // its target picker and readiness report, but never a live run.
+            // The wizard only previews PackageInstall: it offers the target
+            // picker and the reports, but never a live run. bootc-rebase
+            // runs the install.
             self.opt_dry_run = true;
         }
         self.image_list_state.select(Some(0));
@@ -1833,7 +1834,11 @@ mod tests {
     /// Render `app` once into a fresh TestBackend and return the buffer as
     /// one newline-joined string for content assertions.
     fn draw_to_text(app: &mut App) -> String {
-        let backend = TestBackend::new(100, 40);
+        draw_to_text_sized(app, 100, 40)
+    }
+
+    fn draw_to_text_sized(app: &mut App, width: u16, height: u16) -> String {
+        let backend = TestBackend::new(width, height);
         let mut terminal = Terminal::new(backend).expect("test terminal");
         terminal.draw(|f| render(f, app)).expect("draw");
         let buf = terminal.backend().buffer();
@@ -2080,9 +2085,16 @@ mod tests {
         app.image_list_state.select(Some(0));
         let review = draw_to_text(&mut app);
         assert!(review.contains("package-host readiness"));
-        assert!(review.contains("PackageInstall is not implemented yet"));
-        assert!(review.contains("software comparison is tracked separately"));
+        // The preview points at the CLI for the steps it does not run.
+        assert!(review.contains("bootc-rebase undo"));
+        assert!(review.contains("bootc-rebase commit"));
+        assert!(app.build_command_args()[0].ends_with("bootc-rebase"));
         assert!(!review.contains("LIVE MIGRATION"));
+        // Naming a command that is not proven comes with that status, also on
+        // a small terminal.
+        let small = draw_to_text_sized(&mut app, 80, 24);
+        assert!(small.contains("unproven"));
+        assert!(small.contains("support-matrix.md"));
     }
 
     #[test]
@@ -2782,10 +2794,20 @@ mod tests {
         ));
         let text = draw_to_text(&mut app);
         assert!(text.contains("Package-managed host detected"));
-        assert!(text.contains("readiness and hardware reports"));
-        assert!(text.contains("not implemented yet"));
+        assert!(text.contains("bootc-rebase undo"));
+        assert!(text.contains("bootc-rebase commit"));
         assert!(!text.contains("System NOT ready"));
         assert!(!text.contains("ComposeFS Space"));
+        let small = draw_to_text_sized(&mut app, 80, 24);
+        assert!(small.contains("unproven"));
+        assert!(small.contains("support-matrix.md"));
+        assert!(small.contains("[Enter]"));
+
+        // The dry-run is forced by the wizard, not by the engine.
+        app.screen = Screen::ConfigureOptions;
+        app.booted_backend = Some(Backend::Package);
+        let options = draw_to_text(&mut app);
+        assert!(options.contains("wizard"));
     }
 
     // ── Palette contrast ──────────────────────────────────────────────────

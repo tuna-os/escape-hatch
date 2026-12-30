@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Wootc.Shell.Tests;
 
-// The "Write a USB installer" mode end to end over the real helper client
+// The "Write a USB Installer" mode end to end over the real helper client
 // and a fake helper process: what is selected, what runs, and what the
 // person is told.
 public sealed class MediaWriterFlowTests : IDisposable

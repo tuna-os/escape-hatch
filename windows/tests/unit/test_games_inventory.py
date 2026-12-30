@@ -9,6 +9,7 @@ The Windows tree is made read-only before the run, so any write fails.
 Only account lookup and mountpoint are fixtures. No Windows VM is involved.
 """
 import contextlib
+import errno
 import gzip
 import hashlib
 import importlib.util
@@ -294,6 +295,105 @@ class GamesInventory(unittest.TestCase):
         unreadable = [Path(u['path']).name for u in record['unreadable']]
         self.assertIn('Bad.item', unreadable)
         self.assertIn('Hades', self.by_title(record))
+
+    @contextlib.contextmanager
+    def input_output_error(self, path):
+        """stat of this one directory entry fails with EIO, as ntfs3 did for a registry log."""
+        parent, scandir = path.parent.stat(), os.scandir
+
+        def fail(**_options):
+            raise OSError(errno.EIO, os.strerror(errno.EIO), path.name)
+
+        @contextlib.contextmanager
+        def failing(target):
+            info = os.stat(target)
+            with scandir(target) as scan:
+                # The library scans an fd; the test's own os.walk scans a path.
+                if not isinstance(target, int) or (info.st_dev, info.st_ino) != (parent.st_dev, parent.st_ino):
+                    yield scan
+                else:
+                    yield [SimpleNamespace(name=e.name, stat=fail) if e.name == path.name else e for e in scan]
+
+        with mock.patch.object(games.os, 'scandir', failing):
+            yield
+
+    def test_one_unreadable_file_does_not_hide_the_rest_of_the_profile(self):
+        self.seed()
+        log = self.put('Users/Alice/ntuser.dat.LOG1')
+        with self.input_output_error(log):
+            record = self.run_inventory()
+        paths = {Path(s['path']).relative_to(self.profile).as_posix() for s in record['saveFolders']}
+        self.assertIn('Documents/My Games/Skyrim', paths)
+        found = self.by_title(record)
+        self.assertIn('Tomb Raider', found)  # Amazon's database is in the profile
+        self.assertIn('Celeste', found)  # so is itch
+        self.assertEqual((record['unreadable'], record['status']), ([], 'success'))
+
+    def test_an_unreadable_entry_asked_for_by_name_is_reported(self):
+        self.seed()
+        database = self.host / 'Users/Alice/AppData/Local/Amazon Games/Data/Games/Sql/GameInstallInfo.sqlite'
+        with self.input_output_error(database):
+            record = self.run_inventory()
+        self.assertEqual(record['status'], 'partial')
+        self.assertEqual([u['path'] for u in record['unreadable']], ['amazon'])
+        self.assertIn(str(database), record['unreadable'][0]['error'])
+        self.assertNotIn('Tomb Raider', self.by_title(record))
+        self.assertIn('Celeste', self.by_title(record))
+
+    def test_an_unreadable_entry_in_a_scanned_folder_is_reported_and_the_scan_goes_on(self):
+        self.seed()
+        self.put('Program Files/EA Games/Titanfall/__Installer/installerdata.xml', '<DiPManifest/>')
+        programs = 'ProgramData/Microsoft/Windows/Start Menu/Programs/'
+        manifests = 'ProgramData/Epic/EpicGamesLauncher/Data/Manifests/'
+        # unreadable entry -> a game the same scan must still list
+        cases = {
+            manifests + 'A1.item': 'Fortnite',
+            'Program Files (x86)/GOG Galaxy/Games/Witcher 3/goggame-1207664643.info': 'Disco Elysium',
+            'Program Files (x86)/GOG Galaxy/Games/Empty': 'The Witcher 3',
+            'Program Files/EA Games/Battlefield 2042': 'Titanfall',
+            'Program Files (x86)/Ubisoft/Ubisoft Game Launcher/games/cache': 'Far Cry 5',
+            'Program Files (x86)/Call of Duty': 'World of Warcraft',
+            'Program Files/Rockstar Games/Grand Theft Auto V': 'VALORANT',
+            'Riot Games/VALORANT': 'Grand Theft Auto V',
+            'Users/Alice/AppData/Roaming/itch/apps/celeste': 'Tomb Raider',
+            'XboxGames/Halo Infinite': 'Celeste',
+            programs + 'Indie Game.lnk': 'Thing',
+            programs + 'Indie': 'Indie Game',
+        }
+        for relative, still_listed in cases.items():
+            with self.subTest(relative):
+                with self.input_output_error(self.host / relative):
+                    record = self.run_inventory()
+                self.assertEqual([u['path'] for u in record['unreadable']], [str(self.host / relative)])
+                self.assertEqual(record['status'], 'partial')
+                self.assertIn(still_listed, self.by_title(record))
+
+    def test_an_unreadable_save_folder_is_reported_and_the_others_still_listed(self):
+        self.seed()
+        saves = {'Saved Games/Hades', 'Documents/My Games/Skyrim', 'AppData/LocalLow/Studio'}
+        for relative in sorted(saves):
+            with self.subTest(relative):
+                with self.input_output_error(self.profile / relative):
+                    record = self.run_inventory()
+                self.assertEqual([u['path'] for u in record['unreadable']], [str(self.profile / relative)])
+                self.assertEqual(record['status'], 'partial')
+                listed = {Path(s['path']).relative_to(self.profile).as_posix() for s in record['saveFolders']}
+                self.assertEqual(listed, saves - {relative})
+
+    def test_an_unreadable_entry_that_a_scan_would_skip_is_not_reported(self):
+        self.seed()
+        for relative in ('ProgramData/Epic/EpicGamesLauncher/Data/Manifests/Pending',
+                         'Program Files (x86)/GOG Galaxy/Games/Witcher 3/goggame.log',
+                         'Program Files (x86)/Battle.net', 'Program Files/Rockstar Games/Launcher',
+                         'Riot Games/Riot Client', 'Users/Alice/AppData/LocalLow/Microsoft'):
+            with self.subTest(relative):
+                path = self.host / relative
+                if not path.exists():
+                    self.writable()
+                    self.put(relative)
+                with self.input_output_error(path):
+                    record = self.run_inventory()
+                self.assertEqual((record['unreadable'], record['status']), ([], 'success'))
 
     def test_clean_inventory_is_success_without_claiming_a_migration(self):
         self.put('Games/Indie/indie.exe')

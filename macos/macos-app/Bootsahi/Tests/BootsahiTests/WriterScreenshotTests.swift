@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import SwiftUI
 import XCTest
 @testable import Bootsahi
@@ -20,6 +21,13 @@ final class WriterScreenshotTests: XCTestCase {
 
     private static let picked = "tuna-os/bonito-gnome"
 
+    /// brand/ at the root of the repository.
+    private static let brand: URL = {
+        var root = Fixture.fakeHelper
+        for _ in 0..<5 { root.deleteLastPathComponent() }
+        return root.appendingPathComponent("brand", isDirectory: true)
+    }()
+
     func testCaptureWriter() async throws {
         guard let dir = ProcessInfo.processInfo.environment["BOOTSAHI_CAPTURE_DIR"] else {
             throw XCTSkip("BOOTSAHI_CAPTURE_DIR not set — capture is opt-in")
@@ -27,13 +35,8 @@ final class WriterScreenshotTests: XCTestCase {
         let out = URL(fileURLWithPath: dir, isDirectory: true)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         NSApplication.shared.setActivationPolicy(.regular)
+        NSApplication.shared.finishLaunching()
         NSApplication.shared.activate(ignoringOtherApps: true)
-        // The erase question shows the app's icon. A test bundle has none, so
-        // take the picture that build-app.sh makes the app's icon from.
-        var root = Fixture.fakeHelper
-        for _ in 0..<5 { root.deleteLastPathComponent() }
-        NSApplication.shared.applicationIconImage = try XCTUnwrap(
-            NSImage(contentsOf: root.appendingPathComponent("brand/icon-192.png")))
 
         let client = Fixture.client()
         let drives = try await client.drives(exclude: nil)
@@ -94,10 +97,22 @@ final class WriterScreenshotTests: XCTestCase {
     /// Without a network the app shows letters, so a missing logo is no failure.
     private func loadLogos(of listings: [Listing]) async throws {
         let urls = Set(listings.compactMap { BrandLook.safeLogo($0.logo) })
-        for url in urls { LogoStore.shared.load(url) }
-        let end = Date().addingTimeInterval(20)
+        // The fish of TunaOS is the same file as brand/icon.svg. Put it where
+        // the app keeps the logos that it has loaded, so that the picked
+        // system has its logo in each picture.
+        if let fish = urls.first(where: { $0.lastPathComponent == "fish.svg" }) {
+            let name = SHA256.hash(data: Data(fish.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
+            let folder = try XCTUnwrap(FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first)
+                .appendingPathComponent("org.tunaos.MediaWriter/logos", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(contentsOf: Self.brand.appendingPathComponent("icon.svg"))
+                .write(to: folder.appendingPathComponent(name), options: .atomic)
+        }
+        let end = Date().addingTimeInterval(60)
         while Date() < end, urls.contains(where: { LogoStore.shared.images[$0] == nil }) {
-            try await Task.sleep(nanoseconds: 100_000_000)
+            // Asks again for a logo that failed: GitHub limits a busy runner.
+            for url in urls { LogoStore.shared.load(url) }
+            try await Task.sleep(nanoseconds: 3_000_000_000)
         }
         for url in urls where LogoStore.shared.images[url] == nil { print("  no logo from \(url)") }
     }
@@ -128,6 +143,7 @@ final class WriterScreenshotTests: XCTestCase {
             writer.send(.selectDrive(eraseDrive.id))
             writer.send(.requestErase)
             await waitUntil("the erase question") { window.attachedSheet != nil }
+            try Self.showAppIcon(in: try XCTUnwrap(window.attachedSheet))
         }
         // Lets the crossfade and the sheet's animation end.
         try await Task.sleep(nanoseconds: 1_500_000_000)
@@ -141,12 +157,29 @@ final class WriterScreenshotTests: XCTestCase {
         if eraseDrive != nil { writer.send(.back) } // stops the drive poll
     }
 
+    /// The erase question shows the app's icon. A test bundle has none and
+    /// shows a folder, so put in the picture that build-app.sh makes the
+    /// app's icon from.
+    private static func showAppIcon(in sheet: NSWindow) throws {
+        let icon = try XCTUnwrap(NSImage(contentsOf: brand.appendingPathComponent("icon-192.png")))
+        var views = [try XCTUnwrap(sheet.contentView)]
+        while let view = views.popLast() {
+            if let image = view as? NSImageView { image.image = icon }
+            views += view.subviews
+        }
+    }
+
     /// A test bundle may not become the active app, and then the window draws
-    /// its main button grey, as if it were disabled. This one says that it is
-    /// the key window, as the app's window is for the person who reads it.
+    /// its main button grey, as if it were disabled. This one draws as the
+    /// active window, as the app's window does for the person who uses it.
+    /// The @objc methods stand in for AppKit's own of the same names.
     private final class ActiveWindow: NSWindow {
         override var isKeyWindow: Bool { true }
         override var isMainWindow: Bool { true }
+        @objc func hasKeyAppearance() -> Bool { true }
+        @objc func hasMainAppearance() -> Bool { true }
+        @objc func _hasActiveAppearance() -> Bool { true }
+        @objc func _hasActiveControls() -> Bool { true }
     }
 
     private static func picture(of windows: [NSWindow]) -> CGImage? {

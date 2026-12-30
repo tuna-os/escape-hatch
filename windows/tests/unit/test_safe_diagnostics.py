@@ -130,10 +130,12 @@ qga_safe_log missing > '{directory}/stdout' 2> '{directory}/stderr' || true
                              {'always()', 'inputs.msix_package', "steps.safe_logs.outcome == 'success'"})
         self.assertIn('name: msix-results-${{ inputs.case_name || \'run\' }}-${{ github.run_id }}-${{ github.run_attempt }}', upload)
         paths = re.search(r'^ +path: \|\n((?: {12}.*\n)+)', upload, re.M)[1].split()
-        self.assertEqual(paths, ['/tmp/evidence/*/msix-checklist.txt', '/tmp/evidence/*/results.jsonl',
+        self.assertEqual(paths, ['/tmp/evidence/*/msix-checklist.txt', '/tmp/evidence/*/msix-checklist-reasons.txt',
+                                 '/tmp/evidence/*/results.jsonl',
                                  '/tmp/evidence/*/msix-usb-evidence.txt', '/tmp/evidence/msix-package-version.txt',
                                  '/tmp/evidence/*/msix-usb-boot/screen.png',
-                                 '/tmp/evidence/*/msix-usb-boot/screen.ppm'])
+                                 '/tmp/evidence/*/msix-usb-boot/screen.ppm',
+                                 '/tmp/evidence/*/msix-gui-*.png', '/tmp/evidence/*/msix-gui-*.ppm'])
 
     def test_msix_package_version_comes_from_the_console_log(self):
         workflow = (ROOT.parent / '.github/workflows/windows-e2e-hosted.yml').read_text()

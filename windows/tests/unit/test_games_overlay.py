@@ -185,6 +185,125 @@ class Overlay(unittest.TestCase):
         self.assertEqual(saved.read_bytes(), b'played-on-linux')
         self.assertTrue((root / 'upper/settings.ini').exists())
 
+    def test_failed_save_copy_is_recorded_with_its_reason(self):
+        publish = overlay.safety.Home.publish
+
+        def refuse_sources(home, relative, source=None, **kwargs):
+            if source is not None:
+                raise OSError(errno.EIO, 'input/output error ' + 'x' * 500)
+            return publish(home, relative, source=source, **kwargs)
+        with mock.patch.object(overlay.safety.Home, 'publish', refuse_sources):
+            entry = self.run_prepare()['games'][0]
+        self.assertEqual(entry['saves'], [])
+        [skip] = entry['savesSkipped']
+        self.assertEqual(skip['path'], 'C:\\Users\\Ann\\Saved Games\\Hades')
+        self.assertIn('OSError', skip['reason'])
+        self.assertLessEqual(len(skip['reason']), 200)
+        state = self.home / '.local/share/wootc/games' / entry['id'] / 'state.json'
+        self.assertEqual(json.loads(state.read_text())['savesSkipped'], [skip])
+
+    @contextlib.contextmanager
+    def unlistable_save_subfolder(self):
+        """Ann's save gets a subfolder that cannot be listed, and a readable later one."""
+        saves = self.host / 'Users/Ann/Saved Games/Hades'
+        self.writable()
+        for name in ('a-bad', 'slot1'):
+            (saves / name).mkdir()
+            (saves / name / 's.sav').write_bytes(name.encode())
+        scandir = os.scandir
+
+        def refuse(path='.'):
+            if str(path).endswith('a-bad'):
+                raise PermissionError(errno.EACCES, 'denied', str(path))
+            return scandir(path)
+        with mock.patch.object(overlay.os, 'scandir', refuse):
+            yield
+
+    @contextlib.contextmanager
+    def failing_save_copy(self):
+        publish = overlay.safety.Home.publish
+
+        def refuse_sources(home, relative, source=None, **kwargs):
+            if source is not None:
+                raise OSError(errno.EIO, 'input/output error')
+            return publish(home, relative, source=source, **kwargs)
+        with mock.patch.object(overlay.safety.Home, 'publish', refuse_sources):
+            yield
+
+    def saved_state(self, entry):
+        return json.loads((self.home / '.local/share/wootc/games' / entry['id'] / 'state.json').read_text())
+
+    def assert_still_incomplete(self, entry, reason):
+        state = self.saved_state(entry)
+        self.assertEqual(state.get('saves', []), [])
+        [skip] = state['savesSkipped']
+        self.assertIn(reason, skip['reason'])
+
+    def test_unlistable_subfolder_does_not_stop_the_rest_of_the_save(self):
+        with self.unlistable_save_subfolder():
+            entry = self.run_prepare()['games'][0]
+        root = self.home / '.local/share/wootc/games' / entry['id']
+        copied = root / 'prefix/drive_c/users/ann/Saved Games/Hades'
+        self.assertEqual((copied / 'Profile1.sav').read_bytes(), b'save-one')
+        self.assertEqual((copied / 'slot1/s.sav').read_bytes(), b'slot1')
+        self.assert_still_incomplete(entry, 'PermissionError')
+
+    def test_incomplete_save_stays_recorded_on_the_next_prepare(self):
+        with self.failing_save_copy():
+            self.run_prepare()
+        for _ in range(2):
+            entry = self.run_prepare()['games'][0]
+            self.assert_still_incomplete(entry, 'input/output error')
+
+    def test_incomplete_save_is_copied_again_after_its_folder_is_deleted(self):
+        with self.failing_save_copy():
+            entry = self.run_prepare()['games'][0]
+        root = self.home / '.local/share/wootc/games' / entry['id']
+        shutil.rmtree(root / 'prefix/drive_c/users/ann/Saved Games/Hades')
+        entry = self.run_prepare()['games'][0]
+        self.assertEqual(len(entry['saves']), 1)
+        self.assertEqual(entry['savesSkipped'], [])
+        self.assertNotIn('savesIncomplete', self.saved_state(entry))
+
+    def test_incomplete_save_survives_a_stale_and_a_fresh_game(self):
+        with self.failing_save_copy():
+            entry = self.run_prepare()['games'][0]
+        self.writable()
+        (self.game / 'data.pak').write_bytes(b'y' * 200)  # Windows updated the game
+        stale = self.run_prepare()['games'][0]
+        self.assertEqual(stale['status'], 'stale')
+        self.assert_still_incomplete(entry, 'input/output error')
+        overlay.fresh(self.home, self.host, entry['id'])
+        entry = self.run_prepare()['games'][0]
+        self.assert_still_incomplete(entry, 'input/output error')
+
+    def test_malformed_incomplete_record_does_not_stop_prepare(self):
+        entry = self.run_prepare()['games'][0]
+        path = self.home / '.local/share/wootc/games' / entry['id'] / 'state.json'
+        destination = entry['saves'][0]
+        for value in ('text', [1], {destination: 7}):
+            path.write_text(json.dumps({**entry, 'savesIncomplete': value}))
+            result = self.run_prepare()
+            self.assertEqual((result['failed'], len(result['games'])), ([], 1), value)
+
+    def test_second_windows_user_does_not_report_an_incomplete_folder_as_copied(self):
+        self.writable()
+        bob = self.host / 'Users/Bob/Saved Games/Hades'
+        bob.mkdir(parents=True)
+        self.record['saveFolders'].append({'path': str(bob), 'windowsPath': 'C:\\Users\\Bob\\Saved Games\\Hades'})
+        (self.home / '.config/wootc/bridge-games.json').write_text(json.dumps(self.record))
+        with self.failing_save_copy():
+            entry = self.run_prepare()['games'][0]
+        self.assertEqual(entry['saves'], [])
+        self.assertEqual(len(entry['savesSkipped']), 2)
+
+    def test_matching_save_folder_missing_on_windows_is_recorded(self):
+        self.record['saveFolders'][0]['path'] = str(self.host / 'gone' / 'Hades')
+        (self.home / '.config/wootc/bridge-games.json').write_text(json.dumps(self.record))
+        entry = self.run_prepare()['games'][0]
+        self.assertEqual(entry['saves'], [])
+        self.assertEqual(len(entry['savesSkipped']), 1)
+
     def test_changed_lower_layer_blocks_old_upper_until_fresh(self):
         entry = self.run_prepare()['games'][0]
         root = self.home / '.local/share/wootc/games' / entry['id']
