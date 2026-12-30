@@ -480,6 +480,19 @@ def test_make_entry_is_a_valid_experimental_catalog_entry():
     assert vc.validate(doc, SCHEMA) == []
 
 
+def test_make_entry_records_the_listing():
+    entry = ie.make_entry(item(), PROBE, copy.deepcopy(CATALOG))
+    assert entry["listing"] == "astrovm/amyos"
+    assert "noListing" not in entry
+
+
+def test_select_leaves_out_a_listing_the_catalog_has_under_another_ref():
+    """The catalog refuses two entries with one listing, so a listing that
+    moved to a new tag is not a new system."""
+    out = run_select([bootables_entry("ublue-os", "bluefin", "ghcr.io/ublue-os/bluefin:gts")])
+    assert (keys(out), out["inCatalog"], out["ineligible"]) == ([], 1, [])
+
+
 def test_make_entry_leaves_a_composefs_listing_off_linux():
     """The Linux engine refuses a composefs image with no accepted signer."""
     doc = copy.deepcopy(CATALOG)
@@ -501,9 +514,9 @@ def test_make_entry_carries_the_probes_min_disk():
 
 def test_make_entry_avoids_taken_ids_and_names():
     doc = copy.deepcopy(CATALOG)
-    entry = ie.make_entry(item(owner="ublue-os", ident="bluefin", ref="ghcr.io/ublue-os/bluefin:gts", name="Bluefin"),
+    entry = ie.make_entry(item(owner="someone", ident="bluefin", ref="ghcr.io/someone/bluefin:gts", name="Bluefin"),
                           PROBE, doc)
-    assert (entry["id"], entry["name"]) == ("ublue-os-bluefin", "Bluefin (ublue-os)")
+    assert (entry["id"], entry["name"]) == ("someone-bluefin", "Bluefin (someone)")
     doc["entries"].append(entry)
     assert vc.validate(doc, SCHEMA) == []
 

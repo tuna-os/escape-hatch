@@ -28,6 +28,18 @@ pip install -r requirements.txt
 just check        # validate + tests
 ```
 
+## Bootables listing
+
+Each entry has one of these two fields, never both:
+
+- `listing` is the system's Bootables listing, as `OWNER/ID`. No two entries
+  have the same one. The intake writes it.
+- `noListing` tells in one sentence why the entry has no listing. Replace it
+  with `listing` when Bootables lists the image.
+
+`id` stays the name of the entry. Links (`migrate?image=ID`) and policies use
+it, so never change or remove one.
+
 ## The offer gate
 
 An image is offered only when its platform block carries evidence:
@@ -186,7 +198,8 @@ because a bot can merge a green pull request before its proof runs.
    if `publish.yml` of tuna-os/bootables on `main` did not sign the catalog.
 2. It selects at most `max_candidates` listings (2 by default). A listing
    must have an amd64 image and must be available to Escape Hatch. No
-   `imageRef` in the catalog can have its `image:tag`. The workflow does not
+   `imageRef` in the catalog can have its `image:tag`, and no entry can have
+   its `OWNER/ID` as `listing`. The workflow does not
    select these listings:
    - images without an explicit tag, and images that are not on ghcr.io
    - images without a desktop, and images for Apple T2 or server hardware
