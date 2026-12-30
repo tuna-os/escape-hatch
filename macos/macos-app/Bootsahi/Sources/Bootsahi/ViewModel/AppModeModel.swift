@@ -24,7 +24,8 @@ final class AppModeModel: ObservableObject {
         case available
         /// The organization's policy turns the mode off.
         case turnedOff
-        /// This copy of the app has no installer backend (install only).
+        /// This copy of the app has no installer backend it can start (install
+        /// only).
         case missingBackend
         /// The hardware gate refuses this Mac (install only).
         case unsupportedHardware
@@ -36,7 +37,8 @@ final class AppModeModel: ObservableObject {
     @Published var linkRefusal: String?
     /// The organization's managed preferences, read once at launch.
     let policy: ManagedPolicy
-    /// Whether this copy of the app has the backend that installs. Without
+    /// Whether this copy of the app has the backend that installs, and can
+    /// start it (InstallBackend.canStart). Without
     /// it, every install ends in a failure after the whole form, so the app
     /// says so on the chooser instead.
     let hasInstallBackend: Bool

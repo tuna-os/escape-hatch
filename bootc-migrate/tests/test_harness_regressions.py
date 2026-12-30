@@ -1490,6 +1490,84 @@ journalctl() { :; }
                 fails = [line for line in out.splitlines() if line.startswith("FAIL:")]
                 self.assertTrue(any(expected in line for line in fails), out)
 
+    def run_commit_dry_run(self, rc, stdout="", stderr="", stdout_after=""):
+        # The real dry-run block, with ssh replaced by a stub that writes the
+        # guest's two streams and exits with the given code. The streams are
+        # not ordered, so stdout_after is what arrives behind stderr.
+        start = HARNESS.index("    COMMIT_DRY_RC=0\n")
+        end = HARNESS.index("    grep -q 'Dry run complete", start)
+        stub = textwrap.dedent("""\
+            set -euo pipefail
+            SSH_OPTS=
+            ssh() {
+                printf '%s' "$OUT"
+                printf '%s' "$ERR" >&2
+                printf '%s' "$OUT_AFTER"
+                return "$RC"
+            }
+            """)
+        guest = {"OUT": stdout, "ERR": stderr, "OUT_AFTER": stdout_after, "RC": str(rc)}
+        with tempfile.TemporaryDirectory() as directory:
+            script = HARNESS[start:end].replace("/tmp/", f"{directory}/")
+            result = subprocess.run(
+                ["bash", "-c", stub + script],
+                env={**os.environ, **guest},
+                capture_output=True,
+                text=True,
+            )
+        # The job's annotations carry only the lines that hold "FAIL:".
+        fails = [line for line in result.stdout.splitlines() if line.startswith("FAIL:")]
+        return result, fails
+
+    def test_a_refused_commit_dry_run_names_its_reason_in_the_fail_lines(self):
+        report = textwrap.dedent("""\
+            === Preconditions ===
+              [ok  ] booted from OSTree: sample-ok-detail
+              [FAIL] sample check: sample-detail
+            === /var verification (old stateroot vs live) ===
+              2 path(s) missing from the live /var:
+                lib/sample/first
+                lib/sample/second
+              1 path(s) different size (informational):
+                lib/sample/resized
+            """)
+        error = "Error: commit refused, failed check(s): sample check.\n"
+        # The error can arrive after the report or in the middle of it.
+        for split in (len(report), report.index("    lib/sample/second")):
+            with self.subTest(split=split):
+                result, fails = self.run_commit_dry_run(
+                    1,
+                    stdout=report[:split],
+                    stderr="Warning: sample notice\n" + error,
+                    stdout_after=report[split:],
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(
+                    fails,
+                    [
+                        "FAIL: bootc-rebase commit (dry run) exited 1: " + error.strip(),
+                        "FAIL: commit dry run check: sample check: sample-detail",
+                        "FAIL: commit dry run, missing from /var:"
+                        " lib/sample/first lib/sample/second",
+                    ],
+                )
+                # The job log keeps both streams whole.
+                for line in (report + error).splitlines():
+                    self.assertIn(f"[commit-dry] {line}\n", result.stdout)
+
+    def test_a_commit_dry_run_that_never_reported_an_error_shows_its_last_line(self):
+        for streams in (
+            {"stderr": "sample: command not found\n\n", "stdout_after": "sample-report\n"},
+            {"stdout": "sample: command not found\n\n"},
+        ):
+            with self.subTest(streams=list(streams)):
+                result, fails = self.run_commit_dry_run(127, **streams)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(
+                    fails,
+                    ["FAIL: bootc-rebase commit (dry run) exited 127: sample: command not found"],
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

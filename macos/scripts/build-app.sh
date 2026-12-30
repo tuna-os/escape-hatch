@@ -8,6 +8,11 @@
 #   HELPER_DIR     universal tunaos-media-helper, tunaos-media-engine and
 #                  tunaos-media-write-medium (default
 #                  macos-app/Bootsahi/build/helper, see build-media-helper.sh)
+#   BACKEND_DIR    the installer backend from build-install-backend.sh. Not
+#                  set by default: the app then cannot install on a Mac, and
+#                  says so. Set it only for development builds. No release may
+#                  contain the backend before the hardware checks in
+#                  ROADMAP.md pass.
 #   VERSION        CFBundleShortVersionString (default 0.0.0)
 #   BUILD_NUMBER   CFBundleVersion (default 0)
 #   SIGN_IDENTITY  "-" = ad-hoc (default); otherwise a "Developer ID
@@ -36,6 +41,14 @@ for bin in "${helpers[@]}"; do
   [[ -x "$helper_dir/$bin" ]] || { echo "missing $helper_dir/$bin (run scripts/build-media-helper.sh)" >&2; exit 1; }
 done
 
+backend_dir="${BACKEND_DIR:-}"
+if [[ -n "$backend_dir" ]]; then
+  for file in src/main.py src/installer_data.json src/version.tag src/boot/m1n1.bin python/bin/python3 BUILD-INFO; do
+    [[ -s "$backend_dir/$file" ]] || { echo "missing $backend_dir/$file (run scripts/build-install-backend.sh)" >&2; exit 1; }
+  done
+  backend_dir="$(cd "$backend_dir" && pwd)"
+fi
+
 cd "$pkg"
 swift_flags=(-c release --arch arm64 --arch x86_64 --product Bootsahi)
 swift build "${swift_flags[@]}"
@@ -57,6 +70,12 @@ for resource in catalog.json supported-models.json; do
 done
 cp "$here/LICENSE" "$app/Contents/Resources/LICENSE-GPL-3.0"
 cp LICENSE-APACHE-2.0 "$app/Contents/Resources/LICENSE-APACHE-2.0"
+
+if [[ -n "$backend_dir" ]]; then
+  echo "BACKEND_DIR is set: this app contains the installer backend. Do not release it."
+  # -R keeps the symlink python3 -> python3.13.
+  cp -R "$backend_dir" "$app/Contents/Resources/asahi-installer"
+fi
 
 cp Packaging/Info.plist "$app/Contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
@@ -86,6 +105,14 @@ fi
 for bin in "${helpers[@]}"; do
   "${sign[@]}" "$app/Contents/MacOS/$bin"
 done
+if [[ -n "$backend_dir" ]]; then
+  # The bundle's signature seals these files as resources, but the hardened
+  # runtime and notarization also need a signature on each Mach-O file.
+  while IFS= read -r -d '' file; do
+    [[ "$(file -b "$file")" == Mach-O* ]] || continue
+    "${sign[@]}" "$file"
+  done < <(find "$app/Contents/Resources/asahi-installer/python" -type f ! -name '*.py' -print0)
+fi
 "${sign[@]}" --identifier org.tunaos.MediaWriter "$app"
 codesign --verify --strict --verbose=2 "$app"
 

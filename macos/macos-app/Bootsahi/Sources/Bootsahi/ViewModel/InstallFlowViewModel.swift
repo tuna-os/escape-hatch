@@ -266,36 +266,36 @@ final class InstallFlowViewModel: ObservableObject {
         step = .diskSlider
     }
 
-    /// The backend's main.py: the development override, or the copy in the app
-    /// bundle. nil when this copy of the app has none.
-    nonisolated static func backendMainPath(
-        environment: [String: String] = ProcessInfo.processInfo.environment,
-        bundle: Bundle = .main
-    ) -> String? {
-        environment["BOOTSAHI_BACKEND_MAIN"]
-            ?? bundle.url(forResource: "asahi-installer/src/main", withExtension: "py")?.path
-    }
-
-    /// Locate the backend supplied by the app bundle in production, with an
-    /// explicit environment override for local dry-runs and CI fixtures.
+    /// Starts the backend in the app bundle, or the one an environment
+    /// override names for local dry-runs and CI fixtures (InstallBackend).
     func startBundledBackend() {
         let environment = ProcessInfo.processInfo.environment
-        guard let mainPath = Self.backendMainPath(environment: environment) else {
+        guard let backend = InstallBackend.locate(environment: environment) else {
             step = .failed("The asahi-installer backend is not bundled. Set BOOTSAHI_BACKEND_MAIN for a development run.")
             return
         }
-        let mainURL = URL(fileURLWithPath: mainPath)
-        let pythonPath = environment["BOOTSAHI_PYTHON_PATH"] ?? "/usr/bin/python3"
-        startBackend(pythonPath: pythonPath, mainPyPath: mainPath,
-                     workingDirectory: mainURL.deletingLastPathComponent())
+        guard backend.canStart() else {
+            step = .failed("The installer needs administrator rights, and this version of the app cannot ask for them. Nothing was changed.")
+            return
+        }
+        do {
+            startBackend(pythonPath: backend.pythonPath, mainPyPath: backend.mainPath,
+                         workingDirectory: try backend.makeWorkingDirectory(),
+                         pythonArguments: backend.pythonArguments,
+                         environment: backend.processEnvironment(from: environment))
+        } catch {
+            step = .failed("could not prepare a directory for the installer backend: \(error)")
+        }
     }
 
     /// The production entry point from the options screen. The backend owns
     /// disk partitioning; this app owns only the install intent and starts the
     /// exact process session used by the real GUI flow.
-    func startBackend(pythonPath: String, mainPyPath: String, workingDirectory: URL) {
+    func startBackend(pythonPath: String, mainPyPath: String, workingDirectory: URL,
+                      pythonArguments: [String] = [], environment: [String: String]? = nil) {
         let proc = InstallerProcess(pythonPath: pythonPath, mainPyPath: mainPyPath,
-                                     workingDirectory: workingDirectory)
+                                     workingDirectory: workingDirectory,
+                                     pythonArguments: pythonArguments, environment: environment)
         logWriter = InstallLogWriter.makeDefault()
         proc.onEvent = { [weak self] event in self?.handle(event) }
         proc.onLog = { [weak self] text in
@@ -335,9 +335,6 @@ final class InstallFlowViewModel: ObservableObject {
         }
     }
 
-    /// Launches the forked asahi-installer in --json mode. See
-    /// InstallerProcess's doc comment for the unresolved python3-location
-    /// packaging question.
     private func finishBackend(exitCode: Int32) {
         let terminal = Self.terminalStep(exitCode: exitCode, result: backendResult)
         guard case .recoveryWalkthrough = terminal else { step = terminal; return }
