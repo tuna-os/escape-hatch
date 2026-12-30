@@ -14,7 +14,7 @@ type installPolicy struct {
 	support SupportPolicy
 	images  func() ([]Image, error)
 	// optInImages are the brand's untested images that a plan may name
-	// once the person turns on "Show experimental" (#313). Nil offers none.
+	// once the person turns on "Show untested systems" (#313). Nil offers none.
 	optInImages   func() ([]Image, error)
 	systemInfo    func() SystemInfo
 	checkPlatform func(InstallConfig) error
@@ -135,7 +135,7 @@ func (p installPolicy) gateScenario(cfg InstallConfig) error {
 		if err != nil {
 			return fmt.Errorf("read tested image catalogue: %w", err)
 		}
-		// "Show experimental" (#313): the person chose to see untested
+		// "Show untested systems" (#313): the person chose to see untested
 		// images, so the brand's own untested entries count too. A custom
 		// ref is still gated below.
 		if cfg.AllowExperimental && p.optInImages != nil {

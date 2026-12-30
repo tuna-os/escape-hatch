@@ -97,7 +97,7 @@
       <!-- No system is chosen for the person: focus does not select. The
            list scrolls inside its own box, so however many systems the
            catalog lists, Next stays on screen. -->
-      <!-- "Show experimental" (#313): shown only when the engine lists
+      <!-- "Show untested systems" (#313): shown only when the engine lists
            systems that have not passed an install test. Off by default;
            once on, a warning stays above the list. -->
       <ToggleSwitch x:Name="ShowExperimentalSwitch" Visibility="Collapsed" Toggled="ShowExperimental_Toggled" AutomationProperties.AutomationId="ShowExperimental" />

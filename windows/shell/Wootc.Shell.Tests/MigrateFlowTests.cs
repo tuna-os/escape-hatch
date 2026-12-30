@@ -134,7 +134,7 @@ public sealed class MigrateFlowTests
         Assert.Equal(new[] { "b", "d", "a", "c" }, ordered.Select(image => image.Id));
         Assert.Equal("B", MigrateFlow.ImageTitle(ordered[0]));
         Assert.Equal("GNOME, based on Fixture base · Stable", MigrateFlow.ImageDetail(ordered[0]));
-        Assert.Equal("GNOME, based on Fixture base · Experimental", MigrateFlow.ImageDetail(ordered[2]));
+        Assert.Equal("GNOME, based on Fixture base · Not tested", MigrateFlow.ImageDetail(ordered[2]));
         Assert.Equal("Stable", MigrateFlow.ImageDetail(ordered[0] with { Base = "", DesktopName = "" }));
         Assert.Equal("E, GNOME, based on Fixture base · Stable. Not offered on this PC.", MigrateFlow.ImageName(Image("e", "green", admitted: false)));
     }

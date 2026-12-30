@@ -879,7 +879,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         SelectImageItem(model.SelectedImage);
     }
 
-    // The person turned "Show experimental" on or off: list the systems
+    // The person turned "Show untested systems" on or off: list the systems
     // again, keeping the chosen one where it is still offered.
     private void ShowExperimental_Toggled(object sender, RoutedEventArgs e)
     {
