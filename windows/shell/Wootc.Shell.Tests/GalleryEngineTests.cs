@@ -134,8 +134,11 @@ public sealed class GalleryEngineTests
             await writer.LoadAsync();
             Assert.Equal(2, writer.Drives.Count);
             writer.SelectDrive(writer.Drives[0].Id);
+            Assert.True(writer.OffersLeave);
             writer.Continue();
+            Assert.False(writer.OffersLeave);
             await writer.WriteAsync();
+            Assert.True(writer.OffersLeave);
             Assert.Equal(WriterScreen.Done, writer.Screen);
             Assert.Empty(Directory.GetFiles(cache));
         }

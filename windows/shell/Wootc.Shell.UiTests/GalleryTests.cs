@@ -311,15 +311,19 @@ public sealed class GalleryTests
                 await Capture(usb, "usb-this-computer", "WriterMove", await usb.Reach("WriterMove"));
                 await usb.Press("WriterContinue");
                 await usb.WaitFor("WriterErase");
+                // Only the writer's own Back and Cancel show from here to the end of the write.
+                Assert.Null(usb.Maybe("ModeBack"));
                 await Capture(usb, "usb-confirm", "WriterErase", await usb.Reach("WriterBack", "WriterErase"));
                 await usb.Press("WriterErase");
                 double Done() => usb.Maybe("WriterProgressBar")?.Patterns.RangeValue.Pattern.Value.Value ?? 0;
                 await usb.WaitFor("WriterProgressBar", _ => Done() > 0);
                 double building = Done();
+                Assert.Null(usb.Maybe("ModeBack"));
                 await Capture(usb, "usb-building", "WriterCancel", await usb.Reach("WriterCancel"));
                 await usb.WaitFor("WriterProgressBar", _ => Done() > building);
                 await Capture(usb, "usb-writing", "WriterCancel", await usb.Reach("WriterCancel"));
                 await usb.WaitFor("WriterResultTitle", element => element.Name.Length != 0);
+                await usb.WaitFor("ModeBack");
                 await Capture(usb, "usb-done", "WriterStartOver", await usb.Reach("WriterStartOver"));
             });
             await Scene("interrupted", async interrupted =>
