@@ -33,12 +33,15 @@ and a physical computer are not run.
 
 On 2026-12-30, the VM run
 [52735531385](https://github.com/tuna-os/escape-hatch/actions/runs/52735531385)
-of `windows-e2e-msix.yml` on `main` used package version `0.0.1.0`. It
-reported `PASS` for items 1, 2, 4, 5, 7 and 8, and for `2 gui` and
-`3 gui`. An agent opened the pictures of these two desktop checks, and
-they show the results. `1 gui`, item 3 and item 6 are `NOT_RUN`, so the
-entry in Settings, Apps stays not run. This is not a pass by a person.
-The
+of `windows-e2e-msix.yml` on `main` started with package version
+`0.0.1.0`. Item 8 updated it to `0.0.2.0` before the restart into the
+deployer. `1 gui`, `2 gui`, `3 gui` and item 7 ran after that, on
+`0.0.2.0`. The file `msix-package-version.txt` holds only the version of the
+first install. The run reported `PASS` for items 1, 2, 4, 5, 7 and 8, and
+for `2 gui` and `3 gui`. An agent opened the pictures of these two desktop
+checks, and they show the results. `1 gui`, item 3 and item 6 are
+`NOT_RUN`, so the entry in Settings, Apps stays not run. This is not a pass
+by a person. The
 [test checklist](#test-checklist) gives the status of each step. The MSI
 and the setup program stay the packages that persons install today.
 
@@ -177,7 +180,7 @@ search showed the app; for `3 gui`, the browser prompt was accepted or an app
 started. When the run could not drive or read the desktop, the line is
 `NOT RUN` with a reason. So an app that is missing from Start search shows as
 `NOT RUN`, and the picture tells why. These checks run after item 5 and close
-what they start.
+what they start. With `update_check` on, they run on the updated package.
 
 1. **Trust and install.** Import `EscapeHatch-dev.cer` into Local
    Machine, Trusted People. Install the package with
@@ -193,11 +196,11 @@ what they start.
    - Trust and install in the VM E2E, line `1`: `PASS`, run
      [52735531385](https://github.com/tuna-os/escape-hatch/actions/runs/52735531385)
      (2026-12-30), with package version `0.0.1.0`.
-   - The entry in Settings, Apps: not run. The line `1 gui` of the same run
-     is `NOT_RUN`. The artifact does not record the reason. An agent opened
-     `msix-gui-settings.png`: it shows Installed apps with an empty search
-     box and the start of the list. No Escape Hatch entry is in view, so the
-     picture does not show if the entry is there.
+   - The entry in Settings, Apps: not run. The line `1 gui` of the same run,
+     on package version `0.0.2.0`, is `NOT_RUN`. The artifact does not record
+     the reason. An agent opened `msix-gui-settings.png`: it shows Installed
+     apps with an empty search box and the start of the list. No Escape Hatch
+     entry is in view, so the picture does not show if the entry is there.
 2. **Start.** Start the app from the Start menu. The app window must
    open. The app then starts its engine to read the computer, so an
    engine process can run. It must be the `wootc-engine.exe` of the package
@@ -221,10 +224,10 @@ what they start.
      [52735531385](https://github.com/tuna-os/escape-hatch/actions/runs/52735531385)
      (2026-12-30), with package version `0.0.1.0`.
    - Start from the Start menu, in the VM E2E: proven. The line `2 gui` of
-     the same run is `PASS`. An agent opened its two pictures.
-     `msix-gui-start-search.png` shows Escape Hatch as the best match of the
-     search. `msix-gui-start-app.png` shows the app window. The window has
-     the name `wootc`, not Escape Hatch.
+     the same run, on package version `0.0.2.0`, is `PASS`. An agent opened
+     its two pictures. `msix-gui-start-search.png` shows Escape Hatch as the
+     best match of the search. `msix-gui-start-app.png` shows the app window.
+     The window has the name `wootc`, not Escape Hatch.
 3. **Link.** Open `tunaos-media-writer://build?target=<a test target>`
    from a browser. The app must open with the link as its argument. The
    MSI gives the same result through its registry entry.
@@ -234,12 +237,13 @@ what they start.
      after `build`. The app accepts that form.
    - The link from a browser, in the VM E2E: proven, run
      [52735531385](https://github.com/tuna-os/escape-hatch/actions/runs/52735531385)
-     (2026-12-30), with package version `0.0.1.0`. The line `3 gui` is
+     (2026-12-30), with package version `0.0.2.0`. The line `3 gui` is
      `PASS`. An agent opened `msix-gui-browser-link.png`: it shows the test
      page in Edge, and the app with "Opened from a link" and the TunaOS
      GNOME image.
    - The line `3` of that run (the link without a browser) is `NOT_RUN`. The
-     VM run does not repeat the check of the hosted runner.
+     VM run does not repeat the check of the hosted runner. The run reports
+     this line at its end, after the update to `0.0.2.0`.
 4. **Engine as administrator.** Start a move. The UAC prompt for
    `wootc-engine.exe` must show. The engine must run as administrator
    from the package folder under `WindowsApps`. This step tests
@@ -271,15 +275,17 @@ what they start.
      to Windows. The item reuses the Phase-1 and Phase-2 checks of the E2E.
    - Line `5` of run
      [52735531385](https://github.com/tuna-os/escape-hatch/actions/runs/52735531385)
-     (2026-12-30), with package version `0.0.1.0`: `PASS`.
+     (2026-12-30): `PASS`. The boot files were written with package version
+     `0.0.1.0`. The package was updated to `0.0.2.0` before the restart, so
+     the deployer boot and the return to Windows came after the update.
 6. **USB write.** In the USB installer mode, select a disposable USB
    device. The helper must ask for administrator rights, download the
    image and write the device. The device must start a test computer.
    - A physical USB device: not run. This is a manual check.
    - Line `6` of run
      [52735531385](https://github.com/tuna-os/escape-hatch/actions/runs/52735531385)
-     (2026-12-30), with package version `0.0.1.0`: `NOT_RUN`. That run did
-     no USB write.
+     (2026-12-30): `NOT_RUN`. That run did no USB write. It reports this line
+     at its end, after the update from `0.0.1.0` to `0.0.2.0`.
    - The write to a virtual USB disk, in the VM E2E: proven, run
      [51642490883](https://github.com/tuna-os/escape-hatch/actions/runs/51642490883)
      (2026-12-24), with package version `0.0.1.0`. The backup GPT was moved to
@@ -391,7 +397,7 @@ what they start.
      default.
    - Line `7` of run
      [52735531385](https://github.com/tuna-os/escape-hatch/actions/runs/52735531385)
-     (2026-12-30), with package version `0.0.1.0`: `PASS`.
+     (2026-12-30), with package version `0.0.2.0`: `PASS`.
    - The uninstall flow of the app by hand: not run.
    - The removal in Settings: not run.
 8. **Update.** Build the package with a higher version. Do steps 1 to 4
@@ -408,8 +414,11 @@ what they start.
    - Line `8` of run
      [52735531385](https://github.com/tuna-os/escape-hatch/actions/runs/52735531385)
      (2026-12-30): `PASS`. The run installed version `0.0.2.0` over
-     `0.0.1.0`. It does not show the task paths before the update or a new
-     start of the app.
+     `0.0.1.0`. It does not show the task paths before the update. Line `8`
+     does not show a new start of the app. The lines `2 gui` and `3 gui` of
+     the same run show it: after the update and the return to Windows, each
+     started a new app process from the package folder, at `0.0.2.0`. These
+     are VM desktop checks, not a start by hand.
    - The update in the VM E2E (`update_check`, off by default): proven, run
      [51466762036](https://github.com/tuna-os/escape-hatch/actions/runs/51466762036).
      The run installed version `0.0.2.0` over `0.0.1.0` while the move was
@@ -438,8 +447,11 @@ what they start.
      run-only certificate. The test closes the app first, so it restarts
      Windows itself with the command that the engine uses. It does not use
      the restart button.
-     The check reads the recovery tasks only after the update, and it does
-     not start the app again. Those parts of the step stay manual.
+     The check of item 8 reads the recovery tasks only after the update, so
+     the task paths before the update stay manual. It also does not start
+     the app again. In a run that has the desktop checks, `2 gui` and `3 gui`
+     start the app after the update (see the line `8` of run 52735531385
+     above).
      Without `update_check`, the run prints `NOT RUN` for this item.
 
 ## The package in a release
