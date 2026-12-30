@@ -141,6 +141,35 @@ that disk. Run
 [51642490883](https://github.com/tuna-os/escape-hatch/actions/runs/51642490883)
 passed the write and the VM start (see item 6).
 
+**What counts for the VM items** (decided in
+[#927](https://github.com/tuna-os/escape-hatch/issues/927)): the checks run
+in two passes. Pass 1 covers items 1 to 5, 7 and 8 in a VM with no person:
+a GUI-driven VM check whose pictures someone has opened counts. Record it
+with the date, the package version and the run id, and never call it a pass
+by a person. Pass 2 is item 6 on a physical USB stick and a physical
+computer. It stays unproven until it is done, and all eight steps still
+must pass before the Store submission.
+
+The VM run also checks items 1 to 3 on the desktop. These lines are
+`1 gui`, `2 gui` and `3 gui`, and the pictures are `msix-gui-*.png` in the
+results artifact:
+
+- `1 gui`: opens Settings, Installed apps, searches for Escape Hatch and
+  reads the entry.
+- `2 gui`: opens Start with the keyboard, types the name, presses Enter,
+  and looks for a new app process from the package folder with a window.
+- `3 gui`: clicks a `tunaos-media-writer://build?target=...` link on a
+  local page in Edge, accepts the browser prompt, and reads the link on the
+  command line of the new app process.
+
+A line is `FAIL` only when the desktop was driven and the result was wrong:
+for `1 gui`, the list could be read and had no entry; for `2 gui`, Start
+search showed the app; for `3 gui`, the browser prompt was accepted or an app
+started. When the run could not drive or read the desktop, the line is
+`NOT RUN` with a reason. So an app that is missing from Start search shows as
+`NOT RUN`, and the picture tells why. These checks run after item 5 and close
+what they start.
+
 1. **Trust and install.** Import `EscapeHatch-dev.cer` into Local
    Machine, Trusted People. Install the package with
    `Add-AppxPackage .\EscapeHatch.msix`. The package must show in
@@ -152,7 +181,8 @@ passed the write and the VM start (see item 6).
    - Trust in Local Machine, Trusted People, and install for the user, in
      the VM E2E: proven, run
      [51233403302](https://github.com/tuna-os/escape-hatch/actions/runs/51233403302).
-   - The entry in Settings, Apps: not run.
+   - The entry in Settings, Apps: not run. The VM check `1 gui` has no run
+     yet.
 2. **Start.** Start the app from the Start menu. The app window must
    open. The app then starts its engine to read the computer, so an
    engine process can run. It must be the `wootc-engine.exe` of the package
@@ -172,6 +202,8 @@ passed the write and the VM start (see item 6).
      has these checks, but no run has done them. The job tells if it saw
      an engine. It does not fail without one.
    - The app reads its bundle files: not run.
+   - Start from the Start menu: not run. The VM check `2 gui` has no run
+     yet.
 3. **Link.** Open `tunaos-media-writer://build?target=<a test target>`
    from a browser. The app must open with the link as its argument. The
    MSI gives the same result through its registry entry.
@@ -179,7 +211,7 @@ passed the write and the VM start (see item 6).
      [47474207180](https://github.com/tuna-os/media-writer/actions/runs/47474207180). Windows gives the app the
      link as `tunaos-media-writer://build/?target=...`, with a slash
      after `build`. The app accepts that form.
-   - The link from a browser: not run.
+   - The link from a browser: not run. The VM check `3 gui` has no run yet.
 4. **Engine as administrator.** Start a move. The UAC prompt for
    `wootc-engine.exe` must show. The engine must run as administrator
    from the package folder under `WindowsApps`. This step tests

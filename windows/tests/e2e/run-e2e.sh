@@ -6417,6 +6417,7 @@ else
     # after the demo — the timelapse keeps its untouched-Windows ending).
     if [ "$MSIX_PACKAGE" = true ]; then
         msix_item5_check
+        msix_gui_checks
         msix_usb_check || { capture_vm_diagnostics; exit 1; }
     fi
     uninstall_check
