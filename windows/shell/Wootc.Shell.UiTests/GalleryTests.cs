@@ -263,8 +263,10 @@ public sealed class GalleryTests
             await Scene("fresh", async writer =>
             {
                 await writer.WaitFor("ModeNext");
+                // The mode choices are one column: Down selects the USB installer.
                 await writer.TabTo("MigrateMode");
-                Keyboard.Type(VirtualKeyShort.RIGHT);
+                Keyboard.Type(VirtualKeyShort.DOWN);
+                await writer.WaitFor("WriteMode", element => element.AsRadioButton().IsChecked);
                 await writer.Press("ModeNext");
                 await writer.WaitFor("WriterImageChoice");
                 Assert.Null(writer.Maybe("WriterUntestedWarning"));
