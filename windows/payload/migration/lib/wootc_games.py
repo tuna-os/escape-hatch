@@ -138,6 +138,18 @@ def entries(path):
             os.close(fd)
 
 
+def scan(folder, note, wanted=lambda name: True):
+    """Sorted (name, kind) of the readable entries, for a walk through a folder.
+
+    An unreadable entry is noted when `wanted` accepts its lower-case name, that is,
+    when the walk could have used it."""
+    for name, kind in sorted(entries(folder).items()):
+        if kind != 'unreadable':
+            yield name, kind
+        elif wanted(name.casefold()):
+            note(folder / name, OSError('unreadable entry: ' + str(folder / name)))
+
+
 def child(path, name, kind=None):
     """Exact name, else the one case-insensitive match (NTFS ignores case)."""
     listing = entries(path)
@@ -316,7 +328,7 @@ def game(host, launcher, title, path, state='found', windows=None, launcher_id=N
 def epic(host, profile, note):
     manifests = resolve(host, 'ProgramData', 'Epic', 'EpicGamesLauncher', 'Data', 'Manifests', kind='dir')
     games = []
-    for name, kind in sorted(entries(manifests).items()) if manifests else ():
+    for name, kind in scan(manifests, note, lambda n: n.endswith('.item')) if manifests else ():
         if kind != 'file' or not name.casefold().endswith('.item'):
             continue
         try:
@@ -335,10 +347,13 @@ def epic(host, profile, note):
     return games
 
 
-def gog_info(folder):
+def gog_info(folder, note):
     """The base game's goggame-<id>.info in a folder, never a DLC's."""
-    for name, kind in sorted(entries(folder).items()):
-        if kind == 'file' and re.match(r'^goggame-\d+\.info$', name, re.I):
+    def is_info(name):
+        return re.match(r'^goggame-\d+\.info$', name, re.I)
+
+    for name, kind in scan(folder, note, is_info):
+        if kind == 'file' and is_info(name):
             info = read_json(folder / name)
             if str(info.get('rootGameId', info.get('gameId'))) == str(info.get('gameId')):
                 return info
@@ -359,7 +374,7 @@ def gog(host, profile, note):
     for root in (('Program Files (x86)', 'GOG Galaxy', 'Games'), ('Program Files', 'GOG Galaxy', 'Games'),
                  ('GOG Games',), ('Program Files (x86)', 'GOG Games'), ('Program Files', 'GOG Games')):
         base = resolve(host, *root, kind='dir')
-        for name, kind in sorted(entries(base).items()) if base else ():
+        for name, kind in scan(base, note) if base else ():
             if kind == 'dir':
                 folders.add(base / name)
     database = resolve(host, 'ProgramData', 'GOG.com', 'Galaxy', 'storage', 'galaxy-2.0.db', kind='file')
@@ -374,7 +389,7 @@ def gog(host, profile, note):
     games = []
     for folder in sorted(folders):
         try:
-            info = gog_info(folder)
+            info = gog_info(folder, note)
         except (OSError, ValueError) as error:
             note(folder, error)
             continue
@@ -416,7 +431,7 @@ def ea(host, profile, note):
     for root in (('Program Files', 'EA Games'), ('Program Files (x86)', 'EA Games'),
                  ('Program Files (x86)', 'Origin Games'), ('Program Files', 'Origin Games')):
         base = resolve(host, *root, kind='dir')
-        for name, kind in sorted(entries(base).items()) if base else ():
+        for name, kind in scan(base, note) if base else ():
             folder = base / name
             data = resolve(folder, '__Installer', 'installerdata.xml', kind='file') if kind == 'dir' else None
             if not data:
@@ -449,7 +464,7 @@ def ubisoft(host, profile, note):
             note(settings, error)
     games = []
     for base in roots:
-        for name, kind in sorted(entries(base).items()):
+        for name, kind in scan(base, note):
             if kind == 'dir' and has_exe(base / name):
                 games.append(game(host, 'ubisoft', name, base / name, evidence='folder'))
     return games
@@ -474,7 +489,7 @@ def battlenet(host, profile, note):
     games = []
     for root in ('Program Files (x86)', 'Program Files'):
         base = resolve(host, root, kind='dir')
-        for name, kind in sorted(entries(base).items()) if base else ():
+        for name, kind in scan(base, note, lambda n: n != 'battle.net') if base else ():
             folder = base / name
             if kind != 'dir' or name.casefold() == 'battle.net':
                 continue
@@ -495,25 +510,25 @@ def battlenet(host, profile, note):
     return games
 
 
-def folder_games(host, launcher, root, skip):
+def folder_games(host, launcher, root, skip, note):
     base = resolve(host, *root, kind='dir')
     return [game(host, launcher, name, base / name, evidence='folder')
-            for name, kind in (sorted(entries(base).items()) if base else ())
+            for name, kind in (scan(base, note, lambda n: n not in skip) if base else ())
             if kind == 'dir' and name.casefold() not in skip and has_exe(base / name)]
 
 
 def rockstar(host, profile, note):
-    return folder_games(host, 'rockstar', ('Program Files', 'Rockstar Games'), {'launcher', 'social club'})
+    return folder_games(host, 'rockstar', ('Program Files', 'Rockstar Games'), {'launcher', 'social club'}, note)
 
 
 def riot(host, profile, note):
-    return folder_games(host, 'riot', ('Riot Games',), {'riot client'})
+    return folder_games(host, 'riot', ('Riot Games',), {'riot client'}, note)
 
 
 def itch(host, profile, note):
     apps = resolve(profile, 'AppData', 'Roaming', 'itch', 'apps', kind='dir') if profile else None
     games = []
-    for name, kind in sorted(entries(apps).items()) if apps else ():
+    for name, kind in scan(apps, note) if apps else ():
         receipt = resolve(apps / name, '.itch', 'receipt.json.gz', kind='file') if kind == 'dir' else None
         if not receipt:
             continue
@@ -534,7 +549,7 @@ def itch(host, profile, note):
 def xbox(host, profile, note):
     base = resolve(host, 'XboxGames', kind='dir')
     games = []
-    for name, kind in sorted(entries(base).items()) if base else ():
+    for name, kind in scan(base, note) if base else ():
         if kind != 'dir':
             continue
         title = name
@@ -551,14 +566,15 @@ def xbox(host, profile, note):
     return games
 
 
-def shortcuts(folder, depth=3):
+def shortcuts(folder, note, depth=3):
     """(.lnk path, Start-menu folder names) below a shortcut folder."""
     found = []
-    for name, kind in sorted(entries(folder).items()):
+    # At the last level a folder is not entered, so only a .lnk matters there.
+    for name, kind in scan(folder, note, lambda n: depth > 0 or n.endswith('.lnk')):
         if kind == 'file' and name.casefold().endswith('.lnk'):
             found.append(folder / name)
         elif kind == 'dir' and depth > 0:
-            found.extend(shortcuts(folder / name, depth - 1))
+            found.extend(shortcuts(folder / name, note, depth - 1))
     return found
 
 
@@ -585,7 +601,7 @@ def standalone(host, profile, note, known):
     games, seen = [], set()
     for root in filter(None, roots):
         try:
-            links = shortcuts(root)
+            links = shortcuts(root, note)
         except (OSError, ValueError) as error:
             note(root, error)
             continue
@@ -618,7 +634,7 @@ def standalone(host, profile, note, known):
     return games
 
 
-def save_folders(host, profile):
+def save_folders(host, profile, note):
     """Common save locations of the profile; matched to games in a later stage."""
     found = []
     if not profile:
@@ -626,7 +642,7 @@ def save_folders(host, profile):
     for place, skip in ((('Saved Games',), set()), (('Documents', 'My Games'), set()),
                         (('AppData', 'LocalLow'), LOCALLOW_SKIP)):
         base = resolve(profile, *place, kind='dir')
-        for name, kind in sorted(entries(base).items()) if base else ():
+        for name, kind in scan(base, note, lambda n, skip=skip: n not in skip) if base else ():
             if kind == 'dir' and name.casefold() not in skip:
                 found.append({'path': str(base / name), 'windowsPath': as_windows(host, base / name)})
     return found
@@ -657,7 +673,7 @@ def inventory(home, host, winuser):
     except (OSError, ValueError) as error:
         note('standalone', error)
     try:
-        result['saveFolders'] = save_folders(host, profile)
+        result['saveFolders'] = save_folders(host, profile, note)
     except (OSError, ValueError) as error:
         note('saveFolders', error)
     for record in result['games']:
