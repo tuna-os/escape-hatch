@@ -23,12 +23,10 @@ from tunaos_media_writer.migrate import (
     Offer,
     PlanResult,
     ScanResult,
-    Status,
     Unavailable,
     WayBack,
     booted_image,
     classify_failure,
-    entry_status,
     failure_reason,
     load_offers,
     nvidia_gpus,
@@ -190,34 +188,52 @@ def test_flow_hides_the_booted_image():
     assert [o.id for o in flow.visible_offers] == ["dakota"]
 
 
-def test_entry_status_ranks_by_the_best_proof_on_any_platform():
-    green = {"platforms": {"windows-x86_64": {"status": "green"}, "linux": {}}}
-    verified = {"platforms": {"windows-x86_64": {"status": "experimental"}, "macos-arm64": {"verified": True}}}
-    experimental = {"platforms": {"windows-x86_64": {"status": "experimental"}, "linux": {}}}
-    assert [entry_status(e) for e in (green, verified, experimental, {})] == [
-        Status.GREEN, Status.VERIFIED, Status.EXPERIMENTAL, Status.EXPERIMENTAL]
+def test_only_a_run_from_the_linux_app_proves_a_system(tmp_path):
+    """Results on Windows and macOS say nothing about a move from Linux."""
+    path = tmp_path / "catalog.json"
+    path.write_text(json.dumps({"entries": [
+        {"id": "windows", "platforms": {"windows-x86_64": {"status": "green"}, "linux": {"imageRef": "a"}}},
+        {"id": "macos", "platforms": {"macos-arm64": {"verified": True}, "linux": {"imageRef": "b"}}},
+        {"id": "linux", "platforms": {"linux": {"imageRef": "c", "proven": [{"host": "bootc", "ref": "r"}]}}},
+    ]}))
+    flow = MigrateFlow()
+    flow.probed("", load_offers(str(path)))
+    assert [o.id for o in flow.visible_offers] == ["linux", "windows", "macos"]
+    assert [flow.experimental(o) for o in flow.visible_offers] == [False, True, True]
+
+
+@pytest.mark.parametrize("booted, proven, unproven", [
+    ("", "rebased", "switched"),  # a bootc host
+    (None, "switched", "rebased"),  # a package host
+])
+def test_a_result_counts_for_its_own_kind_of_computer_only(booted, proven, unproven):
+    offers = [Offer("switched", "S", "", "s", backend="ostree", proven=frozenset({HostKind.PACKAGE})),
+              Offer("rebased", "R", "", "r", backend="ostree", proven=frozenset({HostKind.BOOTC}))]
+    flow = MigrateFlow()
+    flow.probed(booted, offers, package_host=booted is None)
+    assert [o.id for o in flow.visible_offers] == [proven, unproven]
+    assert [flow.experimental(o) for o in flow.visible_offers] == [False, True]
 
 
 def test_offers_list_proven_systems_first_and_experimental_ones_last():
-    offers = [Offer("dakota", "Dakota", "", DAKOTA, status=Status.EXPERIMENTAL),
-              Offer("bluefin", "Bluefin", "", BLUEFIN, status=Status.GREEN),
-              Offer("grouper", "Grouper", "", "g", status=Status.VERIFIED),
-              Offer("bonito", "Bonito", "", "b", status=Status.GREEN)]
+    bootc = frozenset({HostKind.BOOTC})
+    offers = [Offer("dakota", "Dakota", "", DAKOTA),
+              Offer("bluefin", "Bluefin", "", BLUEFIN, proven=bootc),
+              Offer("grouper", "Grouper", "", "g"),
+              Offer("bonito", "Bonito", "", "b", proven=bootc)]
     flow = MigrateFlow()
     flow.probed("", offers)
-    assert [o.id for o in flow.visible_offers] == ["bluefin", "bonito", "grouper", "dakota"]
-    assert [o.experimental for o in flow.visible_offers] == [False, False, False, True]
+    assert [o.id for o in flow.visible_offers] == ["bluefin", "bonito", "dakota", "grouper"]
+    assert [flow.experimental(o) for o in flow.visible_offers] == [False, False, True, True]
 
 
-def test_shipped_catalog_offers_experimental_systems_after_the_rest():
+@pytest.mark.parametrize("booted, proven", [(BLUEFIN, ["dakota"]), (None, ["bonito-gnome"])])
+def test_shipped_catalog_offers_experimental_systems_after_the_rest(booted, proven):
     flow = MigrateFlow()
-    flow.probed(BLUEFIN, load_offers())
-    ids = [o.id for o in flow.visible_offers]
-    statuses = [o.status for o in flow.visible_offers]
-    assert statuses == sorted(statuses)
-    assert not next(o for o in flow.visible_offers if o.id == "dakota").experimental
-    assert next(o for o in flow.visible_offers if o.id == "dakota-nvidia").experimental
-    assert ids.index("dakota-nvidia") > ids.index("yellowfin-gnome")
+    flow.probed(booted, load_offers(), package_host=booted is None)
+    experimental = [flow.experimental(o) for o in flow.visible_offers]
+    assert experimental == sorted(experimental)
+    assert [o.id for o in flow.visible_offers if not flow.experimental(o)] == proven
 
 
 def test_a_held_entry_is_not_offered(tmp_path):
@@ -300,8 +316,8 @@ def test_nvidia_computer_is_steered_from_ohio(tmp_path, gpus, released, warned, 
     assert (refs.index(OHIO_NVIDIA) < refs.index(OHIO)) is nvidia_first
     assert bool(flow.gpu_warning(nvidia)) is nvidia_warned
     assert (nvidia.title in warning) is nvidia_first
-    statuses = [o.status for o in flow.visible_offers]
-    assert statuses == sorted(statuses)
+    experimental = [flow.experimental(o) for o in flow.visible_offers]
+    assert experimental == sorted(experimental)
 
 
 def test_ohio_warning_does_not_name_the_system_that_runs(tmp_path):

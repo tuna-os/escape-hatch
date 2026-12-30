@@ -304,3 +304,22 @@ def test_two_entries_with_the_same_listing_are_refused(doc):
         entry(doc, eid).pop("noListing", None)
         entry(doc, eid)["listing"] = "ublue-os/bluefin"
     assert any("listing ublue-os/bluefin" in e for e in errors(doc))
+
+
+RUN = "https://github.com/tuna-os/escape-hatch/actions/runs/1"
+
+
+def test_a_linux_result_names_its_kind_of_computer_and_its_run(doc):
+    entry(doc, "bluefin")["platforms"]["linux"]["proven"] = [{"host": "bootc", "ref": RUN}]
+    assert errors(doc) == []
+
+
+@pytest.mark.parametrize("result", [
+    {"host": "windows", "ref": RUN},
+    {"host": "bootc"},
+    {"ref": RUN},
+    {"host": "bootc", "ref": RUN, "date": "2026-12-30"},
+])
+def test_an_incomplete_or_unknown_linux_result_is_rejected(doc, result):
+    entry(doc, "bluefin")["platforms"]["linux"]["proven"] = [result]
+    assert errors(doc)

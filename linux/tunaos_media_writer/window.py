@@ -1432,7 +1432,7 @@ class MigratePages:
             strings.MIGRATE_LINKED_GROUP if linked in offers else strings.MIGRATE_DEFAULT_GROUP)
         self.linked_group.set_visible(link is not None)
         self.offers_group.set_title(strings.MIGRATE_OTHERS_GROUP if link else strings.FOR_THIS_COMPUTER)
-        self.experimental_group.set_visible(any(offer.experimental and offer != link for offer in offers))
+        self.experimental_group.set_visible(any(self.flow.experimental(offer) and offer != link for offer in offers))
         for offer in offers:
             row = Adw.ActionRow(title=GLib.markup_escape_text(offer.title), activatable=True)
             # The rule's line first, then what the catalog says about it,
@@ -1452,7 +1452,7 @@ class MigratePages:
                 tag = _label(strings.MIGRATE_LINKED, "caption", "tag", wrap=False)
                 tag.set_valign(Gtk.Align.CENTER)
                 row.add_suffix(tag)
-            if offer.experimental:
+            if self.flow.experimental(offer):
                 tag = _label(strings.MIGRATE_UNTESTED, "caption", "tag", wrap=False)
                 tag.set_valign(Gtk.Align.CENTER)
                 row.add_suffix(tag)
@@ -1460,7 +1460,7 @@ class MigratePages:
                 row.add_suffix(Gtk.Image(icon_name="dialog-warning-symbolic"))
             row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
             row.connect("activated", lambda _row, o=offer: self.controller.select(o))
-            group = self.experimental_group if offer.experimental else self.offers_group
+            group = self.experimental_group if self.flow.experimental(offer) else self.offers_group
             if offer == link:
                 group = self.linked_group
             group.add(row)

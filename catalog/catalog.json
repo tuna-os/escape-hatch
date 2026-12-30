@@ -132,7 +132,17 @@
           }
         },
         "linux": {
-          "imageRef": "ghcr.io/tuna-os/bonito:gnome"
+          "imageRef": "ghcr.io/tuna-os/bonito:gnome",
+          "proven": [
+            {
+              "host": "package",
+              "ref": "https://github.com/tuna-os/escape-hatch/actions/runs/52837887212"
+            },
+            {
+              "host": "package",
+              "ref": "https://github.com/tuna-os/escape-hatch/actions/runs/52837909269"
+            }
+          ]
         }
       }
     },
@@ -430,7 +440,13 @@
           }
         },
         "linux": {
-          "imageRef": "ghcr.io/projectbluefin/dakota:stable"
+          "imageRef": "ghcr.io/projectbluefin/dakota:stable",
+          "proven": [
+            {
+              "host": "bootc",
+              "ref": "https://github.com/tuna-os/escape-hatch/actions/runs/52837930881"
+            }
+          ]
         }
       }
     },
