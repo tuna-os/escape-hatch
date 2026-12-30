@@ -46,6 +46,14 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   such as your own, set it for that command, dry runs included.
 - A move needs to reach `tuna-os.github.io`, where the catalog is.
 
+### Fixed
+
+- `rollback` finds the boot entry of the old system when the new system mounts
+  the ESP at `/boot`, as Dakota does. Before, it refused (#947).
+- A move from a package-based host takes the default target of the new system.
+  Before, a move from Fedora Cloud to a desktop image started without the
+  desktop (#974).
+
 ### Fixed (composefs -> ostree boot transaction, #912)
 
 - A rerun of `bootc-rebase` after an interrupted composefs -> ostree install can

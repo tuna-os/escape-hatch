@@ -48,6 +48,59 @@ class HarnessRegressions(unittest.TestCase):
                 )
                 self.assertEqual(Path(directory, "e2e-migrate.rc").read_text(), f"MIGRATE_RC={expected}\n")
 
+    def run_go_back(self, start, end, app_flatpak, **outputs):
+        # A piece of the harness's rollback test, with the guest and the app
+        # replaced by stubs that record each call.
+        stubs = """
+set -euo pipefail
+CFS_KARG_RE='composefs='; SSH_OPTS=; ORIG_BOOTORDER=1,2; ROLLBACK_BOOTORDER=2,1
+step() { :; }; sleep() { :; }; capture_boot_id() { echo id; }
+assert_boot_id_changed() { :; }; wait_for_ssh_with_msg() { :; }; fetch_app_shots() { :; }
+ssh() { echo "ssh ${!#}" >>"$CALLS"; case "${!#}" in *cmdline*) echo "$CMDLINE" ;; esac; }
+app_way_back() {
+    echo "app $1" >>"$CALLS"
+    case "$1" in probe) echo "$PROBE" ;; *) echo "$GO_BACK" ;; esac
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            calls = Path(directory, "calls")
+            calls.touch()
+            result = subprocess.run(
+                ["bash", "-c", stubs + HARNESS[start:end]],
+                env={**os.environ, "CALLS": str(calls), "E2E_APP_FLATPAK": app_flatpak, **outputs},
+                capture_output=True,
+            )
+            return result.returncode, calls.read_text()
+
+    def test_a_composefs_move_goes_back_through_the_app(self):
+        start = HARNESS.index("\ndone\n", HARNESS.index('ROLLBACK_BOOTORDER="$FEDORA')) + 6
+        end = HARNESS.index("\nsleep 3\n", start)
+        ok, started = "RESULT ok way back offered", "go-back started"
+        code, calls = self.run_go_back(start, end, "app.flatpak", PROBE=ok, GO_BACK=started)
+        self.assertEqual((code, calls), (0, "app probe\napp go-back\n"))
+        for probe, go_back in (
+            ("RESULT fail no way back", started),
+            (ok, "RESULT fail no row"),
+            (ok, f"{started}\nRESULT fail go back failed"),
+        ):
+            with self.subTest(probe=probe, go_back=go_back):
+                code, _ = self.run_go_back(start, end, "app.flatpak", PROBE=probe, GO_BACK=go_back)
+                self.assertNotEqual(code, 0)
+        code, calls = self.run_go_back(start, end, "")
+        self.assertEqual(code, 0)
+        self.assertIn("efibootmgr --bootorder 2,1", calls)
+        self.assertNotIn("app ", calls)
+
+    def test_going_back_from_the_app_survives_one_more_restart(self):
+        start = HARNESS.index("    # Going back is permanent")
+        start = HARNESS.rindex("\nif ", 0, start)
+        end = HARNESS.index("\nfi\n", start) + 4
+        for cmdline, passes in (("ostree=/a", True), ("composefs=abc", False), ("quiet", False)):
+            with self.subTest(cmdline):
+                code, calls = self.run_go_back(start, end, "app.flatpak", CMDLINE=cmdline)
+                self.assertEqual(code == 0, passes)
+                self.assertIn("systemctl reboot", calls)
+
     def boot_state(self, grubenv):
         # The real boot_state_snapshot (#167), with ssh replaced by a local
         # shell and the guest's tools by stubs that read the given GRUB env.
