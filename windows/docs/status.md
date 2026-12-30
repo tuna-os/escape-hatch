@@ -338,7 +338,11 @@ refuses it for real users. The design is in
   with its own kernel. It is now the default, with a fallback to the deployer
   kernel after a failed try. Run 51737720245 passed with the default (see below;
   pictures not looked at). The fallback is unproven (VM run not run). After
-  "Replace Windows" the native entry is the default, with the installer's kernel. A weekly VM test
+  "Replace Windows" the native entry is the default, with the installer's kernel.
+  A sync of the native system with Secure Boot off adds an own-kernel entry that
+  can be selected and is not the default. It has no fallback and gets no pending
+  `/var` move. It is unproven: unit tests only, no VM run. The own-kernel E2E
+  knob does not work with `--replace-windows`. A weekly VM test
   run exists (`windows-e2e-own-kernel.yml`), and it can also be dispatched. Its
   runs up to 51674103839 tested a
   selected entry that was not the default. Its run 51558714042 proved the
@@ -382,7 +386,7 @@ refuses it for real users. The design is in
   `set default=0` and Windows returned. The serial log of this run does not have
   the two GRUB lines that the test adds. The VM has no NVIDIA GPU, so the pass
   says nothing about the NVIDIA driver. Still open: Secure Boot on (not run), the
-  native entries (not run) and the check on an NVIDIA PC (not run).
+  native own-kernel entry (not run) and the check on an NVIDIA PC (not run).
 - The fallback is unproven (unit tests only, no VM run). The entry records
   `wootc_own_try=<kernel copy>` in `EFI\wootc\grubenv` before it loads the
   kernel. The boot-time sync on a boot of that kernel clears it; the sync at
