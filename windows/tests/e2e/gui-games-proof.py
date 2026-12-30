@@ -62,13 +62,11 @@ def has_games_override(override_text):
     return bool(writable) and all(writable)
 
 
-def has_button(probe_data, name, *, sensitive=None):
+def has_button(probe_data, name):
+    """True if a visible, sensitive button has this name. GTK 4 never sets the AT-SPI ENABLED state."""
     gui = probe_data.get("gui") or {}
-    for btn in gui.get("buttons") or []:
-        if btn.get("name") == name and btn.get("visible") and btn.get("enabled"):
-            if sensitive is None or btn.get("sensitive") == sensitive:
-                return True
-    return False
+    return any(btn.get("name") == name and btn.get("visible") and btn.get("sensitive")
+               for btn in gui.get("buttons") or [])
 
 
 def one_line(value):
@@ -82,7 +80,8 @@ def timeout_detail(last, limit=1200):
         return one_line(last)[-limit:]
     if isinstance(last, dict) and "polkit" in last:
         gui = last.get("gui") or {}
-        last = {"buttons": [b.get("name") for b in gui.get("buttons") or [] if b.get("visible")],
+        last = {"buttons": [{key: b.get(key) for key in ("name", "enabled", "sensitive")}
+                            for b in gui.get("buttons") or [] if b.get("visible")],
                 "windows": gui.get("windows"), "polkit": last.get("polkit"),
                 "rejected": last.get("rejected")}
     return one_line(last)[:limit]
@@ -121,6 +120,11 @@ class Proof:
                 last = str(error)
             self.pause(1)
         self.record(stage + "-failed", last)
+        if action == "probe":
+            try:
+                self.transport.screenshot(stage + "-failed")
+            except Exception as error:  # Evidence only: the wait's own failure is raised below.
+                self.record("failure-screenshot-error", str(error))
         raise RuntimeError(f"{stage}: required observation absent: {timeout_detail(last)}")
 
     def install_heroic(self):
@@ -139,7 +143,7 @@ class Proof:
         self.record(stage + "-overview", self.transport.observe("leave-overview"))
         observed = self.wait(
             stage, "probe",
-            lambda v: bool(v.get("gui")) and has_button(v, button_name, sensitive=True),
+            lambda v: bool(v.get("gui")) and has_button(v, button_name),
             seconds=60,
         )
         proc = observed["gui"]["process"]
@@ -200,7 +204,7 @@ class Proof:
         self.transport.keys(["esc"])
         self.wait("prepare-polkit-cancelled", "probe",
                   lambda v: not (v.get("polkit") or {}).get("showing")
-                  and has_button(v, f"Prepare {GAME_TITLE}", sensitive=True), 30)
+                  and has_button(v, f"Prepare {GAME_TITLE}"), 30)
         self.transport.screenshot("prepare-cancelled")
 
         after_cancel = self.transport.observe("state", title=GAME_TITLE)
@@ -220,9 +224,9 @@ class Proof:
         self.transport.keys(password_keys(self.password) + ["ret"])
         self.wait("prepared-ui", "probe",
                   lambda v: not (v.get("polkit") or {}).get("showing")
-                  and has_button(v, "Allow Access to the prepared games for Heroic", sensitive=True)
-                  and has_button(v, "Copy the prepared games to Linux", sensitive=True)
-                  and has_button(v, "Open Heroic to sign in to GOG", sensitive=True), 120)
+                  and has_button(v, "Allow Access to the prepared games for Heroic")
+                  and has_button(v, "Copy the prepared games to Linux")
+                  and has_button(v, "Open Heroic to sign in to GOG"), 120)
         self.transport.screenshot("prepared")
 
         prepared = self.transport.observe("state", title=GAME_TITLE)
@@ -250,7 +254,7 @@ class Proof:
         self.record("allow-cancel-click", self.transport.observe("click", target="Cancel"))
         self.wait("allow-cancelled", "probe",
                   lambda v: not has_button(v, "Cancel")
-                  and has_button(v, "Allow Access to the prepared games for Heroic", sensitive=True), 30)
+                  and has_button(v, "Allow Access to the prepared games for Heroic"), 30)
         after_allow_cancel = self.transport.observe("state", title=GAME_TITLE)
         self.record("state-after-allow-cancel", after_allow_cancel)
         if has_games_override(after_allow_cancel.get("heroicOverride", "")):
@@ -265,7 +269,7 @@ class Proof:
                   lambda v: bool(v.get("gui"))
                   and not has_button(v, "Allow Access to the prepared games for Heroic")
                   and not has_button(v, "Allow Access")
-                  and has_button(v, "Copy the prepared games to Linux", sensitive=True), 60)
+                  and has_button(v, "Copy the prepared games to Linux"), 60)
         self.transport.screenshot("heroic-allowed")
 
         after_allow = self.transport.observe("state", title=GAME_TITLE)
@@ -362,7 +366,7 @@ class Proof:
 
         self.wait("copied-dialog", "probe",
                   lambda v: not (v.get("polkit") or {}).get("showing")
-                  and has_button(v, "OK", sensitive=True), 180)
+                  and has_button(v, "OK"), 180)
         self.transport.screenshot("copied-dialog")
         self.record("copied-ok-click", self.transport.observe("click", target="OK"))
         self.wait("copied-dialog-closed", "probe",
