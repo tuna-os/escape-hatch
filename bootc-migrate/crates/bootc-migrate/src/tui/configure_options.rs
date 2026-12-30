@@ -29,7 +29,7 @@ pub fn render_configure_options(f: &mut ratatui::Frame, app: &App, area: Rect) {
         .map(|row| match row {
             OptRow::DryRun => (
                 if app.is_package_source() {
-                    "Dry-run (required: PackageInstall is preview-only)"
+                    "Dry-run (required: the wizard only previews)"
                 } else if !app.live_source_ready() {
                     "Dry-run (source unknown; preview only)"
                 } else {

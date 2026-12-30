@@ -169,7 +169,16 @@ class Proof:
         saves = st.get("prefixSaves") or {}
         orig = saves.get(SAVE_REL)
         if not orig or orig.get("text", "").replace("\r\n", "\n") != self.save_text:
-            raise RuntimeError(f"Copied Windows save {SAVE_REL} missing or differs in prefix: {saves}")
+            # The reasons come first: run-e2e.sh cuts a long failure line.
+            state = st.get("stateJson") or {}
+            folders = st.get("saveFolders")
+            named = [f for f in folders or [] if GAME_TITLE.casefold() in str(f).casefold()]
+            count = "unknown" if folders is None else len(folders)
+            raise RuntimeError(
+                f"Copied Windows save {SAVE_REL} missing or differs in prefix; "
+                f"prepare copied {state.get('saves')}, skipped {state.get('savesSkipped')}; "
+                f"inventory save folders: {count}, for this game: {named[:3]}, "
+                f"unreadable: {(st.get('inventoryUnreadable') or [])[:2]}; prefix files: {saves}")
         if expect_marker:
             marker = saves.get(self.marker_rel)
             if not marker or self.marker_text not in marker.get("text", ""):

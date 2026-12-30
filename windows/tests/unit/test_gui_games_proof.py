@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Exercise the GUI Games Case A acceptance gate with observable failures."""
 import importlib.util
+import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import tempfile
+import types
 import unittest
 from unittest.mock import patch
 
@@ -475,6 +477,38 @@ class GateTests(unittest.TestCase):
                 desktop.has_marker = True
                 with self.assertRaises(RuntimeError):
                     self.run_phase(desktop, 'copy')
+
+
+    def test_missing_save_failure_names_what_prepare_recorded(self):
+        mod = load_module('gui_games_proof', PROOF_SOURCE)
+        proof = mod.Proof(None, RUN_ID, PASSWORD, Path('unused'))
+        folder = r'C:\Users\wootc\Documents\My Games\Wootc Quest'
+        with self.assertRaises(RuntimeError) as raised:
+            proof._check_saves({'prefixSaves': {}, 'saveFolders': [folder],
+                                'inventoryUnreadable': [{'path': 'saveFolders', 'error': 'bad-listing'}],
+                                'stateJson': {'saves': [], 'savesSkipped': [
+                                    {'path': folder, 'reason': 'OSError: copy-broke'}]}},
+                               expect_marker=False)
+        message = str(raised.exception)
+        for part in ('Wootc Quest', 'copy-broke', 'bad-listing'):
+            self.assertIn(part, message)
+
+    def test_guest_state_reports_the_recorded_save_folders(self):
+        guest = load_module('gui_games_guest', GUEST_SOURCE)
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / '.config/wootc'
+            config.mkdir(parents=True)
+            (config / 'bridge-games.json').write_text(json.dumps({
+                'saveFolders': [{'path': '/x', 'windowsPath': 'C:\\Users\\a\\Saved Games\\Q'}],
+                'unreadable': [{'path': 'saveFolders', 'error': 'no'}]}))
+            user = types.SimpleNamespace(pw_dir=directory, pw_uid=1000)
+            with patch.object(guest.pwd, 'getpwnam', lambda name: user), \
+                    patch.object(guest, 'run', lambda *a, **k: ''), \
+                    patch.object(guest, 'run_result', lambda *a, **k: {'returncode': 0, 'stdout': '', 'stderr': ''}), \
+                    patch.object(guest.shutil, 'which', lambda name: None):
+                seen = guest.state()
+        self.assertEqual(seen['saveFolders'], ['C:\\Users\\a\\Saved Games\\Q'])
+        self.assertEqual(seen['inventoryUnreadable'], [{'path': 'saveFolders', 'error': 'no'}])
 
 
 class TransportTests(unittest.TestCase):
