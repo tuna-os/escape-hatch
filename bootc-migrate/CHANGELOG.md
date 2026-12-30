@@ -28,6 +28,9 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 
 - `rollback` finds the boot entry of the old system when the new system mounts
   the ESP at `/boot`, as Dakota does. Before, it refused (#947).
+- A move from a package-based host takes the default target of the new system.
+  Before, a move from Fedora Cloud to a desktop image started without the
+  desktop (#974).
 
 ### Fixed (composefs -> ostree boot transaction, #912)
 
