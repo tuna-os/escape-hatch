@@ -12,6 +12,10 @@ Its start page offers two modes:
   the image of the system that the user picks, with `bootc-rebase` from
   [`../bootc-migrate/`](../bootc-migrate/), run on the host.
 
+Each list of systems says which computer it is for and leads to the other: the
+move list is **For This Computer**, and the USB writer's is **For a Different
+Computer**.
+
 The general screens name no system. TunaOS appears where it names a system that
 the app offers, or that the user picked (`tests/test_strings.py`).
 

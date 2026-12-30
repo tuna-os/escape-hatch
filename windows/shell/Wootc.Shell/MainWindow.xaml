@@ -100,11 +100,17 @@
       <!-- "Show untested systems" (#313): shown only when the engine lists
            systems that have not passed an install test. Off by default;
            once on, a warning stays above the list. -->
+      <TextBlock x:Name="ThisComputerHeading" Style="{StaticResource BodyStrongTextBlockStyle}" AutomationProperties.HeadingLevel="Level3" AutomationProperties.AutomationId="ForThisComputer" />
       <ToggleSwitch x:Name="ShowExperimentalSwitch" Visibility="Collapsed" Toggled="ShowExperimental_Toggled" AutomationProperties.AutomationId="ShowExperimental" />
       <InfoBar x:Name="ExperimentalWarning" Severity="Warning" IsClosable="False" IsOpen="False" AutomationProperties.AutomationId="ExperimentalWarning" />
       <ListView x:Name="ImageChoice" SelectionMode="Single" SingleSelectionFollowsFocus="False" MinHeight="64" MaxHeight="360" Padding="0,4,0,4" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="{StaticResource ControlCornerRadius}" AutomationProperties.Name="System" SelectionChanged="ConfigurationChanged" AutomationProperties.AutomationId="ImageChoice" />
       <TextBlock x:Name="SystemProblem" TextWrapping="Wrap" AutomationProperties.AutomationId="SystemProblem" />
       <Button x:Name="SystemWriteUsbButton" Visibility="Collapsed" Click="SystemWriteUsb_Click" AutomationProperties.AutomationId="SystemWriteUsb" />
+      <StackPanel x:Name="OtherComputerPanel" Visibility="Collapsed" Spacing="8" AutomationProperties.AutomationId="ForOtherComputer">
+        <TextBlock x:Name="OtherComputerHeading" Style="{StaticResource BodyStrongTextBlockStyle}" AutomationProperties.HeadingLevel="Level3" />
+        <TextBlock x:Name="OtherComputerDetail" TextWrapping="Wrap" />
+        <Button x:Name="OtherComputerButton" Click="OtherComputer_Click" AutomationProperties.AutomationId="OtherComputerWrite" />
+      </StackPanel>
       <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
         <Button x:Name="SystemBackButton" Click="SystemBack_Click" AutomationProperties.AutomationId="SystemBack" />
         <Button x:Name="SystemNextButton" Style="{StaticResource AccentButtonStyle}" Click="SystemNext_Click" IsEnabled="False" AutomationProperties.AutomationId="SystemNext" />

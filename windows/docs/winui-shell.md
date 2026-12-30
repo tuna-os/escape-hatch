@@ -242,6 +242,9 @@ The window shows one page at a time, in the order of the Linux and macOS apps.
    that system selected when the writer lists it (#945). When it does not, the
    writer selects nothing and says that the system is not available there. The
    button is absent where policy turns the writer off.
+   The list is headed **For This Computer**. Below it, **For a Different
+   Computer** leads to the writer, unless the blocked system's own button
+   already shows.
 3. Apps and appearance: the familiar Windows appearance, and the apps that
    the engine detected on this PC.
 4. Account and disk: user name, password, computer name, drive, disk size
@@ -279,6 +282,10 @@ Each control keeps its AutomationId.
 The first screen offers two modes: "Move This Computer to a New System" (the
 migration flow above, selected at start) and "Write a USB Installer". Every
 brand has both; the TunaOS build is named "Escape Hatch".
+
+The writer's first step is headed **For a Different Computer** and says which
+processor type the stick starts, this PC included. Below the step, **For This
+Computer** leads back to the move, where the move is allowed.
 
 The writer never writes anything itself. It runs `tunaos-media-helper.exe`
 from beside `Wootc.Shell.exe` as [`helper/PROTOCOL.md`](../../helper/PROTOCOL.md) specifies, always

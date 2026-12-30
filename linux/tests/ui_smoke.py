@@ -373,6 +373,13 @@ def scenario(app: Application, out: str):
     yield lambda: {tile.get_visible_child_name() for tile in migrate._offer_logos} == {"logo"}
     assert migrate._brand == ""  # nothing is picked
     shot("7-migrate-choose")
+    # The end of the list leads to the systems for a different computer.
+    scroll = migrate.start_stack.get_visible_child().get_vadjustment()
+    scroll.set_value(10000)
+    yield None
+    shot("7-migrate-choose-end")
+    scroll.set_value(0)
+    yield None
     # After a package host switched: go back, or remove the old system.
     assert not migrate.go_back_group.get_visible()
     migrate.flow.way_back_to = WayBack("Ubuntu 24.04 LTS")
@@ -581,7 +588,8 @@ def main() -> int:
                 "4-done-file", "6-link-forwarded", "6-link-rejected",
                 "6-own-image", "6-own-image-refused", "6-own-image-destination", "6-own-image-erase",
                 "6-own-image-changed",
-                "7-start", "7-migrate-unavailable", "7-migrate-choose", "7-migrate-nvidia",
+                "7-start", "7-migrate-unavailable", "7-migrate-choose", "7-migrate-choose-end",
+                "7-migrate-nvidia",
                 "7-migrate-incompatible",
                 "7-migrate-review", "7-migrate-review-details", "7-migrate-confirm", "7-migrate-failed",
                 "7-migrate-running", "7-migrate-running-details", "7-migrate-quit-confirm", "7-migrate-done",

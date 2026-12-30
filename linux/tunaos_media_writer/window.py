@@ -246,6 +246,18 @@ class MainWindow(Adw.ApplicationWindow):
         box.append(_label(strings.CHOOSE_TITLE, "title-1"))
         box.append(_label(strings.CHOOSE_DESCRIPTION, "dim-label"))
 
+        this_computer = Adw.PreferencesGroup(title=strings.FOR_THIS_COMPUTER)
+        self.move_row = Adw.ActionRow(title=strings.MODE_MIGRATE, subtitle=strings.THIS_COMPUTER_ROW_SUBTITLE,
+                                      activatable=True)
+        self.move_row.add_prefix(Gtk.Image(icon_name="computer-symbolic"))
+        self.move_row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
+        self.move_row.connect("activated", lambda *_: self.modes.set(Mode.MIGRATE))
+        this_computer.add(self.move_row)
+        box.append(this_computer)
+        box.append(Adw.PreferencesGroup(
+            title=strings.FOR_OTHER_COMPUTER,
+            description=strings.OTHER_COMPUTER_ARM if self.platform == "linux/arm64" else strings.OTHER_COMPUTER_PC))
+
         self.desktop_flow = Gtk.FlowBox(
             selection_mode=Gtk.SelectionMode.SINGLE, homogeneous=True, min_children_per_line=2,
             max_children_per_line=3, column_spacing=12, row_spacing=12, activate_on_single_click=True,
@@ -1067,6 +1079,14 @@ class MigratePages:
         self.experimental_group = Adw.PreferencesGroup(
             title=strings.MIGRATE_EXPERIMENTAL, description=strings.MIGRATE_EXPERIMENTAL_DESCRIPTION)
         box.append(self.experimental_group)
+        other_computer = Adw.PreferencesGroup(title=strings.FOR_OTHER_COMPUTER)
+        self.other_computer_row = Adw.ActionRow(
+            title=strings.MODE_WRITE, subtitle=strings.OTHER_COMPUTER_ROW_SUBTITLE, activatable=True)
+        self.other_computer_row.add_prefix(Gtk.Image(icon_name="media-removable-symbolic"))
+        self.other_computer_row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
+        self.other_computer_row.connect("activated", lambda *_: self.window.modes.set(Mode.WRITE))
+        other_computer.add(self.other_computer_row)
+        box.append(other_computer)
         self.start_stack.add_named(_scrolled(box), "choose")
 
         page, header = _page("m-start", strings.MIGRATE_PAGE_TITLE, self.start_stack, can_pop=False)
@@ -1347,7 +1367,7 @@ class MigratePages:
         self.no_offers_row.set_visible(not offers)
         link = linked if linked in offers else None
         self.linked_group.set_visible(link is not None)
-        self.offers_group.set_title(strings.MIGRATE_OTHERS_GROUP if link else "")
+        self.offers_group.set_title(strings.MIGRATE_OTHERS_GROUP if link else strings.FOR_THIS_COMPUTER)
         self.experimental_group.set_visible(any(offer.experimental and offer != link for offer in offers))
         for offer in offers:
             row = Adw.ActionRow(title=GLib.markup_escape_text(offer.title), activatable=True)
