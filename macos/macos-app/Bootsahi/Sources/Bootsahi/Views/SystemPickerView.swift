@@ -118,9 +118,11 @@ struct SystemPickerView: View {
                     }
                 }
             }
-        } else if case .unsupported = hardware, !app.policy.disableMigrate {
+        } else if app.installChoice(hardware: hardware) != .turnedOff {
+            // This copy of the app cannot install, or this Mac cannot take it.
+            let reason = app.hasInstallBackend ? Strings.thisMacCannot : AppModeModel.missingBackendText
             RowGroup(title: Text(Strings.forThisMac)) {
-                RowLabel(title: Text(Strings.thisMacCannot)) {
+                RowLabel(title: Text(reason)) {
                     RowIcon(symbol: "laptopcomputer")
                 } trailing: { EmptyView() }
             }

@@ -69,9 +69,9 @@ public enum Strings {
     public static let forThisMac = String(localized: "For This Mac")
     public static let forThisMacBody = String(localized: "These go beside macOS on this Mac.")
     public static let forOtherComputer = String(localized: "For a Different Computer")
-    public static let otherComputerBody = String(localized: "These systems are for an Intel or AMD PC. They do not start on a Mac with Apple silicon. You put one on a USB stick here.")
+    public static let otherComputerBody = String(localized: "These systems are for an Intel or AMD PC, or an ARM computer under More. None starts on a Mac with Apple silicon. You put one on a USB stick here.")
     /// On an Intel Mac, where nobody has tried these systems.
-    public static let otherComputerBodyIntel = String(localized: "These systems are for an Intel or AMD PC. They are not tested on Macs. You put one on a USB stick here.")
+    public static let otherComputerBodyIntel = String(localized: "These systems are for an Intel or AMD PC, or an ARM computer under More. They are not tested on Macs. You put one on a USB stick here.")
     public static let thisMacCannot = String(localized: "This app cannot install a new system on this Mac.")
     public static let otherComputerRow = String(localized: "Make a USB Stick")
     public static let otherComputerRowSubtitle = String(localized: "More systems, for a different computer. They do not start on this Mac.")
