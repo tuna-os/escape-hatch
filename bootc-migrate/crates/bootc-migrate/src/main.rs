@@ -533,6 +533,13 @@ fn main() {
     }
     preflight::readiness::print_readiness(&report);
 
+    // ---- Image signature ----
+    // Before anything of the image is read or anything here is changed.
+    if let Err(e) = bootc_migrate_core::image_signature::verify_target(&target_image) {
+        eprintln!("Error: {e:#}");
+        exit_flushed!(1);
+    }
+
     // ---- Hardware compatibility ----
     // Read-only. The migration replaces the kernel, its modules and the
     // firmware with the target's; refuse when hardware that works today is

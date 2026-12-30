@@ -261,6 +261,8 @@ goes for good.
   the space of C:. The Files app showed that size. Linux started again by
   itself, with no `loop=` and no `wootc.host_uuid=`. No run has tried
   BitLocker, other images, btrfs or composefs.
+  A cancelled removal and a power loss during it are not run (#949). The
+  E2E input `interrupt_removal=cancel` is the check for the first.
 - The app offers "Replace Windows" on every channel since that run. Before
   it takes space, it refuses the cases that no E2E has run:
   - BitLocker on C: (only the E2E cell can run it, see below);

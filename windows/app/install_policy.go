@@ -141,7 +141,7 @@ func (p installPolicy) gateScenario(cfg InstallConfig) error {
 		if cfg.AllowExperimental && p.optInImages != nil {
 			extra, err := p.optInImages()
 			if err != nil {
-				return fmt.Errorf("read experimental image catalogue: %w", err)
+				return fmt.Errorf("read untested image catalogue: %w", err)
 			}
 			imgs = append(append([]Image{}, imgs...), extra...)
 		}

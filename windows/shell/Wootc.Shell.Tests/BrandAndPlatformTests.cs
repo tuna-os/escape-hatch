@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Wootc.Shell.Core;
+using Wootc.Shell.Core.MediaWriter;
 using Wootc.Shell.Engine;
 using Xunit;
 
@@ -156,5 +157,23 @@ public sealed class BrandAndPlatformTests
         Assert.Equal("Z", BrandIdentity.Monogram("  zirconium"));
         Assert.Equal("É", BrandIdentity.Monogram("élan"));
         Assert.Equal("", BrandIdentity.Monogram("— ·"));
+    }
+
+    // The app offers systems of several projects, so a text that shows before
+    // a person picks one, or about another project's system, names no TunaOS.
+    [Fact]
+    public void GeneralScreensNameNoSystem()
+    {
+        var fixedTexts = new[] { typeof(MigrateFlow), typeof(MediaWriterText), typeof(BrandIdentity), typeof(PolicyText) }
+            .SelectMany(type => type.GetFields())
+            .Where(field => field.IsLiteral && field.FieldType == typeof(string))
+            .Select(field => (string)field.GetRawConstantValue()!).ToArray();
+        Assert.Contains(MediaWriterText.MigrateMode, fixedTexts);
+        var other = new[]
+        {
+            MediaWriterText.BootablesSigner(new WriterBootables("ublue-os/bazzite", "ghcr.io/ublue-os/bazzite:stable", "sha256:0", "ublue-os/bazzite")),
+            MediaWriterText.SystemAbout(new HelperSystem("vanilla-os", "Vanilla OS", "", "github.com/Vanilla-OS", "vanilla.iso", 1)),
+        };
+        Assert.DoesNotContain(fixedTexts.Concat(other), text => text.Contains("TunaOS", StringComparison.Ordinal));
     }
 }

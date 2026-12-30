@@ -9,7 +9,7 @@ from typing import Callable
 class Mode(enum.Enum):
     START = "start"
     WRITE = "write"  # Write a USB installer (flow.py)
-    MIGRATE = "migrate"  # Move this computer to TunaOS (migrate.py)
+    MIGRATE = "migrate"  # Move this computer to a new system (migrate.py)
 
 
 class Modes:

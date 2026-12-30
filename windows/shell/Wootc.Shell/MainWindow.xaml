@@ -64,7 +64,7 @@
          A tunaos-media-writer:// link or the target argument opens its mode
          past this page. Policy can turn either mode off, and then refuses links. -->
     <StackPanel x:Name="ModePage" Visibility="Collapsed" Spacing="12" AutomationProperties.AutomationId="ModePage">
-      <RadioButtons x:Name="ModeChoice" MaxColumns="2" AutomationProperties.AutomationId="ModeChoice">
+      <RadioButtons x:Name="ModeChoice" MaxColumns="1" AutomationProperties.AutomationId="ModeChoice">
         <RadioButton x:Name="MigrateModeChoice" AutomationProperties.AutomationId="MigrateMode" />
         <RadioButton x:Name="WriteModeChoice" AutomationProperties.AutomationId="WriteMode" />
       </RadioButtons>
@@ -76,7 +76,7 @@
     <InfoBar x:Name="PolicyLinkRefusal" Severity="Warning" IsOpen="False" IsClosable="False" AutomationProperties.AutomationId="PolicyLinkRefusal" />
     <writer:MediaWriterView x:Name="WriterView" Visibility="Collapsed" />
 
-    <!-- "Move this PC": one step per page. MigrateFlow.Page chooses the page. -->
+    <!-- "Move This Computer": one step per page. MigrateFlow.Page chooses the page. -->
     <StackPanel x:Name="MigratePanel" Spacing="16" AutomationProperties.AutomationId="MigratePanel">
     <TextBlock x:Name="PreviewStatus" TextWrapping="Wrap" AutomationProperties.AutomationId="PreviewStatus" />
 
@@ -104,6 +104,7 @@
       <InfoBar x:Name="ExperimentalWarning" Severity="Warning" IsClosable="False" IsOpen="False" AutomationProperties.AutomationId="ExperimentalWarning" />
       <ListView x:Name="ImageChoice" SelectionMode="Single" SingleSelectionFollowsFocus="False" MinHeight="64" MaxHeight="360" Padding="0,4,0,4" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="{StaticResource ControlCornerRadius}" AutomationProperties.Name="System" SelectionChanged="ConfigurationChanged" AutomationProperties.AutomationId="ImageChoice" />
       <TextBlock x:Name="SystemProblem" TextWrapping="Wrap" AutomationProperties.AutomationId="SystemProblem" />
+      <Button x:Name="SystemWriteUsbButton" Visibility="Collapsed" Click="SystemWriteUsb_Click" AutomationProperties.AutomationId="SystemWriteUsb" />
       <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
         <Button x:Name="SystemBackButton" Click="SystemBack_Click" AutomationProperties.AutomationId="SystemBack" />
         <Button x:Name="SystemNextButton" Style="{StaticResource AccentButtonStyle}" Click="SystemNext_Click" IsEnabled="False" AutomationProperties.AutomationId="SystemNext" />

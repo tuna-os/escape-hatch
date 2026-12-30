@@ -2,7 +2,7 @@ using Wootc.Shell.Engine;
 
 namespace Wootc.Shell.Core;
 
-// The pages of "Install Linux beside Windows". Each page is one step, in
+// The pages of "Move This Computer to a New System". Each page is one step, in
 // the order of the Linux and macOS apps: choose a system, apps, account and
 // disk, review, progress, done. Mode comes first and also leads to the USB
 // writer. Status covers the automatic startup read. Manage covers an
@@ -178,6 +178,12 @@ public static class MigrateFlow
     public static string SystemProblem(ConsumerConfiguration model) =>
         model.SelectedImage is not { } image ? "Choose a system."
         : !model.CanChoose(image) ? image.AdmissionBlockedReason : "";
+
+    // The listed system that cannot move onto this PC, for the USB stick
+    // offer (#945), or null. An untested system is not one: the switch
+    // opts into it.
+    public static string? StickImageRef(ConsumerConfiguration model) =>
+        model.SelectedImage is { Admitted: false, Experimental: false } image ? model.EffectiveImageRef(image) : null;
 
     // The review page: the plan in plain words.
     // A standard account's install runs as the administrator who typed

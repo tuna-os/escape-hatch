@@ -8,9 +8,12 @@ Its start page offers two modes:
   ([`../helper/PROTOCOL.md`](../helper/PROTOCOL.md)), which the Flatpak bundles
   together with its sibling engines `tunaos-media-engine` and
   `tunaos-media-write-medium`.
-- **Move This Computer to TunaOS**: re-bases a running bootc system onto a
-  TunaOS image with `bootc-rebase` from
+- **Move This Computer to a New System**: re-bases a running bootc system onto
+  the image of the system that the user picks, with `bootc-rebase` from
   [`../bootc-migrate/`](../bootc-migrate/), run on the host.
+
+The general screens name no system. TunaOS appears where it names a system that
+the app offers, or that the user picked (`tests/test_strings.py`).
 
 ## Screenshots
 
@@ -35,6 +38,7 @@ has the newest set from `main`.
 | `tunaos_media_writer/modes.py` | the start page's choice: write or migrate |
 | `tunaos_media_writer/migrate.py` | the migrate flow as a pure state machine, catalog offers, `bootc status`/`scan`/`--plan` parsers |
 | `tunaos_media_writer/host.py` | host command lines: `flatpak-spawn --host`, `pkexec`, the bundled `bootc-rebase` path |
+| `tunaos_media_writer/policy.py` | reads an organization's settings from the root-owned `/etc/tunaos-media-writer/policy.json` on the host; the screens and links do not obey them yet ([#951](https://github.com/tuna-os/escape-hatch/issues/951)) |
 | `tunaos_media_writer/logos.py` | each system's official logo and brand colour: checks the link and the file, loads, stores and draws it |
 | `tunaos_media_writer/migrate_controller.py` | runs `bootc status`, `bootc-rebase` and `systemctl reboot` on the host, feeds the migrate flow |
 | `tunaos_media_writer/window.py` | `AdwApplicationWindow`: start page, then one `AdwNavigationView` per mode, one page per step |
@@ -115,7 +119,7 @@ host's polkit agent asks for the administrator password.
    Arch). It switches directly and keeps its old system as "Previous
    system" ([`docs/migrators.md`](../docs/migrators.md), "Switch now,
    keep"). Any other host shows "This computer runs a system that cannot
-   switch to TunaOS directly. Make a USB installer instead." with a button
+   switch to a new one directly. Make a USB installer instead." with a button
    to the write mode. A dismissed password prompt shows "Try Again"
    instead.
 2. **Choose**: every entry of `tunaos_media_writer/data/catalog.json` with a
@@ -134,7 +138,8 @@ host's polkit agent asks for the administrator password.
    A link (`tunaos-media-writer://migrate?image=ID`, from the Bootables
    site) puts its system on top, in a group of its own. When this computer
    already runs that system, or cannot move to it directly, a message says
-   so. A link that arrives on the check, review or confirm page of another
+   so. In the second case, and after an "incompatible" check, the page says
+   why and offers "Make a USB Installer". A link that arrives on the check, review or confirm page of another
    system goes back to the list.
 3. **Check**, unprivileged and side by side: `bootc-rebase scan --json IMAGE`
    and `bootc-rebase rebase --target-image IMAGE --target-backend BACKEND
@@ -246,8 +251,8 @@ from an image that somebody else built. The user types two things:
 The app runs `check-image --image REF --signed-by SIGNER`. It shows the
 USB-stick step only when a keyless signature of that repository passes. A
 refusal shows the helper's message and selects nothing. Then the step and the
-"Erase?" prompt say that the system does not come from TunaOS, and which
-repository built and signed it. The signature shows only who built the image,
+"Erase?" prompt say which
+repository built and signed the system. The signature shows only who built the image,
 not that it is safe or that it starts.
 
 `build --image REF --signed-by SIGNER` checks the signature again. If the
@@ -285,8 +290,7 @@ signed the image. A refusal shows the helper's message and selects nothing.
 image, such as Vanilla OS or Ubuntu Core Desktop. "Other Image-Based Systems"
 on the first USB step lists all of them. The app writes the project's own
 installer to the stick: the helper downloads it and compares it with the
-project's checksum. The app says that the system does not come from TunaOS and
-where its installer comes from. "Move this computer" does not offer these
+project's checksum. The app says where the installer comes from. "Move this computer" does not offer these
 systems, because bootc cannot install them.
 
 ## Tests

@@ -1,6 +1,6 @@
 <UserControl x:Class="Wootc.Shell.MediaWriter.MediaWriterView" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <StackPanel Spacing="16" AutomationProperties.AutomationId="WriterPanel">
-    <TextBlock x:Name="WriterHeading" Text="Write a USB installer" Style="{StaticResource SubtitleTextBlockStyle}" AutomationProperties.AutomationId="WriterHeading" AutomationProperties.HeadingLevel="Level2" />
+    <TextBlock x:Name="WriterHeading" Text="Write a USB Installer" Style="{StaticResource SubtitleTextBlockStyle}" AutomationProperties.AutomationId="WriterHeading" AutomationProperties.HeadingLevel="Level2" />
     <InfoBar x:Name="WriterLinkMessage" Severity="Informational" IsOpen="False" IsClosable="False" AutomationProperties.AutomationId="WriterLinkMessage" />
 
     <!-- Reading the catalog, or why it could not be read. -->
