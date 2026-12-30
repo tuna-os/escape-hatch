@@ -19,7 +19,9 @@ function fixture(t) {
   const targets = ['yellowfin:gnome-hwe:linux/amd64/v2', 'yellowfin:kde-nvidia:linux/amd64', 'yellowfin:gnome:linux/amd64/v2'].map(key => {
     const entry = realSnapshot.targets.find(target => target.targetKey === key);
     assert.ok(entry, `snapshot fixture exists: ${key}`);
-    return copy(entry);
+    // Not the test results of the day: the test below sets its own.
+    const { offer, ...rest } = copy(entry);
+    return rest;
   });
   const snapshot = { ...copy(realSnapshot), targets };
   const metadata = {
@@ -259,6 +261,28 @@ test('generator fails rather than omit unmapped available or unknown-availabilit
   }
 });
 
+// An installed Escape Hatch offers every leaf of guided-catalog.json, so an
+// image that is never offered must not be among them (tunaOS#5971).
+test('images that failed are apart from the leaves, untested ones are not, and the page gets all of them', t => {
+  const f = fixture(t);
+  const states = ['offered', 'untested', 'withheld'];
+  f.snapshot.targets.forEach((entry, index) => { entry.offer = { app: { state: states[index] } }; });
+  f.save();
+  success(f.run());
+  const catalog = JSON.parse(f.read('guided-catalog.json'));
+  const [passed, untested, withheld] = f.snapshot.targets.map(entry => entry.targetKey);
+  assert.deepEqual(catalog.leaves.map(leaf => leaf.id), [passed, untested]);
+  assert.deepEqual(catalog.withheldLeaves.map(leaf => leaf.id), [withheld]);
+  const context = {};
+  vm.runInNewContext(f.read('guided-catalog-data.js'), context);
+  assert.equal(context.TBOX_GUIDED_CATALOG.leaves.length, 3);
+  assert.equal(context.TBOX_GUIDED_CATALOG.withheldLeaves, undefined);
+  delete f.snapshot.targets[2].offer;
+  f.save();
+  success(f.run());
+  assert.equal(JSON.parse(f.read('guided-catalog.json')).leaves.length, 3);
+});
+
 test('current stock snapshot generates one exact leaf per target and no omissions', t => {
   const f = fixture(t);
   const snapshotPath = path.resolve(__dirname, '../app/public/catalog-snapshot.json');
@@ -266,7 +290,9 @@ test('current stock snapshot generates one exact leaf per target and no omission
   const before = fs.readFileSync(snapshotPath, 'utf8');
   const result = spawnSync(process.execPath, [generator, '--snapshot', snapshotPath, '--metadata', metadataPath, '--output-dir', f.output], { encoding: 'utf8', timeout: 15000 });
   success(result);
-  assert.equal(JSON.parse(f.read('guided-catalog.json')).leaves.length, realSnapshot.targets.length);
+  const { leaves, withheldLeaves = [] } = JSON.parse(f.read('guided-catalog.json'));
+  assert.equal(new Set([...leaves, ...withheldLeaves].map(leaf => leaf.id)).size, realSnapshot.targets.length);
+  assert.equal(leaves.length + withheldLeaves.length, realSnapshot.targets.length);
   assert.deepEqual(JSON.parse(f.read('guided-catalog-omissions.json')), []);
   assert.equal(fs.readFileSync(snapshotPath, 'utf8'), before);
 });
