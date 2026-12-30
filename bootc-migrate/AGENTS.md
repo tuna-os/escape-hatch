@@ -92,6 +92,7 @@ routes are proven. Of the other Bluefin images, `:latest` (A3) and `bluefin-dx`
 | tunaOS desktop ring (`ostree-rebase`, `--de-migrate`, 4 cells, non-gating) | albacore:gnome, :niri, :cosmic, :xfce | the next desktop in the ring | btrfs | 40G |
 | package install: Fedora Cloud → fedora-bootc:43 (exploratory) | official Fedora Cloud | quay.io/fedora/fedora-bootc:43 | btrfs | 40G |
 | package install: Fedora Workstation → Bluefin (exploratory) | official Fedora Cloud + Workstation packages | ghcr.io/ublue-os/bluefin:stable | btrfs + separate /boot | 60G |
+| package install: Fedora Cloud → Bonito GNOME (exploratory, not run) | official Fedora Cloud | ghcr.io/tuna-os/bonito:gnome | btrfs | 60G |
 | package install: Ubuntu Cloud → fedora-bootc:43 (exploratory) | official Ubuntu Cloud | quay.io/fedora/fedora-bootc:43 | ext4 | 40G |
 
 Of the composefs migration cells, only the two `xfs*` cells exercise the

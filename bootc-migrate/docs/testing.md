@@ -73,6 +73,7 @@ The Bluefin sources are `ghcr.io/ublue-os/bluefin:stable` (Fedora 45) and `:lts`
 | bluefin stable → bootcrew/arch-bootc (`E2E_CROSS_FAMILY=1`) | cross-family migration to Arch Linux (pacman package family, no `ID_LIKE`) | active, non-gating |
 | Fedora Cloud → `fedora-bootc:43` (`package-install`) | official Fedora Cloud btrfs image → package host → OSTree target, `/home` + `/var` fixtures and Previous system | exploratory (#380) |
 | Fedora Workstation → Bluefin (`package-install`) | Fedora Workstation package layout with separate `/boot`, GNOME/GDM, desktop state and Flatpak fixtures | exploratory (#380) |
+| Fedora Cloud → Bonito GNOME (`package-install`) | a text-login cloud host moved to a desktop image must run GDM; `tunaos-branding-contract.service` may fail (#975) | exploratory, not run (#974) |
 | Ubuntu Cloud → `fedora-bootc:43` (`package-install`) | official Ubuntu ext4/dpkg cloud image, `--accept-cross-base`, and cross-family `/etc` policy | exploratory (#380) |
 
 The TUI driver aborts a screen wait when `Migration Failed` appears or the
@@ -106,7 +107,7 @@ After the target reboot, it checks `bootc status`, health, the software report
 and precedence for the target vendor's `/etc` files. Then it selects the
 generated `Previous system` entry, verifies the old distribution and data,
 and returns to the target.
-The package route (#373–#379) has landed, and the three cells are still
+The package route (#373–#379) has landed, and the package cells are still
 non-gating. On `main`, the Fedora Cloud and Ubuntu Cloud cells are green and the
 Fedora Workstation cell is red (run 52616253091, 2026-12-29). Making the Fedora
 Cloud cell a required gate is still to do.

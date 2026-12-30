@@ -18,9 +18,13 @@ HARNESS = (ROOT / "tests/run-e2e.sh").read_text()
 
 def albacore_xfce_to_gnome(key):
     """The value of one key of the albacore xfce -> gnome cell."""
+    return cell_value('"tunaOS albacore xfce -> gnome (OstreeDeploy, --de-migrate)"', key)
+
+
+def cell_value(cell_name, key):
+    """The value of one key of the scenario with this name, as written."""
     scenarios = (ROOT / ".github/e2e-scenarios.yml").read_text()
-    name = '- name: "tunaOS albacore xfce -> gnome (OstreeDeploy, --de-migrate)"\n'
-    cell = scenarios.split(name, 1)[1].split("\n- name:", 1)[0]
+    cell = scenarios.split(f"- name: {cell_name}\n", 1)[1].split("\n- name:", 1)[0]
     (value,) = [
         line.split(":", 1)[1].strip().strip('"')
         for line in cell.splitlines()
@@ -30,6 +34,19 @@ def albacore_xfce_to_gnome(key):
 
 
 class HarnessRegressions(unittest.TestCase):
+    def test_a_cloud_move_to_a_desktop_image_requires_its_display_manager(self):
+        # #974: the move passed with a text login while no cell set expect_dm.
+        name = "Fedora Cloud -> Bonito GNOME (package install)"
+        for key, expected in (
+            ("package_base", "fedora-cloud"),
+            ("mode", "package-install"),
+            ("target", "ghcr.io/tuna-os/bonito:gnome"),
+            ("expect_dm", "gdm"),
+            ("allow_failure", "true"),
+        ):
+            with self.subTest(key=key):
+                self.assertEqual(cell_value(name, key), expected)
+
     def test_a_move_that_the_app_did_not_finish_fails_the_cell(self):
         # app_drive always exits 0, so the app's own RESULT line decides.
         start = HARNESS.index('    if [ "$E2E_APP_MOVE" = 1 ]; then\n        app_drive move')
