@@ -91,7 +91,7 @@ find_or_clone() { # var-name, env-var-value, candidate-dirs..., -- , clone-url, 
 		pass "$var = $envval (from env)"
 		return
 	fi
-	for c in "${candidates[@]}"; do
+	for c in ${candidates[@]+"${candidates[@]}"}; do # bash 3.2: empty array + set -u
 		if [ -d "$c" ]; then
 			printf -v "$var" '%s' "$c"
 			pass "$var = $c (found nearby)"
@@ -122,14 +122,37 @@ if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
 	self_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 fi
 
+# The tree this script is in comes first: it is the code under test. This tree
+# moved into the macos/ directory of tuna-os/escape-hatch, so a fresh clone
+# needs that subdirectory.
 find_or_clone BOOTC_DIR "${BOOTC_INSTALLER_ASAHI_DIR:-}" \
-	"$HOME/dev/bootc-installer-asahi" "$HOME/dev/tuna-os/bootc-installer-asahi" \
 	${self_dir:+"$self_dir"} \
-	-- https://github.com/tuna-os/bootc-installer-asahi.git
+	-- https://github.com/tuna-os/escape-hatch.git --depth 1
+if [ -d "$BOOTC_DIR/macos/macos-app" ]; then
+	BOOTC_DIR="$BOOTC_DIR/macos"
+fi
 
-find_or_clone ASAHI_INSTALLER_DIR "${ASAHI_INSTALLER_DIR:-}" \
-	"$HOME/dev/asahi-installer" "$HOME/dev/hanthor/asahi-installer" \
-	-- https://github.com/hanthor/asahi-installer.git --branch json-machine-mode
+# The backend at the revision that test-backend-contract.sh pins. The fork that
+# carried it is gone, but the upstream repository still serves the commit by
+# SHA. A clone cannot take a SHA, so this is a fetch.
+if [ -n "${ASAHI_INSTALLER_DIR:-}" ] && [ -d "$ASAHI_INSTALLER_DIR" ]; then
+	pass "ASAHI_INSTALLER_DIR = $ASAHI_INSTALLER_DIR (from env)"
+else
+	ASAHI_INSTALLER_DIR=""
+	contract="$BOOTC_DIR/scripts/test-backend-contract.sh"
+	backend_repo=$(sed -n 's/^BACKEND_REPO="${BACKEND_REPO:-\(.*\)}"$/\1/p' "$contract" 2>/dev/null)
+	backend_rev=$(sed -n 's/^BACKEND_REV="${BACKEND_REV:-\(.*\)}"$/\1/p' "$contract" 2>/dev/null)
+	dest="$SCRATCH/asahi-installer"
+	if [ -n "$backend_repo" ] && [ -n "$backend_rev" ] &&
+		git init --quiet "$dest" &&
+		git -C "$dest" fetch --quiet --depth=1 "$backend_repo" "$backend_rev" 2>/dev/null &&
+		git -C "$dest" checkout --quiet FETCH_HEAD; then
+		ASAHI_INSTALLER_DIR="$dest"
+		pass "ASAHI_INSTALLER_DIR = $dest (fetched $backend_rev)"
+	else
+		fail "could not fetch the pinned backend (${backend_repo:-no repo} ${backend_rev:-no revision})"
+	fi
+fi
 
 # ── 1. D1 selftest (protocol/exit-code contract) ─────────────────────────
 section "D1: bootsahi-agent selftest"
@@ -146,9 +169,28 @@ fi
 # ── 2. D3: does the SwiftUI app build and test? ───────────────────────────
 section "D3: swift build / swift test"
 BOOTSAHI_DIR="${BOOTC_DIR:+$BOOTC_DIR/macos-app/Bootsahi}"
+APP_BUILT=0
 if [ -n "$BOOTSAHI_DIR" ] && [ -f "$BOOTSAHI_DIR/Package.swift" ]; then
-	if (cd "$BOOTSAHI_DIR" && swift build >/tmp/bootsahi-build.log 2>&1); then
+	build_app() { (cd "$BOOTSAHI_DIR" && swift build >/tmp/bootsahi-build.log 2>&1); }
+	build_app
+	build_status=$?
+	# From the macOS 27 SDK on, @State is a macro, and only Xcode.app has the
+	# plugin that expands it. The Command Line Tools also ship the macOS 26
+	# SDK, where it is a property wrapper, so build against that one.
+	sdk26=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk
+	if [ "$build_status" -ne 0 ] && grep -q "SwiftUIMacros" /tmp/bootsahi-build.log && [ -d "$sdk26" ]; then
+		echo "  no SwiftUI macro plugin here; building against $sdk26"
+		export SDKROOT="$sdk26"
+		build_app
+		build_status=$?
+	fi
+	if [ "$build_status" -eq 0 ]; then
 		pass "swift build (log: /tmp/bootsahi-build.log)"
+		APP_BUILT=1
+	elif grep -q "SwiftUIMacros" /tmp/bootsahi-build.log; then
+		skip "swift build — the Command Line Tools have no SwiftUI macro plugin.
+       Install Xcode.app, then
+         sudo xcode-select -s /Applications/Xcode.app/Contents/Developer"
 	else
 		fail "swift build — see /tmp/bootsahi-build.log"
 	fi
@@ -167,8 +209,7 @@ if [ -n "$BOOTSAHI_DIR" ] && [ -f "$BOOTSAHI_DIR/Package.swift" ]; then
 		fi
 	else
 		skip "swift test — XCTest not available (Command Line Tools only, no Xcode.app).
-       swift build above still covers compile/link correctness, and the same
-       tests run green on CI's full-Xcode runner. To run them locally: install
+       The same tests run green on CI's full-Xcode runner. To run them locally: install
        Xcode.app, then
          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer"
 	fi
@@ -178,7 +219,7 @@ fi
 
 # ── 2b. D3: does the app actually launch? (checklist step 1) ─────────────
 section "D3: does the app launch (not just compile)?"
-if [ -n "$BOOTSAHI_DIR" ] && [ -f "$BOOTSAHI_DIR/Package.swift" ]; then
+if [ "$APP_BUILT" -eq 1 ]; then
 	(cd "$BOOTSAHI_DIR" && swift run >/tmp/bootsahi-run.log 2>&1 &
 	 echo $! >/tmp/bootsahi-run.pid)
 	sleep 8
@@ -191,7 +232,7 @@ if [ -n "$BOOTSAHI_DIR" ] && [ -f "$BOOTSAHI_DIR/Package.swift" ]; then
 		fail "app process exited within 8s — see /tmp/bootsahi-run.log"
 	fi
 else
-	skip "Package.swift not found"
+	skip "the app did not build"
 fi
 
 # ── 3. D2: one real ask/answer round trip ─────────────────────────────────

@@ -24,6 +24,8 @@ final class AppModeModel: ObservableObject {
         case available
         /// The organization's policy turns the mode off.
         case turnedOff
+        /// This copy of the app has no installer backend (install only).
+        case missingBackend
         /// The hardware gate refuses this Mac (install only).
         case unsupportedHardware
     }
@@ -34,11 +36,20 @@ final class AppModeModel: ObservableObject {
     @Published var linkRefusal: String?
     /// The organization's managed preferences, read once at launch.
     let policy: ManagedPolicy
+    /// Whether this copy of the app has the backend that installs. Without
+    /// it, every install ends in a failure after the whole form, so the app
+    /// says so on the chooser instead.
+    let hasInstallBackend: Bool
+    /// A migrate link waits on the chooser for the user to pass the install
+    /// gate. The chooser then selects the install choice.
+    @Published private(set) var installLinkWaiting = false
 
     /// A start screen the policy turns off falls back to the chooser; with
     /// both modes off, the app shows only the turned-off screen.
-    init(screen: Screen = .welcome, policy: ManagedPolicy = ManagedPolicy()) {
+    init(screen: Screen = .welcome, policy: ManagedPolicy = ManagedPolicy(),
+         hasInstallBackend: Bool = true) {
         self.policy = policy
+        self.hasInstallBackend = hasInstallBackend
         switch screen {
         case _ where policy.turnsOffApp:
             self.screen = .turnedOff
@@ -50,9 +61,11 @@ final class AppModeModel: ObservableObject {
     }
 
     /// The install choice. The policy wins over the hardware gate, so a Mac
-    /// both refuse shows the organization's text.
+    /// both refuse shows the organization's text. A missing backend comes
+    /// next: no Mac can install with this copy of the app.
     func installChoice(hardware: HardwareGate.Status) -> Choice {
         if policy.disableMigrate { return .turnedOff }
+        if !hasInstallBackend { return .missingBackend }
         if case .supported = hardware { return .available }
         return .unsupportedHardware
     }
@@ -80,6 +93,7 @@ final class AppModeModel: ObservableObject {
               HardwareGate.canContinue(gate, acknowledged: acknowledged) else {
             return false
         }
+        installLinkWaiting = false
         screen = .install
         return true
     }
@@ -88,6 +102,7 @@ final class AppModeModel: ObservableObject {
     /// on. Only the organization's policy can turn it off.
     func chooseWrite() {
         guard screen == .chooser, writeChoice == .available else { return }
+        installLinkWaiting = false
         screen = .write
     }
 
@@ -112,10 +127,10 @@ final class AppModeModel: ObservableObject {
     /// A tunaos-media-writer:// link (helper/PROTOCOL.md "Opening the app on
     /// a target" and "Migrating this computer from a link"). A build link
     /// switches to the writer, which selects the target and waits on the
-    /// USB-stick step; a migrate link switches to the Mac install, which
-    /// pre-selects the linked system on the catalog step. Neither starts a
-    /// job. A malformed link changes nothing, and neither does any link while
-    /// the Mac install is busy. Each action answers to its own policy:
+    /// USB-stick step; a migrate link selects the Mac install on the
+    /// chooser, and the catalog step then has the linked system selected.
+    /// Neither starts a job. A malformed link changes nothing, and neither
+    /// does any link while the Mac install is busy. Each action answers to its own policy:
     /// DisableWriteMedia refuses build links, DisableMigrate refuses
     /// migrate links.
     func open(link url: URL, writer: FlowController, install: InstallFlowViewModel,
@@ -180,7 +195,10 @@ final class AppModeModel: ObservableObject {
         return true
     }
 
-    /// A migrate link opens the Mac install and pre-selects its system. The
+    /// A migrate link selects the Mac install and its system. It stops on the
+    /// chooser, because the hardware gate and this model's caution are there:
+    /// a link must not skip them. An install that is already open keeps its
+    /// screen. A copy of the app with no backend refuses the link. The
     /// install flow refuses on its own (with its notice on the catalog step)
     /// an image its catalog does not offer, and a link that arrives before
     /// the catalog loads resolves when it does.
@@ -190,9 +208,19 @@ final class AppModeModel: ObservableObject {
             linkRefusal = Strings.linkBusyInstall
             return
         }
-        screen = .install
+        guard hasInstallBackend else {
+            linkRefusal = Self.missingBackendText
+            return
+        }
         install.open(migrate: link)
+        guard screen != .install else { return }
+        installLinkWaiting = true
+        screen = .chooser
     }
+
+    /// Shown on the chooser, and for a migrate link, when the app has no
+    /// installer backend.
+    static let missingBackendText = String(localized: "This version of the app can't install TunaOS on a Mac yet. You can still write a USB installer.")
 
     private func route(_ link: LaunchLink.Link, writer: FlowController, installStep: InstallFlowViewModel.Step) {
         if screen == .install, Self.installIsBusy(installStep) {

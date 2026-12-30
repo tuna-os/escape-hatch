@@ -206,11 +206,81 @@ final class AppModeModelTests: XCTestCase {
         let install = try makeInstall()
         let app = AppModeModel()
         app.open(link: migrateLink, writer: writer, install: install, installStep: .welcome)
-        XCTAssertEqual(app.screen, .install)
+        XCTAssertEqual(app.screen, .chooser, "the hardware gate is on the chooser")
+        XCTAssertTrue(app.installLinkWaiting)
         XCTAssertNil(app.linkRefusal)
+        XCTAssertFalse(app.chooseInstall(gate: .supported(listed), acknowledged: false),
+                       "a link does not skip the caution")
+        XCTAssertTrue(app.chooseInstall(gate: .supported(listed), acknowledged: true))
+        XCTAssertEqual(app.screen, .install)
+        XCTAssertFalse(app.installLinkWaiting)
+        install.advanceToCatalog()
+        XCTAssertEqual(install.step, .catalog)
         XCTAssertEqual(install.selectedEntry?.catalogId, "bonito-gnome")
         XCTAssertEqual(install.linkedEntry?.catalogId, "bonito-gnome")
         XCTAssertNil(writer.state.pendingLink, "a migrate link never reaches the writer")
+    }
+
+    func testAMigrateLinkOnARefusedMacStaysOnTheChooser() throws {
+        let install = try makeInstall()
+        let app = AppModeModel()
+        app.open(link: migrateLink, writer: try makeWriter(), install: install, installStep: .welcome)
+        let refused = HardwareGate.Status.unsupported(model: "Mac15,3", reason: "not listed")
+        XCTAssertFalse(app.chooseInstall(gate: refused, acknowledged: true))
+        XCTAssertEqual(app.screen, .chooser)
+        app.chooseWrite()
+        XCTAssertFalse(app.installLinkWaiting, "another choice drops the link's selection")
+    }
+
+    func testAMigrateLinkKeepsAnOpenInstallOnScreen() throws {
+        let install = try makeInstall()
+        let app = AppModeModel(screen: .install)
+        app.open(link: migrateLink, writer: try makeWriter(), install: install, installStep: .catalog)
+        XCTAssertEqual(app.screen, .install)
+        XCTAssertFalse(app.installLinkWaiting)
+        XCTAssertEqual(install.selectedEntry?.catalogId, "bonito-gnome")
+    }
+
+    // MARK: A copy of the app with no installer backend
+
+    func testWithNoBackendTheInstallIsRefusedBeforeTheForm() throws {
+        let app = AppModeModel(screen: .chooser, hasInstallBackend: false)
+        XCTAssertEqual(app.installChoice(hardware: .supported(listed)), .missingBackend)
+        XCTAssertFalse(app.chooseInstall(gate: .supported(listed), acknowledged: true))
+        XCTAssertEqual(app.screen, .chooser)
+
+        let install = try makeInstall()
+        app.open(link: migrateLink, writer: try makeWriter(), install: install, installStep: .welcome)
+        XCTAssertEqual(app.screen, .chooser)
+        XCTAssertEqual(app.linkRefusal, AppModeModel.missingBackendText)
+        XCTAssertNil(install.selectedEntry)
+
+        app.chooseWrite()
+        XCTAssertEqual(app.screen, .write, "the writer needs no installer backend")
+    }
+
+    func testThePolicyTextWinsOverAMissingBackend() {
+        let app = AppModeModel(screen: .chooser, policy: ManagedPolicy(disableMigrate: true),
+                               hasInstallBackend: false)
+        XCTAssertEqual(app.installChoice(hardware: .supported(listed)), .turnedOff)
+    }
+
+    func testBackendMainPathComesFromTheOverrideOrTheBundle() throws {
+        // Two bundles: a Bundle caches its listing, so a file added later
+        // would not show.
+        func bundle(withBackend: Bool) throws -> Bundle {
+            let root = try Fixture.temporaryDirectory().appendingPathComponent("Test.app")
+            let source = root.appendingPathComponent("Contents/Resources/asahi-installer/src")
+            try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+            if withBackend { try Data().write(to: source.appendingPathComponent("main.py")) }
+            return try XCTUnwrap(Bundle(url: root))
+        }
+        let empty = try bundle(withBackend: false)
+        XCTAssertNil(InstallFlowViewModel.backendMainPath(environment: [:], bundle: empty))
+        XCTAssertEqual(InstallFlowViewModel.backendMainPath(
+            environment: ["BOOTSAHI_BACKEND_MAIN": "/dev/main.py"], bundle: empty), "/dev/main.py")
+        XCTAssertNotNil(InstallFlowViewModel.backendMainPath(
+            environment: [:], bundle: try bundle(withBackend: true)))
     }
 
     func testAMigrateLinkWaitsForTheCatalog() throws {
@@ -218,7 +288,7 @@ final class AppModeModelTests: XCTestCase {
         let install = InstallFlowViewModel()
         let app = AppModeModel()
         app.open(link: migrateLink, writer: writer, install: install, installStep: .welcome)
-        XCTAssertEqual(app.screen, .install)
+        XCTAssertEqual(app.screen, .chooser)
         XCTAssertNil(app.linkRefusal)
         XCTAssertNil(install.selectedEntry, "nothing to match before the catalog loads")
         let url = try Fixture.temporaryDirectory().appendingPathComponent("catalog.json")
@@ -235,7 +305,7 @@ final class AppModeModelTests: XCTestCase {
         let app = AppModeModel()
         app.open(link: URL(string: "tunaos-media-writer://migrate?image=ohio")!,
                  writer: writer, install: install, installStep: .welcome)
-        XCTAssertEqual(app.screen, .install)
+        XCTAssertEqual(app.screen, .chooser)
         XCTAssertEqual(install.linkNotice, Strings.linkUnknownTarget)
     }
 
@@ -289,7 +359,8 @@ final class AppModeModelTests: XCTestCase {
 
         app.linkRefusal = nil
         app.open(link: migrateLink, writer: writer, install: install, installStep: .welcome)
-        XCTAssertEqual(app.screen, .install, "DisableWriteMedia leaves the install alone")
+        XCTAssertEqual(app.screen, .chooser)
+        XCTAssertTrue(app.installLinkWaiting, "DisableWriteMedia leaves the install alone")
         XCTAssertNil(app.linkRefusal)
         XCTAssertEqual(install.selectedEntry?.catalogId, "bonito-gnome")
     }
@@ -303,7 +374,7 @@ final class AppModeModelTests: XCTestCase {
         XCTAssertEqual(app.linkRefusal, Strings.linkInvalid)
         app.linkRefusal = nil
         app.open(migrateArgument: "bonito-gnome", install: install, installStep: .welcome)
-        XCTAssertEqual(app.screen, .install)
+        XCTAssertEqual(app.screen, .chooser)
         XCTAssertEqual(install.selectedEntry?.catalogId, "bonito-gnome")
         XCTAssertNil(writer.state.pendingLink)
     }

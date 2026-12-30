@@ -151,8 +151,9 @@ password prompt); `--catalog-base-url URL` is passed to `helper catalog`.
   process session when `BOOTSAHI_BACKEND_MAIN` is supplied (the development
   and CI seam), or when a future bundle contains
   `asahi-installer/src/main.py`. The Python runtime and notarized DMG still
-  need a release packaging decision; the app refuses clearly when neither
-  backend location exists.
+  need a release packaging decision. The released DMG has no backend, so the
+  mode chooser turns off the install choice and says why, and the app refuses
+  migrate links. The USB writer still works.
 - **SoC-generation gate** (M1/M2 only) — `HardwareGate` accepts only the
   `hw.model` values listed in `Resources/supported-models.json` (the M1 and M2
   rows of Asahi's device list) and refuses every other model, including

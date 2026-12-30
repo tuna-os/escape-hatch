@@ -24,7 +24,8 @@ struct BootsahiApp: App {
         _flow = StateObject(wrappedValue: InstallFlowViewModel(policy: policy))
         // Drive mode (E2EDrive) scripts the Mac install, so it starts there.
         _app = StateObject(wrappedValue: AppModeModel(screen: E2EDrive.isEnabled ? .install : .welcome,
-                                                      policy: policy))
+                                                      policy: policy,
+                                                      hasInstallBackend: InstallFlowViewModel.backendMainPath() != nil))
         _writer = StateObject(wrappedValue: options.makeWriter())
     }
 

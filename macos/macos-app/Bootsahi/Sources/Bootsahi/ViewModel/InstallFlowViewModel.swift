@@ -76,6 +76,11 @@ final class InstallFlowViewModel: ObservableObject {
     /// e.g. from the app's init.
     func startE2EDriveIfEnabled() {
         guard E2EDrive.isEnabled else { return }
+        // The mode chooser loads the catalog for a user. Drive mode starts
+        // past it, so without this no directive could select a system.
+        if catalog == nil, let url = AppResources.url(forResource: "catalog", withExtension: "json") {
+            loadCatalog(from: url)
+        }
         reportE2EState()
         e2eTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
             guard let self else { return }
@@ -261,13 +266,21 @@ final class InstallFlowViewModel: ObservableObject {
         step = .diskSlider
     }
 
+    /// The backend's main.py: the development override, or the copy in the app
+    /// bundle. nil when this copy of the app has none.
+    nonisolated static func backendMainPath(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        bundle: Bundle = .main
+    ) -> String? {
+        environment["BOOTSAHI_BACKEND_MAIN"]
+            ?? bundle.url(forResource: "asahi-installer/src/main", withExtension: "py")?.path
+    }
+
     /// Locate the backend supplied by the app bundle in production, with an
     /// explicit environment override for local dry-runs and CI fixtures.
     func startBundledBackend() {
         let environment = ProcessInfo.processInfo.environment
-        let mainPath = environment["BOOTSAHI_BACKEND_MAIN"]
-            ?? Bundle.main.url(forResource: "asahi-installer/src/main", withExtension: "py")?.path
-        guard let mainPath else {
+        guard let mainPath = Self.backendMainPath(environment: environment) else {
             step = .failed("The asahi-installer backend is not bundled. Set BOOTSAHI_BACKEND_MAIN for a development run.")
             return
         }
