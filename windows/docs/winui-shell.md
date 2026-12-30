@@ -239,8 +239,9 @@ The window shows one page at a time, in the order of the Linux and macOS apps.
    switch.
    A listed system that cannot move onto this PC shows its reason, and Next
    stays off. **Write a USB installer** below the reason opens the writer, with
-   that system selected when the writer lists it (#945). The button is absent
-   where policy turns the writer off.
+   that system selected when the writer lists it (#945). When it does not, the
+   writer selects nothing and says that the system is not available there. The
+   button is absent where policy turns the writer off.
 3. Apps and appearance: the familiar Windows appearance, and the apps that
    the engine detected on this PC.
 4. Account and disk: user name, password, computer name, drive, disk size

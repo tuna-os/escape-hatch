@@ -1187,6 +1187,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         if (configuration is null || MigrateFlow.StickImageRef(configuration) is not { } imageRef) return;
         writer.Preselect(imageRef);
         ModeChoice.SelectedIndex = 1;
+        // A migrate link never shows the mode page, and a RadioButtons that
+        // was never shown raises no SelectionChanged.
+        ShowMode();
     }
 
     private void ModeNext_Click(object sender, RoutedEventArgs args) => GoNext(MigratePage.Mode);

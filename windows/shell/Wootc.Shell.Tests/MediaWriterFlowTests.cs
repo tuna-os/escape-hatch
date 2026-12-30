@@ -56,13 +56,62 @@ public sealed class MediaWriterFlowTests : IDisposable
         Assert.Equal("bonito:gnome:linux/amd64", flow.SelectedImage!.TargetId);
     }
 
+    private const string Unlisted = "ghcr.io/example/unlisted:stable";
+
+    private static void AssertNothingIsOffered(MediaWriterFlow flow)
+    {
+        Assert.Equal(WriterScreen.Choose, flow.Screen);
+        Assert.Null(flow.SelectedImage);
+        Assert.True(flow.LinkRefused);
+        Assert.NotEqual("", flow.LinkMessage);
+        Assert.False(flow.CanContinue);
+    }
+
+    // No other system may stay selected under an offer for this one.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheStickOfferSelectsNothingForAnUnlistedSystem(bool loaded)
+    {
+        var flow = Flow(Helper());
+        if (loaded) await flow.LoadAsync();
+        flow.Preselect(Unlisted);
+        await flow.LoadAsync();
+        AssertNothingIsOffered(flow);
+    }
+
     [Fact]
-    public async Task TheStickOfferKeepsTheSelectionForAnUnlistedSystem()
+    public async Task TheStickOfferForAnUnlistedSystemLeavesTheEraseConfirmation()
     {
         var flow = Flow(Helper());
         await flow.LoadAsync();
-        flow.Preselect("ghcr.io/example/unlisted:stable");
-        Assert.Equal("yellowfin:gnome:linux/amd64", flow.SelectedImage!.TargetId);
+        flow.SelectDrive("usb-SanDisk_Ultra_4C53");
+        flow.Continue();
+        Assert.Equal(WriterScreen.Confirm, flow.Screen);
+        flow.Preselect(Unlisted);
+        AssertNothingIsOffered(flow);
+    }
+
+    [Fact]
+    public async Task TheStickOfferDropsTheCellOfAnEarlierLink()
+    {
+        var flow = Flow(Helper());
+        await flow.LoadAsync();
+        flow.OpenLink(LaunchLink.Parse($"tunaos-media-writer://build?target=bonito%3Agnome%3Alinux%2Famd64&cell={Uri.EscapeDataString(Cell)}&digest={Digest}"));
+        Assert.Equal(Cell, flow.SourceCell);
+        flow.Preselect("ghcr.io/tuna-os/bonito:gnome");
+        Assert.Equal("bonito:gnome:linux/amd64", flow.SelectedImage!.TargetId);
+        Assert.Equal("", flow.SourceCell);
+    }
+
+    [Fact]
+    public async Task ALinkNewerThanAPendingStickOfferWins()
+    {
+        var flow = Flow(Helper());
+        flow.Preselect("ghcr.io/tuna-os/yellowfin:gnome");
+        flow.OpenLink(LaunchLink.Parse("tunaos-media-writer://build?target=bonito%3Agnome%3Alinux%2Famd64"));
+        await flow.LoadAsync();
+        Assert.Equal("bonito:gnome:linux/amd64", flow.SelectedImage!.TargetId);
     }
 
     private const string Listing = "ublue-os/bazzite";

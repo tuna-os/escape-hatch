@@ -129,6 +129,8 @@ public sealed class MediaWriterFlow
         // A migrate link is not the writer's: the window routes it to
         // "Move this PC" instead.
         if (link.Migrate is not null) return;
+        // The newest choice wins: an earlier stick offer still waiting is dropped.
+        pendingImage = null;
         if (Screen == WriterScreen.Working) { Refuse("A write is running, so the link was not opened."); return; }
         if (link.Request is not { } request) { Refuse(link.Refusal ?? LaunchLink.NotABuildLink); return; }
         if ((request.Bootables.Length != 0 || request.System.Length != 0) && bootablesRefusal.Length != 0) { Refuse(bootablesRefusal); return; }
@@ -145,17 +147,18 @@ public sealed class MediaWriterFlow
     }
 
     // "Move this PC" sends a system it cannot install here (#945). It is
-    // selected when the list offers it; otherwise nothing changes.
+    // selected when the list offers it. Otherwise nothing is selected and the
+    // person is told, so no other system is written in its place.
     public void Preselect(string imageRef)
     {
         if (Screen == WriterScreen.Working) return;
         if (catalog is null) { pendingImage = imageRef; return; }
-        if (Images.FirstOrDefault(image => image.Target.Image == imageRef) is not { } offered) return;
-        // This choice is newer than a link still being checked.
+        // This choice is newer than a link, checked or still being checked.
         StopBootablesCheck();
-        LinkRefused = false;
-        LinkMessage = "";
-        SelectedImage = offered;
+        linkedSource = null;
+        SelectedImage = Images.FirstOrDefault(image => image.Target.Image == imageRef);
+        LinkRefused = SelectedImage is null;
+        LinkMessage = LinkRefused ? MediaWriterText.NoStickForSystem : "";
         Screen = WriterScreen.Choose;
         Raise();
     }
@@ -505,6 +508,8 @@ public static class MediaWriterText
     public const string BootablesNotChecked = "This link cannot be opened. The app could not check the Bootables listing.";
 
     public static string BootablesSigner(WriterBootables listed) => $"This system does not come from TunaOS. {listed.SignedBy} built and signed it.";
+
+    public const string NoStickForSystem = "The system you chose is not available as a USB installer here.";
 
     public const string SystemNotChecked = "This link cannot be opened. The app could not find that system in the Bootables catalog.";
 
