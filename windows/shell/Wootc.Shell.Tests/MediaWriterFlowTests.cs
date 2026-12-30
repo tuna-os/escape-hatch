@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Wootc.Shell.Core.MediaWriter;
 using Xunit;
 
@@ -334,6 +335,74 @@ public sealed class MediaWriterFlowTests : IDisposable
         Assert.False(flow.LinkRefused);
         Assert.Equal("bonito:gnome:linux/amd64/nvidia", flow.SelectedImage!.TargetId);
         Assert.Contains(flow.Images, image => image.TargetId == "bonito:gnome:linux/amd64/nvidia");
+    }
+
+    private const string FailedNote = "It failed its installation test on 21 December 2026.";
+    private const string NvidiaNote = "No test has installed this system with the NVIDIA driver.";
+    // The same catalog with test results: Kitten passed, the NVIDIA and the
+    // ARM image have no test, bonito:gnome failed.
+    private static readonly string TestedCatalog = WithTestResults();
+
+    private static string WithTestResults()
+    {
+        var catalog = JsonNode.Parse(Catalog)!.AsObject();
+        var targets = catalog["targets"]!.AsArray();
+        JsonNode Target(string id) => targets.Single(target => (string?)target!["id"] == id)!;
+        Target("yellowfin:gnome:linux/amd64")["tested"] = "passed";
+        Target("bonito:gnome:linux/amd64/nvidia")["tested"] = "untested";
+        Target("bonito:gnome:linux/amd64/nvidia")["testNote"] = NvidiaNote;
+        Target("bonito:gnome:linux/amd64/nvidia")["variant"] = "NVIDIA";
+        // A result that this app does not know is not a pass.
+        Target("yellowfin:gnome:linux/arm64")["tested"] = "a new word";
+        targets.Remove(Target("bonito:gnome:linux/amd64"));
+        catalog["withheld"] = new JsonArray(new JsonObject { ["id"] = "bonito:gnome:linux/amd64", ["note"] = FailedNote });
+        catalog["generatedAt"] = "2026-12-22T06:00:00Z";
+        return catalog.ToJsonString();
+    }
+
+    private MediaWriterFlow TestedFlow(out FakeHelperLauncher launcher)
+    {
+        launcher = Helper(run =>
+        {
+            if (run.Subcommand[0] != "catalog") return null;
+            run.Emit(TestedCatalog);
+            return 0;
+        });
+        return Flow(launcher);
+    }
+
+    [Fact]
+    public async Task UntestedImagesAreListedWithALabelAndATestedOneIsChosen()
+    {
+        const string kitten = "yellowfin:gnome:linux/amd64", nvidia = "bonito:gnome:linux/amd64/nvidia";
+        var flow = TestedFlow(out var launcher);
+        await flow.LoadAsync();
+        Assert.NotEqual("", flow.TestedOn);
+        Assert.Equal(kitten, flow.SelectedImage!.TargetId);
+        Assert.False(flow.SelectedUntested);
+        Assert.DoesNotContain(MediaWriterText.NotTested, flow.SelectedImage.Label);
+
+        flow.OpenLink(LaunchLink.FromArguments(["--target", nvidia])!);
+        Assert.False(flow.LinkRefused);
+        Assert.True(flow.SelectedUntested);
+        Assert.Equal(NvidiaNote, flow.SelectedImage!.Target.TestNote);
+        Assert.Contains("nvidia", flow.SelectedImage.Label);
+        Assert.Contains(MediaWriterText.NotTested, flow.SelectedImage.Label);
+        flow.SelectDrive("usb-SanDisk_Ultra_4C53");
+        Assert.StartsWith(MediaWriterText.UntestedWarning, MediaWriterText.EraseWarning(flow.SelectedImage, flow.SelectedDrive!, flow.SelectedUntested));
+        await ChooseStickAndWrite(flow);
+        Assert.Equal(["build", "--target", nvidia], launcher.Runs.Single(run => run.Subcommand[0] == "build").Subcommand.Take(3));
+    }
+
+    [Fact]
+    public async Task ALinkToAFailedImageIsRefusedWithTheReason()
+    {
+        var flow = TestedFlow(out _);
+        await flow.LoadAsync();
+        flow.OpenLink(LaunchLink.Parse($"tunaos-media-writer://build?target=bonito%3Agnome%3Alinux%2Famd64&cell={Uri.EscapeDataString(Cell)}&digest={Digest}"));
+        Assert.True(flow.LinkRefused);
+        Assert.Contains(FailedNote, flow.LinkMessage);
+        Assert.Equal("yellowfin:gnome:linux/amd64", flow.SelectedImage!.TargetId);
     }
 
     [Fact]

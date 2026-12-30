@@ -116,7 +116,8 @@ private struct WriteChooseView: View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: Metrics.itemSpacing)],
                   spacing: Metrics.itemSpacing) {
             ForEach(state.availableDesktops) { desktop in
-                WriteDesktopCard(desktop: desktop, selected: desktop.id == state.desktopID) {
+                WriteDesktopCard(desktop: desktop, selected: desktop.id == state.desktopID,
+                                 untested: state.isUntested(desktop: desktop.id)) {
                     writer.send(.selectDesktop(desktop.id))
                 }
             }
@@ -126,11 +127,11 @@ private struct WriteChooseView: View {
     /// Linux offers only its own processor type. A Mac makes the stick for
     /// another computer, so here the type is a choice too.
     private var options: some View {
-        RowGroup(title: Text(Strings.baseGroup)) {
+        RowGroup(title: Text(Strings.baseGroup), description: testResults.map { Text($0) }) {
             optionRow(Strings.baseLabel, selection: Binding(
                 get: { state.baseID ?? "" },
                 set: { writer.send(.selectBase($0)) }),
-                choices: state.availableBases.map { ($0.id, $0.label) })
+                choices: state.availableBases.map { ($0.id, state.label(of: $0)) })
             if state.availablePlatforms.count > 1 {
                 Divider()
                 optionRow(Strings.computerTypeLabel, selection: Binding(
@@ -139,6 +140,13 @@ private struct WriteChooseView: View {
                     choices: state.availablePlatforms.map { ($0, Strings.platformLabel($0)) })
             }
         }
+    }
+
+    /// What was tested on the chosen image, or why it counts as not tested.
+    private var testResults: String? {
+        let lines = [state.selectedTarget?.testNote, state.testedOn.map(Strings.testedOn)]
+            .compactMap { $0 }.filter { !$0.isEmpty }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
     private func optionRow(_ label: String, selection: Binding<String>, choices: [(String, String)]) -> some View {
@@ -178,7 +186,7 @@ struct OtherSystemsSheet: View {
                         ], action: {
                             dismiss()
                             pick(system)
-                        }) { SystemLogo(name: system.name) }
+                        }) { SystemLogo(name: system.name, listing: system.look) }
                     }
                 }
                 .padding(.horizontal, Metrics.margin)
@@ -200,12 +208,17 @@ private struct WriteDesktopCard: View {
     // Qualified: Bootsahi's own `Catalog` is the Mac install catalog.
     let desktop: MediaWriterCore.Catalog.Desktop
     let selected: Bool
+    /// Every image of this desktop is untested.
+    let untested: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(desktop.label).font(.headline)
+                HStack {
+                    Text(desktop.label).font(.headline)
+                    if untested { Tag(text: Text(Strings.notTested), tint: .orange) }
+                }
                 Text(desktop.description ?? "")
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -262,6 +275,11 @@ private struct WriteDestinationView: View {
     /// Under "USB Sticks": the warning, or where the system comes from when
     /// that is not TunaOS. The erase question repeats the warning.
     private var drivesDescription: String {
+        let about = sourceDescription
+        return state.isUntestedSource ? "\(Strings.untestedWarning) \(about)" : about
+    }
+
+    private var sourceDescription: String {
         switch state.source {
         case .cell(_, let ref, let digest)?:
             return Strings.cellImage(digest.isEmpty ? ref : digest)
@@ -365,6 +383,7 @@ private struct WriteDestinationView: View {
     private var eraseMessage: String {
         let names = state.pendingErase.map(volumes(on:)) ?? ""
         var parts = [names.isEmpty ? Strings.eraseMessage : Strings.eraseMessage(volumes: names)]
+        if state.isUntestedSource { parts.insert(Strings.untestedWarning, at: 0) }
         switch state.source {
         case .system(let system)?: parts.append(Strings.systemSource(name: system.name, from: system.from))
         case .bootables(_, _, let signer)?: parts.append(Strings.bootablesImage(signer: signer))

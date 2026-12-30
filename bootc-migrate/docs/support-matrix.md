@@ -58,7 +58,7 @@ Source of truth for the table shape:
 | composefs → composefs | ImageSwap | **RED** for `dakota -> utah`; **UNPROVEN** for `dakota -> ohio` | `dakota -> utah` red on main 33891928677, green on PR 36215098705. The matrix has no `dakota -> ohio` cell; green on branch `fix/firstboot-order-cycle` (signal only) with the first-boot ordering fix (#552): 51031090479, 51039441319 |
 | ostree → ostree | OstreeDeploy | **PROVEN** | `bluefin ostree re-base` green on main 33891928677 (gating) |
 | composefs → ostree | OstreeInstall | **RED** for `dakota -> fedora-bootc`; **UNPROVEN** for `dakota -> bluefin` | `dakota -> fedora-bootc` red on main 33891928677 and on PR 36215098705, untriaged. The matrix has no `dakota -> bluefin` cell; with commit green on branch `test/linux-migration-combined` (signal only): 50983380292 |
-| package → ostree | PackageInstall | **PROVEN** (non-gating) for Fedora Cloud and Ubuntu Cloud to `fedora-bootc:43`; **RED** for Fedora Workstation to Bluefin; **UNPROVEN** for Fedora Cloud to Bonito, `undo` and `commit` | both `fedora-bootc:43` cells green on main 51069946214 (2026-12-22), 52440730114 and 52616253091 (2026-12-29), and in all 11 `main` runs that ran them from 2026-12-19 to 2026-12-29. The Workstation cell is red on main 51034481926 (2026-12-22) and 52616253091 (2026-12-29). Fedora Cloud to Bonito, `undo` and `commit` are green only on branch `test/linux-migration-combined` (signal only): move and undo 51010625060; undo from the app 51025108156; commit from the app 51049630284 |
+| package → ostree | PackageInstall | **PROVEN** (non-gating) for Fedora Cloud and Ubuntu Cloud to `fedora-bootc:43`; **RED** for Fedora Workstation to Bluefin; **PROVEN** from the Linux app for Fedora Cloud to Bonito with `undo` or `commit` | both `fedora-bootc:43` cells green on main 51069946214 (2026-12-22), 52440730114 and 52616253091 (2026-12-29), and in all 11 `main` runs that ran them from 2026-12-19 to 2026-12-29. The Workstation cell is red on main 51034481926 (2026-12-22) and 52616253091 (2026-12-29). Fedora Cloud to Bonito, moved from the app, is green on main: then `undo` 52837887212, or `commit` 52837909269 (2026-12-30) |
 
 What RED means for the red pairs: nobody triaged the failure, so
 this file makes no claim about *why*. The image-swap red does not prove
@@ -100,7 +100,8 @@ A green UEFI/ext4 row does not promote btrfs, XFS, or BIOS.
 
 A **PROVEN** row here covers the move, the boot of the target, and a one-shot
 boot of `Previous system` in a VM. It does not cover `bootc-rebase undo` or
-`commit`: no cell runs them. Fedora Cloud on ext4 has no cell and stays
+`commit`: the matrix cells do not run them. Runs 52837887212 and 52837909269
+ran them from the Linux app, on Fedora Cloud to Bonito. Fedora Cloud on ext4 has no cell and stays
 **UNPROVEN**.
 
 Package-host readiness now allows only UEFI, btrfs/XFS/ext4, and no LUKS/LVM.
