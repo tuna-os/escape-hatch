@@ -56,10 +56,10 @@ struct ModeChooserView: View {
                 )
                 .disabled(installChoice != .available)
 
-                if installChoice == .turnedOff {
-                    TurnedOffNotice()
-                } else {
-                    hardwareNotice
+                switch installChoice {
+                case .turnedOff: TurnedOffNotice()
+                case .missingBackend: refusal(AppModeModel.missingBackendText)
+                case .available, .unsupportedHardware: hardwareNotice
                 }
 
                 ModeCard(
@@ -80,6 +80,11 @@ struct ModeChooserView: View {
                 }
             }
             .frame(maxWidth: 560, alignment: .leading)
+            // A migrate link selects the install; the user still has to
+            // read the caution and continue.
+            .onReceive(app.$installLinkWaiting) { waiting in
+                if waiting, installChoice == .available { choice = .install }
+            }
         } actions: {
             Button("Back") { app.backToWelcome() }
                 .secondaryAction()
@@ -96,16 +101,7 @@ struct ModeChooserView: View {
         case .unsupported(_, let reason):
             // The reason alone: a model identifier such as "Mac15,3" means
             // nothing to the person reading it.
-            Label {
-                Text(reason)
-            } icon: {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-            }
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityElement(children: .combine)
+            refusal(reason)
         case .supported(let entry):
             VStack(alignment: .leading, spacing: Metrics.rowSpacing) {
                 Label {
@@ -122,6 +118,20 @@ struct ModeChooserView: View {
             .padding(.leading, 12)
             .accessibilityElement(children: .contain)
         }
+    }
+
+    /// Why the install choice is off.
+    private func refusal(_ reason: String) -> some View {
+        Label {
+            Text(reason)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
     }
 
     private func proceed() {
