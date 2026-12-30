@@ -10,8 +10,11 @@ texts take the name of that system (flow.Source.os_name, migrate.Offer.title).
 
 import gettext
 
-# The three switch modes, the same words as the Windows and macOS apps.
-from .switch_strings import SWITCH_MODE_TEXT  # noqa: F401
+# The words that the Windows and macOS apps share, from brand/strings.json:
+# the three switch modes, the start page and the two labels.
+from .switch_strings import (  # noqa: F401
+    MODE_MIGRATE, MODE_WRITE, NOT_TESTED, PREVIEW, START_TITLE, SWITCH_MODE_TEXT,
+)
 
 _translation = gettext.translation("tunaos-media-writer", fallback=True)
 _ = _translation.gettext
@@ -28,10 +31,8 @@ CHOOSE_TITLE = _("Choose your desktop")
 CHOOSE_DESCRIPTION = _("Pick how your computer should look and feel")
 BASE_GROUP = _("System")
 BASE_ROW = _("Based on")
-# Next to a system that no test has installed.
-NOT_TESTED = _("Not tested")
-# Next to a system that its own project calls a preview.
-PREVIEW = _("Preview")
+# NOT_TESTED shows next to a system that no test has installed, PREVIEW next
+# to a system that its own project calls a preview.
 BASE_NOT_TESTED = _("{base} (not tested)")
 TESTED_ON = _("Test results from {date}")
 CONTINUE = _("Continue")
@@ -214,12 +215,9 @@ QUIT_KEEP = _("Keep Working")
 QUIT = _("Quit")
 
 # Start page: pick a mode
-START_TITLE = _("What would you like to do?")
-MODE_MIGRATE = _("Move This Computer to a New System")
 MODE_MIGRATE_SUBTITLE = _("Switch the system this computer runs. Your files stay.")
 # The header bar title of the move pages: short, so it fits at 360 px.
 MIGRATE_PAGE_TITLE = _("Move Computer")
-MODE_WRITE = _("Write a USB Installer")
 MODE_WRITE_SUBTITLE = _("Make a USB stick that installs a new system on any computer")
 BACK_TO_START = _("Back to the Start")
 
@@ -261,7 +259,7 @@ OFFER_CODE_NAME = _("Code name: {name}")
 OFFER_BASED_ON = _("Based on {base}")
 OFFER_PRODUCT_SUBTITLE = _("{desktop}, based on {base}")
 MIGRATE_NO_OFFERS = _("No Other Systems Available")
-MIGRATE_UNTESTED = _("Not tested")
+MIGRATE_UNTESTED = NOT_TESTED
 MIGRATE_UNTESTED_DESCRIPTION = _("Nobody has tested these systems from start to finish yet")
 # On a computer with an NVIDIA card (MigrateFlow.gpu_warning).
 MIGRATE_NO_NVIDIA_DRIVER = _("This computer has an NVIDIA graphics card, but this system has no NVIDIA driver. The desktop can be slow or fail to start.")

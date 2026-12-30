@@ -9,4 +9,9 @@ public enum SwitchStrings {
     public static let keepHelp = String(localized: "The new system is the default. The old system stays, with a “Previous system” start entry.")
     public static let replaceName = String(localized: "Switch now, replace the old system")
     public static let replaceHelp = String(localized: "The new system is the default. The old system is removed after the files move over.")
+    public static let startTitle = String(localized: "What would you like to do?")
+    public static let modeMove = String(localized: "Move This Computer to a New System")
+    public static let modeWrite = String(localized: "Write a USB Installer")
+    public static let notTested = String(localized: "Not tested")
+    public static let preview = String(localized: "Preview")
 }

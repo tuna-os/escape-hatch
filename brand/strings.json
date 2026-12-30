@@ -13,5 +13,14 @@
       "name": "Switch now, replace the old system",
       "help": "The new system is the default. The old system is removed after the files move over."
     }
+  },
+  "startPage": {
+    "title": "What would you like to do?",
+    "migrate": "Move This Computer to a New System",
+    "write": "Write a USB Installer"
+  },
+  "labels": {
+    "notTested": "Not tested",
+    "preview": "Preview"
   }
 }
