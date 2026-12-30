@@ -198,6 +198,10 @@ class Controller:
         image signature (`check-image --bootables`). Only then does the flow
         show step 2. Nothing is built or written here; a refusal selects
         nothing. A newer link replaces a check that still runs."""
+        if self.flow.rules.write_off:
+            self.flow.turned_off()
+            return
+
         def checked(state) -> Source | None:
             listed, signed = state.get(protocol.Bootables), state.get(protocol.Signature)
             if (listed is not None and signed is not None
@@ -211,6 +215,13 @@ class Controller:
         """A tunaos-media-writer://build?system=ID link: the helper reads the
         system from the signed Bootables catalog. Then it goes on like a
         Bootables link."""
+        if self.flow.rules.write_off:
+            self.flow.turned_off()
+            return
+        if self.flow.rules.limited:
+            self.flow.not_allowed()
+            return
+
         def checked(state) -> Source | None:
             system = state.get(protocol.System)
             return Source.from_system(system) if system is not None and system.id == system_id else None
@@ -227,11 +238,17 @@ class Controller:
         if self.flow.step is Step.PROGRESS:
             self.flow.image_busy()
             return
+        if self.flow.rules.write_off:
+            self.flow.turned_off()
+            return
         if not valid_image(image):
             self.flow.image_refused(strings.IMAGE_FORM)
             return
         if not valid_signer(signer):
             self.flow.image_refused(strings.IMAGE_SIGNER_FORM)
+            return
+        if self.flow.rules.limited and not self.flow.rules.allows(full_reference(image)):
+            self.flow.image_refused(strings.IMAGE_NOT_ALLOWED)
             return
         repository = signer_repository(signer)
 
@@ -383,7 +400,8 @@ class Controller:
 
     def start(self, destination: DriveDestination | FileDestination) -> None:
         self.details.clear()
-        self.flow.start(destination)
+        if not self.flow.start(destination):
+            return
         source = self.flow.source
         if isinstance(destination, FileDestination):
             self._build(destination.path)
@@ -435,6 +453,12 @@ class Controller:
                 # nothing signed by another repository than the one shown.
                 self._remove_uncached(out)
                 self.flow.fail("image-mismatch", strings.BOOTABLES_SIGNER_CHANGED.format(signer=source.signed_by))
+                return
+            rules = self.flow.rules
+            if source.bootables and rules.limited and not rules.allows(signed.image):
+                # The listing now names another image than the allowed one.
+                self._remove_uncached(out)
+                self.flow.fail("image-mismatch", strings.IMAGE_NOT_ALLOWED)
                 return
             if source.image and (signed is None or signed.signed_by != source.signed_by
                                  or signed.platform_digest != source.platform_digest):

@@ -128,6 +128,8 @@ class MigrateController:
             self.probe()
 
     def probe(self) -> None:
+        if self.flow.rules.migrate_off:
+            return
         self._probed = True
         self.flow.probe_started()
         self._status(privileged=False)
@@ -201,7 +203,8 @@ class MigrateController:
 
     # -- check -------------------------------------------------------
     def select(self, offer: Offer) -> None:
-        self.flow.select(offer)
+        if not self.flow.select(offer):
+            return
         self._check_generation += 1
         generation = self._check_generation
 
@@ -275,7 +278,8 @@ class MigrateController:
 
     # -- migrate -----------------------------------------------------
     def start(self, confirmation: str) -> None:
-        self.flow.start(confirmation)
+        if not self.flow.start(confirmation):
+            return
         offer = self.flow.selected
         stderr: list[str] = []
 

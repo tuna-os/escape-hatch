@@ -87,15 +87,6 @@ jobs:
         run: pip install --quiet pytest==9.2.0
       - name: Backend contract (pinned asahi-installer --json)
         run: ./scripts/test-backend-contract.sh
-      - name: bootsahi-agent selftest (install-config.json -> recipe.json contract)
-        run: ./components/bootsahi-agent/test-agent.sh
-      # The one that covers the question that destroys machines: on a disk
-      # carrying BOTH the bootstrap the agent runs from and the target it may
-      # format, does it choose correctly and refuse when it cannot prove
-      # ownership? Needs root for losetup. No Mac required — all the
-      # destructive risk lives on the Linux side.
-      - name: Install disk-test dependencies
-        run: sudo apt-get install -y gdisk dosfstools
       # Build the EXACT fisherman the bootstrap image ships, so the disk test can
       # run fisherman's own `validate` against the recipe we generate. Every
       # other assertion about that recipe is our opinion of what fisherman
@@ -117,10 +108,24 @@ jobs:
           git -C /tmp/fisherman-src checkout --quiet "$REV"
           (cd /tmp/fisherman-src/fisherman && CGO_ENABLED=0 go build -trimpath -o /tmp/fisherman ./cmd/fisherman)
           /tmp/fisherman version || true
+      - name: bootsahi-agent selftest (install-config.json -> recipe.json contract)
+        env:
+          FISHERMAN_BIN: /tmp/fisherman
+        run: ./components/bootsahi-agent/test-agent.sh
+      - name: A selftest never skips in CI
+        run: ./components/bootsahi-agent/test-agent-skips.sh
+      # The one that covers the question that destroys machines: on a disk
+      # carrying BOTH the bootstrap the agent runs from and the target it may
+      # format, does it choose correctly and refuse when it cannot prove
+      # ownership? Needs root for losetup. No Mac required — all the
+      # destructive risk lives on the Linux side.
+      - name: Install disk-test dependencies
+        run: sudo apt-get install -y gdisk dosfstools
       - name: bootsahi-agent disk selftest (PARTUUID resolution + real fisherman validate)
         env:
           FISHERMAN_VALIDATE_BIN: /tmp/fisherman
-        run: sudo -E ./components/bootsahi-agent/test-agent-disk.sh
+        # sudo-rs on 26.04 ignores `sudo -E`: name each variable.
+        run: sudo env CI="$CI" FISHERMAN_VALIDATE_BIN="$FISHERMAN_VALIDATE_BIN" ./components/bootsahi-agent/test-agent-disk.sh
 
   # The only job that runs a REAL install. Everything above is producer-side:
   # it checks what recipe we generate and that fisherman can parse it. None of
@@ -222,15 +227,54 @@ jobs:
           # transport prefix before recording targetImgref in the installed
           # system.
           echo "ref=containers-storage:localhost/fedora-bootc-sdboot:42" >>"$GITHUB_OUTPUT"
+      # sudo-rs on 26.04 ignores `sudo -E`, so both steps name each variable.
       - name: Real-install selftest (canaries on ESP / neighbour / bootstrap / target)
         env:
           FISHERMAN_BIN: /tmp/fisherman
           TARGET_IMAGE: ${{ inputs.install_target_image || steps.standin.outputs.ref }}
-        run: sudo -E ./components/bootsahi-agent/test-agent-install.sh
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/install-selftest-fisherman.log"
+          {
+            start=$(date +%s)
+            echo "start: $(date -u -d "@$start" +%FT%TZ)"
+            rc=0
+            sudo env CI="$CI" FISHERMAN_BIN="$FISHERMAN_BIN" TARGET_IMAGE="$TARGET_IMAGE" ./components/bootsahi-agent/test-agent-install.sh 2>&1 || rc=$?
+            end=$(date +%s)
+            echo "end: $(date -u -d "@$end" +%FT%TZ)"
+            echo "elapsed seconds: $((end - start))"
+            exit "$rc"
+          } | tee "$log"
+          # Exit 0 alone does not show that an install ran.
+          grep -qx 'INSTALL SELFTEST PASSED' "$log"
       # The same install without fisherman (docs/adr/0001). The script makes a
       # new loop disk on each run and removes it on exit.
       - name: Real-install selftest, bootc backend
         env:
           BOOTSAHI_INSTALL_BACKEND: bootc
           TARGET_IMAGE: ${{ inputs.install_target_image || steps.standin.outputs.ref }}
-        run: sudo -E ./components/bootsahi-agent/test-agent-install.sh
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/install-selftest-bootc.log"
+          {
+            start=$(date +%s)
+            echo "start: $(date -u -d "@$start" +%FT%TZ)"
+            rc=0
+            sudo env CI="$CI" BOOTSAHI_INSTALL_BACKEND="$BOOTSAHI_INSTALL_BACKEND" TARGET_IMAGE="$TARGET_IMAGE" ./components/bootsahi-agent/test-agent-install.sh 2>&1 || rc=$?
+            end=$(date +%s)
+            echo "end: $(date -u -d "@$end" +%FT%TZ)"
+            echo "elapsed seconds: $((end - start))"
+            exit "$rc"
+          } | tee "$log"
+          # Exit 0 alone does not show that an install ran.
+          grep -qx 'INSTALL SELFTEST PASSED' "$log"
+          grep -qx ' *backend:      bootc' "$log"
+      - name: Upload the install logs
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: install-selftest-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/install-selftest-fisherman.log
+            ${{ runner.temp }}/install-selftest-bootc.log
+          if-no-files-found: error

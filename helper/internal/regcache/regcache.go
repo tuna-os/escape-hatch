@@ -26,6 +26,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -166,6 +167,16 @@ func Dedupe(cacheDir, dir string) int64 {
 	return freed
 }
 
+// upstreamRepo drops the registry's own host from repo. A request for a
+// quay.io image keeps the host in its image reference, so the engine asks for
+// /v2/quay.io/org/name.
+func (c *Cache) upstreamRepo(repo string) string {
+	if u, err := url.Parse(c.Upstream.Base); err == nil && u.Host != "" {
+		return strings.TrimPrefix(repo, u.Host+"/")
+	}
+	return repo
+}
+
 func (c *Cache) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "read-only", http.StatusMethodNotAllowed)
@@ -210,7 +221,7 @@ func (c *Cache) manifest(w http.ResponseWriter, r *http.Request, repo, ref strin
 	if a := r.Header.Get("Accept"); a != "" {
 		h.Set("Accept", a)
 	}
-	resp, err := c.Upstream.Get(r.Context(), repo, "manifests/"+ref, h)
+	resp, err := c.Upstream.Get(r.Context(), c.upstreamRepo(repo), "manifests/"+ref, h)
 	if err != nil {
 		upstreamStatus(w, err)
 		return
@@ -322,7 +333,7 @@ func (c *Cache) passthrough(w http.ResponseWriter, r *http.Request, repo, digest
 	if rg := r.Header.Get("Range"); rg != "" {
 		h.Set("Range", rg)
 	}
-	resp, err := c.Upstream.Get(r.Context(), repo, "blobs/"+digest, h)
+	resp, err := c.Upstream.Get(r.Context(), c.upstreamRepo(repo), "blobs/"+digest, h)
 	if err != nil {
 		upstreamStatus(w, err)
 		return
@@ -368,7 +379,7 @@ func (c *Cache) fill(w http.ResponseWriter, r *http.Request, repo, digest, compl
 	if have > 0 {
 		h.Set("Range", fmt.Sprintf("bytes=%d-", have))
 	}
-	resp, err := c.Upstream.Get(r.Context(), repo, "blobs/"+digest, h)
+	resp, err := c.Upstream.Get(r.Context(), c.upstreamRepo(repo), "blobs/"+digest, h)
 	var se *registry.StatusError
 	if err != nil && have > 0 && errors.As(err, &se) && se.Status == http.StatusRequestedRangeNotSatisfiable {
 		// The partial file already holds every byte (the try ended before
@@ -378,7 +389,7 @@ func (c *Cache) fill(w http.ResponseWriter, r *http.Request, repo, digest, compl
 			c.passthrough(w, r, repo, digest)
 			return
 		}
-		resp, err = c.Upstream.Get(r.Context(), repo, "blobs/"+digest, http.Header{})
+		resp, err = c.Upstream.Get(r.Context(), c.upstreamRepo(repo), "blobs/"+digest, http.Header{})
 	}
 	if err != nil {
 		upstreamStatus(w, err)
