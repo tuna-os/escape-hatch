@@ -10,8 +10,8 @@ under the same name.
 
 The apps have two modes:
 
-- **Move this computer to TunaOS** — migrate this machine to a TunaOS bootc
-  image.
+- **Move this computer to a new system** — migrate this machine to a bootc
+  image, such as TunaOS or Bluefin.
   This also works from older Universal Blue Bluefin systems (the
   `ghcr.io/ublue-os/bluefin*` images).
   [`docs/migrators.md`](docs/migrators.md#from-older-universal-blue-bluefin-systems)

@@ -1,4 +1,4 @@
-"""Runs the host commands of "Move this computer to TunaOS" and feeds the
+"""Runs the host commands of "Move this computer to a new system" and feeds the
 results into MigrateFlow. The window only calls the public methods here.
 
 - probe: `bootc status --json`, unprivileged first; bootc needs root on a

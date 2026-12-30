@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """UI smoke run: walks all four steps of "Write a USB installer" against the
-fake helper, then every page of "Move this computer to TunaOS" against the
+fake helper, then every page of "Move this computer to a new system" against the
 fake host, and saves a PNG of the window at each one. Needs a display (CI:
 xvfb-run + dbus-run-session).
 
@@ -324,7 +324,7 @@ def scenario(app: Application, out: str):
     shot("6-system-done")
     flow.start_over()
 
-    # Move this computer to TunaOS, on the fake host. Not a bootc system:
+    # Move this computer to a new system, on the fake host. Not a bootc system:
     # the way out is the USB installer.
     migrate = win.migrate
     # No PCI devices: the pictures must not depend on this computer's card.
