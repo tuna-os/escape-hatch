@@ -185,6 +185,7 @@ class Offer:
     logo: str = ""  # a link; logos.py checks and loads it
     logo_dark: str = ""  # for a dark background, when the logo is dark itself
     color: str = ""  # the brand colour, "#rrggbb"
+    listing: str = ""  # the Bootables OWNER/ID; works where the id does
 
     @property
     def repo(self) -> str:
@@ -292,6 +293,7 @@ def load_offers(path: str = CATALOG_PATH) -> list[Offer]:
             logo=str(entry.get("logo", "")),
             logo_dark=str(entry.get("logoDark", "")),
             color=str(entry.get("color", "")),
+            listing=str(entry.get("listing", "")),
         ))
     return offers
 
@@ -317,7 +319,8 @@ def _oci_parts(ref: str) -> tuple[str, str, str, str] | None:
 
 def resolve_linked_image(offers: list[Offer], image: str) -> tuple[Offer, str] | None:
     """The offer a migrate link names and the ref the move pulls, or None
-    when no offer matches. An entry id names the offer; an OCI ref names
+    when no offer matches. An entry id or its Bootables listing names the
+    offer; an OCI ref names
     the offer whose image it is, tag included. The move always pulls the
     offer's own catalog ref, so the new system follows that tag for its
     updates. A ref with a digest, or one that names no offered image, is
@@ -325,7 +328,7 @@ def resolve_linked_image(offers: list[Offer], image: str) -> tuple[Offer, str] |
     move to."""
     parts = _oci_parts(image)
     for offer in offers:
-        if offer.id == image:
+        if offer.id == image or (offer.listing and offer.listing == image):
             return offer, offer.image_ref
         if parts is None or parts[3] or not parts[2]:
             continue

@@ -23,7 +23,7 @@ from tunaos_media_writer.launch import (
 @pytest.mark.parametrize(
     "value",
     ["ohio", "bazzite", "yellowfin-gnome", "ghcr.io/tuna-os/ohio:stable",
-     "ghcr.io:443/tuna-os/ohio:stable"],
+     "ghcr.io:443/tuna-os/ohio:stable", "ublue-os/bazzite", "projectbluefin/dakota"],
 )
 def test_migrate_image_valid(value):
     assert migrate_image(value) == value
@@ -33,7 +33,7 @@ def test_migrate_image_valid(value):
     "value",
     ["", "Ohio", "ohio gnome", "/home/u/ohio.iso", "https://iso.tunaos.org/ohio.iso",
      "ghcr.io/tuna-os/ohio", "ghcr.io/tuna-os/../other:stable",
-     "user:pass@ghcr.io/tuna-os/ohio:stable", "x" * 1025],
+     "user:pass@ghcr.io/tuna-os/ohio:stable", "x" * 1025, "ublue--os/bazzite", "ublue-os/Bazzite"],
 )
 def test_migrate_image_invalid(value):
     with pytest.raises(LinkError):

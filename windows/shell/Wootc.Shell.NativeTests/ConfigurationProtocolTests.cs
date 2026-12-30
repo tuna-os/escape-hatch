@@ -15,7 +15,7 @@ public sealed class ConfigurationProtocolTests
         Policy=new() { Channel="alpha", Reason="Observed policy" }, Branding=new() { ProductName="wootc", Name="Fixture", Catalog=new() },
         Defaults=new() { DiskSizeGB=40, Encryption="tpm2-luks", Bootloader="auto" },
         Bundle=new() { State="absent" }, StorageStatus="not-observed", Steps=new(), Storage=new(),
-        Images=new() { new() { Admitted=true, Image=new() { Id="fixture",Name="Observed image",ImageRef="ghcr.io/tuna-os/fixture:latest",Status="green",MokEnroll="",Distinguisher="",Logo="",LogoDark="",Color="" } } }
+        Images=new() { new() { Admitted=true, Image=new() { Id="fixture",Name="Observed image",ImageRef="ghcr.io/tuna-os/fixture:latest",Status="green",MokEnroll="",Distinguisher="",Logo="",LogoDark="",Color="",Listing="" } } }
     };
 
     [Fact]
@@ -52,16 +52,26 @@ public sealed class ConfigurationProtocolTests
         var node=JsonNode.Parse(JsonSerializer.Serialize(Observed()))!.AsObject();
         node["images"]![0]!["image"]!.AsObject().Remove("mokEnroll");
         node["images"]![0]!["image"]!.AsObject().Remove("distinguisher");
-        foreach (var look in new[]{"logo","logoDark","color"}) node["images"]![0]!["image"]!.AsObject().Remove(look);
+        foreach (var look in new[]{"logo","logoDark","color","listing"}) node["images"]![0]!["image"]!.AsObject().Remove(look);
         using var omitted=JsonDocument.Parse(node.ToJsonString());
         var result=NativeConfigurationProtocol.Decode(omitted.RootElement,"wootc");
         Assert.Equal("",Wootc.Shell.Core.ConfigurationProjection.ToCatalogue(result).Images[0].MokEnrollment);
         Assert.Equal("",Wootc.Shell.Core.ConfigurationProjection.ToCatalogue(result).Images[0].Distinguisher);
         Assert.Equal("",Wootc.Shell.Core.ConfigurationProjection.ToCatalogue(result).Images[0].Logo);
         Assert.Equal("",Wootc.Shell.Core.ConfigurationProjection.ToCatalogue(result).Images[0].Color);
+        Assert.Equal("",Wootc.Shell.Core.ConfigurationProjection.ToCatalogue(result).Images[0].Listing);
         node["images"]![0]!["image"]!["mokEnroll"]=null;
         using var malformed=JsonDocument.Parse(node.ToJsonString());
         Assert.Throws<InvalidDataException>(()=>NativeConfigurationProtocol.Decode(malformed.RootElement,"wootc"));
+    }
+
+    [Fact]
+    public void ListingCrossesTheProtocolIntoTheForm()
+    {
+        var snapshot=Observed();
+        snapshot.Images[0].Image.Listing="tuna-os/fixture";
+        var result=NativeConfigurationProtocol.Decode(JsonSerializer.SerializeToElement(snapshot),"wootc");
+        Assert.Equal("tuna-os/fixture",Wootc.Shell.Core.ConfigurationProjection.ToCatalogue(result).Images[0].Listing);
     }
 
     // The engine sends minDiskGiB only for an image whose catalog entry sets

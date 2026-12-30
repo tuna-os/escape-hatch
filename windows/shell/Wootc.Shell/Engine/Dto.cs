@@ -210,7 +210,8 @@ public class ManagedPolicy
     public bool DisableWriteMedia { get; set; }
 
     /// <summary>
-    /// AllowedImages holds catalog ids and exact image refs. Empty means no
+    /// AllowedImages holds catalog ids, their Bootables listings and exact
+    /// image refs. Empty means no
     /// restriction. Never null on the wire.
     /// </summary>
     [JsonPropertyName("allowedImages")]
@@ -717,6 +718,13 @@ public class Image
 {
     [JsonPropertyName("id")]
     public string Id { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Listing is the Bootables OWNER/ID of this system. Links and policy
+    /// accept it where they accept ID. Empty when Bootables has no listing.
+    /// </summary>
+    [JsonPropertyName("listing")]
+    public string? Listing { get; set; }
 
     [JsonPropertyName("name")]
     public string Name { get; set; } = string.Empty;

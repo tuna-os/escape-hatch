@@ -77,7 +77,8 @@ type ManagedPolicy struct {
 	Present           bool `json:"present"`
 	DisableMigrate    bool `json:"disableMigrate"`
 	DisableWriteMedia bool `json:"disableWriteMedia"`
-	// AllowedImages holds catalog ids and exact image refs. Empty means no
+	// AllowedImages holds catalog ids, their Bootables listings and exact
+	// image refs. Empty means no
 	// restriction. Never null on the wire.
 	AllowedImages []string `json:"allowedImages"`
 	// DefaultImage is the raw preselection; consumers ignore it when it is
@@ -295,13 +296,19 @@ func migrateDisabledRefusal() error {
 
 func (m ManagedPolicy) restrictsImages() bool { return m.imagesListed || len(m.AllowedImages) > 0 }
 
-// allowsImage matches a catalog entry by id or by exact image ref.
+// namedBy reports whether value is this image's catalog id or listing. An
+// image without one of them is never named by an empty value.
+func (img Image) namedBy(value string) bool {
+	return value != "" && (value == img.ID || value == img.Listing)
+}
+
+// allowsImage matches a catalog entry by id, listing or exact image ref.
 func (m ManagedPolicy) allowsImage(img Image) bool {
 	if !m.restrictsImages() {
 		return true
 	}
 	for _, allowed := range m.AllowedImages {
-		if (img.ID != "" && allowed == img.ID) || allowed == img.ImageRef {
+		if img.namedBy(allowed) || allowed == img.ImageRef {
 			return true
 		}
 	}
@@ -368,18 +375,26 @@ func (m ManagedPolicy) gateInstall(cfg InstallConfig, catalog []Image) (InstallC
 	return cfg, nil
 }
 
+// listingPattern is the OWNER/ID form of a Bootables listing, as the shell
+// and the Linux app check it.
+var listingPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[a-z0-9][a-z0-9-]{1,62}$`)
+
 // resolvePolicyImage turns a policy or command-line image value (a catalog
-// id or an image ref) into an image. A ref outside the catalog is a custom
-// image with no id.
+// id, a listing or an image ref) into an image. A ref outside the catalog is
+// a custom image with no id. A listing that no entry records is unknown: it
+// must not become a custom image on a registry host named like its owner.
 func resolvePolicyImage(value string, catalog []Image) (Image, bool) {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return Image{}, false
 	}
 	for _, img := range catalog {
-		if img.ID == value || img.ImageRef == value {
+		if img.namedBy(value) || img.ImageRef == value {
 			return img, true
 		}
+	}
+	if listingPattern.MatchString(value) {
+		return Image{}, false
 	}
 	if _, _, _, err := registryRef(value); err != nil || strings.ContainsAny(value, " \t\r\n") {
 		return Image{}, false

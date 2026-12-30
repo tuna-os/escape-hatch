@@ -15,7 +15,13 @@ public sealed record ConfigurationImage(string Id, string Name, string ImageRef,
     // untested systems" (#313). Never Admitted; the plan then opts in.
     bool Experimental = false,
     // The boot stack: "Replace Windows" depends on it (OffersReplaceWindows).
-    bool ComposeFs = false, string Bootloader = "");
+    bool ComposeFs = false, string Bootloader = "",
+    // The Bootables OWNER/ID: links and policy take it where they take Id.
+    string Listing = "")
+{
+    // An image without a listing is never named by an empty value.
+    public bool IsNamedBy(string name) => name.Length != 0 && (name == Id || name == Listing);
+}
 public sealed record ConfigurationDefaults(int DiskSizeGb, string Encryption, string Bootloader, bool ComposeFs, bool WindowsLook);
 // NewVolume: the install makes a new, unencrypted drive for Linux from free
 // space on the BitLocker drive C: (the engine's new-volume offer).
@@ -263,8 +269,8 @@ public sealed class ConsumerConfiguration
     public void ApplyOrganizationPolicy(OrganizationPolicy policy)
     {
         FixedDiskSizeGb = policy.DiskSizeGb;
-        if (policy.DefaultImage.Length != 0 && Images.Any(image => image.Id == policy.DefaultImage))
-            SelectImage(policy.DefaultImage);
+        if (Images.FirstOrDefault(image => image.IsNamedBy(policy.DefaultImage)) is { } preferred)
+            SelectImage(preferred.Id);
     }
 
     public bool SelectImage(string id)
