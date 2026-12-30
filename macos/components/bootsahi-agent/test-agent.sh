@@ -1021,6 +1021,23 @@ check "rejects a binary built from a modified checkout" "1" "$(rev_rc "$WORK/fm-
 check "cannot vouch for a binary with no vcs stamp" "2" "$(rev_rc "$WORK/fm-unstamped")"
 check "fails closed on a pin file with no SHA" "2" "$(rev_rc "$WORK/fm-pinned" "$WORK/rev-empty")"
 
+# test-agent-install.sh may skip on a developer's machine. In CI a skip is a
+# green step with no install behind it, so it must fail there. An empty PATH
+# entry for the tools makes both runs stop at the first skip, as root or not.
+echo "==> the real-install test never skips in CI"
+mkdir -p "$WORK/no-tools"
+for t in bash dirname id; do
+	ln -sf "$(command -v "$t")" "$WORK/no-tools/$t"
+done
+skip_rc() { # CI-value
+	local rc=0
+	env CI="$1" PATH="$WORK/no-tools" BOOTSAHI_INSTALL_BACKEND=fisherman \
+		bash "$HERE/test-agent-install.sh" >/dev/null 2>&1 || rc=$?
+	echo "$rc"
+}
+check "a skip outside CI exits 0" "0" "$(skip_rc "")"
+check "a skip in CI fails" "1" "$(skip_rc true)"
+
 echo "==> device resolution & partition safety unit tests"
 if "$HERE/test-agent-device.sh"; then
 	echo "ok: device library unit tests passed"

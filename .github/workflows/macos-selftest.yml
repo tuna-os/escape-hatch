@@ -226,11 +226,49 @@ jobs:
         env:
           FISHERMAN_BIN: /tmp/fisherman
           TARGET_IMAGE: ${{ inputs.install_target_image || steps.standin.outputs.ref }}
-        run: sudo -E ./components/bootsahi-agent/test-agent-install.sh
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/install-selftest-fisherman.log"
+          {
+            start=$(date +%s)
+            echo "start: $(date -u -d "@$start" +%FT%TZ)"
+            rc=0
+            sudo -E ./components/bootsahi-agent/test-agent-install.sh 2>&1 || rc=$?
+            end=$(date +%s)
+            echo "end: $(date -u -d "@$end" +%FT%TZ)"
+            echo "elapsed seconds: $((end - start))"
+            exit "$rc"
+          } | tee "$log"
+          # Exit 0 alone does not show that an install ran.
+          grep -qx 'INSTALL SELFTEST PASSED' "$log"
       # The same install without fisherman (docs/adr/0001). The script makes a
       # new loop disk on each run and removes it on exit.
       - name: Real-install selftest, bootc backend
         env:
           BOOTSAHI_INSTALL_BACKEND: bootc
           TARGET_IMAGE: ${{ inputs.install_target_image || steps.standin.outputs.ref }}
-        run: sudo -E ./components/bootsahi-agent/test-agent-install.sh
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/install-selftest-bootc.log"
+          {
+            start=$(date +%s)
+            echo "start: $(date -u -d "@$start" +%FT%TZ)"
+            rc=0
+            sudo -E ./components/bootsahi-agent/test-agent-install.sh 2>&1 || rc=$?
+            end=$(date +%s)
+            echo "end: $(date -u -d "@$end" +%FT%TZ)"
+            echo "elapsed seconds: $((end - start))"
+            exit "$rc"
+          } | tee "$log"
+          # Exit 0 alone does not show that an install ran.
+          grep -qx 'INSTALL SELFTEST PASSED' "$log"
+          grep -qx ' *backend:      bootc' "$log"
+      - name: Upload the install logs
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: install-selftest-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/install-selftest-fisherman.log
+            ${{ runner.temp }}/install-selftest-bootc.log
+          if-no-files-found: error
