@@ -34,6 +34,9 @@
 # "bootc" (docs/adr/0001) no fisherman is used, the config also creates a user,
 # and a missing tool fails the run instead of skipping it.
 #
+# A missing prerequisite is a SKIP on a developer's machine. With CI set it
+# fails the run on both paths: a skip there is a green step with no install.
+#
 # Needs root, losetup, sgdisk, podman, and a real fisherman binary (fisherman
 # path) or skopeo, useradd and chpasswd (bootc path).
 # Usage: sudo FISHERMAN_BIN=/path/to/fisherman ./test-agent-install.sh
@@ -55,7 +58,10 @@ DISK_SIZE="${DISK_SIZE:-14G}"
 BACKEND="${BOOTSAHI_INSTALL_BACKEND:-fisherman}"
 tools="sgdisk blkid losetup jq podman mkfs.ext4 mkfs.vfat"
 case "$BACKEND" in
-	fisherman) missing_rc=0 missing="SKIP" ;;
+	fisherman)
+		missing_rc=0 missing="SKIP"
+		[ -z "${CI:-}" ] || missing_rc=1 missing="FAIL"
+		;;
 	bootc)
 		missing_rc=1 missing="FAIL"
 		tools="$tools skopeo useradd chpasswd"
@@ -83,12 +89,12 @@ elif FISHERMAN_BIN="${FISHERMAN_BIN:-$(command -v fisherman 2>/dev/null || true)
 	# Loud, not silent. This is the only test in the tree that can observe what
 	# an install does to a disk; skipping it quietly would let the suite report
 	# green while the single most expensive question stays unasked.
-	echo "SKIP: no fisherman binary."
+	echo "$missing: no fisherman binary."
 	echo "      This is the ONLY test that runs a real install, so its absence means"
 	echo "      consumer semantics are unverified — the ESP-preservation and"
 	echo "      neighbour-preservation guarantees are assertions, not observations."
 	echo "      Set FISHERMAN_BIN=/path/to/fisherman to enable."
-	exit 0
+	exit "$missing_rc"
 fi
 
 # An install by another fisherman than the image ships observes the wrong
@@ -282,6 +288,13 @@ if [ "$agent_rc" -ne 0 ]; then
 	echo "      ---- install.log ----"
 	sed 's/^/      | /' "$RUNDIR/install.log" 2>/dev/null | tail -80
 	fail=1
+else
+	# Show what ran. The command lines come first because bootc's own output
+	# can push them out of the tail.
+	echo "      ---- commands in install.log ----"
+	grep ': + ' "$RUNDIR/install.log" | sed 's/^/      | /' || true
+	echo "      ---- install.log ----"
+	tail -80 "$RUNDIR/install.log" | sed 's/^/      | /'
 fi
 
 # ── What survived, and what did not ─────────────────────────────────────────

@@ -55,6 +55,9 @@ sudo ./scripts/selftest.sh
 # bootsahi-agent: install-config.json -> recipe.json contract
 ./components/bootsahi-agent/test-agent.sh
 
+# A selftest skips a missing prerequisite here, and fails on it in CI (no root)
+./components/bootsahi-agent/test-agent-skips.sh
+
 # asahi-bootbin-sync: boot.bin staleness/backup/restore logic (hermetic, no root)
 ./components/asahi-bootbin-sync/test-asahi-bootbin-sync.sh
 
