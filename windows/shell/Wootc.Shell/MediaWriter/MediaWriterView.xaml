@@ -31,6 +31,35 @@
         <TextBlock x:Name="WriterThisComputerHeading" Style="{StaticResource BodyStrongTextBlockStyle}" AutomationProperties.HeadingLevel="Level3" />
         <Button x:Name="WriterMoveButton" Click="Move_Click" AutomationProperties.AutomationId="WriterMove" />
       </StackPanel>
+
+      <!-- The Bootables list, then the page of the system picked in it. -->
+      <StackPanel x:Name="WriterSystemsPanel" Visibility="Collapsed" Spacing="12" AutomationProperties.AutomationId="WriterSystems">
+        <StackPanel x:Name="WriterSystemList" Spacing="12">
+          <TextBlock x:Name="WriterPickTitle" Style="{StaticResource SubtitleTextBlockStyle}" TextWrapping="Wrap" AutomationProperties.HeadingLevel="Level3" />
+          <TextBlock x:Name="WriterPickSubtitle" TextWrapping="Wrap" />
+          <TextBox x:Name="WriterSystemSearch" TextChanged="SystemSearch_TextChanged" AutomationProperties.AutomationId="WriterSystemSearch" />
+          <ComboBox x:Name="WriterDesktopChoice" DisplayMemberPath="Label" SelectionChanged="DesktopChoice_SelectionChanged" AutomationProperties.AutomationId="WriterDesktopChoice" />
+          <TextBlock x:Name="WriterNoMatch" Visibility="Collapsed" AutomationProperties.AutomationId="WriterNoMatch" AutomationProperties.LiveSetting="Polite" />
+          <StackPanel x:Name="WriterSystemGroups" Spacing="8" />
+          <HyperlinkButton x:Name="WriterPickSource" NavigateUri="https://bootables.org" AutomationProperties.AutomationId="WriterPickSource" />
+        </StackPanel>
+        <StackPanel x:Name="WriterSystemPage" Visibility="Collapsed" Spacing="8">
+          <Button x:Name="WriterSystemBackButton" Content="Back" Click="SystemBack_Click" AutomationProperties.AutomationId="WriterSystemBack" />
+          <Grid Width="96" Height="96" HorizontalAlignment="Left" AutomationProperties.AccessibilityView="Raw">
+            <TextBlock x:Name="WriterSystemLetter" Style="{StaticResource TitleTextBlockStyle}" HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+            <Image x:Name="WriterSystemLogo" Visibility="Collapsed" AutomationProperties.AccessibilityView="Raw" />
+          </Grid>
+          <TextBlock x:Name="WriterSystemName" Style="{StaticResource SubtitleTextBlockStyle}" TextWrapping="Wrap" AutomationProperties.AutomationId="WriterSystemName" AutomationProperties.HeadingLevel="Level3" />
+          <TextBlock x:Name="WriterSystemSummary" TextWrapping="Wrap" />
+          <TextBlock x:Name="WriterSystemTag" Style="{StaticResource BodyStrongTextBlockStyle}" AutomationProperties.AutomationId="WriterSystemTag" />
+          <ComboBox x:Name="WriterVersionChoice" DisplayMemberPath="Label" SelectionChanged="VersionChoice_SelectionChanged" AutomationProperties.AutomationId="WriterVersionChoice" />
+          <TextBlock x:Name="WriterSystemFacts" TextWrapping="Wrap" AutomationProperties.AutomationId="WriterSystemFacts" />
+          <TextBlock x:Name="WriterSystemNote" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+          <HyperlinkButton x:Name="WriterSystemScreenshots" AutomationProperties.AutomationId="WriterSystemScreenshots" />
+          <Button x:Name="WriterSystemContinueButton" Content="Continue" Style="{StaticResource AccentButtonStyle}" Click="SystemContinue_Click" AutomationProperties.AutomationId="WriterSystemContinue" />
+          <TextBlock x:Name="WriterSystemStatus" TextWrapping="Wrap" AutomationProperties.AutomationId="WriterSystemStatus" AutomationProperties.LiveSetting="Polite" />
+        </StackPanel>
+      </StackPanel>
     </StackPanel>
 
     <!-- Step 2: confirm the erase. Back is first in tab order. -->

@@ -123,6 +123,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         OtherComputerDetail.Text = MediaWriterText.OtherComputerDetail;
         OtherComputerButton.Content = MediaWriterText.WriteMode;
         // The writer offers the way back to the move, where the move is allowed.
+        WriterView.ShowLogo = (logo, letter, listing) => ShowListLogo(logo, letter, new ConfigurationImage(listing.Id, listing.Name, "", "",
+            false, "", false, "", false, Logo: listing.Logo, LogoDark: listing.LogoDark));
         WriterView.MoveRequested += () =>
         {
             ModeChoice.SelectedIndex = 0;

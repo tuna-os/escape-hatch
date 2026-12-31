@@ -242,6 +242,11 @@ The window shows one page at a time, in the order of the Linux and macOS apps.
    that system selected when the writer lists it (#945). When it does not, the
    writer selects nothing and says that the system is not available there. The
    button is absent where policy turns the writer off.
+   The writer also lists the desktops of the Bootables catalog, grouped by
+   project, with a search box and a desktop filter, as the Mac app does (#945).
+   A picked system has a page with its versions. **Continue** checks who signed
+   it, and only then makes it the installer image. An organization or a brand
+   that limits the systems gets no list. The list is not yet proven on Windows.
    The list is headed **For This Computer**. Below it, **For a Different
    Computer** leads to the writer, unless the blocked system's own button
    already shows.
@@ -523,7 +528,8 @@ The screens are `startup` (the mode page), `system`, `apps`, `account`, `review`
 `done-restart-failed` (the gallery refuses the restart),
 `install-failed` (the install stopped with an error, with ✖ at the failed step and Back in place of Cancel),
 `writer` and `writer-untested` (the USB installer, with a tested and an untested
-image), `usb-start`, `usb-choose`, `usb-this-computer`, `usb-confirm`, `usb-building`,
+image), `usb-start`, `usb-choose`, `usb-this-computer`, `usb-systems` (the Bootables
+list), `usb-confirm`, `usb-building`,
 `usb-writing` and `usb-done` (a whole USB write), `interrupted` (with Details open),
 `manage`, `manage-uninstall-confirm`, `linux-window` (the manage page with
 `WOOTC_EXPERIMENTAL_VM=1`), `recovery` and

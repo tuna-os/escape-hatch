@@ -1,0 +1,204 @@
+using Wootc.Shell.Core.MediaWriter;
+using Xunit;
+
+namespace Wootc.Shell.Tests;
+
+// The Bootables list of the writer (#945). The list rules mirror
+// macos/.../ListingTests.swift; the flow rules run over a fake helper.
+public sealed class MediaWriterListingTests : IDisposable
+{
+    private readonly string cache = Path.Combine(Path.GetTempPath(), $"wootc-media-list-{Guid.NewGuid():N}");
+
+    public void Dispose()
+    {
+        if (Directory.Exists(cache)) Directory.Delete(cache, true);
+    }
+
+    private static Listing Item(string id, string name, string variant = "", string desktop = "kde", string family = "f",
+        bool experimental = false, bool recommended = false, string note = "") =>
+        new(id, name, variant, variant.Length == 0 ? name : $"{name} {variant}", "", note, desktop, desktop.ToUpperInvariant(),
+            "Fedora", family, $"Family {family}", "", experimental, recommended, "", "", "");
+
+    private static readonly Listing[] Sample =
+    [
+        Item("a/x-gnome", "X", "GNOME", "gnome"), Item("a/x", "X"), Item("a/new", "A new one", experimental: true),
+        Item("a/server", "Server", desktop: "none"), Item("b/y-nvidia", "Y", "NVIDIA", family: "g"),
+        Item("b/y-start", "Y", "Start", family: "g", note: "Start here if you are new."),
+    ];
+
+    [Fact]
+    public void ListGroupsVersionsUnderTheirSystemAndProject()
+    {
+        var families = SystemList.Families(Sample);
+        Assert.Equal(["f", "g"], families.Select(family => family.Id));
+        // The preview comes last although its name sorts first; no server.
+        Assert.Equal(["a/x", "a/new"], families[0].Systems.Select(system => system.First.Id));
+        Assert.Equal(["a/x", "a/x-gnome"], families[0].Systems[0].Versions.Select(version => version.Id));
+        Assert.Equal("b/y-start", families[1].Systems[0].First.Id);
+        Assert.Equal(["a/x", "a/x-gnome"], SystemList.Versions("a/x-gnome", Sample).Select(version => version.Id));
+        Assert.Equal(["gnome", "kde"], SystemList.Desktops(Sample).Select(desktop => desktop.Id));
+    }
+
+    [Fact]
+    public void ListFilters()
+    {
+        Listing[] list = [Item("a/x", "Bazzite"), Item("a/z", "Bluefin", desktop: "gnome")];
+        static IEnumerable<string> Ids(IEnumerable<SystemFamily> families) => families.SelectMany(family => family.Systems).Select(system => system.First.Id);
+        Assert.Equal(["a/z"], Ids(SystemList.Families(list, desktop: "gnome")));
+        Assert.Equal(["a/x"], Ids(SystemList.Families(list, search: "fedora  BAZZ")));
+        Assert.Empty(SystemList.Families(list, search: "arch"));
+    }
+
+    [Fact]
+    public void RecommendedSystemsAreNewHereAndOnlyThere()
+    {
+        Listing[] list = [Item("a/x", "X", recommended: true), Item("a/y", "Y"), Item("b/z", "Z", family: "g", recommended: true)];
+        var shown = SystemList.Shown(list, "", "");
+        Assert.Equal(["a/x", "b/z"], shown.NewHere.Select(system => system.First.Id));
+        Assert.Equal(["a/y"], shown.Families.SelectMany(family => family.Systems).Select(system => system.First.Id));
+        Assert.Equal(["f"], shown.Families.Select(family => family.Id));
+        var searched = SystemList.Shown(list, "", "x");
+        Assert.Empty(searched.NewHere);
+        Assert.Single(searched.Families);
+    }
+
+    private const string Catalog = """{"event":"catalog","snapshotDigest":"sha256:aa","defaultTarget":"yellowfin:gnome:linux/amd64","desktops":[{"id":"gnome","label":"GNOME"}],"bases":[{"id":"yellowfin","label":"AlmaLinux"}],"targets":[{"id":"yellowfin:gnome:linux/amd64","base":"yellowfin","desktop":"gnome","platform":"linux/amd64","edition":"standard","hardware":"generic","image":"ghcr.io/tuna-os/yellowfin:gnome","compressedSize":1}]}""";
+    private const string Listings = """{"event":"listings","listings":[{"listing":"ublue-os/bazzite","name":"Bazzite","variant":"","displayName":"Bazzite","summary":"s","variantNote":"","desktop":"kde","desktopName":"KDE Plasma","base":"Fedora","family":"ublue","familyName":"Universal Blue","familySummary":"","experimental":false,"recommended":true,"logo":"","logoDark":"","color":"#112233"},{"listing":"ublue-os/bluefin","name":"Bluefin","displayName":"Bluefin","desktop":"gnome","family":"ublue"},{"name":"no id"}]}""";
+    private const string Signer = "ublue-os/bazzite";
+    private const string Image = "ghcr.io/ublue-os/bazzite:stable";
+
+    private static void Check(FakeHelperRun run)
+    {
+        string listing = run.Subcommand[2];
+        run.Emit($$"""{"event":"bootables","listing":"{{listing}}","displayName":"Bazzite","image":"{{Image}}","digest":"sha256:ab"}""");
+        run.Emit($$"""{"event":"signature","image":"{{Image}}","signedBy":"{{Signer}}","method":"keyless","keyPath":"","platformDigest":"sha256:cd"}""");
+    }
+
+    private static FakeHelperLauncher Helper(Func<FakeHelperRun, Task<int?>>? other = null) => new(async run =>
+    {
+        if (other is not null && await other(run) is int code) return code;
+        switch (run.Subcommand[0])
+        {
+            case "catalog": run.Emit(Catalog); return 0;
+            case "drives": run.Emit("""{"event":"drives","drives":[{"id":"usb-1","name":"Stick","sizeBytes":32000000000,"bus":"usb","removable":true,"mounted":[],"systemDisk":false}]}"""); return 0;
+            case "systems": run.Emit("""{"event":"systems","systems":[]}"""); return 0;
+            case "listings": run.Emit(Listings); return 0;
+            case "check-image": Check(run); return 0;
+            case "build":
+                Check(run);
+                run.Emit("""{"event":"done","path":"staged.iso","bytes":1,"sha256":"ab"}""");
+                return 0;
+            case "write": run.Emit("""{"event":"done","device":"usb-1","bytes":1,"verified":true}"""); return 0;
+            default: return 2;
+        }
+    });
+
+    private MediaWriterFlow Flow(FakeHelperLauncher launcher, string refusal = "") =>
+        new(new MediaHelperClient("tunaos-media-helper.exe", launcher, Path.Combine(cache, "runs"), pollInterval: TimeSpan.FromMilliseconds(10)), cache, "linux/amd64", refusal);
+
+    [Fact]
+    public async Task TheListIsReadAndAChosenListingIsCheckedThenBuilt()
+    {
+        var launcher = Helper();
+        var flow = Flow(launcher);
+        await flow.LoadAsync();
+        Assert.Equal(["ublue-os/bazzite", "ublue-os/bluefin"], flow.Listings.Select(listing => listing.Id));
+        Assert.Equal("#112233", flow.Listings[0].Color);
+        flow.SelectListing("ublue-os/bazzite");
+        Assert.Equal("yellowfin:gnome:linux/amd64", flow.SelectedImage!.TargetId);
+        await flow.OpenListingAsync();
+        Assert.False(flow.LinkRefused, flow.LinkMessage);
+        Assert.Equal("bootables:ublue-os/bazzite", flow.SelectedImage!.TargetId);
+        Assert.DoesNotContain(launcher.Runs, run => run.Subcommand[0] is "build" or "write");
+
+        flow.SelectDrive("usb-1");
+        flow.Continue();
+        await flow.WriteAsync();
+        Assert.True(flow.Screen == WriterScreen.Done, flow.Outcome?.Message);
+        var build = launcher.Runs.Single(run => run.Subcommand[0] == "build");
+        Assert.Equal(["build", "--bootables", "ublue-os/bazzite"], build.Subcommand.Take(3));
+    }
+
+    [Fact]
+    public async Task ARefusedCheckSelectsAndWritesNothing()
+    {
+        var flow = Flow(Helper(run =>
+        {
+            if (run.Subcommand[0] != "check-image") return Task.FromResult<int?>(null);
+            run.Emit("""{"event":"error","kind":"signature","message":"Not signed."}""");
+            return Task.FromResult<int?>(1);
+        }));
+        await flow.LoadAsync();
+        flow.SelectListing("ublue-os/bazzite");
+        await flow.OpenListingAsync();
+        Assert.Equal("Not signed.", flow.ListingProblem);
+        Assert.Equal("yellowfin:gnome:linux/amd64", flow.SelectedImage!.TargetId);
+        Assert.DoesNotContain(flow.Images, image => image.Bootables is not null);
+        flow.SelectListing("ublue-os/bluefin");
+        Assert.Equal("", flow.ListingProblem);
+    }
+
+    [Theory]
+    [InlineData("listing")]
+    [InlineData("image")]
+    [InlineData("link")]
+    [InlineData("offer")]
+    [InlineData("continue")]
+    public async Task ANewerChoiceReplacesACheckStillRunning(string choice)
+    {
+        var started = new TaskCompletionSource();
+        var flow = Flow(Helper(async run =>
+        {
+            if (run.Subcommand[0] != "check-image") return null;
+            started.TrySetResult();
+            Assert.True(await run.WaitForCancelFileAsync(TimeSpan.FromSeconds(10)));
+            Check(run);
+            return 130;
+        }));
+        await flow.LoadAsync();
+        flow.SelectDrive("usb-1");
+        flow.SelectListing("ublue-os/bazzite");
+        var check = flow.OpenListingAsync();
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(flow.CheckingListing);
+        if (choice == "listing") flow.SelectListing("ublue-os/bluefin");
+        else if (choice == "image") flow.SelectImage("yellowfin:gnome:linux/amd64");
+        else if (choice == "link") flow.OpenLink(LaunchLink.Parse("tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64"));
+        else if (choice == "offer") flow.Preselect("ghcr.io/tuna-os/yellowfin:gnome");
+        else flow.Continue();
+        await check.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.False(flow.CheckingListing);
+        Assert.Equal("", flow.ListingProblem);
+        Assert.DoesNotContain(flow.Images, image => image.Bootables is not null);
+    }
+
+    [Fact]
+    public async Task ALimitedChoiceOfSystemsReadsNoList()
+    {
+        var launcher = Helper();
+        var flow = Flow(launcher, "refused by policy");
+        await flow.LoadAsync();
+        Assert.Empty(flow.Listings);
+        flow.SelectListing("ublue-os/bazzite");
+        await flow.OpenListingAsync();
+        Assert.DoesNotContain(launcher.Runs, run => run.Subcommand[0] is "listings" or "check-image");
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(0)]
+    public async Task WithoutAListTheTunaOsImagesStayUsable(int code)
+    {
+        var flow = Flow(Helper(run =>
+        {
+            if (run.Subcommand[0] != "listings") return Task.FromResult<int?>(null);
+            if (code == 0) run.Emit("""{"event":"listings","listings":[]}""");
+            return Task.FromResult<int?>(code);
+        }));
+        await flow.LoadAsync();
+        Assert.Empty(flow.Listings);
+        flow.SelectDrive("usb-1");
+        Assert.True(flow.CanContinue);
+        Assert.Equal("", flow.Problem);
+    }
+}
