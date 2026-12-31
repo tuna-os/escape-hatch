@@ -75,6 +75,16 @@ class MatrixContract(unittest.TestCase):
         self.assertEqual(len(errors), 2)
         self.assertTrue(all("ordinary Windows" in error for error in errors))
 
+    def test_backend_rows_do_not_count_as_primary_coverage(self):
+        catalog = [{"imageRef": "ghcr.io/example/green:stable", "status": "green"}]
+        matrix = rows(
+            "".join(
+                f"full\twin{v}\tghcr.io/example/green:stable\t{v}\tpro\t{KEY}\tbackend=bootc\n"
+                for v in ("10", "11")
+            )
+        )
+        self.assertEqual(len(contract.validate(catalog, matrix)), 2)
+
     def test_unknown_matrix_image_is_rejected(self):
         matrix = rows(f"full\tunknown\tghcr.io/example/missing:stable\t11\tpro\t{KEY}\n")
         errors = contract.validate([], matrix)

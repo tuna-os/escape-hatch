@@ -2209,8 +2209,8 @@ EOF
 
 log "Fisherman recipe:"
 # The serial console and journal are persisted for E2E diagnostics. Never put
-# the disk-unlock secret in either one.
-jq 'if .encryption.passphrase then .encryption.passphrase = "<redacted>" else . end' "$RECIPE"
+# the disk-unlock secret or the password hash in either one.
+jq 'if .encryption.passphrase then .encryption.passphrase = "<redacted>" else . end | if .user.password then .user.password = "<redacted>" else . end' "$RECIPE"
 
 # ── Run fisherman ───────────────────────────────────────────────────────────
 phase "fisherman"

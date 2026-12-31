@@ -215,6 +215,17 @@ bootc_write_settings() {  # <deployment>
     fi
 }
 
+# A file written from this initramfs, which has no SELinux policy, gets no
+# label and boots as unlabeled_t. As fisherman does, give it the label of its
+# directory. A file that has a label keeps it. Best-effort.
+bootc_inherit_label() {  # <path>
+    local label
+    [[ -e "$1" || -L "$1" ]] || return 0
+    ! getfattr -h -n security.selinux "$1" >/dev/null 2>&1 || return 0
+    label=$(getfattr -h --only-values -n security.selinux "${1%/*}" 2>/dev/null | tr -d '\0') || return 0
+    [[ -z "$label" ]] || setfattr -h -n security.selinux -v "$label" "$1" 2>/dev/null || true
+}
+
 # What the deployer itself writes into the installed system.
 bootc_configure() {  # <target>
     # Only <stateroot>/deploy/<checksum>.N. backing/ is not a deployment.
@@ -226,6 +237,12 @@ bootc_configure() {  # <target>
     printf '%s\n' "$HOSTNAME" >"${deploys[0]}/etc/hostname"
     bootc_create_user "${deploys[0]}" "${deploys[0]%/deploy/*}/var"
     bootc_write_settings "${deploys[0]}"
+    # A new directory comes before what is in it.
+    local path
+    for path in hostname locale.conf vconsole.conf localtime X11 X11/xorg.conf.d \
+        X11/xorg.conf.d/00-keyboard.conf tmpfiles.d "tmpfiles.d/wootc-home-${VAULT_USER}.conf"; do
+        bootc_inherit_label "${deploys[0]}/etc/$path"
+    done
 }
 
 # Installs onto LOOP_DEV and leaves it unmounted, ready for verification. It

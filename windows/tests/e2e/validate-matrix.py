@@ -13,6 +13,7 @@ import sys
 
 HOSTED_TIERS = {"smoke", "full"}
 PRIMARY_EXCLUDED = (
+    "backend=",
     "bitlocker=",
     "fault=",
     "filesystem=",

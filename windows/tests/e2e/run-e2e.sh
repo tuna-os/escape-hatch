@@ -59,6 +59,8 @@ source "$SCRIPT_DIR/lib/mok.sh"
 source "$SCRIPT_DIR/lib/snapshot-prime.sh"
 # shellcheck source=tests/e2e/lib/offline-bundle.sh
 source "$SCRIPT_DIR/lib/offline-bundle.sh"
+# shellcheck source=lib/bootc-backend.sh
+source "$SCRIPT_DIR/lib/bootc-backend.sh"
 # shellcheck source=tests/e2e/lib/boot-artifacts.sh
 source "$SCRIPT_DIR/lib/boot-artifacts.sh"
 trap 'wootc_report_abort "$?" "$BASH_COMMAND"' ERR
@@ -1946,6 +1948,13 @@ case "$E2E_FILESYSTEM" in
     auto|xfs|ext4|btrfs) ;;
     *) fail "Unsupported E2E filesystem: $E2E_FILESYSTEM"; exit 2 ;;
 esac
+# Who installs (docs/adr/0001), test only: auto = the deployer's own default;
+# WOOTC_E2E_BACKEND=bootc adds wootc.backend=bootc.
+E2E_BACKEND="${WOOTC_E2E_BACKEND:-auto}"
+case "$E2E_BACKEND" in
+    auto|bootc) ;;
+    *) fail "Unsupported E2E backend: $E2E_BACKEND"; exit 2 ;;
+esac
 # MOK enrollment axis (#248): the GUI path gets wootc.mok=enroll from the app's
 # catalog (imageNeedsMok); the script path asks the SAME catalog field here so
 # setup-wootc.ps1 queues the enrollment for the same images. Keyed on the
@@ -1963,6 +1972,7 @@ fi
     printf 'Bootloader=%s\n' "$E2E_BOOTLOADER"
     printf 'ComposeFs=%s\n'  "$E2E_COMPOSEFS"
     printf 'Filesystem=%s\n' "$E2E_FILESYSTEM"
+    printf 'Backend=%s\n' "$E2E_BACKEND"
     [ -n "$NATIVE_SETUP_ASSET" ] && printf 'SetupAsset=%s\n' "$NATIVE_SETUP_ASSET"
     [ -n "$NATIVE_SETUP_ASSET" ] && printf 'SetupBrand=%s\n' "$NATIVE_SETUP_BRAND"
     [ -n "$FAULT_INJECT" ] && printf 'FaultInject=%s\n' "$FAULT_INJECT"
@@ -1994,8 +2004,8 @@ if [ "$STAGE1" = true ]; then
     mkdir -p "$ARTIFACT_DIR"
     grep '^Stage1Sha256=' "$OEM_DIR/wootc-config.txt" | tee "$ARTIFACT_DIR/stage1-sha256.txt" >&2
 fi
-printf '[INFO] Deployer config: image=%s bootloader=%s composefs=%s filesystem=%s mok=%s\n' \
-    "$IMAGE_REF" "$E2E_BOOTLOADER" "$E2E_COMPOSEFS" "$E2E_FILESYSTEM" "${E2E_MOK_ENROLL:-none}" >&2
+printf '[INFO] Deployer config: image=%s bootloader=%s composefs=%s filesystem=%s backend=%s mok=%s\n' \
+    "$IMAGE_REF" "$E2E_BOOTLOADER" "$E2E_COMPOSEFS" "$E2E_FILESYSTEM" "$E2E_BACKEND" "${E2E_MOK_ENROLL:-none}" >&2
 
 # ── Step 1: Check prerequisites ──────────────────────────────────────────────
 step "Checking prerequisites..."
@@ -4905,6 +4915,21 @@ done
     tail -30 "$PTY"
     exit 1
 }
+
+# ── Assert the bootc backend actually ran (docs/adr/0001) ───────────────────
+if [ "$E2E_BACKEND" = bootc ]; then
+    BACKEND_PERSISTED="$STORAGE_DIR/backend-deployer.log"
+    : > "$BACKEND_PERSISTED"
+    if _backend_root=$(guest_wootc_root); then
+        qga_safe_log "${_backend_root}\wootc\logs\deployer.log" > "$BACKEND_PERSISTED" 2>/dev/null || true
+    fi
+    if wootc_bootc_backend_ran "$PTY" "$BACKEND_PERSISTED"; then
+        pass "Backend: the deployer installed with bootc install (wootc.backend=bootc)"
+    else
+        fail "Backend: neither the serial log nor deployer.log shows the bootc install path"
+        exit 1
+    fi
+fi
 
 # ── Assert the offline axis actually took effect (#217) ─────────────────────
 # The deploy can complete over the network after a bundle rejection, so a

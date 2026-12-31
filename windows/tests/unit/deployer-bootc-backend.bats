@@ -44,6 +44,15 @@ case "$1" in
     chpasswd) cat >"$T/chpasswd.stdin" ;;
 esac
 EOF
+    # SELinux labels: what is written offline has none (FILES_LABELLED=1: all
+    # have one). A directory's label reads as its parent's after the copy.
+    cat >"$T/bin/getfattr" <<'EOF'
+#!/bin/sh
+case "$*" in
+    *--only-values*) printf 'system_u:object_r:etc_t:s0' ;;
+    *) [ -n "${FILES_LABELLED:-}" ] || exit 1 ;;
+esac
+EOF
     chmod +x "$T/bin/"*
     export PATH="$T/bin:$PATH"
 
@@ -226,6 +235,46 @@ type=linux, name="root"' ]
     grep -qxF 'KEYMAP=de' "$DEPLOYMENT/etc/vconsole.conf"
     grep -qxF 'XKBLAYOUT=de' "$DEPLOYMENT/etc/vconsole.conf"
     grep -qF 'Option "XkbLayout" "de"' "$DEPLOYMENT/etc/X11/xorg.conf.d/00-keyboard.conf"
+}
+
+@test "the files written offline get their parent directory's SELinux label" {
+    install_bootc
+    [ "$status" -eq 0 ]
+    local path
+    for path in hostname locale.conf vconsole.conf localtime X11 X11/xorg.conf.d \
+        X11/xorg.conf.d/00-keyboard.conf tmpfiles.d tmpfiles.d/wootc-home-alice.conf; do
+        grep -qxF "setfattr -h -n security.selinux -v system_u:object_r:etc_t:s0 $DEPLOYMENT/etc/$path" "$CALLS" ||
+            { echo "no label: $path"; return 1; }
+    done
+}
+
+@test "a file that already has a label keeps it" {
+    export FILES_LABELLED=1
+    install_bootc
+    [ "$status" -eq 0 ]
+    absent '^setfattr -h'
+}
+
+@test "the printed recipe has neither the passphrase nor the password; the file keeps both" {
+    local recipe="$T/recipe.json" printed
+    echo '{"encryption":{"type":"luks","passphrase":"SECRETPASS"},"user":{"username":"alice","password":"SECRETHASH"}}' >"$recipe"
+    cp "$recipe" "$recipe.orig"
+    printed=$(RECIPE="$recipe" bash -c 'eval "$(grep "^jq .*\"\$RECIPE\"$" "$1")"' _ "$DEPLOY")
+    [[ "$printed" != *SECRETPASS* && "$printed" != *SECRETHASH* ]]
+    [[ "$printed" == *alice* ]]
+    cmp "$recipe" "$recipe.orig"
+}
+
+@test "a recipe without a user or passphrase is printed as it is" {
+    local printed
+    echo '{"encryption":{"type":"none"}}' >"$T/recipe.json"
+    printed=$(RECIPE="$T/recipe.json" bash -c 'eval "$(grep "^jq .*\"\$RECIPE\"$" "$1")"' _ "$DEPLOY")
+    [ "$(jq -c . <<<"$printed")" = '{"encryption":{"type":"none"}}' ]
+}
+
+@test "the initramfs has getfattr for the labels" {
+    grep -q 'setfattr getfattr ' "$REPO_ROOT/payload/deployer/Containerfile"
+    grep -q 'setfattr getfattr ' "$REPO_ROOT/payload/deployer/module-setup.sh"
 }
 
 @test "an image without a wheel group still gets the user, with a warning" {
