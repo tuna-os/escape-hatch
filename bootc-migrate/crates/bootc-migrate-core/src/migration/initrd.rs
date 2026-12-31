@@ -739,6 +739,12 @@ fn initrd_dir(initrd_dst: &Path) -> &Path {
     initrd_dst.parent().unwrap_or(Path::new("/"))
 }
 
+/// Where the staged initrd needs room besides /var/tmp. The systemd-boot path
+/// stages it in a scratch directory there, which is gone after a failure.
+fn initrd_dir_outside_var_tmp(initrd_dst: &Path) -> Option<&Path> {
+    Some(initrd_dir(initrd_dst)).filter(|dir| !dir.starts_with("/var/tmp"))
+}
+
 /// Print the space figures that tell a full disk from another cause.
 fn report_rebuild_space(initrd_dst: &Path, size_before: Option<u64>) {
     let mib = |bytes: Option<u64>| {
@@ -746,33 +752,53 @@ fn report_rebuild_space(initrd_dst: &Path, size_before: Option<u64>) {
             format!("{} MiB", b / 1024 / 1024)
         })
     };
-    let dir = initrd_dir(initrd_dst);
+    let other = initrd_dir_outside_var_tmp(initrd_dst).map_or(String::new(), |dir| {
+        format!(", {} {}", dir.display(), mib(get_free_space(dir).ok()))
+    });
     // dracut has removed its work files by now, so /var/tmp can have had less.
     eprintln!(
-        "[phase5] initrd rebuild failed; free space now: /var/tmp {}, {} {}; the initrd was {} \
+        "[phase5] initrd rebuild failed; free space now: /var/tmp {}{other}; the initrd was {} \
          before the rebuild.",
         mib(get_free_space("/var/tmp").ok()),
-        dir.display(),
-        mib(get_free_space(dir).ok()),
         mib(size_before),
     );
 }
 
 /// The error that stops the migration: the cause first, then what it means.
 fn fatal_rebuild_error(cause: anyhow::Error, initrd_dst: &Path) -> anyhow::Error {
+    let other = initrd_dir_outside_var_tmp(initrd_dst).map_or(String::new(), |dir| {
+        format!(" or on {} (the initrd)", dir.display())
+    });
     anyhow!(
         "{cause:#}. This root needs the ext4 loopback store, and the target's own initrd does \
          not mount it, so the composefs entry cannot boot without the rebuild. The migration \
-         stopped before it changed the boot entries; the system still boots its current \
+         stopped before it wrote the new boot entry; the system still boots its current \
          deployment. If the cause above is a lack of space, free some on /var/tmp (dracut's work \
-         directory) or on {} (the initrd), and run the migration again",
-        initrd_dir(initrd_dst).display()
+         directory){other}, and run the migration again"
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The scratch directory is gone when the user reads the error (#1115).
+    #[test]
+    fn rebuild_error_names_only_places_that_stay() {
+        for (dst, named) in [
+            ("/var/tmp/bootc-boot-files-x1/initrd", None),
+            (
+                "/boot/bootc_composefs-ab/initrd",
+                Some("/boot/bootc_composefs-ab"),
+            ),
+        ] {
+            let dst = Path::new(dst);
+            assert_eq!(initrd_dir_outside_var_tmp(dst), named.map(Path::new));
+            let error = fatal_rebuild_error(anyhow!("cause"), dst).to_string();
+            assert!(!error.contains("bootc-boot-files"), "{error}");
+            assert_eq!(error.contains("bootc_composefs-ab"), named.is_some());
+        }
+    }
 
     #[test]
     fn microcode_directory_lines_table() {
