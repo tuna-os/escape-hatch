@@ -63,7 +63,8 @@ disk-auto-partition path.
   ([`bootsahi-agent-bootc.sh`](bootsahi-agent-bootc.sh),
   [ADR 0001](../../../docs/adr/0001-replace-fisherman-recipe-path.md)): with
   composefs and systemd-boot on Apple silicon, and on bootc's ostree path on an
-  Intel Mac. It accepts ext4 and btrfs, and does not support xfs. A btrfs root
+  Intel Mac. It accepts ext4, and btrfs on Apple silicon only. It does not
+  support xfs. A btrfs root
   has no subvolumes and no mount options, as with fisherman's `customMounts`. It
   needs `podman`, `skopeo`, `mkfs.ext4` or `mkfs.btrfs` to match the config,
   `useradd`, `chpasswd` and `chroot`. It copies the bootstrap's Wi-Fi profiles
@@ -75,7 +76,10 @@ disk-auto-partition path.
   `bootsahi.backend=` kernel argument. With ext4, Apple silicon passed on a
   stand-in image (run 52881728922), and Intel passed the install and boot of
   `yellowfin:gnome` in QEMU (run 52895085723, push to main, commit ea42ab9e).
-  Neither ran on Apple hardware. btrfs on this path is unproven until CI passes.
+  Neither ran on Apple hardware. With btrfs, Apple silicon passed on the
+  stand-in image (run 52907753695). On an Intel Mac the same run installed
+  btrfs, but the installed system stopped at the GRUB prompt with "no such
+  device", so the path refuses it. The cause is not known.
 - Shreds the generated recipe.json after a successful install (it carries the
   LUKS passphrase / user password in the clear); `BOOTSAHI_RUN_DIR` is
   tmpfs-backed in production, so this is belt-and-braces.

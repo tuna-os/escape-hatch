@@ -140,11 +140,19 @@ not set.
   keeps the image store and scratch files on it. A network failure thus leaves
   a formatted root. It takes only a registry image.
 
-The path takes an ext4 or btrfs root. It does not support xfs and refuses it
-before any disk change. A btrfs root follows fisherman's `customMounts` at the
-Mac pin: `mkfs.btrfs -f` and a plain mount, with no subvolumes, mount options or
-extra root kernel arguments. btrfs on the `bootc` path is **unproven** until CI
-passes, on Apple silicon (composefs) and on Intel (ostree).
+The path does not support xfs and refuses it before any disk change. It takes an
+ext4 root on both Macs, and a btrfs root on Apple silicon only. A btrfs root
+follows fisherman's `customMounts` at the Mac pin: `mkfs.btrfs -f` and a plain
+mount, with no subvolumes, mount options or extra root kernel arguments.
+
+- Apple silicon (composefs): run 52907753695 passed btrfs on the stand-in image,
+  not on Apple hardware.
+- Intel (ostree): in the same run the btrfs install of `yellowfin:gnome` ended,
+  but GRUB then reported "no such device" for the root and the system did not
+  start. The path refuses btrfs there. The cause is not known. The fisherman
+  path also puts `/boot` on a btrfs root for the same config; its result is
+  unproven. The Mac app's default is btrfs, so `bootc` cannot yet be the default
+  on an Intel Mac.
 
 fisherman at the Mac pin (`205e07d`) runs some steps whatever the recipe says.
 The bootc path keeps the pull retries (three tries) and the Wi-Fi profile copy.
@@ -174,7 +182,7 @@ are 52881728922 (Apple silicon, stand-in image) and 52895085723 (Intel, QEMU).
 
 | Move | Run | Does not prove |
 |---|---|---|
-| Mac | `macos-selftest.yml`, job `install-selftest` (Apple silicon branch), and `macos-bootstrap-x86_64.yml`, job `build-and-boot`, the bootc backend step (Intel branch) | The default target is a stand-in image; a dispatch with `install_target_image=ghcr.io/tuna-os/bonito:gnome-asahi` uses the real one. Both `bootc` steps install btrfs, so CI does not repeat the ext4 `bootc` install. Apple hardware is not run. |
+| Mac | `macos-selftest.yml`, job `install-selftest` (Apple silicon branch), and `macos-bootstrap-x86_64.yml`, job `build-and-boot`, the bootc backend step (Intel branch) | The default target is a stand-in image; a dispatch with `install_target_image=ghcr.io/tuna-os/bonito:gnome-asahi` uses the real one. The Apple silicon `bootc` step installs btrfs, so CI does not repeat that ext4 install. The Intel one installs ext4. Apple hardware is not run. |
 | Deployer | All three: (1) `windows-e2e-matrix.yml`, the composefs, ostree, btrfs, offline and BitLocker cells. (2) LUKS: `windows-e2e-nightly.yml` dispatched with `gui_install=true` and `luks_passphrase=true`. (3) The `oci:` source: the same workflow with `gui_install=true`, `engine_install=true` and `image=ghcr.io/hanthor/bst-template-test:latest` ([custom images](../../windows/docs/custom-images.md)). | No matrix cell installs Linux with LUKS, and no offline cell uses a composefs image. The LUKS dispatch uses an ostree image by default, so LUKS with composefs needs its own `image` input. Run (3) counts only when the deployer log shows an `oci:` source and the first Linux start passes the image digest check; the current path has not proven this yet. TPM2 stays refused. |
 | Graduate | `windows-e2e-nightly.yml` dispatched with `phase3=true`, for an ostree and a composefs image | The hosted matrix skips its `phase3=on` cells. A spare physical disk is not run. |
 

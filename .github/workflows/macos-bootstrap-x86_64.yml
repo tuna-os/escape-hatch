@@ -122,8 +122,6 @@ jobs:
         env:
           IMAGE: ${{ inputs.image || 'ghcr.io/tuna-os/yellowfin:gnome' }}
           BOOTSAHI_INSTALL_BACKEND: bootc
-          # The Mac app's default filesystem. The first install covers ext4.
-          FILESYSTEM: btrfs
         run: |
           sudo -E env "PATH=$PATH" ./scripts/test-bootstrap-x86_64-boot.sh \
             /mnt/bootsahi/tunaesp /mnt/bootsahi/boot-bootc

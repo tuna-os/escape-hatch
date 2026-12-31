@@ -35,7 +35,7 @@ bootsahi_install_backend() {
     printf '%s\n' "$want"
 }
 
-# bootc_preflight cfg: every refusal of this path that needs no disk access.
+# bootc_preflight cfg platform: every refusal of this path that needs no disk access.
 bootc_preflight() {
     local fs tool
     fs=$(jq -r '.filesystem' "$1")
@@ -46,6 +46,13 @@ bootc_preflight() {
             return 1
             ;;
     esac
+    # An Intel Mac starts with GRUB, which reads /boot from the root. A btrfs
+    # root installed here stopped at the GRUB prompt with "no such device"
+    # (run 52907753695, yellowfin:gnome). The cause is not known.
+    if [ "$fs" = btrfs ] && [ "${2:-}" = intel-mac ]; then
+        log "the bootc install backend supports only ext4 on an Intel Mac (got 'btrfs'); refusing"
+        return 1
+    fi
     for tool in podman skopeo "mkfs.$fs" mount umount useradd chpasswd chroot; do
         if ! command -v "$tool" >/dev/null 2>&1; then
             log "the bootc install backend needs $tool, which is missing; refusing"

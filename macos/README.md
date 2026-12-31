@@ -27,10 +27,11 @@ before the app offers it. "Appears with no installer change" does not mean
 
 An install path without fisherman, the `bootc` backend
 ([ADR 0001](../docs/adr/0001-replace-fisherman-recipe-path.md)), is off by
-default. It takes an ext4 or btrfs root and does not support xfs. On an Intel
-Mac, run 52895085723 (commit ea42ab9e) passed the install and boot with ext4 and
-`yellowfin:gnome` in QEMU, not on Apple hardware. btrfs on this path is unproven
-until CI passes.
+default. It does not support xfs. On Apple silicon it takes an ext4 or btrfs
+root; run 52907753695 passed btrfs on a stand-in image, not on Apple hardware.
+On an Intel Mac it takes ext4 only: run 52895085723 (commit ea42ab9e) passed the
+install and boot with `yellowfin:gnome` in QEMU, not on Apple hardware. With
+btrfs, the installed system did not start (run 52907753695).
 
 The catalog verifies only `bonito` and `grouper`: they passed 36/36 on
 2026-07-30 and 37/37 on 2026-11-20 ([verify-asahi runs](docs/harness-results.json)). On 2026-07-30 the

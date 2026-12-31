@@ -1041,19 +1041,22 @@ not_called "intel local image: nothing formatted or mounted" '^(mkfs|mount|podma
 
 echo "==> install backend: bootc with a btrfs root"
 jq '.filesystem = "btrfs"' "$WORK/bootc.json" >"$WORK/bootc-btrfs.json"
-for run in run_bootc run_intel_bootc; do
-	r=$($run "$WORK/bootc-btrfs.json")
-	check_exit "exit code ($run, btrfs)" 0 "$r"
-	# As fisherman does for a btrfs root in customMounts: no subvolume, no
-	# mount option.
-	in_order "$run: btrfs root is formatted, then mounted" \
-		"mkfs.btrfs -f /dev/null" \
-		"mount -t btrfs /dev/null $r/target" \
-		"mount -t vfat /dev/zero $r/target/boot/efi" \
-		"podman run" \
-		"umount -R $r/target"
-	not_called "$run btrfs: no other mkfs" '^mkfs\.(ext4|xfs|vfat)'
-done
+r=$(run_bootc "$WORK/bootc-btrfs.json")
+check_exit "exit code (bootc, btrfs)" 0 "$r"
+# As fisherman does for a btrfs root in customMounts: no subvolume, no
+# mount option.
+in_order "btrfs root is formatted, then mounted" \
+	"mkfs.btrfs -f /dev/null" \
+	"mount -t btrfs /dev/null $r/target" \
+	"mount -t vfat /dev/zero $r/target/boot/efi" \
+	"podman run" \
+	"umount -R $r/target"
+not_called "btrfs: no other mkfs" '^mkfs\.(ext4|xfs|vfat)'
+# On an Intel Mac GRUB reads /boot from the root, and a btrfs root installed by
+# bootc did not start there (run 52907753695).
+r=$(run_intel_bootc "$WORK/bootc-btrfs.json")
+check_exit "exit code (intel bootc, btrfs)" 1 "$r"
+not_called "intel btrfs: nothing formatted or mounted" '^(mkfs|mount|podman)'
 
 # The preflight asks for the mkfs tool of the chosen filesystem. Its PATH holds
 # only jq and stubs, so the host's tools do not count.
