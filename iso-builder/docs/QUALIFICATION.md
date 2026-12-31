@@ -205,7 +205,8 @@ The `full-<slug>-diag` artifact holds the result:
 | Line in the harness evidence | Result |
 | --- | --- |
 | `TUNAOS_LUKS_E2E_TPM_AUTOUNLOCK_CONFIRMED` | proven: the disk unlocked |
-| `TUNAOS_LUKS_E2E_TPM_AUTOUNLOCK_FAILED reason=...` | the disk did not unlock (a red run, and a valid result) |
+| `TUNAOS_LUKS_E2E_TPM_AUTOUNLOCK_FAILED reason=qemu-launch` | not run: the last start never ran |
+| `TUNAOS_LUKS_E2E_TPM_AUTOUNLOCK_FAILED` with another `reason` | the disk did not unlock (a red run, and a valid result) |
 | neither line | not run: the run stopped before the last start |
 
 Record the run id, the image and installer digests from the
@@ -220,6 +221,9 @@ Record the run id, the image and installer digests from the
 | `marlin:gnome`, `marlin:gnome-nvidia` | unproven |
 | `skipjack:gnome`, `skipjack:gnome-hwe`, `skipjack:gnome-nvidia` | unproven |
 | `yellowfin:gnome`, `yellowfin:gnome-hwe`, `yellowfin:gnome-nvidia` | unproven |
+
+`flounder-sid:gnome-nvidia` has no cell in `e2e/editions.json`. This dispatch
+cannot test it, so it stays unproven.
 
 ## Cold/warm pair protocol
 
