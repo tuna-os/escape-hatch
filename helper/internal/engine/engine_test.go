@@ -490,15 +490,30 @@ func TestScanLinesSplitsCarriageReturns(t *testing.T) {
 
 func TestRequirement(t *testing.T) {
 	w, o := Requirement(1 << 30)
-	if w != 8<<30+1<<30 || o != 8<<30+256<<20 {
+	if w != 4<<30+5_000_000_000+1<<30 || o != 4<<30+5_000_000_000+256<<20 {
 		t.Fatalf("work %d out %d", w, o)
 	}
 	if w2, _ := Requirement(0); w2 <= 0 {
 		t.Fatal("unknown size must still require space")
 	}
-	// The website shows the same number: ceil((16 × compressed + 1.25 GiB) / 1e9).
-	w, o = Requirement(1123773934) // flounder:xfce, measured peak 14.52 GB
-	if gb := math.Ceil(float64(w+o) / 1e9); gb != 20 {
-		t.Fatalf("flounder:xfce needs %v GB, want 20", gb)
+	// Measured builds: the need stays above the peak of work dir + ISO.
+	// The website shows the same number:
+	// ceil((8 × compressed + 10 GB + 1.25 GiB) / 1e9).
+	for _, m := range []struct {
+		image            string
+		compressed, peak int64
+		gb               float64
+	}{
+		{"flounder:xfce", 1_123_773_934, 14_520_000_000, 21},
+		{"secureblue/kinoite-main-hardened", 4_517_782_217, 30_962_819_072, 48},
+		{"winblues/blue95", 5_351_284_262, 40_343_752_704, 55},
+	} {
+		w, o = Requirement(m.compressed)
+		if w+o < m.peak {
+			t.Errorf("%s needs %d, below its measured peak %d", m.image, w+o, m.peak)
+		}
+		if gb := math.Ceil(float64(w+o) / 1e9); gb != m.gb {
+			t.Errorf("%s needs %v GB, want %v", m.image, gb, m.gb)
+		}
 	}
 }

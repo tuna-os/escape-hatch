@@ -37,9 +37,9 @@ depends on evidence, not preference (`app/public/quick-start.js`):
 
 Routes 2 and 5 build the image, and so does route 4 for a cell with no
 installer pin. The page then states the free disk space that a build needs.
-The estimate is 16 times the size of the compressed image, plus 1.25 GiB,
-rounded up to whole GB. The app uses the same estimate before it downloads
-(`helper/internal/engine/space.go`). On route 4, the app downloads the
+The estimate is 8 times the size of the compressed image, plus 10 GB and
+1.25 GiB, rounded up to whole GB. The app uses the same estimate before it
+downloads (`helper/internal/engine/space.go`). On route 4, the app downloads the
 installer image of a pinned cell and builds nothing. The page states the size
 of that file, rounded up to whole GB.
 

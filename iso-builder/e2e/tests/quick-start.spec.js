@@ -523,7 +523,7 @@ test.describe("a browser build, start to cancel", () => {
     await expect(page.locator("#quick-meta")).toHaveText(new RegExp(
       `^Built in this browser tab, for 64-bit Intel and AMD PCs\\. First you choose where to save the file\\. Then this tab downloads about ${(size / 1e9).toFixed(1)} GB and builds the ISO, roughly \\d+ to \\d+ minutes on a home connection\\. Keep the tab open until it finishes\\.$`));
     // The helper's storage check (helper/internal/engine/space.go Requirement).
-    const need = Math.ceil((size * 16 + 1342177280) / 1e9);
+    const need = Math.ceil((size * 8 + 10e9 + 1342177280) / 1e9);
     await expect(page.locator("#quick-space")).toHaveText(
       `Building it needs about ${need} GB of free disk space, in this tab or in the app.`);
   });

@@ -8,29 +8,37 @@ import (
 	"github.com/tuna-os/media-writer/helper/internal/protocol"
 )
 
-// Disk model of one build, from the engine's layout (cmd/purebuild) and a
-// measured run. The peak is while the ISO is written: the work dir still
+// Disk model of one build, from the engine's layout (cmd/purebuild) and
+// measured runs. The peak is while the ISO is written: the work dir still
 // holds the EROFS live root (S) and the compressed layers (C) that become
 // the ISO's offline install source, and the ISO itself is S + C. So
 //
-//	ISO       ≈ compressed × IsoRatio
+//	ISO       ≈ compressed × IsoRatio + isoBase
 //	work peak ≈ ISO + slackWork   (efi.img, initrd, trimmed tree leftovers)
 //	out       ≈ ISO + slackOut
 //
 // and both add up when the work dir and the ISO share a disk (the usual
-// case): need ≈ 2 × compressed × IsoRatio + 1.25 GiB.
+// case): need ≈ 8 × compressed + 10 GB + 1.25 GiB.
 //
-// Measured 2026-11-29, flounder:xfce:linux/amd64 (compressed 1,123,773,934
-// bytes): live root 5.94 GB, ISO 7.234 GB (6.4 × compressed), peak work dir +
-// ISO 14.52 GB (12.9 × compressed). A UX test saw an XFCE image of 1.12 GB
-// make an 8.8 GB ISO (7.9 ×). IsoRatio 8 covers both; for flounder:xfce the
-// model asks for 19.3 GB where the peak was 14.5 GB.
+// ISO / compressed falls as images grow, so one ratio cannot fit both ends:
+//
+//	image (linux/amd64)    compressed  live root  ISO      peak     need
+//	flounder:xfce          1.12 GB     5.94 GB    7.23 GB  14.52 GB  21 GB
+//	secureblue kinoite (1) 4.52 GB     10.36 GB   15.48 GB 30.96 GB  48 GB
+//	winblues/blue95 (2)    5.35 GB     13.59 GB   19.53 GB 40.34 GB  55 GB
+//
+// flounder:xfce was measured on 2026-11-29, the others on 2026-12-31:
+// (1) kinoite-main-hardened@sha256:48e2d1a4a8d5ccf9411f01661409b1a1d6014c3d7a269378659e58d142667205
+// (2) blue95@sha256:c7edc5970b561ed18e6c924f7bc55ec0d55348e054ce173b17021dd0c5756ecd
+// The need is at least 1.34 × each measured peak. A UX test also saw an XFCE
+// image of 1.12 GB make an 8.8 GB ISO; the model allows 9.5 GB for it.
 //
 // Downloads kept from a failed try (the regcache directory) already sit on
 // the disk and become part of the work dir, so they are subtracted.
 const (
-	// IsoRatio is ISO size / compressed image size.
-	IsoRatio = 8.0
+	// IsoRatio and isoBase give the ISO size from the compressed image size.
+	IsoRatio = 4.0
+	isoBase  = int64(5_000_000_000)
 	// UnknownCompressed is assumed when a request's size is not in the catalog.
 	UnknownCompressed = int64(2500) << 20
 	slackWork         = int64(1) << 30
@@ -42,7 +50,7 @@ func Requirement(compressed int64) (work, out int64) {
 	if compressed <= 0 {
 		compressed = UnknownCompressed
 	}
-	iso := int64(float64(compressed) * IsoRatio)
+	iso := int64(float64(compressed)*IsoRatio) + isoBase
 	return iso + slackWork, iso + slackOut
 }
 

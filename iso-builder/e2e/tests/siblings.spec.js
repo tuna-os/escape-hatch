@@ -107,7 +107,7 @@ test("a pinned image on the local route asks for a build's space", async ({ page
   await expect(page.locator("#quick-space")).toHaveText(/^Building it needs about \d+ GB/);
   const gb = Number((await page.locator("#quick-space").textContent()).match(/(\d+) GB/)[1]);
   const size = targets.find((t) => t.targetKey === "bonito:kde:linux/amd64").facts.compressedSize;
-  expect(gb).toBe(Math.ceil((16 * size + 1342177280) / 1e9));
+  expect(gb).toBe(Math.ceil((8 * size + 10e9 + 1342177280) / 1e9));
 });
 
 const request = (page) => page.evaluate(() => tboxGetBuildRequest());

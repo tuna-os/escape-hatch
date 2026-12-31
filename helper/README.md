@@ -101,14 +101,21 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   `image-mismatch` when the registry no longer has it. Without this, the
   engine refused the overlay only after the whole download.
 - **Free space.** Checked before anything is downloaded. Model (see
-  `internal/engine/space.go`): ISO ≈ 8 × compressed size; the work folder
-  needs ISO + 1 GiB, the ISO folder ISO + 256 MiB, both together when they
-  share a disk (16 × compressed + 1.25 GiB). Measured on 2026-11-29 with
-  `flounder:xfce:linux/amd64` (compressed 1.124 GB): live root 5.94 GB,
-  ISO 7.234 GB, peak work folder + ISO 14.52 GB, while the ISO was written
-  (the work folder then holds the live root and the layers, about the ISO
-  size). The model asks for 19.3 GB (shown as 20 GB). A UX test saw an
-  XFCE image of 1.12 GB make an 8.8 GB ISO, which the 8 × ratio also covers.
+  `internal/engine/space.go`): ISO ≈ 4 × compressed size + 5 GB; the work
+  folder needs ISO + 1 GiB, the ISO folder ISO + 256 MiB, both together when
+  they share a disk (8 × compressed + 10 GB + 1.25 GiB). Each peak below is
+  the work folder + ISO, sampled about each second through a complete
+  `build`. All three were highest while the ISO was written (the work folder
+  then holds the live root and the layers, about the ISO size).
+
+  | Image (`linux/amd64`) | Date | Compressed | Live root | ISO | Peak | Asked |
+  |---|---|---|---|---|---|---|
+  | `flounder:xfce` | 2026-11-29 | 1.124 GB | 5.94 GB | 7.23 GB | 14.52 GB | 21 GB |
+  | `secureblue/kinoite-main-hardened` (`sha256:48e2d1a4a8d5ccf9411f01661409b1a1d6014c3d7a269378659e58d142667205`) | 2026-12-31 | 4.518 GB | 10.36 GB | 15.48 GB | 30.96 GB | 48 GB |
+  | `winblues/blue95` (`sha256:c7edc5970b561ed18e6c924f7bc55ec0d55348e054ce173b17021dd0c5756ecd`) | 2026-12-31 | 5.351 GB | 13.59 GB | 19.53 GB | 40.34 GB | 55 GB |
+
+  The request is at least 1.34 times each measured peak. A UX test saw an
+  XFCE image of 1.12 GB make an 8.8 GB ISO; the model allows 9.5 GB for it.
 - **Work folder and download cache.** `<workdir>/build-<key>`, one per
   target, under the OS user cache dir unless `--workdir` is given. The
   engine fetches through `internal/regcache`, a registry front on

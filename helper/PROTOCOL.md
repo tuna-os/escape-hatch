@@ -202,10 +202,10 @@ Error kinds with extra fields:
      change.
    - **Free space** (`storage` error, see above). The model is
      `helper/internal/engine/space.go` `Requirement`: the ISO is about
-     8 × the catalog's `compressedSize`. The work folder needs the ISO size
+     4 × the catalog's `compressedSize` plus 5 GB. The work folder needs the ISO size
      plus 1 GiB, and the ISO folder needs the ISO size plus 256 MiB. When
-     both are on the same disk, the sum applies: 16 × `compressedSize` plus
-     1.25 GiB. Downloads kept from an earlier try are already on the disk,
+     both are on the same disk, the sum applies: 8 × `compressedSize` plus
+     10 GB plus 1.25 GiB. Downloads kept from an earlier try are already on the disk,
      so the helper subtracts them. The website shows the same number.
 
    `--image REF [SIGNER]` builds a custom image, one that is not in the
