@@ -200,8 +200,9 @@ wait_guest 900 installed ||
 sleep 90
 shot installed-boot
 guest bootc status --format json > "$ev/bootc-status.json"
-# The stick boots permissive; the installed system must not.
-[ "$(guest getenforce)" = Enforcing ] ||
+# The stick boots permissive; the installed system must not. Debian has no
+# SELinux, so there is nothing to check there.
+! guest command -v getenforce > /dev/null || [ "$(guest getenforce)" = Enforcing ] ||
   { echo "::error::the installed system does not enforce its security policy"; exit 1; }
 guest getent passwd proof
 guest "getent shadow proof | grep -q '^proof:[$]'" ||
