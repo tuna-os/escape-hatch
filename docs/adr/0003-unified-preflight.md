@@ -8,7 +8,7 @@
 ## Context
 
 Each app and engine has some checks of its own. They do not share a result, no
-app asks about a backup, and some failures show late
+app records a backup confirmation, and some failures show late
 ([#715](https://github.com/tuna-os/escape-hatch/issues/715)).
 
 ## Decision
@@ -25,6 +25,12 @@ Before the first change, an app makes one JSON result:
 - `summary`: what will change, what is kept, how to go back, what a power loss
   does.
 - `verdict`: `ready` or `blocked`.
+
+A refusal about the target image uses the id of what failed:
+
+- no trusted signer signed it: `system-state`;
+- the registry or the image catalog cannot be read: `network`;
+- it has no build for this computer: `architecture`.
 
 The schema refuses `ready` unless all of these are true:
 
@@ -47,32 +53,41 @@ A change that an older reader cannot accept needs a new `schemaVersion`.
 
 ## Checks today
 
-Read from the source at `1c664177`. This table is no proof that a check works
-on hardware. "Missing" means that we found no such check.
+Read from the source at `1c664177`. These tables are no proof that a check works
+on hardware. "Missing" means that we found no such check. They cover a change
+to this computer's own disk or startup. Writing a USB stick and the Windows
+trial VM are not in them.
 
 ### Windows and macOS
 
-The macOS app installs only on a listed Mac with Apple silicon
-(`HardwareGate`). The `MacMove` checks and notes belong to the move flow. That
+A release of the macOS app installs on no Mac today, because it has no
+installer backend (`missingBackend`). A build with a backend installs only on a
+listed Mac with Apple silicon (`HardwareGate`). "(dev)" marks what only such a
+build reaches. The `MacMove` checks and notes belong to the move flow. That
 flow starts only in the E2E Drive mode (`MoveLaunch`), so a user does not see
 them today. No app screen calls `SpacePlanner`.
 
+On Windows, a new-volume install shrinks C: early (`makeNewVolume`). Before
+that it checks BitLocker, an earlier attempt, room and the recovery key. The
+engine's `checkSystem` (administrator rights, UEFI), the image download, its
+signature check and the hardware and ESP checks come after the shrink.
+
 | Id | Windows (`windows/app`) | macOS (`macos/`) |
 |---|---|---|
-| `esp-space` | `checkPhase2ESPSpace` refuses composefs images that do not fit (#715). ostree images are not checked | Missing. `SpacePlanner` sets a fixed ESP size |
-| `disk-space` | `checkInstallSpace`, `checkLinuxRoom` | `SpacePlanner` (`MacMove`) |
-| `encryption` | BitLocker: refused while it encrypts or decrypts, when the channel lacks support, and for "Replace Windows" outside the test mode; recovery key notice | `filevault-on` note (`MacMove`) |
-| `secure-boot` | `secureBootChainVerdict`, `validatePlatformConfig` | recoveryOS walkthrough; Startup Security notes (`MacMove`) |
-| `architecture` | `assess` refuses 32-bit Windows. ARM64 Windows passes it, and no other refusal was found | `HardwareGate` model list; `MacClassifier` (`MacMove`) |
-| `ram` | Reported; limits the trial VM only. No install refusal found | Missing |
-| `network` | The image is downloaded before the first change | Missing as a preflight |
-| `wifi` | Missing as a known-problem check; `assessStagedHardware` compares devices with the image's drivers | `broadcom-wifi` note (`MacMove`) |
-| `gpu` | `gpuSteeringFindings`, `assessStagedHardware` | Missing |
+| `esp-space` | `checkPhase2ESPSpace` refuses composefs images that do not fit (#715), and an ESP that it cannot read. It needs a preloaded image. ostree images are not checked before the first change; `setupSignedChain` checks the deployer files later | Missing. `SpacePlanner` sets a fixed ESP size |
+| `disk-space` | `checkInstallSpace`, `checkLinuxRoom`; the image's minimum disk size (`checkDiskSizeWith`); room for a new volume (`newVolumeRoomRefusal`) | (dev) the backend asks for a size; its own checks are not in this repository. `SpacePlanner` (`MacMove`) |
+| `encryption` | BitLocker: refused while it encrypts or decrypts, and for "Replace Windows" outside the test mode; recovery key notice. A channel without BitLocker support is refused in the app, `assess` and `--managed`, not in plain `install`. A new volume needs a fully encrypted C:. TPM2 unlock of the Linux disk is refused, and so is a missing or unusable passphrase | `filevault-on` note (`MacMove`). (dev) the encryption option is disabled |
+| `secure-boot` | `secureBootChainVerdict`; a warning when the firmware `db` cannot be read. The systemd-boot trust check (`validatePlatformConfig`) runs in the app only | Missing before the change: the recoveryOS walkthrough comes after it. Startup Security notes (`MacMove`) |
+| `architecture` | The setup program accepts only x64-compatible Windows, so ARM64 Windows passes. The 32-bit refusal of `assess` tests the build of the app, so it cannot fire in a 64-bit build | (dev) `HardwareGate` model list. `MoveEligibility` refuses an unknown generation, M3, and M4 or later (`MacMove`) |
+| `ram` | `assess` reports it. No install refusal found | Missing |
+| `network` | The image is downloaded and its signature checked before the first change, and a failure refuses. Not so for a new volume, or for an image that the build does not preload | Missing as a preflight for the Mac install |
+| `wifi` | Missing as a known-problem check. `assessStagedHardware` compares devices with the preloaded image's drivers and can refuse; an image that it cannot inspect is only a warning | `broadcom-wifi` note (`MacMove`). (dev) model cautions |
+| `gpu` | `gpuSteeringFindings`, `assessStagedHardware`, with the same limit | Missing as a check. (dev) model cautions |
 | `firmware` | UEFI required | Boot disk checks (`MacMove`) |
-| `power` | Battery state is reported. No refusal found | Missing |
-| `system-state` | An uninstall entry of another product is refused. Pending restart and hibernation are reported; no refusal found for them | Local snapshot note (`MacMove`) |
-| backup | Missing | Missing |
-| summary | Disclosures only. No common summary | Missing as a common summary |
+| `power` | `assess` reports battery state. No battery refusal found. Unreadable power settings are refused (`recordPriorPowerState`) | Missing as a check. (dev) a keep-plugged-in line once the backend runs |
+| `system-state` | Refused: no administrator rights, Windows older than 10 1809 (setup program), organization policy (`gatePolicy`), an existing install (`leaseNewInstall`), an untrusted state folder, an image that fails its signature check (`checkCatalogImage`), an uninstall entry of another product. `assess` reports a pending restart and hibernation; no refusal found for them | Organization policy can turn off the install (`ManagedPolicy`). No installer backend. (dev) only images with a trusted signer are offered (`isOfferable`); refused without admin rights or when the backend does not start. `MacMove`: refused below macOS 13.5 on Apple silicon, in a virtual Mac outside Drive mode, or when that is unknown; local snapshot note |
+| backup | Missing | No record or confirmation. (dev) a model caution says to back up, with an "I have read this" switch |
+| summary | Disclosures only, no common summary. The confirmation says "no repartitioning, nothing deleted" also for "Replace Windows" and a new volume, which repartition | (dev) a plan page. No common summary |
 
 ### Linux
 
@@ -101,16 +116,19 @@ means every route except **loader**.
 | `disk-space` | **convert**: too little space is refused (`check_free_space`; a dry run skips it). Without reflink, `bootc-rebase` refuses without `--force`, and `bootc-migrate` asks. Low container storage is a warning. Other routes: missing | Refused from the image size (`Free space`); a warning when a size is unknown |
 | `encryption` | **convert** with systemd-boot: a disk that TPM2 unlocks gets a notice, and the unlock is handed over. **back**: `/boot` on LUKS is refused when the ESP has no systemd-boot. **swap**, **re-base**, **loader**: missing | A LUKS root with an unencrypted `/boot` is accepted. Refused: LUKS without it, LVM on LUKS, an encrypted `/boot`, an encrypted separate `/home` |
 | `secure-boot` | **convert** with systemd-boot, and **back**: the target boot loader is checked (`enforce_target_bootloaders`). It refuses only when the loader's Microsoft signer is identified, the firmware `db` is read, and the `db` does not trust that signer. An unknown signer or an unread `db` is only a warning. **convert** also gives a notice about MOK enrolment, and refuses a target with its own shim when `mokutil` is not installed. **swap**, **re-base**, **loader**: missing | The same loader check as **back**, with the same limits |
-| `architecture` | The list of systems is not filtered by architecture. The registry scan reads the image for this architecture, but on a bootc host a failed scan is only a warning. All image routes: a target with no devicetree is refused on a devicetree host | As for a bootc host, but an image that cannot be scanned stops the run |
+| `architecture` | The list of systems is not filtered by architecture. All image routes: `verify_target` refuses an image index with no build for this computer (`resolve_image_digests`); a single manifest, not an index, is not checked there. A target with no devicetree for this board is refused on a devicetree host. A failed registry scan: **re-base** refuses it as an unknown base (`gate_cross_base`, unless `--accept-cross-base` or `--force`); on **convert**, **swap** and **back** it is only a warning | The same index refusal, with the same limit, and the same devicetree check. An image that cannot be scanned stops the run |
 | `ram` | Missing | Missing |
-| `network` | Missing as a preflight. Failures are classified after they happen | Missing as a preflight. The image scan needs the registry before the first change |
+| `network` | No separate network check and no connection test. All image routes: an implicit early refusal, because `verify_target` reads the image manifest from the registry and fetches the Bootables catalog before the first change. **loader**: missing | The same implicit refusal. The image scan also needs the registry before the first change |
 | `wifi` | All image routes: missing as a known-problem check. `hardware::check_and_gate` compares devices with the image's drivers and firmware, and refuses a blocking gap. A target that it cannot inspect is only a warning. **loader**: missing | The same check |
 | `gpu` | All image routes: the same device check, with the same limit. **loader**: missing. NVIDIA steering refuses nothing; it orders or labels the offered images: in the app (`_ohio_nvidia_fits` in `linux/tunaos_media_writer/migrate.py`) and in the `bootc-migrate` wizard (`steer_to_ohio_nvidia`) | The same device check, and the same steering in the app |
 | `firmware` | **convert**: legacy BIOS is refused (`legacy_bios_refusal`); NVRAM that is not writable is a notice, and GRUB2 is used. **back**: legacy BIOS is refused. **loader**: refused without UEFI, writable NVRAM or an ESP (`--force` overrides). **swap**, **re-base**: missing | Legacy BIOS is refused (`Boot mode`) |
 | `power` | Missing | Missing |
-| `system-state` | All image routes: a target of another OS family is refused (`cross_family`). **convert**: refused outside a bootc deployment, or with a pending ostree transaction; `bootc-rebase` also refuses an image that is not composefs-capable. **swap**: refused when the computer did not start from composefs; the same `bootc-rebase` image refusal. **re-base**: refused outside an ostree deployment, with a pending transaction, or for another or unknown base (`gate_cross_base`). **back**: refused when the computer did not start from composefs, when an ostree deployment is already there, or when the target has no bootc or no bootupd. **loader**: refused with no deployment | Refused: a running package manager or a pacman lock (`Package transaction`), a read-only root (`Root writable`), an unsupported root filesystem, a btrfs top-level root, an LVM root, an ostree deployment that is already there, a target of another OS family, a target with no bootc or no bootupd |
+| `system-state` | All image routes: `image_signature::verify_target` refuses, before the first change, an image that no trusted signer signed. It also refuses an unreadable registry or catalog (`network`) and an index with no build for this computer (`architecture`). `--force` does not override it. Only `BOOTC_MIGRATE_ALLOW_UNSIGNED` does (an unreadable registry or a missing build is then only a warning there), and the app never sets it. **loader** does not call it: with `--from-image`, it can take the systemd-boot binary from an image whose signature is not checked. All image routes: a target of another OS family is refused (`cross_family`). **convert**: refused outside a bootc deployment, or with a pending ostree transaction; `bootc-rebase` also refuses an image that is not composefs-capable. **swap**: refused when the computer did not start from composefs; the same `bootc-rebase` image refusal. **re-base**: refused outside an ostree deployment, with a pending transaction, or for another or unknown base (`gate_cross_base`). **back**: refused when the computer did not start from composefs, when an ostree deployment is already there, when the target has no bootc or no bootupd, when `podman` is not installed (`--force` does not override this), or for an unfinished boot transaction that it cannot resume. **loader**: refused with no deployment; with no systemd-boot binary and no `--from-image`, it fails only after it copied the kernels to the ESP. All routes need root. **convert** and **back** refuse a second run at the same time | The same signature check. Refused: no root rights, a second run at the same time, an unfinished boot transaction that it cannot resume, `podman` not installed, a running package manager or a pacman lock (`Package transaction`), a read-only root (`Root writable`), an unsupported root filesystem, a btrfs top-level root, an LVM root, an ostree deployment that is already there, a target of another OS family, a target with no bootc or no bootupd |
 | backup | Missing | Missing |
 | summary | Review and confirm screens in the app. No common summary | The same screens, and a printed report. No common summary |
+
+The app also offers no move when the organization policy turns it off or cannot
+be read, or does not allow the image (`system-state`).
 
 ## Not done
 
