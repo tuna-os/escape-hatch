@@ -202,11 +202,11 @@ Error kinds with extra fields:
      change.
    - **Free space** (`storage` error, see above). The model is
      `helper/internal/engine/space.go` `Requirement`: the ISO is about
-     8 × the catalog's `compressedSize`. The work folder needs the ISO size
-     plus 1 GiB, and the ISO folder needs the ISO size plus 256 MiB. When
-     both are on the same disk, the sum applies: 16 × `compressedSize` plus
-     1.25 GiB. Downloads kept from an earlier try are already on the disk,
-     so the helper subtracts them. The website shows the same number.
+     8 × the catalog's `compressedSize` for the first 2 GiB and 4 × the rest.
+     The work folder needs the ISO size plus 1 GiB, and the ISO folder needs
+     the ISO size plus 256 MiB. When both are on the same disk, the sum
+     applies. Downloads kept from an earlier try are already on the disk, so
+     the helper subtracts them. The website shows the same number.
 
    `--image REF [SIGNER]` builds a custom image, one that is not in the
    catalog. `REF` and `SIGNER` are as for `check-image` (item 7). First the
@@ -226,8 +226,8 @@ Error kinds with extra fields:
    the registry of `REF`, `https://ghcr.io` or `https://quay.io`.
    The live overlay carries the installer. Thus the result starts the system
    to try it, and has an installer only if the image has its own. An app must
-   not call it an installer (#1000; the Linux and macOS apps follow this, the
-   Windows app does not yet).
+   not call it an installer (#1000; the Linux, macOS and Windows apps follow
+   this).
 
    `--bootables OWNER/ID` builds the image of a Bootables listing (item 8).
    The helper emits the `bootables` event, and then does the same steps as

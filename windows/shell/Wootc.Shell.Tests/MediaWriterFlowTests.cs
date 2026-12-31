@@ -568,6 +568,22 @@ public sealed class MediaWriterFlowTests : IDisposable
         Assert.DoesNotContain(launcher.Runs, run => run.Subcommand[0] == "write");
     }
 
+    // The helper adds no live overlay, so no installer, to an image that is not
+    // in the catalog (helper/PROTOCOL.md, `build`).
+    [Fact]
+    public async Task OnlyABootablesImageMayHaveNoInstaller()
+    {
+        var flow = Flow(BootablesHelper());
+        flow.OpenLink(LaunchLink.Parse(BazziteLink));
+        await flow.LoadAsync();
+        await flow.LinkCheck.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.True(flow.SelectedImage!.MayLackInstaller);
+        Assert.All(flow.Images.Where(image => image.Bootables is null), image => Assert.False(image.MayLackInstaller));
+        var system = new HelperSystem("vanilla-os", "Vanilla OS", "", "github.com/Vanilla-OS", "vanilla.iso", 1);
+        Assert.False((flow.SelectedImage with { Bootables = null, System = system }).MayLackInstaller);
+    }
+
     [Fact]
     public async Task ABootablesLinkIsCheckedThenSelectedButNeverWrittenByItself()
     {
