@@ -149,6 +149,8 @@ owner would be open to all. Use one of the three ways above instead.
 - "Move this computer" from Windows and macOS still installs with
   `bootc install`. A change to the installer image as the payload must wait
   until tunaOS publishes one (`windows/docs/status.md`, `macos/ROADMAP.md`).
+- The [five-person newcomer test](docs/newcomer-test.md) on real computers is
+  not run.
 
 History: `windows/` is tuna-os/wootc, `macos/` is tuna-os/bootsahi,
 `iso-builder/` is tuna-os/iso-builder and `bootc-migrate/` is
