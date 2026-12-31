@@ -16,6 +16,8 @@ var vmProbeBootSector []byte
 
 const vmProbeMarker = "WOOTC_WHPX_BOOTSECTOR_EXECUTED"
 
+const vmWHPXAccelerator = "whpx,kernel-irqchip=off"
+
 // newVMProbeCommand keeps the guest runtime in its authenticated bundle but
 // runs QEMU from disposable state. Windows may write compatibility caches
 // relative to the current directory; those files must not land in qemuDir().

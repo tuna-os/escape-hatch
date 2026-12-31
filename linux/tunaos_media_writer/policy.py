@@ -50,19 +50,21 @@ Runner = Callable[[list[str]], "tuple[int, bytes]"]
 class Policy:
     disable_migrate: bool = False
     disable_write_media: bool = False
-    # Catalog ids and exact image refs; None sets no limit.
+    # Catalog ids, their Bootables listings and exact image refs; None sets no limit.
     allowed_images: frozenset[str] | None = None
     default_image: str = ""
     unreadable: bool = False
 
-    def allows(self, image_id: str, ref: str) -> bool:
+    def allows(self, image_id: str, ref: str, listing: str = "") -> bool:
         if self.allowed_images is None:
             return True
-        return any(value and value in self.allowed_images for value in (image_id, ref))
+        return any(value and value in self.allowed_images for value in (image_id, ref, listing))
 
-    def preselects(self, image_id: str, ref: str) -> bool:
-        """DefaultImage names this catalog id, and the policy allows it."""
-        return bool(image_id) and image_id == self.default_image and self.allows(image_id, ref)
+    def preselects(self, image_id: str, ref: str, listing: str = "") -> bool:
+        """DefaultImage names this catalog id or listing, and the policy
+        allows it."""
+        named = bool(self.default_image) and self.default_image in (image_id, listing)
+        return named and self.allows(image_id, ref, listing)
 
 
 _UNREADABLE = Policy(disable_migrate=True, disable_write_media=True, unreadable=True)

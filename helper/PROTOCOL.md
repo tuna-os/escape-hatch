@@ -98,7 +98,8 @@ Error kinds with extra fields:
    ```
    {"event":"catalog",...,"generatedAt":"2026-12-22T06:00:00Z",
     "targets":[{...,"tested":"untested","testNote":"No test has installed ...","variant":"NVIDIA"}],
-    "withheld":[{"id":"hummingbird:gnome:linux/amd64","note":"It failed ..."}]}
+    "withheld":[{"id":"hummingbird:gnome:linux/amd64","note":"It failed ..."}],
+    "unoffered":[{"image":"ghcr.io/tuna-os/wolffish:tuna","platform":"linux/amd64"}]}
    ```
 
    - `tested`: `passed` or `untested`. Absent when the snapshot has no test
@@ -112,6 +113,9 @@ Error kinds with extra fields:
    - `withheld`: targets that failed their last test or have a known defect.
      They are not in `targets`. An app never offers them; `build --target`
      refuses them with a `usage` error.
+   - `unoffered`: TunaOS images that no target installs. `build --bootables`
+     and `build --image` refuse them with a `usage` error, although
+     `check-image` passes. An app refuses them after the check.
    - `generatedAt`: when the snapshot was made.
 
    To make a USB stick, an app lists an untested target like any other, with
@@ -202,11 +206,11 @@ Error kinds with extra fields:
      change.
    - **Free space** (`storage` error, see above). The model is
      `helper/internal/engine/space.go` `Requirement`: the ISO is about
-     8 × the catalog's `compressedSize`. The work folder needs the ISO size
-     plus 1 GiB, and the ISO folder needs the ISO size plus 256 MiB. When
-     both are on the same disk, the sum applies: 16 × `compressedSize` plus
-     1.25 GiB. Downloads kept from an earlier try are already on the disk,
-     so the helper subtracts them. The website shows the same number.
+     8 × the catalog's `compressedSize` for the first 2 GiB and 4 × the rest.
+     The work folder needs the ISO size plus 1 GiB, and the ISO folder needs
+     the ISO size plus 256 MiB. When both are on the same disk, the sum
+     applies. Downloads kept from an earlier try are already on the disk, so
+     the helper subtracts them. The website shows the same number.
 
    `--image REF [SIGNER]` builds a custom image, one that is not in the
    catalog. `REF` and `SIGNER` are as for `check-image` (item 7). First the
@@ -224,6 +228,14 @@ Error kinds with extra fields:
    `--flatpaks default` adds no Flatpaks to a custom image. A custom image
    has no live overlay and no qualification. The request's `registry` is
    the registry of `REF`, `https://ghcr.io` or `https://quay.io`.
+   The live overlay carries the installer. Thus the result starts the system
+   to try it, and has an installer only if the image has its own. The
+   `signature` event says this with `"installer":false`, and the `bootables`
+   event of a listing says it with the same field. `installer` is true only
+   when the helper adds the installer to such an image. An app must call the
+   result an installer only when the field is true. A false or missing field
+   means that the app must not (#1000). The Linux, macOS and Windows apps
+   read the field.
 
    `--bootables OWNER/ID` builds the image of a Bootables listing (item 8).
    The helper emits the `bootables` event, and then does the same steps as
@@ -320,8 +332,10 @@ Error kinds with extra fields:
    ```
    {"event":"signature","image":"ghcr.io/owner/name:latest","signedBy":"owner/name",
     "signedByUrl":"https://github.com/owner/name","branch":"main","method":"keyless",
-    "signedDigest":"sha256:...","platformDigest":"sha256:..."}
+    "signedDigest":"sha256:...","platformDigest":"sha256:...","installer":false}
    ```
+
+   `installer` is explained under `build --image` (item 3).
 
    A key signer adds the key fields, and `method` is `key`:
 
@@ -329,7 +343,7 @@ Error kinds with extra fields:
    {"event":"signature","image":"ghcr.io/ublue-os/bluefin:stable","signedBy":"ublue-os/bluefin",
     "signedByUrl":"https://github.com/ublue-os/bluefin","branch":"main","method":"key",
     "keyPath":"cosign.pub","keyUrl":"https://raw.githubusercontent.com/ublue-os/bluefin/refs/heads/main/cosign.pub",
-    "keySha256":"...","signedDigest":"sha256:...","platformDigest":"sha256:..."}
+    "keySha256":"...","signedDigest":"sha256:...","platformDigest":"sha256:...","installer":false}
    ```
 
    Show `signedBy` as the repository that signed the image. For a key,
@@ -468,7 +482,8 @@ Error kinds with extra fields:
 
    ```
    {"event":"bootables","listing":"ublue-os/bazzite","name":"Bazzite","variant":"GNOME",
-    "displayName":"Bazzite GNOME","image":"ghcr.io/ublue-os/bazzite:stable","digest":"sha256:..."}
+    "displayName":"Bazzite GNOME","image":"ghcr.io/ublue-os/bazzite:stable","digest":"sha256:...",
+    "installer":false}
    ```
 
    `image` is the entry's `image` and `tag`. `digest` is the digest in
@@ -492,14 +507,18 @@ Error kinds with extra fields:
      the catalog names.
 
    `listings` emits every listing that this item does not refuse without
-   `--platform`, project by project in the order of the site:
+   `--platform`, project by project in the order of the site. With
+   `--all-platforms` it also emits the listings that have only an `arm64`
+   build. `architectures` names the builds that this item does not refuse:
+   `["amd64"]`, `["arm64"]` or `["amd64","arm64"]`. Pass the one for the
+   stick as `--platform` to `check-image` and `build`:
 
    ```
    {"event":"listings","listings":[{"listing":"ublue-os/bazzite","name":"Bazzite","variant":"",
     "displayName":"Bazzite","summary":"...","variantNote":"...","desktop":"kde","desktopName":"KDE Plasma",
     "base":"Fedora","family":"universal-blue","familyName":"Universal Blue","familySummary":"...",
     "experimental":false,"recommended":true,"logo":"https://raw.githubusercontent.com/...",
-    "logoDark":"","color":"#8a2be2"}]}
+    "logoDark":"","color":"#8a2be2","architectures":["amd64","arm64"]}]}
    ```
 
    The catalog gets the same check, with the same errors. Servers and base
@@ -508,6 +527,52 @@ Error kinds with extra fields:
    `raw.githubusercontent.com`; an app still checks what it downloads. `color`
    is `#rrggbb` or `""`. The list only shows what there is: when the user
    picks a listing, run `check-image --bootables` before step 2.
+
+   `moves` emits the Move catalog (`../catalog/catalog.json`, built into
+   the helper) joined with the Bootables catalog. It takes no filter for an
+   app or a computer, so every app gets the same list. All three apps read
+   it: they take `displayName` (not for TunaOS systems), `logo`,
+   `logoDark`, `color` and `preview`. The Linux app applies them to the
+   systems of its own bundled catalog, by `id`. The Windows app applies an
+   item to a system that its engine offers only when `id`, `listing` and the
+   `windows-x86_64` `imageRef` all match. The macOS app does the same with the
+   entries of its bundled catalog and the `macos-arm64` `imageRef`. A name
+   does not change there during a review or an install.
+
+   ```
+   {"event":"moves","moves":[{"id":"bluefin","listing":"ublue-os/bluefin","noListing":"",
+    "name":"Bluefin Classic","desktopName":"GNOME","distinguisher":"","base":"Universal Blue (Fedora)",
+    "description":"...",
+    "platforms":{"windows-x86_64":{"imageRef":"...","status":"green","evidence":{"ref":"https://...","date":"2026-08-22"}},
+     "macos-arm64":{"imageRef":"...","verified":false},
+     "linux":{"imageRef":"...","proven":[{"host":"bootc","ref":"https://..."}]}},
+    "listed":{"displayName":"Bluefin","logo":"https://raw.githubusercontent.com/...","logoDark":"",
+     "color":"#3550ec","signer":"ublue-os/bluefin","architectures":["amd64","arm64"],"preview":false}}]}
+   ```
+
+   There is one item for each entry that is not `held`, in the order of the
+   catalog. The catalog gets the same check as for `listings`, with the same
+   errors.
+
+   - `id`, `listing`, `noListing`, `name`, `desktopName`, `distinguisher`,
+     `base` and `description` come from the Move catalog. A field that the
+     entry does not have is `""`.
+   - `platforms` has only the platforms of the entry, each with its
+     `imageRef` and its test result as recorded: `status` and `evidence`
+     (Windows), `verified` and `evidence` (macOS), and `proven` for each
+     kind of host (Linux). `evidence` and `proven` are absent when nothing
+     is recorded. The helper does not merge or rank results.
+   - `listed` comes from the Bootables catalog. It is `null` when the entry
+     has no listing, the catalog has no such listing, or has it two times. A
+     listing that this item refuses is still described. `displayName`,
+     `logo`, `logoDark` and `color` follow the rules of `listings`. `signer`
+     is written as for `--signed-by` (`OWNER/REPO[@BRANCH]`), or
+     `OWNER/REPO@BRANCH:PATH` for a key. It is `""` when the catalog names
+     no signer that the helper accepts. `architectures` are the processor
+     types. `preview` is the listing's `experimental`.
+
+   `listed` is for display only. It does not change which signer a build or
+   a move trusts.
 
 9. `systems` and `system --id ID [--out PATH]`: systems of the Bootables
    catalog that are not bootc images, such as Ubuntu Core Desktop and
@@ -669,7 +734,9 @@ tunaos-media-writer://build?bootables=ublue-os%2Fbazzite
   - a listing whose image signature does not pass;
   - any link during a build or a write;
   - on Windows, any `bootables` link when the organization sets
-    `AllowedImages` or the brand hides the custom image field;
+    `AllowedImages` or the brand names its own `catalog`;
+  - on Windows, any `bootables` link on an ARM PC, because the Windows app
+    does not yet pass `--platform` (tuna-os/escape-hatch#946);
   - on macOS, any `bootables` link when the organization sets
     `DisableWriteMedia`, as for a `target` link, or sets `AllowedImages`, as
     on Windows.
@@ -698,7 +765,8 @@ tunaos-media-writer://build?system=vanilla-os
   does not come from TunaOS, where the installer comes from, and the `note`.
   The user still picks the drive and confirms the erase.
 - An app whose choice of systems is limited by policy or by its brand refuses
-  this link, like a `bootables` link, and does not list these systems.
+  this link and does not list these systems. On Windows that is when the
+  organization sets `AllowedImages` or the brand hides the custom image field.
 
 | | Scheme registration | A link while the app runs |
 |---|---|---|
@@ -725,7 +793,9 @@ tunaos-media-writer://migrate?image=ohio
 
 - `image` is a migrate-catalog entry id (the `id` of a
   `catalog/catalog.json` entry, e.g. `ohio`, `bazzite`,
-  `yellowfin-gnome`) or a full OCI ref with a tag
+  `yellowfin-gnome`), the entry's Bootables `listing` (`OWNER/ID` in the
+  form `--bootables` takes, e.g. `ublue-os/bazzite`; the Linux and Windows
+  apps) or a full OCI ref with a tag
   (`ghcr.io/tuna-os/ohio:stable`), URL-encoded in the link. An entry id
   matches `[a-z0-9][a-z0-9._-]*`. An OCI ref has the shape `cell` takes
   above, with a tag and no `@sha256:`, at most 1024 characters, no `..`,
@@ -749,8 +819,8 @@ tunaos-media-writer://migrate?image=ohio
 - Refused, with a visible message and nothing selected:
   - anything that is not `tunaos-media-writer://migrate` with exactly
     one `image`;
-  - an entry id the migrate catalog does not offer, or an OCI ref that
-    names no offered system;
+  - an entry id or listing the migrate catalog does not offer, or an OCI
+    ref that names no offered system;
   - any `digest`, also a blank one, and any OCI ref with `@sha256:`;
   - more than one `switch`, or an unknown `switch` value (for a blank or
     bare parameter, see "Opening the app on a target");

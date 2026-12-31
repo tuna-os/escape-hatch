@@ -24,6 +24,26 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 
 ## [Unreleased]
 
+### Fixed
+
+- The image that the migrated system boots has the SELinux labels of its own
+  policy. It had none, so a target that enforces SELinux stopped at boot with
+  `Failed to allocate manager object` (#1115).
+- The tool needs no `curl` to reach the registry, so it runs on a migrated
+  system that has none, such as Debian (#1114). It reads the proxy variables
+  as `curl` does, SOCKS proxies included.
+- The initrd rebuild no longer needs room for two initrds on the ESP. It
+  builds in `/var/tmp`. If the finished files do not fit on the ESP, the
+  migration stops before it changes the ESP (#1115).
+- A run of Phase 5 over an earlier one keeps the old boot entries until the new
+  one is written. An interrupted run is not taken as complete: Phase 5 is
+  skipped only if it left its completion mark after its last step. An earlier
+  release left no mark, so Phase 5 runs once more over its entries (#1115).
+- A move from a package system now starts through a firmware entry with the
+  new system's `NAME`, not the old system's (for example "Fedora" after a move
+  to Bonito, #975). `commit --apply` deletes the old system's entry when it can identify it, and the
+  plan names that entry.
+
 ### Security
 
 - Every move now checks who signed the target image before it downloads the
@@ -53,6 +73,13 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 - A move from a package-based host takes the default target of the new system.
   Before, a move from Fedora Cloud to a desktop image started without the
   desktop (#974).
+- A re-base with `bootc-rebase` from an OSTree system to another OS family no
+  longer fails with `Operation not permitted` when it writes its reports. They
+  are now in `/var/lib/bootc-rebase/` (#912).
+- The same re-base now schedules `/.autorelabel`, when the SELinux policy type
+  changes, before the new deployment becomes read-only. Before, this came too
+  late, so the step could only warn and skip the relabel. This fix is unproven
+  (#912).
 
 ### Fixed (composefs -> ostree boot transaction, #912)
 

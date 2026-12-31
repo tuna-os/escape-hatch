@@ -31,17 +31,6 @@ pub fn scan_target_capabilities_with_retries(
         match scan::scan_target_image(target_image) {
             Ok(c) => return Some(c),
             Err(e) => {
-                // A missing `curl` is not going to appear between attempts.
-                // Retrying it burns the whole backoff window and buries the
-                // real cause under a "after N attempts" preamble that reads
-                // like a network fault.
-                if !is_retryable_scan_error(&e) {
-                    eprintln!(
-                        "Warning: could not scan target image for {purpose} ({e:#}); \
-                         this failure will not resolve on retry. Proceeding without it."
-                    );
-                    return None;
-                }
                 if attempt < SCAN_ATTEMPTS {
                     std::thread::sleep(scan_retry_delay(attempt));
                 }
@@ -75,14 +64,6 @@ fn total_backoff_secs() -> u64 {
     (1..SCAN_ATTEMPTS)
         .map(|a| scan_retry_delay(a).as_secs())
         .sum()
-}
-
-/// Whether a scan failure could plausibly succeed on a later attempt.
-///
-/// Transport failures (no route yet, DNS not up, a timeout) are retryable.
-/// A missing `curl` binary is not — no amount of waiting installs it.
-fn is_retryable_scan_error(err: &anyhow::Error) -> bool {
-    !format!("{err:#}").contains("is curl installed")
 }
 
 /// What cross-base planning could establish about this re-base.
@@ -413,7 +394,7 @@ pub fn parse_booted_deployment_root(admin_status_stdout: &str) -> Result<PathBuf
 /// Physical `/var` shared by every deployment in `deployment_root`'s
 /// stateroot. An OSTree deployment root does not contain its own `/var`;
 /// prepare-root bind-mounts `<stateroot>/var` there at boot.
-fn shared_var_dir(deployment_root: &Path) -> Result<PathBuf> {
+pub(crate) fn shared_var_dir(deployment_root: &Path) -> Result<PathBuf> {
     let deploy_dir = deployment_root
         .parent()
         .context("deployment root has no parent deploy directory")?;
@@ -565,27 +546,6 @@ impl EtcPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A missing `curl` cannot fix itself between attempts. Retrying it wastes
-    /// the backoff window and buries the real cause under an "after N
-    /// attempts" preamble that reads like a network fault — which is how
-    /// bootc-migrate#187 stayed misdiagnosed as unreachable-registry.
-    #[test]
-    fn a_missing_curl_is_not_retried_but_a_transport_failure_is() {
-        let missing_curl = anyhow::anyhow!(
-            "could not execute `curl` to probe https://ghcr.io/v2/ (is curl installed in this image?)"
-        );
-        assert!(!is_retryable_scan_error(&missing_curl));
-
-        for transient in [
-            "curl probe to https://ghcr.io/v2/ failed: Could not resolve host",
-            "curl probe to https://ghcr.io/v2/ failed: Connection timed out",
-            "unexpected status from https://ghcr.io/v2/: 503",
-        ] {
-            let e = anyhow::anyhow!("{transient}");
-            assert!(is_retryable_scan_error(&e), "should retry: {transient}");
-        }
-    }
 
     /// The window has to be wide enough for a cold guest's network to come up.
     /// The flat 2s x 3 it replaced covered only ~4s.

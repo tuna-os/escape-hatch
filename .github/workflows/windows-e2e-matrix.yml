@@ -8,7 +8,7 @@ name: E2E matrix (hosted)
 # The tier and the mode go into the run title. The release evidence grader
 # (tools/release/matrix-evidence.py, #240) reads them from the run, because
 # the runs API does not return workflow_dispatch inputs. PR runs are a fixed,
-# four-cell TunaOS smoke set; manual dispatch keeps its selectable matrix.
+# six-cell TunaOS smoke set; manual dispatch keeps its selectable matrix.
 run-name: "E2E matrix (${{ inputs.tier || 'smoke' }}, ${{ inputs.gui_install && 'gui' || 'script' }}${{ inputs.grep && format(', grep={0}', inputs.grep) || '' }})"
 
 on:
@@ -76,6 +76,8 @@ jobs:
               'recovery-image-pull-win11pro',
               'recovery-bcd-arming-win11pro',
               'recovery-deploy-failure-win11pro',
+              'el10-gnome-win11pro-bootc-backend',
+              'fedora-gnome-win11pro-btrfs-bootc-backend',
           }
           cases = []
           for line in open('tests/e2e/matrix.tsv'):
@@ -110,6 +112,8 @@ jobs:
                   continue
               # filesystem=<fs> opt (#35): forces wootc.filesystem= for the cell.
               fs = ''
+              # backend=bootc opt (docs/adr/0001), test only.
+              backend = ''
               fault = ''
               firmware_db = ''
               gui_install = False
@@ -118,6 +122,8 @@ jobs:
               for o in opts.split(','):
                   if o.startswith('filesystem='):
                       fs = o.split('=', 1)[1]
+                  if o.startswith('backend='):
+                      backend = o.split('=', 1)[1]
                   if o.startswith('fault='):
                       fault = o.split('=', 1)[1]
                   # firmware_db=<cell> (#322): the Secure Boot db the VM's
@@ -141,6 +147,7 @@ jobs:
                   'phase3': 'phase3=on' in opts,
                   'offline': 'offline=on' in opts,
                   'filesystem': fs,
+                  'backend': backend,
                   'fault_inject': fault,
                   'firmware_db': firmware_db,
                   'gui_install': gui_install,
@@ -181,9 +188,10 @@ jobs:
       phase3: ${{ matrix.phase3 }}
       offline: ${{ matrix.offline }}
       filesystem: ${{ matrix.filesystem }}
+      backend: ${{ matrix.backend }}
       fault_inject: ${{ matrix.fault_inject }}
       firmware_db: ${{ matrix.firmware_db }}
-      gui_install: ${{ (inputs.gui_install || matrix.firmware_db == 'none' || matrix.gui_install) && matrix.bitlocker != 'on' && (matrix.filesystem == '' || matrix.replace_windows) && !matrix.offline }}
+      gui_install: ${{ (inputs.gui_install || matrix.firmware_db == 'none' || matrix.gui_install) && matrix.bitlocker != 'on' && (matrix.filesystem == '' || matrix.replace_windows) && !matrix.offline && matrix.backend == '' }}
       replace_windows: ${{ matrix.replace_windows }}
       windows_style: ${{ matrix.windows_style }}
       windows_language: ${{ matrix.windows_language }}
@@ -208,6 +216,8 @@ jobs:
       #
       # ALWAYS on the firmware_db=none cell (#322): its pass is the app's own
       # refusal, which the scripted OEM path never runs.
+      #
+      # NEVER on a backend=bootc cell: the app has no backend switch.
       #
       # NEVER on the offline axis: the GUI path needs the guest network
       # (the native package and \\host.lan share), and --offline refuses it.

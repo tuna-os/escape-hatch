@@ -57,6 +57,10 @@ func TestCheckImageBootables(t *testing.T) {
 	if s["event"] != "signature" || s["signedBy"] != imagesigtest.Repo || s["method"] != "keyless" || s["image"] != customRef || s["platformDigest"] != d {
 		t.Fatalf("signature event: %d %v", code, evs)
 	}
+	// No live overlay, so no installer (#1000): apps must not call it one.
+	if b["installer"] != false || s["installer"] != false {
+		t.Fatalf("installer flag: %v %v", b, s)
+	}
 	if len(site.UserAgents) != 2 || !strings.HasPrefix(site.UserAgents[0], "tunaos-media-helper/") {
 		t.Fatalf("user agents %v", site.UserAgents)
 	}

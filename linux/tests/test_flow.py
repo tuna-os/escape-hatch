@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from tunaos_media_writer import protocol, strings
@@ -16,6 +18,7 @@ from tunaos_media_writer.flow import (
     error_text,
     stage_for_phase,
 )
+from tunaos_media_writer.protocol import parse_event
 
 DRIVE = protocol.Drive("usb-1", "/dev/sdb", "Stick", 16_000_000_000, "usb", True)
 SOURCE = Source(label="GNOME on Kitten", save_name="tunaos-yellowfin-gnome.iso", target_id="yellowfin:gnome:linux/amd64")
@@ -401,6 +404,48 @@ def test_fail_with_keeps_the_whole_event_and_choose_another():
 LISTED = protocol.Bootables(listing="ublue-os/bazzite", display_name="Bazzite GNOME",
                             image="ghcr.io/ublue-os/bazzite:stable", digest=DIGEST)
 SIGNED = protocol.Signature(image="ghcr.io/ublue-os/bazzite:stable", signed_by="ublue-os/bazzite")
+
+
+def test_only_an_image_without_the_live_overlay_may_have_no_installer():
+    """`build --bootables` and `build --image` add no installer
+    (helper/PROTOCOL.md): their texts must not promise one."""
+    path = "/tmp/build-request.json"
+    request = {"schemaVersion": 1, "image": "x"}
+    system = protocol.System(id="s", name="Core")
+    installs = [
+        Source(label="t", save_name="t.iso", target_id="t"),
+        Source(label="c", save_name="c.iso", target_id="t", cell=CELL),
+        Source.from_system(system),
+        Source.from_request(path, {**request, "customImage": False}),
+        Source.from_request(path, {**request, "customImage": True, "cell": CELL}),
+    ]
+    tries = [
+        Source.from_bootables(LISTED, SIGNED),
+        Source.from_image(SIGNED, "ublue-os/bazzite"),
+    ]
+    assert all(s.medium_text is strings.INSTALLER_TEXT for s in installs)
+    assert all(s.medium_text is strings.TRY_TEXT for s in tries)
+    assert not any(s.from_tunaos for s in tries)
+    # Every text differs, so no screen falls back to the installer wording.
+    assert all(a != b for a, b in zip(strings.INSTALLER_TEXT, strings.TRY_TEXT, strict=True))
+    error = protocol.Error("engine", "It stopped.")
+    assert error_text(error, installs[0])[0] == strings.INSTALLER_TEXT.failed
+    assert error_text(error, tries[0])[0] == strings.TRY_TEXT.failed
+
+
+@pytest.mark.parametrize("reported, installer", [(True, True), (False, False), (None, False)])
+def test_the_helper_says_whether_a_listing_or_typed_image_is_an_installer(reported, installer):
+    """The `installer` flag of the `bootables` event (a listing) and of the
+    `signature` event (a typed image); a helper without it adds none."""
+    flag = {} if reported is None else {"installer": reported}
+    listed = parse_event(json.dumps({"event": "bootables", "listing": "a/b", "displayName": "B",
+                                     "image": "ghcr.io/a/b:latest", "digest": DIGEST, **flag}))
+    signed = parse_event(json.dumps({"event": "signature", "image": "ghcr.io/a/b:latest", "signedBy": "a/b", **flag}))
+    for source in (Source.from_bootables(listed, signed), Source.from_image(signed, "a/b")):
+        assert source.may_lack_installer is not installer
+        assert source.medium_text is (strings.INSTALLER_TEXT if installer else strings.TRY_TEXT)
+        assert not source.from_tunaos  # an installer on it does not make it TunaOS
+        assert source.os_name == source.label
 
 
 def test_source_from_bootables():

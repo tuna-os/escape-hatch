@@ -3,6 +3,10 @@ name: Windows VM runtime (test-signed)
 # Builds wootc-vm-runtime.zip, the QEMU and helper bundle that the app needs to
 # open the Linux window (#953). It signs with a key made for this run and keeps
 # the ZIP as a short-lived artifact. It publishes nothing: no release ships it.
+# A Windows job then installs it, boots a probe boot sector with TCG, and records
+# whether the hosted runner can do the same with WHPX. Another has the real
+# helper prepare a persistent Linux disk under WHPX, boots that disk with no
+# display after a pass, and records both results with pictures of the screen.
 
 on:
   # Pull requests reach this workflow through pr.yml.
@@ -24,6 +28,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -64,6 +70,7 @@ jobs:
           # A skipped test also passes.
           grep -q -- '--- PASS: TestRealArchive' "$RUNNER_TEMP/real-archive.log"
       - uses: actions/upload-artifact@v7.0.2
+        id: upload
         with:
           name: wootc-vm-runtime-test-signed-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -72,3 +79,165 @@ jobs:
             ${{ runner.temp }}/helper-SHA256SUMS
           if-no-files-found: error
           retention-days: 7
+
+  windows-probe:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: windows/app/go.mod
+          cache: false
+      # By ID, so a re-run of this job alone still finds the build's artifact.
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          path: ${{ runner.temp }}/bundle
+      - name: Install the bundle with the app's own installer
+        working-directory: windows/app
+        env:
+          WOOTC_TEST_RUNTIME_ARCHIVE: ${{ runner.temp }}/bundle/wootc-vm-runtime.zip
+          WOOTC_TEST_RUNTIME_INSTALL_DIR: ${{ runner.temp }}/installed
+        run: |
+          $env:WOOTC_TEST_RUNTIME_PUBLIC_KEY = (Get-Content -Raw "$env:RUNNER_TEMP/bundle/public.hex").Trim()
+          go test ./internal/runtimebundle -run '^TestRealArchive$' -count=1 -v | Tee-Object "$env:RUNNER_TEMP/real-archive.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # A skipped test also passes.
+          if (-not (Select-String -Quiet -SimpleMatch '--- PASS: TestRealArchive ' "$env:RUNNER_TEMP/real-archive.log")) { throw 'TestRealArchive did not run' }
+      - name: Require the TCG execution probe
+        working-directory: windows/app
+        env:
+          WOOTC_TEST_QEMU_RUNTIME: ${{ runner.temp }}/installed/qemu
+        run: |
+          $env:WOOTC_TEST_ARTIFACT_PUBLIC_KEY = (Get-Content -Raw "$env:RUNNER_TEMP/bundle/public.hex").Trim()
+          go test . -run '^TestVMExecutionProbeRealQEMU$' -count=1 -v | Tee-Object "$env:RUNNER_TEMP/tcg.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Select-String -Quiet -SimpleMatch '--- PASS: TestVMExecutionProbeRealQEMU ' "$env:RUNNER_TEMP/tcg.log")) { throw 'the TCG probe did not run' }
+      - name: Record the WHPX execution probe
+        working-directory: windows/app
+        env:
+          WOOTC_TEST_QEMU_RUNTIME: ${{ runner.temp }}/installed/qemu
+          WOOTC_TEST_WHPX_RECEIPT: ${{ runner.temp }}/whpx.json
+        run: |
+          $env:WOOTC_TEST_ARTIFACT_PUBLIC_KEY = (Get-Content -Raw "$env:RUNNER_TEMP/bundle/public.hex").Trim()
+          go test . -run '^TestVMExecutionProbeRealQEMUWHPX$' -count=1 -v | Tee-Object "$env:RUNNER_TEMP/whpx.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Select-String -Quiet -SimpleMatch '--- PASS: TestVMExecutionProbeRealQEMUWHPX ' "$env:RUNNER_TEMP/whpx.log")) { throw 'the WHPX probe did not run' }
+      # Reads the host only: it enables no feature and restarts nothing.
+      - name: Write the host receipt
+        if: ${{ !cancelled() }}
+        env:
+          WHPX_RESULT: ${{ runner.temp }}/whpx.json
+        run: |
+          $whpx = if (Test-Path $env:WHPX_RESULT) { Get-Content -Raw $env:WHPX_RESULT | ConvertFrom-Json } else { @{ status = 'not run' } }
+          $feature = try { "$((Get-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform).State)" } catch { "unreadable: $_" }
+          $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+          $computer = Get-CimInstance Win32_ComputerSystem
+          $disks = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3')
+          # The app's default VM disks (40 + 40 GiB) and its 8 GiB Windows reserve.
+          $needed = 88GB
+          $receipt = [ordered]@{
+            whpx = $whpx
+            hypervisor_platform_feature = $feature
+            processor = [ordered]@{
+              name = $cpu.Name
+              virtualization_firmware_enabled = $cpu.VirtualizationFirmwareEnabled
+              second_level_address_translation = $cpu.SecondLevelAddressTranslationExtensions
+              vm_monitor_mode_extensions = $cpu.VMMonitorModeExtensions
+              hypervisor_present = $computer.HypervisorPresent
+            }
+            ram_gib = [math]::Round($computer.TotalPhysicalMemory / 1GB, 1)
+            free_gib = @($disks | ForEach-Object { [ordered]@{ volume = $_.DeviceID; free = [math]::Round($_.FreeSpace / 1GB, 1) } })
+            vm_disks_need_gib = $needed / 1GB
+            a_volume_has_room = [bool]($disks | Where-Object { $_.FreeSpace -ge $needed })
+          }
+          $json = $receipt | ConvertTo-Json -Depth 4
+          Set-Content -Path "$env:RUNNER_TEMP/vm-host-receipt.json" -Value $json
+          Write-Output $json
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '### Hosted Windows VM probe', '```json', $json, '```'
+      - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: wootc-vm-host-receipt-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/vm-host-receipt.json
+          if-no-files-found: error
+          retention-days: 14
+
+  # Report only for the guest: the preparation and boot outcomes are in the
+  # receipt. It claims no desktop: a person has to open the pictures. A harness
+  # error or a skipped test fails the job.
+  windows-prepare:
+    needs: build
+    runs-on: windows-latest
+    # p95 is not known: the job is new. The test stops the helper after 60
+    # minutes and watches three boots for up to 24, and the rest covers the download,
+    # the install and the build.
+    timeout-minutes: 110
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: windows/app/go.mod
+          cache: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          path: ${{ runner.temp }}/bundle
+      - name: Pick the volume with the most free space
+        run: |
+          $disk = Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | Sort-Object FreeSpace -Descending | Select-Object -First 1
+          $drive = $disk.DeviceID.TrimEnd(':')
+          Add-Content -Path $env:GITHUB_ENV -Value "VM_DRIVE=$drive", "VM_ROOT=${drive}:\wootc"
+      - name: Install the bundle with the app's own installer
+        working-directory: windows/app
+        env:
+          WOOTC_TEST_RUNTIME_ARCHIVE: ${{ runner.temp }}/bundle/wootc-vm-runtime.zip
+        run: |
+          $env:WOOTC_TEST_RUNTIME_INSTALL_DIR = $env:VM_ROOT
+          $env:WOOTC_TEST_RUNTIME_PUBLIC_KEY = (Get-Content -Raw "$env:RUNNER_TEMP/bundle/public.hex").Trim()
+          go test ./internal/runtimebundle -run '^TestRealArchive$' -count=1 -v | Tee-Object "$env:RUNNER_TEMP/real-archive.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # A skipped test also passes.
+          if (-not (Select-String -Quiet -SimpleMatch '--- PASS: TestRealArchive ' "$env:RUNNER_TEMP/real-archive.log")) { throw 'TestRealArchive did not run' }
+      - name: Prepare a persistent disk with the real helper under WHPX, then boot it
+        working-directory: windows/app
+        env:
+          WOOTC_TEST_PREPARE_RECEIPT: ${{ runner.temp }}/vm-prepare-receipt.json
+        run: |
+          $env:WOOTC_TEST_PREPARE_DRIVE = $env:VM_DRIVE
+          $env:WOOTC_TEST_ARTIFACT_PUBLIC_KEY = (Get-Content -Raw "$env:RUNNER_TEMP/bundle/public.hex").Trim()
+          go test . -run '^TestVMPrepareRealHelperWHPX$' -count=1 -v -timeout 85m | Tee-Object "$env:RUNNER_TEMP/prepare.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Select-String -Quiet -SimpleMatch '--- PASS: TestVMPrepareRealHelperWHPX ' "$env:RUNNER_TEMP/prepare.log")) { throw 'the helper preparation did not run' }
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '### VM helper preparation and boot under WHPX', '```json', (Get-Content -Raw $env:WOOTC_TEST_PREPARE_RECEIPT), '```'
+      # Logs, boot pictures and the receipt only: never a disk or the account
+      # input file.
+      # Copied to one root: upload-artifact rejects paths that share none.
+      - name: Collect the helper logs and boot pictures
+        if: always()
+        run: |
+          $logs = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/vm-prepare-logs"
+          if ($env:VM_ROOT) { Get-ChildItem "$env:VM_ROOT/vm/*.log", "$env:VM_ROOT/vm/*-boot-*.png" -ErrorAction SilentlyContinue | Copy-Item -Destination $logs }
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: wootc-vm-prepare-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/vm-prepare-logs/*-builder.log
+            ${{ runner.temp }}/vm-prepare-logs/*-serial.log
+            ${{ runner.temp }}/vm-prepare-logs/*-builder-error.log
+            ${{ runner.temp }}/vm-prepare-logs/*-boot-error.log
+            ${{ runner.temp }}/vm-prepare-logs/*-boot-*.png
+            ${{ runner.temp }}/vm-prepare-receipt.json
+          if-no-files-found: warn
+          retention-days: 14

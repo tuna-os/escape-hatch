@@ -36,6 +36,9 @@ The tool updates the ownership table. It refuses to overwrite a brand.
 The new image starts as `experimental`. Use the beta channel in a test VM.
 Do not set it to `green` until the full chain passes with retained evidence.
 A brand can use existing image IDs instead of a private catalog.
+The Windows USB writer offers every Bootables system to a brand with no
+`catalog` in `brand.json`, also with a private `images.json`. To offer only
+your own systems there, name their IDs in `catalog`.
 An invalid catalog causes an error. It does not select another distro.
 
 ## Identity fields

@@ -303,6 +303,7 @@ echo CONTINUED
 @test "the guest diagnostic is one bounded read-only call, for the native shell only" {
     timeout_block
     [ "$(grep -c '^GUEST timeout=30$' "$CALLS")" -eq 1 ]
+    grep -q 'LastBootUpTime' "$CALLS"
     [ "$(grep -Ec '(Set|New|Remove|Stop|Restart|Start|Clear)-[A-Z]' "$CALLS")" -eq 0 ]
     # An engine's command line decides its role and is never printed.
     [ "$(grep 'Write-Output' "$CALLS" | grep -c CommandLine)" -eq 0 ]
@@ -321,6 +322,10 @@ drive_loop() {
 from pathlib import Path
 import sys
 source = Path(sys.argv[1]).read_text()
+# The baseline is taken before the install directive is written.
+base = source.index('    gui_guest_boot_baseline')
+assert base < source.index("WriteAllText('C:")
+print(source[base:source.index('\n', base)])
 start = source.index('    local drive_deadline drive_state=""')
 print(source[start:source.index('    # The arm must be observable', start)])
 PYBLOCK
@@ -328,7 +333,9 @@ PYBLOCK
 set -Eeuo pipefail
 trap '\''echo "ABORTED: $BASH_COMMAND"'\'' ERR
 source "$REPO_ROOT/tests/e2e/lib/result-runner.sh"
+source "$REPO_ROOT/tests/e2e/lib/qga-transport.sh"
 source "$REPO_ROOT/tests/e2e/lib/gui-native.sh"
+wootc_qga_boot_configure "$REPO_ROOT/tests/e2e/windows-boot-receipt.py"
 if [ "${STANDARD_USER:=true}" = true ]; then source "$REPO_ROOT/tests/e2e/lib/standard-user.sh"; fi
 SCRIPT_DIR="$REPO_ROOT/tests/e2e" RUN_ID=run-1 IMAGE_REF=img
 drive_directive_id=0123456789abcdef0123456789abcdef
@@ -338,7 +345,8 @@ STANDARD_USER_PROMPTS=1 STANDARD_USER_SID=S
 passes=0
 deadline_in() { echo "DEADLINE $1" >> "$CALLS"; }
 past_deadline() { [ "$passes" -lt "${PASSES:-2}" ] || return 0; passes=$((passes + 1)); echo PASS >> "$CALLS"; return 1; }
-sleep() { :; }
+# Time passes on the host as the loop sleeps.
+sleep() { SECONDS=$((SECONDS + ${1:-0})); }
 qga_probe() { return 0; }
 qga_read() {
     case "$1" in
@@ -354,7 +362,19 @@ qga_read() {
         *) return 1 ;;
     esac
 }
-qga_powershell() { return 1; }
+qga_powershell() {
+    local id
+    case "$1" in
+        *LastBootUpTime*)
+            echo BOOT >> "$CALLS"
+            id="${BOOT-134000000000000000}"
+            [ "$passes" -eq 0 ] || id="${BOOT_NOW-$id}"
+            [ -n "$id" ] || return 42
+            printf "{\"schemaVersion\":1,\"os\":\"Windows_NT\",\"bootId\":\"%s\"}" "$id" ;;
+        *Stopwatch*) [ -n "${UPTIME-0}" ] || return 42; printf "%s\r\n" "${UPTIME-0}" ;;
+        *) return 1 ;;
+    esac
+}
 standard_user_answer_uac() { :; }
 infra_fail() { echo "INFRA $*"; }
 fail() { echo "PRODUCT $*"; }
@@ -469,6 +489,47 @@ exit_record() {
     drive_loop STATE='{"schemaVersion":1}'
     [ "$status" -eq 1 ]
     [[ "$(grep '^::warning::GUI drive timeout:' <<< "$output")" == *'rejected=19 bytes'* ]]
+}
+
+# Run 52997036289 waited 30 minutes on a report from before the app and engine
+# were gone. A restart of the guest ends the loop instead.
+@test "a guest restart before the done screen ends the drive loop and names it" {
+    report=$(drive_report progress true)
+    report=${report/'"progressStep":""'/'"progressStep":"Downloading 5%"'}
+    for state in "$report" ""; do
+        drive_loop STATE="$state" BOOT_NOW=134000006000000000 PASSES=30
+        [ "$status" -eq 1 ]
+        [[ "$output" != *ABORTED* && "$output" != *CONTINUED* && "$output" != *PRODUCT* ]]
+        [ "$(grep -c '^PASS$' "$CALLS")" -le 4 ]
+        line=$(grep '^::warning::' <<< "$output")
+        [ "$(wc -l <<< "$line")" -eq 1 ]
+        [[ "$line" == *restart*'2025-08-18T14:13:20Z'*'2025-08-18T14:23:20Z'* ]]
+        [[ "$(grep '^INFRA' <<< "$output")" == *restart*'2025-08-18T14:13:20Z'*'2025-08-18T14:23:20Z'* ]]
+        [ -z "$state" ] || [[ "$line" == *'Downloading 5%25'* ]]
+        [ "$(tail -1 "$CALLS")" = CAPTURE ]
+        [ ! -e "$BATS_TEST_TMPDIR/storage/flake-verdict.txt" ]
+    done
+}
+
+# No baseline, no answer, the same boot, or a boot time that only moved with
+# the guest clock (uptime longer than the wait): the deadline stands.
+@test "an unproven restart keeps the drive loop running to its deadline" {
+    moved=134000006000000000
+    for case in "BOOT=134000000000000000" "BOOT=" "BOOT_NOW=" "BOOT_NOW=$moved UPTIME=" \
+        "BOOT_NOW=$moved UPTIME=86400" "BOOT_NOW=not-a-time"; do
+        # shellcheck disable=SC2086
+        drive_loop STATE="$(drive_report progress true)" PASSES=7 $case
+        [ "$status" -eq 1 ]
+        [[ "$output" != *ABORTED* && "$output" != *'nexpected guest restart'* ]]
+        [ "$(grep -c '^PASS$' "$CALLS")" -eq 7 ]
+        grep -q '^::warning::GUI drive timeout:' <<< "$output"
+    done
+}
+
+@test "a report that still changes costs no boot query after the baseline" {
+    drive_loop LIVE=1 STATE="$(drive_report progress true)" BOOT_NOW=134000006000000000 PASSES=7
+    [ "$status" -eq 1 ]
+    [ "$(grep -c '^BOOT$' "$CALLS")" -eq 1 ]
 }
 
 @test "the drive loop logs progressStep only when it changes" {

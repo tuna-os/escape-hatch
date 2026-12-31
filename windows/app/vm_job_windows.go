@@ -46,8 +46,13 @@ func ownVMProcess(cmd *exec.Cmd) (io.Closer, error) {
 
 // Suspend before the child can open a disk, assign ownership, then resume.
 // A crash before assignment may leave an inert process, never an unowned writer.
-func vmProcessAttributes() *syscall.SysProcAttr {
-	return &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_SUSPENDED}
+func vmProcessAttributes() *syscall.SysProcAttr { return vmSysProcAttr(vmHelperStartup()) }
+
+// vmDesktopProcessAttributes starts the QEMU that opens the desktop window.
+func vmDesktopProcessAttributes() *syscall.SysProcAttr { return vmSysProcAttr(vmDesktopStartup()) }
+
+func vmSysProcAttr(s vmStartup) *syscall.SysProcAttr {
+	return &syscall.SysProcAttr{HideWindow: s.HideWindow, CreationFlags: s.CreationFlags}
 }
 func resumeVMPrimaryThread(pid uint32) error {
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0)

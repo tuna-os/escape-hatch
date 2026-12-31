@@ -115,6 +115,14 @@ final class HelperEventDecodingTests: XCTestCase {
         }
     }
 
+    func testBootablesInstallerFlagIsOptional() throws {
+        for (field, expected) in [(#","installer":true"#, true), (#","installer":false"#, false), ("", false)] {
+            let line = #"{"event":"bootables","listing":"a/b","displayName":"B","image":"ghcr.io/a/b:latest""# + field + "}"
+            guard case .bootables(let listed) = try HelperEvent.parse(line: line) else { return XCTFail("not bootables") }
+            XCTAssertEqual(listed.installer == true, expected, line)
+        }
+    }
+
     func testByteAtATime() {
         var stream = HelperEventStream()
         var events: [HelperEvent] = []

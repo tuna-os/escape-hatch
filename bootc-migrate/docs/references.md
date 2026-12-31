@@ -97,7 +97,7 @@ Organized by the milestone it feeds (see ROADMAP.md).
 |---|---|---|
 | bootc releases | <https://github.com/bootc-dev/bootc/releases/> | cfs CLI drift arrives here first |
 | composefs-native tracking | <https://github.com/bootc-dev/bootc/issues/1190> | format/CLI direction |
-| composefs-rs releases | crates.io `composefs`/`composefs-oci` | NativeStore dependency floor |
+| composefs-rs releases | crates.io `composefs`/`composefs-boot`/`composefs-oci` | NativeStore dependency floor |
 | ostree composefs tracking | <https://github.com/ostreedev/ostree/issues/2867> | legacy-side integration |
 | greenboot-rs | <https://github.com/fedora-iot/greenboot-rs> | health-check contract for #22/#26 |
 | sdbootutil news | <https://news.opensuse.org/tag/sdbootutil/> | sd-boot/FDE migration practice |

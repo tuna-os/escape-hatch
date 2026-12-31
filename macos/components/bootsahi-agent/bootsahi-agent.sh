@@ -2,8 +2,8 @@
 # bootsahi-agent — D1 first-boot agent for the "bootsahi" bootstrap image.
 #
 # Reads install-config.json (written by the Bootsahi macOS app onto the ESP)
-# and drives `bootc install to-filesystem` via fisherman (or, on Apple silicon
-# with BOOTSAHI_INSTALL_BACKEND=bootc, directly; docs/adr/0001) — NOT
+# and drives `bootc install to-filesystem` via fisherman (or, with
+# BOOTSAHI_INSTALL_BACKEND=bootc, directly; docs/adr/0001) — NOT
 # `bootc install to-disk`, which is debug/QEMU-only (see D0's make-payload.sh /
 # test-payload.sh). By the time this agent runs, the asahi-installer backend
 # has already partitioned the disk (stub macOS, ESP, root partition); fisherman
@@ -165,7 +165,7 @@ main() {
     if ! backend=$(bootsahi_install_backend "$(bootsahi_platform)"); then
         exit 1
     fi
-    if [ "$backend" = "bootc" ] && ! bootc_preflight "$cfg"; then
+    if [ "$backend" = "bootc" ] && ! bootc_preflight "$cfg" "$(bootsahi_platform)"; then
         exit 1
     fi
 

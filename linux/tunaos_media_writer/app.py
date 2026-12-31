@@ -4,17 +4,22 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
+from collections.abc import Callable
 
 from gi.repository import Gio, GLib
 
 from . import APP_ID, VERSION, launch, strings
 from .controller import Controller
-from .flow import Flow, Step
+from .flow import Flow
 from .helper import HelperMissing, find_helper
 from .host import Host
 from .migrate import MigrateFlow
 from .migrate_controller import MigrateController
-from .modes import Mode, Modes
+from .modes import Modes
+from .policy import Policy, load
+from .router import Router
+from .rules import Rules
 from .udisks import UDisks
 from .window import Adw, MainWindow, about, install_css
 
@@ -26,7 +31,8 @@ def work_dir() -> str:
 
 
 class Application(Adw.Application):
-    def __init__(self) -> None:
+    def __init__(self, load_policy: Callable[[], Policy] = load) -> None:
+        """load_policy: tests pass their own, to never read the host's /etc."""
         # Unique (the GApplication default): launching again while the app
         # runs, e.g. a second link from the browser, forwards that command
         # line to the running instance's do_command_line.
@@ -55,6 +61,8 @@ class Application(Adw.Application):
                 f"{launch.SCHEME}://{launch.ACTION}?system=ID | "
                 f"{launch.SCHEME}://{launch.MIGRATE_ACTION}?image=ID]",
         )
+        self._load_policy = load_policy
+        self.router: Router | None = None
         self.fake_helper: str | None = None
         self.base_url: str | None = None
         self.flow: Flow | None = None
@@ -78,66 +86,14 @@ class Application(Adw.Application):
         self.activate()
         target = options.lookup_value("target", None)
         if target is not None:
-            self.open_link(target.get_string(), launch.target_id)
+            self.router.open_target(target.get_string())
         migrate = options.lookup_value("migrate", None)
         if migrate is not None:
-            self.open_migrate(migrate.get_string(), launch.migrate_image)
+            self.router.open_migrate(migrate.get_string())
         uris = options.lookup_value(GLib.OPTION_REMAINING, None)
         for uri in uris.unpack() if uris is not None else []:
-            self.open_uri(uri)
+            self.router.open_uri(uri)
         return 0
-
-    def open_uri(self, uri: str) -> None:
-        """A tunaos-media-writer:// link: build goes to the writer (a
-        target, a Bootables listing or another system), migrate to "Move this computer".
-        Anything else is refused, visibly."""
-        try:
-            action = launch.action_from_uri(uri)
-        except launch.LinkError as exc:
-            self.controller.details.append(str(exc))
-            self.flow.link_rejected()
-            return
-        if action == launch.MIGRATE_ACTION:
-            self.open_migrate(uri, launch.migrate_from_uri)
-        else:
-            self.open_link(uri, launch.link_from_uri)
-
-    def open_migrate(self, value: str, parse) -> None:
-        """A migrate link or --migrate value: remember the image, open
-        "Move this computer", and let the probe resolve it to an offer."""
-        try:
-            link = parse(value)
-            if isinstance(link, str):
-                link = launch.MigrateLink(link)
-        except launch.LinkError as exc:
-            self.controller.details.append(str(exc))
-            self.flow.link_rejected()
-            return
-        if self.migrate_flow.busy or self.flow.step is Step.PROGRESS:
-            self.flow.link_busy()
-            return
-        self.migrate_controller.open_link(link.image, link.switch)
-        self.modes.set(Mode.MIGRATE)
-
-    def open_link(self, value: str, parse) -> None:
-        try:
-            link = parse(value)
-            if isinstance(link, str):  # --target ID
-                link = launch.Link(target=link)
-        except launch.LinkError as exc:
-            self.controller.details.append(str(exc))
-            self.flow.link_rejected()
-            return
-        if self.migrate_flow.busy:
-            self.flow.link_busy()
-            return
-        self.modes.set(Mode.WRITE)
-        if link.bootables:
-            self.controller.open_bootables(link.bootables)
-        elif link.system:
-            self.controller.open_system(link.system)
-        else:
-            self.flow.open_target(link.target, link.cell, link.digest)
 
     def do_startup(self) -> None:
         Adw.Application.do_startup(self)
@@ -155,7 +111,8 @@ class Application(Adw.Application):
         if self.window is not None:
             self.window.present()
             return
-        self.flow = flow = Flow()
+        rules = Rules()
+        self.flow = flow = Flow(rules=rules)
         if self.fake_helper:
             argv, udisks = [self.fake_helper], None
         else:
@@ -165,11 +122,22 @@ class Application(Adw.Application):
                 argv = ["tunaos-media-helper"]  # spawning fails → "installation is incomplete"
             udisks = UDisks.connect()
         self.controller = Controller(flow, argv, udisks, work_dir(), self.base_url)
-        self.modes = Modes()
-        self.migrate_flow = MigrateFlow()
-        self.migrate_controller = MigrateController(self.migrate_flow, Host())
+        self.modes = Modes(rules, flow.turned_off)
+        self.migrate_flow = MigrateFlow(rules=rules)
+        self.migrate_controller = MigrateController(self.migrate_flow, Host(), helper_argv=argv)
         self.window = MainWindow(self, flow, self.controller, self.modes, self.migrate_flow, self.migrate_controller)
+        self.router = Router(rules, flow, self.controller, self.modes, self.migrate_flow, self.migrate_controller)
         self.window.present()
+        threading.Thread(target=self._read_policy, args=(rules,), daemon=True).start()
+
+    def _read_policy(self, rules: Rules) -> None:
+        """Off the main thread: load() waits for commands on the host."""
+        try:
+            policy = self._load_policy()
+        except Exception as exc:  # noqa: BLE001 - whatever it is, do not widen what is allowed
+            print(f"policy: {exc}", file=sys.stderr)
+            policy = Policy(disable_migrate=True, disable_write_media=True, unreadable=True)
+        GLib.idle_add(lambda: rules.load(policy) or GLib.SOURCE_REMOVE)
 
     def do_shutdown(self) -> None:
         if self.controller is not None:

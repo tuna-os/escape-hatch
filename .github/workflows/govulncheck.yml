@@ -14,6 +14,8 @@ on:
       - helper/**
       - iso-builder/native/**
       - iso-builder/safedrives/**
+      - catalog/go.mod
+      - catalog/embed.go
       - windows/app/**
       - windows/slurp/**
       - .github/workflows/govulncheck.yml

@@ -87,7 +87,7 @@ RUN mkdir -p /out/bootsahi /out/EFI/BOOT && \
     printf 'sysloglvl=0\n' > /etc/dracut.conf.d/99-bootsahi.conf && \
     dracut --force --no-hostonly \
         --add "network kernel-modules kernel-modules-extra bootsahi" \
-        --add-drivers "xfs btrfs ext4 vfat exfat nvme ahci virtio_blk virtio_scsi virtio_net e1000e" \
+        --add-drivers "overlay xfs btrfs ext4 vfat exfat nvme ahci virtio_blk virtio_scsi virtio_net e1000e" \
         --kernel-cmdline "rd.neednet=1 ip=dhcp" \
         /out/bootsahi/initramfs.img "$KERNEL_VER" && \
     cp "/lib/modules/$KERNEL_VER/vmlinuz" /out/bootsahi/vmlinuz && \
@@ -96,7 +96,7 @@ RUN mkdir -p /out/bootsahi /out/EFI/BOOT && \
 # dracut's inst_multiple drops a missing entry with no error (the deployer
 # lost podman that way once), so assert the pieces the install needs.
 RUN for bin in bootsahi-agent fisherman podman skopeo conmon crun cosign jq sgdisk blkid \
-        partx mkfs.ext4 mkfs.xfs mkfs.vfat sfdisk wipefs chpasswd useradd qemu-ga shred \
+        partx mkfs.ext4 mkfs.xfs mkfs.btrfs mkfs.vfat sfdisk wipefs chpasswd useradd chroot fstrim qemu-ga shred \
         nmcli mount umount; do \
         lsinitrd /out/bootsahi/initramfs.img | grep -qE "(bin|libexec)/${bin}( -> .*)?$" || \
             { echo "FATAL: ${bin} missing from initramfs"; exit 1; }; \

@@ -515,6 +515,7 @@ pub fn apply_staged_etc_policy(
         }
     }
 
+    ensure_ca_store_unit(staged_etc_dir)?;
     Ok(etc_plan)
 }
 
@@ -886,6 +887,55 @@ pub fn install_firstboot_unit_as(
     Ok(())
 }
 
+/// Builds the CA store of a target that keeps it in `/var`.
+pub const CA_STORE_UNIT: &str = "bootc-migrate-ca-store.service";
+
+const CA_STORE_UNIT_TEXT: &str = "[Unit]
+Description=bootc-migrate: build the CA certificate store in /var
+ConditionPathExists=!/var/lib/ca-certificates/ca-bundle.pem
+ConditionFileIsExecutable=/usr/sbin/update-ca-certificates
+DefaultDependencies=no
+RequiresMountsFor=/var /tmp
+After=local-fs.target systemd-tmpfiles-setup.service bootc-migrate-cross-family-firstboot.service
+Before=sysinit.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/update-ca-certificates
+
+[Install]
+WantedBy=sysinit.target
+";
+
+/// openSUSE's `/etc/ssl` links into `/var/lib/ca-certificates`, which its
+/// image build fills. The move carries the source's `/var`, so that store is
+/// missing and every TLS check fails (#912). When the staged `/etc` links
+/// there, enable a unit that builds the store while it is absent.
+fn ensure_ca_store_unit(etc_dir: &Path) -> Result<()> {
+    let in_var = ["ssl/certs", "ssl/ca-bundle.pem"].iter().any(|rel| {
+        fs::read_link(etc_dir.join(rel)).is_ok_and(|target| {
+            target
+                .to_string_lossy()
+                .contains("var/lib/ca-certificates/")
+        })
+    });
+    if !in_var {
+        return Ok(());
+    }
+    let unit_dir = etc_dir.join("systemd/system");
+    let wants_dir = unit_dir.join("sysinit.target.wants");
+    fs::create_dir_all(&wants_dir)
+        .with_context(|| format!("failed to create {}", wants_dir.display()))?;
+    fs::write(unit_dir.join(CA_STORE_UNIT), CA_STORE_UNIT_TEXT)
+        .with_context(|| format!("failed to write {CA_STORE_UNIT}"))?;
+    let link = wants_dir.join(CA_STORE_UNIT);
+    remove_entry(&link)?;
+    std::os::unix::fs::symlink(format!("../{CA_STORE_UNIT}"), &link)
+        .with_context(|| format!("failed to enable {CA_STORE_UNIT}"))?;
+    println!("[phase4] enabled {CA_STORE_UNIT}: the target keeps its CA store in /var");
+    Ok(())
+}
+
 // ---- Phase 4 application (I/O) --------------------------------------------
 
 /// What the `/etc` transition learned from the mounted target while it had
@@ -1040,6 +1090,8 @@ pub fn apply_post_merge(inputs: &PostMergeInputs<'_>) -> Result<CrossFamilyRepor
         None => false,
     };
 
+    ensure_ca_store_unit(inputs.etc_dir)?;
+
     let report = CrossFamilyReport {
         host: plan.host.clone(),
         target: plan.target.clone(),
@@ -1078,6 +1130,90 @@ mod tests {
             version_id: None,
             pkg_family: None,
         }
+    }
+
+    /// #912: openSUSE keeps its CA store in /var, which the move carries
+    /// from the source, so the new system could verify no TLS peer.
+    #[test]
+    fn a_ca_store_in_var_is_rebuilt_on_the_first_boot() {
+        for (link, target, wanted) in [
+            ("ssl/certs", "../../var/lib/ca-certificates/pem", true),
+            (
+                "ssl/ca-bundle.pem",
+                "/var/lib/ca-certificates/ca-bundle.pem",
+                true,
+            ),
+            ("ssl/certs", "../pki/tls/certs", false),
+        ] {
+            let [source, current, new, staged] = [(); 4].map(|_| tempfile::tempdir().unwrap());
+            fs::create_dir_all(new.path().join("ssl")).unwrap();
+            std::os::unix::fs::symlink(target, new.path().join(link)).unwrap();
+            let plan = CrossFamilyPlan {
+                host: base("bluefin", Some("fedora")),
+                target: base("opensuse-tumbleweed", Some("suse")),
+            };
+            apply_staged_etc_policy(
+                source.path(),
+                current.path(),
+                new.path(),
+                staged.path(),
+                &plan,
+            )
+            .unwrap();
+            let units = staged.path().join("systemd/system");
+            let enabled = units.join("sysinit.target.wants/bootc-migrate-ca-store.service");
+            assert_eq!(enabled.exists(), wanted, "{link} -> {target}");
+        }
+    }
+
+    /// #912: CoreMigration and OstreeInstall merge `/etc` themselves and
+    /// reach the CA store through the post-merge steps.
+    #[test]
+    fn the_post_merge_steps_enable_the_ca_store_unit() {
+        let [etc, report] = [(); 2].map(|_| tempfile::tempdir().unwrap());
+        fs::create_dir_all(etc.path().join("ssl")).unwrap();
+        std::os::unix::fs::symlink(
+            "../../var/lib/ca-certificates/pem",
+            etc.path().join("ssl/certs"),
+        )
+        .unwrap();
+        let outcome = CrossFamilyEtcOutcome {
+            plan: CrossFamilyPlan {
+                host: base("bluefin", Some("fedora")),
+                target: base("opensuse-tumbleweed", Some("suse")),
+            },
+            etc_plan: EtcCrossFamilyPlan::default(),
+            target_passwd: String::new(),
+            target_group: String::new(),
+            target_selinux: None,
+        };
+        apply_post_merge(&PostMergeInputs {
+            etc_outcome: &outcome,
+            report_dir: report.path(),
+            etc_dir: etc.path(),
+            staged_var: StagedVar::PreviouslyStaged,
+            host_selinux: None,
+            source_passwd: "",
+            source_group: "",
+        })
+        .unwrap();
+        let enabled = etc
+            .path()
+            .join("systemd/system/sysinit.target.wants")
+            .join(CA_STORE_UNIT);
+        assert!(enabled.exists(), "{CA_STORE_UNIT} is not enabled");
+    }
+
+    /// The store is written into `/var`, so it waits for the first-boot
+    /// relabel of `/var`.
+    #[test]
+    fn the_ca_store_is_built_after_the_first_boot_relabel() {
+        let after = CA_STORE_UNIT_TEXT
+            .lines()
+            .filter_map(|line| line.strip_prefix("After="))
+            .flat_map(str::split_whitespace)
+            .any(|unit| unit == FIRSTBOOT_UNIT);
+        assert!(after, "{CA_STORE_UNIT_TEXT}");
     }
 
     fn state(

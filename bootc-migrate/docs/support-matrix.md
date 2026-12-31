@@ -38,6 +38,8 @@ Reference runs used below. The first two ran `e2e-tests.yml` in
 - `main` 51270795525: cited only for the system accounts of XFCE → GNOME (#531).
 - `main` 50270146255, 50470680719, 50608222604 and 50784732196: earlier runs,
   cited only to show where the Workstation and Aurora cells changed.
+- `main` 52846261707 (2026-12-30): a single-cell dispatch of the Fedora
+  Workstation package cell.
 
 Non-gating cells disagree between runs (image-swap, opensuse, one tunaOS
 cell each flipped). A status changes only on a new `main` run. When you
@@ -58,14 +60,13 @@ Source of truth for the table shape:
 | composefs → composefs | ImageSwap | **RED** for `dakota -> utah`; **UNPROVEN** for `dakota -> ohio` | `dakota -> utah` red on main 33891928677, green on PR 36215098705. The matrix has no `dakota -> ohio` cell; green on branch `fix/firstboot-order-cycle` (signal only) with the first-boot ordering fix (#552): 51031090479, 51039441319 |
 | ostree → ostree | OstreeDeploy | **PROVEN** | `bluefin ostree re-base` green on main 33891928677 (gating) |
 | composefs → ostree | OstreeInstall | **RED** for `dakota -> fedora-bootc`; **UNPROVEN** for `dakota -> bluefin` | `dakota -> fedora-bootc` red on main 33891928677 and on PR 36215098705, untriaged. The matrix has no `dakota -> bluefin` cell; with commit green on branch `test/linux-migration-combined` (signal only): 50983380292 |
-| package → ostree | PackageInstall | **PROVEN** (non-gating) for Fedora Cloud and Ubuntu Cloud to `fedora-bootc:43`; **RED** for Fedora Workstation to Bluefin; **PROVEN** from the Linux app for Fedora Cloud to Bonito with `undo` or `commit` | both `fedora-bootc:43` cells green on main 51069946214 (2026-12-22), 52440730114 and 52616253091 (2026-12-29), and in all 11 `main` runs that ran them from 2026-12-19 to 2026-12-29. The Workstation cell is red on main 51034481926 (2026-12-22) and 52616253091 (2026-12-29). Fedora Cloud to Bonito, moved from the app, is green on main: then `undo` 52837887212, or `commit` 52837909269 (2026-12-30) |
+| package → ostree | PackageInstall | **PROVEN** (non-gating) for Fedora Cloud and Ubuntu Cloud to `fedora-bootc:43`, and for Fedora Workstation to Bluefin; **PROVEN** from the Linux app for Fedora Cloud to Bonito with `undo` or `commit` | both `fedora-bootc:43` cells green on main 51069946214 (2026-12-22), 52440730114 and 52616253091 (2026-12-29), and in all 11 `main` runs that ran them from 2026-12-19 to 2026-12-29. The Workstation cell is green on main 52846261707 (2026-12-30), a single-cell dispatch, with mislabels under `/var/home/linuxbrew` allowed (#972); it was red on main 51034481926 (2026-12-22) and 52616253091 (2026-12-29), before that allowance. Fedora Cloud to Bonito, moved from the app, is green on main: then `undo` 52837887212, or `commit` 52837909269 (2026-12-30) |
 
 What RED means for the red pairs: nobody triaged the failure, so
 this file makes no claim about *why*. The image-swap red does not prove
 "Utah cannot boot composefs". The OstreeInstall red does not prove that the
 route has a defect. The cause of each can be the harness or the image. Triage first,
-claim after. The red Workstation cell fails its health check (see
-[testing.md](testing.md#e2e-runs-of-2026-12-28-and-2026-12-29-899)).
+claim after.
 
 Route availability by frontend (mechanism fact, not a support claim):
 
@@ -88,7 +89,7 @@ A green UEFI/ext4 row does not promote btrfs, XFS, or BIOS.
 
 | Source | Package database | Root filesystem | Boot mode | Storage stack | Status | Proof, or proof needed |
 |---|---|---|---|---|---|---|
-| Fedora Workstation | rpm | btrfs subvolume | UEFI | plain | **RED** (non-gating) | Fedora Workstation → Bluefin cell red on main 52616253091 (2026-12-29) and in every completed attempt since 51034481926 (2026-12-22); green earlier in 50270146255 and 50608222604 |
+| Fedora Workstation | rpm | btrfs subvolume | UEFI | plain | **PROVEN** (non-gating) | Fedora Workstation → Bluefin cell green on main 52846261707 (2026-12-30), with mislabels under `/var/home/linuxbrew` allowed (#972); red on main 52616253091 (2026-12-29) and earlier runs, before that allowance |
 | Fedora Cloud | rpm | btrfs subvolume | UEFI | plain | **PROVEN** (non-gating) | Fedora Cloud → `fedora-bootc:43` cell green on main 52440730114 and 52616253091 (2026-12-29) |
 | Fedora Server | rpm | XFS | UEFI | plain | **UNPROVEN** | Fedora Server → fedora-bootc cell green on `main` |
 | Ubuntu | dpkg | ext4 | UEFI | plain | **PROVEN** (non-gating) | Ubuntu Cloud → `fedora-bootc:43` cross-family cell green on main 52440730114 and 52616253091 (2026-12-29) |
@@ -133,7 +134,7 @@ promote a row.
 | CoreMigration, LVM-on-LUKS + separate `/var` | **RED** (`main`); green on a PR branch | red on main 33891928677, green on PR 36215098705 — flaky, unproven |
 | CoreMigration, encrypted `/boot` | **UNPROVEN** | E2E layout assumes unencrypted `/boot`; no code, no cell |
 | CoreMigration, btrfs-on-LUKS, Bluefin → Dakota | **PROVEN** | gating `anaconda-btrfs+crypt` cell (#167 B3) green on nightly 51034481926 |
-| CoreMigration, btrfs-on-LUKS, Utah source | **UNPROVEN** | `utah -> utah` cell (`btrfs+crypt`) added, no `main` run yet; see "Utah OSTree → Utah composefs" below |
+| CoreMigration, btrfs-on-LUKS, Utah source | **UNPROVEN** | `utah -> utah` cell (`btrfs+crypt`) added, no green `main` run yet; see "Utah OSTree → Utah composefs" below |
 | CoreMigration, detached LUKS headers | **UNPROVEN** | no code path, no cell |
 | CoreMigration, passphrase (non-TPM2) unlock | **PROVEN** | the same B3 cell has no TPM2 key slot; the harness types the passphrase over serial. Green on nightly 51034481926 |
 | LUKS of any kind on ImageSwap / OstreeDeploy | **UNPROVEN** | no cells; both rely on `bootc switch` native behavior, which no cell exercises under encryption |
@@ -223,7 +224,8 @@ a supported migration. What would promote it, in order:
 
 The same image, converted in place by CoreMigration. The TUI offers it first
 on an OSTree Utah host. Status: **UNPROVEN** — the `utah -> utah` cell has no
-`main` run.
+green `main` run. In run 53013169552 the migrated system did not boot
+([testing.md](testing.md#e2e-run-53013169552-of-utah---utah-1115)).
 
 A local run of that cell stopped after Phase 3. It staged no deployment.
 The object-store integrity check read one composefs object with `EIO`. The

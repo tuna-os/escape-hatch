@@ -24,6 +24,7 @@ RUN dnf install -y \
     efibootmgr \
     mokutil \
     cpio zstd gzip xz lz4 \
+    attr \
     && dnf clean all
 
 # ── Build fisherman statically ──────────────────────────────────────────────
@@ -40,7 +41,7 @@ WORKDIR /src/fisherman/fisherman
 RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o /fisherman ./cmd/fisherman/
 
 # The verifier uses its own ELF closure. Target images need not share this ABI.
-FROM docker.io/library/ubuntu@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db AS verifierbuilder
+FROM docker.io/library/ubuntu@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS verifierbuilder
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     autoconf automake gcc make binutils-dev libssl-dev uuid-dev gnu-efi \
     pkg-config git help2man ca-certificates && rm -rf /var/lib/apt/lists/*
@@ -62,6 +63,7 @@ COPY payload/deployer/phase2-overlay.sh /usr/libexec/wootc-phase2-overlay.sh
 COPY payload/deployer/lifecycle.sh /usr/libexec/wootc-lifecycle.sh
 COPY payload/deployer/migration-diagnostics.sh /usr/libexec/wootc-migration-diagnostics.sh
 COPY payload/deployer/flatpak-install.sh /usr/libexec/wootc-flatpak-install.sh
+COPY payload/deployer/deploy-bootc.sh /usr/libexec/wootc-deploy-bootc.sh
 COPY payload/deployer/deploy.sh /usr/bin/wootc-deploy
 RUN chmod +x /usr/bin/wootc-deploy
 
@@ -117,14 +119,14 @@ RUN printf 'sysloglvl=0\n' > /etc/dracut.conf.d/99-wootc.conf && \
 # the fallback. That is precisely the silent-drop failure this loop exists to
 # catch, so assert it here too.
 RUN for bin in wootc-json-check wootc-ntfs-state-write conmon crun podman skopeo fisherman ostree cpio sfdisk mkfs.ext4 resize2fs \
-        mkfs.xfs qemu-ga qemu-img qemu-nbd cryptsetup systemd-cryptenroll \
+        mkfs.xfs mkfs.btrfs qemu-ga qemu-img qemu-nbd cryptsetup systemd-cryptenroll \
         ntfs-3g efibootmgr mokutil \
         df sync truncate journalctl jq tee which basename date head mv find \
-        dd tr wc gzip zstd xz lz4; do \
-        lsinitrd /out/deployer-initramfs.img | grep -q "bin/${bin}$" || \
+        dd tr wc gzip zstd xz lz4 mkfs.fat partprobe fstrim chroot chmod awk gawk grep setfattr getfattr timeout; do \
+        lsinitrd /out/deployer-initramfs.img | grep -qE "bin/${bin}( -> .*)?$" || \
             { echo "FATAL: ${bin} missing from initramfs"; exit 1; }; \
     done && \
-    for module in wootc-initramfs-lib.sh wootc-phase2-overlay.sh wootc-lifecycle.sh wootc-migration-diagnostics.sh wootc-flatpak-install.sh; do \
+    for module in wootc-initramfs-lib.sh wootc-phase2-overlay.sh wootc-lifecycle.sh wootc-migration-diagnostics.sh wootc-deploy-bootc.sh wootc-flatpak-install.sh; do \
         lsinitrd /out/deployer-initramfs.img | grep -q "usr/libexec/${module}$" || \
             { echo "FATAL: deployer module ${module} missing from initramfs"; exit 1; }; \
     done && \

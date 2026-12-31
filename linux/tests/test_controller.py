@@ -403,7 +403,8 @@ def test_bootables_link_checks_then_waits_on_step_two(fake_env, run_until):
     ctl.start(FileDestination(str(out)))
     run_until(lambda: flow.step is not Step.PROGRESS)
     assert flow.step is Step.DONE, (flow.error, ctl.details)
-    assert any("build --bootables fake/known-os --out" in line for line in ctl.details)
+    platform = " --platform linux/arm64" if flow.rules.platform == "linux/arm64" else ""
+    assert any(f"build --bootables fake/known-os{platform} --out" in line for line in ctl.details)
 
 
 def test_bootables_image_signed_by_another_repository_at_build_is_not_kept(fake_env, run_until, monkeypatch):

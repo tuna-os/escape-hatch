@@ -1,6 +1,15 @@
 <UserControl x:Class="Wootc.Shell.MediaWriter.MediaWriterView" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <UserControl.Resources>
+    <!-- The Mac app's tag colours. -->
+    <Style x:Key="GoodFirstTagStyle" TargetType="TextBlock" BasedOn="{StaticResource BodyStrongTextBlockStyle}">
+      <Setter Property="Foreground" Value="{ThemeResource SystemFillColorSuccessBrush}" />
+    </Style>
+    <Style x:Key="PreviewTagStyle" TargetType="TextBlock" BasedOn="{StaticResource BodyStrongTextBlockStyle}">
+      <Setter Property="Foreground" Value="{ThemeResource SystemFillColorCautionBrush}" />
+    </Style>
+  </UserControl.Resources>
   <StackPanel Spacing="16" AutomationProperties.AutomationId="WriterPanel">
-    <TextBlock x:Name="WriterHeading" Text="Write a USB Installer" Style="{StaticResource SubtitleTextBlockStyle}" AutomationProperties.AutomationId="WriterHeading" AutomationProperties.HeadingLevel="Level2" />
+    <TextBlock x:Name="WriterHeading" Style="{StaticResource SubtitleTextBlockStyle}" AutomationProperties.AutomationId="WriterHeading" AutomationProperties.HeadingLevel="Level2" />
     <InfoBar x:Name="WriterLinkMessage" Severity="Informational" IsOpen="False" IsClosable="False" AutomationProperties.AutomationId="WriterLinkMessage" />
 
     <!-- Reading the catalog, or why it could not be read. -->
@@ -12,24 +21,73 @@
 
     <!-- Step 1: image and USB stick. -->
     <StackPanel x:Name="WriterChoosePanel" Visibility="Collapsed" Spacing="12" AutomationProperties.AutomationId="WriterChoosePanel">
-      <TextBlock x:Name="WriterOtherComputerHeading" Style="{StaticResource BodyStrongTextBlockStyle}" AutomationProperties.HeadingLevel="Level3" />
-      <TextBlock x:Name="WriterRunsOn" TextWrapping="Wrap" AutomationProperties.AutomationId="WriterRunsOn" />
-      <ComboBox x:Name="WriterImageChoice" Header="Installer image" AutomationProperties.Name="Installer image" DisplayMemberPath="Label" SelectionChanged="ImageChoice_SelectionChanged" AutomationProperties.AutomationId="WriterImageChoice" />
-      <TextBlock x:Name="WriterSourceText" TextWrapping="Wrap" AutomationProperties.AutomationId="WriterSource" />
-      <InfoBar x:Name="WriterUntestedWarning" Severity="Warning" IsOpen="False" IsClosable="False" AutomationProperties.AutomationId="WriterUntestedWarning" />
-      <TextBlock x:Name="WriterTestNote" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="WriterTestNote" />
-      <TextBlock Text="USB stick" Style="{StaticResource BodyStrongTextBlockStyle}" AutomationProperties.HeadingLevel="Level3" />
-      <TextBlock Text="Choose the USB stick to erase. Disks that hold Windows or the installer image are never listed." TextWrapping="Wrap" />
-      <ListView x:Name="WriterDriveChoice" SelectionMode="Single" DisplayMemberPath="Label" MinHeight="64" AutomationProperties.Name="USB stick" SelectionChanged="DriveChoice_SelectionChanged" AutomationProperties.AutomationId="WriterDriveChoice" />
-      <TextBlock x:Name="WriterDriveStatus" TextWrapping="Wrap" AutomationProperties.AutomationId="WriterDriveStatus" AutomationProperties.LiveSetting="Polite" />
-      <StackPanel Orientation="Horizontal" Spacing="8">
-        <Button x:Name="WriterRefreshDrivesButton" Content="Refresh drives" Click="RefreshDrives_Click" AutomationProperties.AutomationId="WriterRefreshDrives" />
-        <Button x:Name="WriterContinueButton" Content="Continue" Style="{StaticResource AccentButtonStyle}" Click="Continue_Click" IsEnabled="False" AutomationProperties.AutomationId="WriterContinue" />
+      <!-- Hidden while a system page is open: the page stands alone. -->
+      <StackPanel x:Name="WriterStickStep" Spacing="12">
+        <TextBlock x:Name="WriterOtherComputerHeading" Style="{StaticResource BodyStrongTextBlockStyle}" AutomationProperties.HeadingLevel="Level3" />
+        <TextBlock x:Name="WriterRunsOn" TextWrapping="Wrap" AutomationProperties.AutomationId="WriterRunsOn" />
+        <ComboBox x:Name="WriterImageChoice" Header="Installer image" AutomationProperties.Name="Installer image" DisplayMemberPath="Label" SelectionChanged="ImageChoice_SelectionChanged" AutomationProperties.AutomationId="WriterImageChoice" />
+        <TextBlock x:Name="WriterSourceText" TextWrapping="Wrap" AutomationProperties.AutomationId="WriterSource" />
+        <InfoBar x:Name="WriterUntestedWarning" Severity="Warning" IsOpen="False" IsClosable="False" AutomationProperties.AutomationId="WriterUntestedWarning" />
+        <TextBlock x:Name="WriterTestNote" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="WriterTestNote" />
+        <TextBlock Text="USB stick" Style="{StaticResource BodyStrongTextBlockStyle}" AutomationProperties.HeadingLevel="Level3" />
+        <TextBlock x:Name="WriterDriveHelp" Text="Choose the USB stick to erase. Disks that hold Windows or the installer image are never listed." TextWrapping="Wrap" />
+        <ListView x:Name="WriterDriveChoice" SelectionMode="Single" DisplayMemberPath="Label" MinHeight="64" AutomationProperties.Name="USB stick" SelectionChanged="DriveChoice_SelectionChanged" AutomationProperties.AutomationId="WriterDriveChoice" />
+        <TextBlock x:Name="WriterDriveStatus" TextWrapping="Wrap" AutomationProperties.AutomationId="WriterDriveStatus" AutomationProperties.LiveSetting="Polite" />
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <Button x:Name="WriterRefreshDrivesButton" Content="Refresh drives" Click="RefreshDrives_Click" AutomationProperties.AutomationId="WriterRefreshDrives" />
+          <Button x:Name="WriterContinueButton" Content="Continue" Style="{StaticResource AccentButtonStyle}" Click="Continue_Click" IsEnabled="False" AutomationProperties.AutomationId="WriterContinue" />
+        </StackPanel>
       </StackPanel>
-      <!-- Below the steps, so that the tab order of the writer does not change. -->
-      <StackPanel x:Name="WriterThisComputerPanel" Visibility="Collapsed" Spacing="8" AutomationProperties.AutomationId="WriterForThisComputer">
-        <TextBlock x:Name="WriterThisComputerHeading" Style="{StaticResource BodyStrongTextBlockStyle}" AutomationProperties.HeadingLevel="Level3" />
-        <Button x:Name="WriterMoveButton" Click="Move_Click" AutomationProperties.AutomationId="WriterMove" />
+      <!-- The Bootables list, then the page of the system picked in it. Below
+           the steps, so that their tab order does not change. -->
+      <StackPanel x:Name="WriterSystemsPanel" Visibility="Collapsed" Spacing="12" AutomationProperties.AutomationId="WriterSystems">
+        <StackPanel x:Name="WriterSystemList" Spacing="12">
+          <TextBlock x:Name="WriterPickTitle" Style="{StaticResource SubtitleTextBlockStyle}" TextWrapping="Wrap" AutomationProperties.HeadingLevel="Level3" />
+          <TextBlock x:Name="WriterPickSubtitle" TextWrapping="Wrap" />
+          <TextBox x:Name="WriterSystemSearch" TextChanged="SystemSearch_TextChanged" AutomationProperties.AutomationId="WriterSystemSearch" />
+          <ComboBox x:Name="WriterDesktopChoice" DisplayMemberPath="Label" SelectionChanged="DesktopChoice_SelectionChanged" AutomationProperties.AutomationId="WriterDesktopChoice" />
+          <TextBlock x:Name="WriterNoMatch" Visibility="Collapsed" AutomationProperties.AutomationId="WriterNoMatch" AutomationProperties.LiveSetting="Polite" />
+          <StackPanel x:Name="WriterSystemGroups" Spacing="8" />
+          <HyperlinkButton x:Name="WriterPickSource" NavigateUri="https://bootables.org" AutomationProperties.AutomationId="WriterPickSource" />
+        </StackPanel>
+        <StackPanel x:Name="WriterSystemPage" Visibility="Collapsed" Spacing="8">
+          <Button x:Name="WriterSystemBackButton" Content="Back" Click="SystemBack_Click" AutomationProperties.AutomationId="WriterSystemBack" />
+          <TextBlock x:Name="WriterSystemFamily" HorizontalAlignment="Center" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="WriterSystemFamily" />
+          <Grid Width="96" Height="96" HorizontalAlignment="Center" AutomationProperties.AccessibilityView="Raw">
+            <Ellipse x:Name="WriterSystemTile" AutomationProperties.AccessibilityView="Raw" />
+            <TextBlock x:Name="WriterSystemLetter" Style="{StaticResource TitleTextBlockStyle}" HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+            <Image x:Name="WriterSystemLogo" Visibility="Collapsed" AutomationProperties.AccessibilityView="Raw" />
+          </Grid>
+          <TextBlock x:Name="WriterSystemName" Style="{StaticResource TitleTextBlockStyle}" HorizontalAlignment="Center" HorizontalTextAlignment="Center" TextWrapping="Wrap" AutomationProperties.AutomationId="WriterSystemName" AutomationProperties.HeadingLevel="Level3" />
+          <TextBlock x:Name="WriterSystemSummary" HorizontalAlignment="Center" HorizontalTextAlignment="Center" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+          <TextBlock x:Name="WriterSystemComputer" HorizontalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+          <TextBlock x:Name="WriterSystemTag" HorizontalAlignment="Center" Style="{StaticResource BodyStrongTextBlockStyle}" AutomationProperties.AutomationId="WriterSystemTag" />
+          <Border Padding="16,4" CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+            <StackPanel>
+              <Grid x:Name="WriterVersionRow" ColumnSpacing="12" Padding="0,4">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="WriterVersionLabel" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+                <ComboBox x:Name="WriterVersionChoice" Grid.Column="1" HorizontalAlignment="Right" DisplayMemberPath="Label" SelectionChanged="VersionChoice_SelectionChanged" AutomationProperties.AutomationId="WriterVersionChoice" />
+              </Grid>
+              <StackPanel x:Name="WriterSystemFacts" />
+            </StackPanel>
+          </Border>
+          <TextBlock x:Name="WriterSystemNote" HorizontalAlignment="Center" HorizontalTextAlignment="Center" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+          <HyperlinkButton x:Name="WriterSystemScreenshots" HorizontalAlignment="Center" AutomationProperties.AutomationId="WriterSystemScreenshots" />
+          <Button x:Name="WriterSystemContinueButton" Content="Continue" Style="{StaticResource AccentButtonStyle}" Click="SystemContinue_Click" HorizontalAlignment="Center" AutomationProperties.AutomationId="WriterSystemContinue" />
+          <TextBlock x:Name="WriterSystemStatus" HorizontalAlignment="Center" TextWrapping="Wrap" AutomationProperties.AutomationId="WriterSystemStatus" AutomationProperties.LiveSetting="Polite" />
+        </StackPanel>
+      </StackPanel>
+
+      <!-- Last: the steps and the list above are for a different computer. -->
+      <StackPanel x:Name="WriterThisComputerArea">
+        <StackPanel x:Name="WriterThisComputerPanel" Visibility="Collapsed" Spacing="8" AutomationProperties.AutomationId="WriterForThisComputer">
+          <TextBlock x:Name="WriterThisComputerHeading" Style="{StaticResource BodyStrongTextBlockStyle}" AutomationProperties.HeadingLevel="Level3" />
+          <Button x:Name="WriterMoveButton" Click="Move_Click" AutomationProperties.AutomationId="WriterMove" />
+        </StackPanel>
       </StackPanel>
     </StackPanel>
 

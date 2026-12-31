@@ -21,7 +21,7 @@ struct OptionsView: View {
 
     var body: some View {
         WizardPage(
-            windowTitle: flow.selectedEntry?.title ?? Strings.movePageTitle,
+            windowTitle: flow.selectedTitle ?? Strings.movePageTitle,
             windowSubtitle: flow.selectedEntry?.subtitle ?? "",
             title: Text("Set up your system"),
             subtitle: Text("These settings are applied the first time the new system starts."),

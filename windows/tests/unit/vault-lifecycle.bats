@@ -118,7 +118,7 @@ ingest() {
     calls=$(grep -nE '^[[:space:]]*shred_vault ' "$DEPLOY")
     [ "$(printf '%s\n' "$calls" | wc -l)" -eq 1 ]
     call=${calls%%:*}
-    for marker in '^fisherman "\$RECIPE"' 'done <<< "\$VAULT_SECONDARY_USERS"' '/etc/wootc/profile-map.tsv"; then' \
+    for marker in '^[[:space:]]*fisherman "\$RECIPE"' '^[[:space:]]*bootc_install$' 'done <<< "\$VAULT_SECONDARY_USERS"' '/etc/wootc/profile-map.tsv"; then' \
                   'write_ntfs_state "deployed"' '^losetup -d "\$VERIFY_LOOP"' '^queue_mok_enrollment' \
                   '^phase "reboot"' '^rm -f "\$SCRATCH_IMG"'; do
         last=$(grep -nE "$marker" "$DEPLOY" | tail -1 | cut -d: -f1)

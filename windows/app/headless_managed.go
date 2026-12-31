@@ -181,7 +181,7 @@ func headlessAssess(args []string) int {
 
 func runAssess(args []string, d managedDeps, stdout, stderr io.Writer) int {
 	fs := newHeadlessFlagSet("assess", stderr)
-	image := fs.String("image", "", "catalog id or image ref to assess (default: the policy image)")
+	image := fs.String("image", "", "catalog id, Bootables listing or image ref to assess (default: the policy image)")
 	asJSON := fs.Bool("json", false, "print one JSON object")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		return 2
@@ -231,7 +231,7 @@ func assess(ctx context.Context, d managedDeps, imageFlag string) (AssessReport,
 		img, ok := resolvePolicyImage(report.Image, catalog)
 		if !ok {
 			report.Reasons = append(report.Reasons, AssessReason{Code: "image-unknown",
-				Message: fmt.Sprintf("%q is neither a catalog id nor an image reference.", report.Image)})
+				Message: fmt.Sprintf("%q is not a catalog id, a listing in the catalog or an image reference.", report.Image)})
 			return report, exitManagedFailed
 		}
 		cfg.ImageRef = img.ImageRef
@@ -339,7 +339,7 @@ func managedInstall(ctx context.Context, d managedDeps, flags managedInstallFlag
 	img, ok := resolvePolicyImage(mi.Image, catalog)
 	if !ok {
 		return blockedResult("policy-managed-image-unknown"), exitManagedPolicy,
-			fmt.Sprintf("ManagedInstall Image %q is neither a catalog id nor an image reference", mi.Image)
+			fmt.Sprintf("ManagedInstall Image %q is not a catalog id, a listing in the catalog or an image reference", mi.Image)
 	}
 	if !m.allowsRef(img.ImageRef, catalog) {
 		return blockedResult(reasonPolicyImageNotAllowed), exitManagedPolicy, "the AllowedImages policy does not allow the ManagedInstall image"

@@ -34,6 +34,12 @@
 # "bootc" (docs/adr/0001) no fisherman is used, the config also creates a user,
 # and a missing tool fails the run instead of skipping it.
 #
+# FILESYSTEM is the one that the config asks for on the target: ext4 (default)
+# or btrfs.
+#
+# A missing prerequisite is a SKIP on a developer's machine. With CI set it
+# fails the run on both paths: a skip there is a green step with no install.
+#
 # Needs root, losetup, sgdisk, podman, and a real fisherman binary (fisherman
 # path) or skopeo, useradd and chpasswd (bootc path).
 # Usage: sudo FISHERMAN_BIN=/path/to/fisherman ./test-agent-install.sh
@@ -53,9 +59,17 @@ TARGET_IMAGE="${TARGET_IMAGE:-ghcr.io/tuna-os/bonito:gnome-asahi}"
 DISK_SIZE="${DISK_SIZE:-14G}"
 
 BACKEND="${BOOTSAHI_INSTALL_BACKEND:-fisherman}"
-tools="sgdisk blkid losetup jq podman mkfs.ext4 mkfs.vfat"
+FILESYSTEM="${FILESYSTEM:-ext4}"
+case "$FILESYSTEM" in
+	ext4 | btrfs) ;;
+	*) echo "FAIL: unknown FILESYSTEM '$FILESYSTEM' (use ext4 or btrfs)"; exit 1 ;;
+esac
+tools="sgdisk blkid losetup jq podman mkfs.ext4 mkfs.vfat mkfs.$FILESYSTEM"
 case "$BACKEND" in
-	fisherman) missing_rc=0 missing="SKIP" ;;
+	fisherman)
+		missing_rc=0 missing="SKIP"
+		[ -z "${CI:-}" ] || missing_rc=1 missing="FAIL"
+		;;
 	bootc)
 		missing_rc=1 missing="FAIL"
 		tools="$tools skopeo useradd chpasswd"
@@ -83,12 +97,12 @@ elif FISHERMAN_BIN="${FISHERMAN_BIN:-$(command -v fisherman 2>/dev/null || true)
 	# Loud, not silent. This is the only test in the tree that can observe what
 	# an install does to a disk; skipping it quietly would let the suite report
 	# green while the single most expensive question stays unasked.
-	echo "SKIP: no fisherman binary."
+	echo "$missing: no fisherman binary."
 	echo "      This is the ONLY test that runs a real install, so its absence means"
 	echo "      consumer semantics are unverified — the ESP-preservation and"
 	echo "      neighbour-preservation guarantees are assertions, not observations."
 	echo "      Set FISHERMAN_BIN=/path/to/fisherman to enable."
-	exit 0
+	exit "$missing_rc"
 fi
 
 # An install by another fisherman than the image ships observes the wrong
@@ -140,6 +154,7 @@ check() { # description expected actual
 
 echo "==> target image: $TARGET_IMAGE"
 echo "    backend:      $BACKEND"
+echo "    filesystem:   $FILESYSTEM"
 [ "$BACKEND" = "bootc" ] || echo "    fisherman:    $("$FISHERMAN_BIN" version 2>/dev/null | head -1)"
 
 # ── A disk shaped like a Mac mid-install ────────────────────────────────────
@@ -220,7 +235,7 @@ cat >"$WORK/install-config.json" <<EOF
   "targetImgref": "$TARGET_IMAGE",
   "rootPartition": "/dev/null",
   "espPartition": "/dev/zero",
-  "filesystem": "ext4",
+  "filesystem": "$FILESYSTEM",
   "hostname": "install-selftest",
   "encryption": {"type": "none"}
 }
@@ -282,6 +297,13 @@ if [ "$agent_rc" -ne 0 ]; then
 	echo "      ---- install.log ----"
 	sed 's/^/      | /' "$RUNDIR/install.log" 2>/dev/null | tail -80
 	fail=1
+else
+	# Show what ran. The command lines come first because bootc's own output
+	# can push them out of the tail.
+	echo "      ---- commands in install.log ----"
+	grep ': + ' "$RUNDIR/install.log" | sed 's/^/      | /' || true
+	echo "      ---- install.log ----"
+	tail -80 "$RUNDIR/install.log" | sed 's/^/      | /'
 fi
 
 # ── What survived, and what did not ─────────────────────────────────────────
@@ -334,6 +356,8 @@ if [ "$target_canary" = "TARGET-CANARY-SHOULD-BE-DESTROYED" ]; then
 else
 	echo "ok: target was formatted (canary gone: $target_canary)"
 fi
+
+check "target filesystem" "$FILESYSTEM" "$(blkid -p -s TYPE -o value "$TARGET_DEV")"
 
 # ── Did it deploy something bootable-shaped? ────────────────────────────────
 echo

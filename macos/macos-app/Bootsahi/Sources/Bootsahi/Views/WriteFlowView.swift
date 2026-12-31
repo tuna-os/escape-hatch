@@ -52,9 +52,6 @@ private struct WriteChooseView: View {
     @EnvironmentObject private var app: AppModeModel
     @EnvironmentObject private var writer: FlowController
     @State private var importError: String?
-    /// Opened from the list for a computer that the list has no image for. An
-    /// organization that limits the systems gets it instead of the list.
-    @State private var showingBuilder = false
 
     private var state: FlowState { writer.state }
 
@@ -80,11 +77,10 @@ private struct WriteChooseView: View {
     }
 
     @ViewBuilder private var page: some View {
-        if writer.offersOtherSystems, !showingBuilder {
-            SystemPickerView {
-                writer.send(.selectPlatform("linux/arm64"))
-                showingBuilder = true
-            }
+        // An organization that limits the systems gets the builder instead of
+        // the list.
+        if writer.offersOtherSystems {
+            SystemPickerView()
         } else if state.catalog != nil {
             WizardPage(title: Text(Strings.chooseTitle), subtitle: Text(Strings.chooseSubtitle), back: back) {
                 VStack(spacing: Metrics.groupSpacing) {
@@ -108,9 +104,7 @@ private struct WriteChooseView: View {
         }
     }
 
-    private func back() {
-        if writer.offersOtherSystems { showingBuilder = false } else { app.leaveWrite(writer: writer) }
-    }
+    private func back() { app.leaveWrite(writer: writer) }
 
     private var desktopGrid: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: Metrics.itemSpacing)],
@@ -248,7 +242,7 @@ private extension FlowState {
             return Strings.sourceLabel(
                 desktop: catalog?.desktops.first { $0.id == target.desktop }?.label ?? target.desktop,
                 base: catalog?.bases.first { $0.id == target.base }?.label ?? target.base)
-        case .bootables(_, let displayName, _)?:
+        case .bootables(_, let displayName, _, _, _)?:
             return displayName
         case .system(let system)?:
             return system.name
@@ -272,10 +266,12 @@ private struct WriteDestinationView: View {
 
     private var state: FlowState { writer.state }
 
+    private var medium: MediumText { state.source?.mediumText ?? .installer }
+
     /// Under "USB Sticks": the warning, or where the system comes from when
     /// that is not TunaOS. The erase question repeats the warning.
     private var drivesDescription: String {
-        let about = sourceDescription
+        let about = [medium.note, sourceDescription].filter { !$0.isEmpty }.joined(separator: " ")
         return state.isUntestedSource ? "\(Strings.untestedWarning) \(about)" : about
     }
 
@@ -283,7 +279,7 @@ private struct WriteDestinationView: View {
         switch state.source {
         case .cell(_, let ref, let digest)?:
             return Strings.cellImage(digest.isEmpty ? ref : digest)
-        case .bootables(_, _, let signedBy)?:
+        case .bootables(_, _, let signedBy, _, _)?:
             return Strings.bootablesImage(signer: signedBy)
         case .system(let system)?:
             return [Strings.systemSource(name: system.name, from: system.from), Strings.systemChecksum, system.note]
@@ -300,6 +296,8 @@ private struct WriteDestinationView: View {
         switch state.source {
         case .target(let target)?, .cell(let target, _, _)?:
             return "\(label) · \(Strings.platformLabel(target.platform))"
+        case .bootables(_, _, _, let platform?, _)? where platform == "linux/arm64":
+            return "\(label) · \(Strings.platformLabel(platform))"
         default:
             return label
         }
@@ -334,7 +332,7 @@ private struct WriteDestinationView: View {
                 }
                 if state.canSaveISO {
                     RowGroup(title: Text(Strings.saveGroup)) {
-                        NavigationRow(title: Text(Strings.saveISOButton), lines: [Strings.saveISOSubtitle],
+                        NavigationRow(title: Text(medium.save), lines: [Strings.saveISOSubtitle, medium.note],
                                       action: saveISO) { RowIcon(symbol: "square.and.arrow.down") }
                     }
                 }
@@ -386,9 +384,10 @@ private struct WriteDestinationView: View {
         if state.isUntestedSource { parts.insert(Strings.untestedWarning, at: 0) }
         switch state.source {
         case .system(let system)?: parts.append(Strings.systemSource(name: system.name, from: system.from))
-        case .bootables(_, _, let signer)?: parts.append(Strings.bootablesImage(signer: signer))
+        case .bootables(_, _, let signer, _, _)?: parts.append(Strings.bootablesImage(signer: signer))
         default: break
         }
+        if !medium.note.isEmpty { parts.append(medium.note) }
         return parts.joined(separator: " ")
     }
 
@@ -399,7 +398,7 @@ private struct WriteDestinationView: View {
 
     private func saveISO() {
         let panel = NSSavePanel()
-        panel.message = Strings.savePanelMessage
+        panel.message = medium.savePanel
         panel.nameFieldStringValue = state.defaultISOFilename
         panel.allowedContentTypes = [UTType(filenameExtension: "iso") ?? .diskImage]
         panel.canCreateDirectories = true
@@ -475,6 +474,7 @@ private struct WriteProgressView: View {
         if state.stage == .downloading, let name = state.systemName(of: state.job?.source) {
             return Strings.phaseDownloading(name: name)
         }
+        if state.stage == .building, let source = state.job?.source { return source.mediumText.building }
         return state.stage.label
     }
 
@@ -526,8 +526,8 @@ private struct WriteDoneView: View {
                 startOver
             }
         case .savedISO(let url)?:
-            StatusPage(branded: true, symbol: "checkmark", tint: .green, title: Text(Strings.doneTitleISO),
-                       message: Text(Strings.doneMessageISO(path: url.path))) {
+            StatusPage(branded: true, symbol: "checkmark", tint: .green, title: Text(medium.doneFile),
+                       message: Text(withNote(Strings.doneMessageISO(path: url.path)))) {
                 Button(Strings.showInFinder) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                     .secondaryAction()
                 startOver
@@ -552,22 +552,27 @@ private struct WriteDoneView: View {
 
     private var systemName: String? { state.systemName(of: state.job?.source) }
 
+    private var medium: MediumText { state.job?.source.mediumText ?? .installer }
+
+    private func withNote(_ body: String) -> String {
+        [body, medium.note].filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+
     private var isTunaOS: Bool {
         switch state.job?.source {
         case .target?, .cell?: return true
-        case .bootables(let listing, _, _)?: return listing.hasPrefix("tuna-os/")
         default: return false
         }
     }
 
     private var usbMessage: String {
-        let body = systemName.map(Strings.doneMessageUSB(name:)) ?? Strings.doneMessageUSB
+        let body = withNote(medium.doneDrive(systemName))
         let note = state.job?.source.otherSystem?.note ?? ""
         return note.isEmpty ? body : "\(body)\n\n\(note)"
     }
 
     private var failedTitle: String {
         Strings.failedTitle(kind: state.failureKind, name: systemName,
-                            downloading: state.failureStage == .downloading)
+                            downloading: state.failureStage == .downloading, medium: medium)
     }
 }

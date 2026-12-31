@@ -35,6 +35,8 @@ REQUIRED = {
 # (lib/remove-windows.sh, run-e2e.sh --remove-windows); windows-removal-notice
 # and windows-removal-notice-quiet: its login notice (#231);
 # windows-removal-cancelled: an unconfirmed removal changes nothing (#949).
+# windows-removal-power-loss: a hard reset before the commit point of a
+# confirmed removal leaves Linux and Windows starting (#949).
 # msix-item-4, msix-item-5, msix-item-7 and msix-item-8: items of the MSIX checklist
 # (windows/docs/msix.md) that a run with --msix-package proves (lib/msix.sh);
 # msix-item-8 also needs --msix-update.
@@ -56,11 +58,15 @@ REQUIRED = {
 # (lib/stage1.sh, WOOTC_E2E_STAGE1=1, #715).
 # stage1-changed-file: the same run then changes one byte of the staged
 # initramfs, and the stage must stop.
+# switch-keep-default and switch-keep-restart: Linux is the default start with
+# Windows kept, and a restart proves it (lib/switch-keep.sh,
+# WOOTC_E2E_SWITCH_KEEP=1, #948).
 # luks-unlock-prompt and luks-root: an install with a disk passphrase asks for
 # it at boot and runs from a root on LUKS (lib/luks-passphrase.sh,
 # run-e2e.sh --luks-passphrase, #604).
 OPTIONAL = {'gui-install', 'native-shell', 'native-shell-unelevated', 'native-engine-elevated',
-            'user-data-second-boot', 'own-kernel-boot', 'stage1-boot', 'stage1-changed-file',
+            'user-data-second-boot', 'own-kernel-boot', 'stage1-boot',
+            'switch-keep-default', 'switch-keep-restart', 'stage1-changed-file',
             'linux-room-made', 'linux-room-returned',
             'linux-graduated', 'linux-graduated-windows-return', 'linux-native-boot', 'linux-room-kept',
             'linux-uninstall-kept',
@@ -71,6 +77,7 @@ OPTIONAL = {'gui-install', 'native-shell', 'native-shell-unelevated', 'native-en
             'engine-install-installed-picture', 'engine-install-first-linux-start-picture',
             'windows-removed', 'windows-removed-boot', 'windows-removed-files', 'windows-removed-space',
             'windows-removal-notice', 'windows-removal-notice-quiet', 'windows-removal-cancelled',
+            'windows-removal-power-loss',
             'standard-account-install',
             'standard-account-continue',
             'luks-unlock-prompt', 'luks-root',

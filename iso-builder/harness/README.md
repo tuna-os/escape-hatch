@@ -45,12 +45,10 @@ it when a tunaOS config carries it.
 
 Compared on 2026-12-23 with tunaOS `f4a95bff`. The commit above is not in the
 history of `main`. `main` does not have the installer and first-boot drivers.
-Its `scripts/iso-e2e.sh` is a different version without `--strict-offline-gui`. Two
-changes there are not here, because both affect only the `--luks` mode, which
+Its `scripts/iso-e2e.sh` is a different version without `--strict-offline-gui`. One
+change there is not here, because it affects only the `--luks` mode, which
 installs without the GUI:
 
-- `1e1ad6a6` makes the install disk 64G, because fisherman refuses a disk of
-  less than 50 GiB. The strict legs here already use 64G.
 - `71d8d74c` removes the `live-iso-mode` marker when the ISO has no
   `media-input.json`.
 

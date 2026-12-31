@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Wootc.Shell.Core.MediaWriter;
 using Xunit;
@@ -55,6 +56,21 @@ public sealed class MediaWriterFlowTests : IDisposable
         flow.Preselect("ghcr.io/tuna-os/bonito:gnome");
         await flow.LoadAsync();
         Assert.Equal("bonito:gnome:linux/amd64", flow.SelectedImage!.TargetId);
+    }
+
+    // A person tells sticks apart by name, size and drive letter. Sticks
+    // that match in all three are numbered.
+    [Fact]
+    public async Task SticksAreListedByNameSizeAndDriveLetter()
+    {
+        static object Drive(int n, string name, params string[] mounted) => new
+        {
+            id = $"usb-{n}", path = $@"\\.\PhysicalDrive{n}", name, sizeBytes = 32_000_000_000, bus = "usb", removable = true, mounted, systemDisk = false,
+        };
+        string drives = JsonSerializer.Serialize(new { @event = "drives", drives = new[] { Drive(1, "SanDisk Ultra", @"E:\", @"F:\"), Drive(2, "Kingston"), Drive(3, "Kingston") } });
+        var flow = Flow(Helper(drives: drives));
+        await flow.LoadAsync();
+        Assert.Equal(["SanDisk Ultra — 32 GB (E:, F:)", "Kingston — 32 GB, number 1", "Kingston — 32 GB, number 2"], flow.Drives.Select(drive => drive.Label));
     }
 
     private const string Unlisted = "ghcr.io/example/unlisted:stable";
@@ -417,7 +433,7 @@ public sealed class MediaWriterFlowTests : IDisposable
                 case "catalog": run.Emit(Catalog); return 0;
                 case "drives": run.Emit(Stick); return 0;
                 case "build": run.Emit("""{"event":"done","path":"staged.iso","bytes":1,"sha256":"ab"}"""); return 0;
-                case "systems": return 2;
+                case "systems" or "listings": return 2;
             }
             writing.TrySetResult();
             await release.Task;
@@ -453,7 +469,7 @@ public sealed class MediaWriterFlowTests : IDisposable
                 case "catalog": run.Emit(Catalog); return 0;
                 case "drives": run.Emit(Stick); return 0;
                 case "build": run.Emit("""{"event":"done","path":"staged.iso","bytes":1,"sha256":"ab"}"""); return 0;
-                case "systems": return 2;
+                case "systems" or "listings": return 2;
             }
             writing.TrySetResult();
             await release.Task;
@@ -550,6 +566,56 @@ public sealed class MediaWriterFlowTests : IDisposable
 
         Assert.Equal(WriterScreen.Cancelled, flow.Screen);
         Assert.DoesNotContain(launcher.Runs, run => run.Subcommand[0] == "write");
+    }
+
+    // The helper adds no live overlay, so no installer, to an image that is not
+    // in the catalog (helper/PROTOCOL.md, `build`).
+    [Fact]
+    public async Task OnlyABootablesImageMayHaveNoInstaller()
+    {
+        var flow = Flow(BootablesHelper());
+        flow.OpenLink(LaunchLink.Parse(BazziteLink));
+        await flow.LoadAsync();
+        await flow.LinkCheck.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.True(flow.SelectedImage!.MayLackInstaller);
+        Assert.All(flow.Images.Where(image => image.Bootables is null), image => Assert.False(image.MayLackInstaller));
+        var system = new HelperSystem("vanilla-os", "Vanilla OS", "", "github.com/Vanilla-OS", "vanilla.iso", 1);
+        Assert.False((flow.SelectedImage with { Bootables = null, System = system }).MayLackInstaller);
+    }
+
+    // The listing as the helper reports it: with `installer` true or false, or
+    // without the field.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [InlineData(null)]
+    public async Task AListingIsAnInstallerOnlyWhenTheHelperSaysSo(bool? installer)
+    {
+        string listedLine = installer is { } value ? Listed[..^1] + $",\"installer\":{(value ? "true" : "false")}}}" : Listed;
+        var launcher = Helper(run =>
+        {
+            if (run.Subcommand[0] != "check-image") return null;
+            run.Emit(listedLine);
+            run.Emit(Signed());
+            return 0;
+        });
+        var flow = Flow(launcher);
+        await flow.LoadAsync();
+        flow.OpenLink(LaunchLink.Parse(BazziteLink));
+        await flow.LinkCheck.WaitAsync(TimeSpan.FromSeconds(10));
+
+        var image = flow.SelectedImage!;
+        bool mayLack = installer != true;
+        Assert.Equal(mayLack, image.MayLackInstaller);
+        var drive = new WriterDrive("usb", "Stick", new HelperDrive("usb", "", "Stick", 1, "usb", true, [], false));
+        string signer = MediaWriterText.BootablesSigner(image.Bootables!);
+        foreach (string text in new[] { MediaWriterText.SourceAbout(image.Bootables!), MediaWriterText.EraseWarning(image, drive) })
+        {
+            Assert.Contains(signer, text);
+            Assert.Equal(mayLack, text.Contains(MediaWriterText.TryOnly, StringComparison.Ordinal));
+        }
+        Assert.Equal(mayLack, MediaWriterText.DoneBody(image, new HelperDone(null, null, 1, null, null, true)).Contains(MediaWriterText.TryOnly, StringComparison.Ordinal));
     }
 
     [Fact]

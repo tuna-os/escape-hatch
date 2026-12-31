@@ -226,6 +226,16 @@ public sealed class OrganizationPolicyTests
         Assert.Equal(64, configuration.DiskSizeGb);
     }
 
+    [Theory]
+    [InlineData("aurora")]
+    [InlineData("ublue-os/aurora")]
+    public void ADefaultNamedByIdOrListingSelectsTheImage(string name) =>
+        Assert.Equal("aurora", Configured(OrganizationPolicy.None with { DefaultImage = name }).SelectedImage?.Id);
+
+    [Fact]
+    public void AnUnknownDefaultListingSelectsNothing() =>
+        Assert.Null(Configured(OrganizationPolicy.None with { DefaultImage = "ublue-os/unknown" }).SelectedImage);
+
     [Fact]
     public void ADefaultTheEngineDidNotOfferSelectsNothing()
     {
@@ -257,7 +267,7 @@ public sealed class OrganizationPolicyTests
         configuration.ApplyCatalogue(new ConfigurationCatalogue(1, "wootc", "embedded", new string('a', 64),
             [
                 new("bluefin", "Bluefin", "ghcr.io/ublue-os/bluefin:stable", "green", true, "", false, "", true),
-                new("aurora", "Aurora", "ghcr.io/ublue-os/aurora:stable", "green", true, "", false, "", true),
+                new("aurora", "Aurora", "ghcr.io/ublue-os/aurora:stable", "green", true, "", false, "", true, Listing: "ublue-os/aurora"),
             ], "stable", false, new(40, "none", "auto", false, false),
             [new("volume-c", "C", Guid.NewGuid().ToString(), Guid.NewGuid().ToString(), "0123456789abcdef", 150L << 30, 2048)]));
         configuration.ApplyOrganizationPolicy(policy);

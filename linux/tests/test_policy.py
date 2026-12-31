@@ -91,6 +91,19 @@ def test_allowed_images_match_id_or_exact_ref(admin):
     assert not p.allows("other", "ghcr.io/x/y:2")
 
 
+def test_a_listing_allows_and_preselects_what_its_id_does(admin):
+    for name in ("bazzite", "ublue-os/bazzite"):
+        admin.write({"AllowedImages": [name], "DefaultImage": name})
+        p = admin.load()
+        assert p.allows("bazzite", "ref", "ublue-os/bazzite")
+        assert p.preselects("bazzite", "ref", "ublue-os/bazzite")
+    admin.write({"AllowedImages": ["ublue-os/no-such-system"], "DefaultImage": "ublue-os/no-such-system"})
+    p = admin.load()
+    assert not p.allows("bazzite", "ref", "ublue-os/bazzite")
+    assert not p.preselects("bazzite", "ref", "ublue-os/bazzite")
+    assert not p.allows("bazzite", "ref", "")
+
+
 @pytest.mark.parametrize("value", [[], "bonito-gnome", None])
 def test_empty_or_non_list_allowed_images_sets_no_limit(admin, value):
     admin.write({"AllowedImages": value})

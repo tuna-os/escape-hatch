@@ -197,9 +197,15 @@ public struct HelperClient: Sendable {
         try await query(["systems"]) { if case .systems(let s) = $0 { return s } else { return nil } }
     }
 
-    /// The systems of the signed Bootables catalog that `build` takes.
+    /// The systems of the signed Bootables catalog that `build` takes, those
+    /// for ARM computers only included.
     public func listings() async throws -> [Listing] {
-        try await query(["listings"]) { if case .listings(let l) = $0 { return l } else { return nil } }
+        try await query(["listings", "--all-platforms"]) { if case .listings(let l) = $0 { return l } else { return nil } }
+    }
+
+    /// The Move catalog joined with the signed Bootables catalog.
+    public func moves() async throws -> [MoveListing] {
+        try await query(["moves"]) { if case .moves(let m) = $0 { return m } else { return nil } }
     }
 
     private func query<T: Sendable>(_ args: [String], extract: @escaping @Sendable (HelperEvent) -> T?) async throws -> T {

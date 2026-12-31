@@ -45,6 +45,14 @@ by a person. The
 [test checklist](#test-checklist) gives the status of each step. The MSI
 and the setup program stay the packages that persons install today.
 
+A later VM run on 2026-12-30,
+[52806910813](https://github.com/tuna-os/escape-hatch/actions/runs/52806910813)
+on `main`, passed. It also started with package version `0.0.1.0`, and
+item 8 updated it to `0.0.2.0`. It reported `PASS` for items 1, 2, 4, 5, 7
+and 8, and for `2 gui` and `3 gui`. `1 gui`, item 3 and item 6 are
+`NOT_RUN`. It recorded the paths of both recovery tasks before and after
+the update. This is not a pass by a person.
+
 ## What the package holds
 
 The package holds the same files as the MSI bundle: the app, the engine,
@@ -199,11 +207,21 @@ what they start. With `update_check` on, they run on the updated package.
    - Trust and install in the VM E2E, line `1`: `PASS`, run
      [52735531385](https://github.com/tuna-os/escape-hatch/actions/runs/52735531385)
      (2026-12-30), with package version `0.0.1.0`.
-   - The entry in Settings, Apps: not run. The line `1 gui` of the same run,
+   - The entry in Settings, Apps: unproven. The line `1 gui` of the same run,
      on package version `0.0.2.0`, is `NOT_RUN`. The artifact does not record
      the reason. An agent opened `msix-gui-settings.png`: it shows Installed
      apps with an empty search box and the start of the list. No Escape Hatch
      entry is in view, so the picture does not show if the entry is there.
+   - Line `1` of run
+     [52806910813](https://github.com/tuna-os/escape-hatch/actions/runs/52806910813)
+     (2026-12-30), with package version `0.0.1.0`: `PASS`.
+   - Line `1 gui` of that run, on package version `0.0.2.0`: `NOT_RUN`, with
+     the reason `step=search-box: the search box of Installed apps was not
+     found`. An agent opened `msix-gui-settings.png`: it shows Installed apps
+     with a "Search apps" box and the start of the list. No Escape Hatch entry
+     is in view. The entry stays unproven.
+   - The `1 gui` check was changed after that run to find the search box, and
+     has not yet run.
 2. **Start.** Start the app from the Start menu. The app window must
    open. The app then starts its engine to read the computer, so an
    engine process can run. It must be the `wootc-engine.exe` of the package
@@ -231,6 +249,12 @@ what they start. With `update_check` on, they run on the updated package.
      its two pictures. `msix-gui-start-search.png` shows Escape Hatch as the
      best match of the search. `msix-gui-start-app.png` shows the app window.
      The window has the name `wootc`, not Escape Hatch.
+   - Run
+     [52806910813](https://github.com/tuna-os/escape-hatch/actions/runs/52806910813)
+     (2026-12-30): line `2` is `PASS` with package version `0.0.1.0`, and line
+     `2 gui` is `PASS` on `0.0.2.0`. An agent opened the two pictures of
+     `2 gui`. They show Escape Hatch as the best match of the search, and then
+     the app window with the name `wootc`.
 3. **Link.** Open `tunaos-media-writer://build?target=<a test target>`
    from a browser. The app must open with the link as its argument. The
    MSI gives the same result through its registry entry.
@@ -247,6 +271,13 @@ what they start. With `update_check` on, they run on the updated package.
    - The line `3` of that run (the link without a browser) is `NOT_RUN`. The
      VM run does not repeat the check of the hosted runner. The run reports
      this line at its end, after the update to `0.0.2.0`.
+   - Run
+     [52806910813](https://github.com/tuna-os/escape-hatch/actions/runs/52806910813)
+     (2026-12-30): line `3 gui` is `PASS` with package version `0.0.2.0`. An
+     agent opened `msix-gui-browser-link.png`: it shows the test page in Edge,
+     and the app with "Opened from a link" and the TunaOS GNOME image. Line
+     `3` is `NOT_RUN`, with the reason that the link without a browser is
+     proven on a hosted runner and is not repeated in the VM.
 4. **Engine as administrator.** Start a move. The UAC prompt for
    `wootc-engine.exe` must show. The engine must run as administrator
    from the package folder under `WindowsApps`. This step tests
@@ -265,6 +296,10 @@ what they start. With `update_check` on, they run on the updated package.
      [52735531385](https://github.com/tuna-os/escape-hatch/actions/runs/52735531385)
      (2026-12-30), with package version `0.0.1.0`: `PASS`, also with no
      secure-desktop prompt.
+   - Line `4` of run
+     [52806910813](https://github.com/tuna-os/escape-hatch/actions/runs/52806910813)
+     (2026-12-30), with package version `0.0.1.0`: `PASS`, with no
+     secure-desktop prompt. The prompt stays not run.
 5. **ESP and BCD.** Let the move write the boot files. The engine must
    write its state to `C:\wootc`. It must write the ESP entries and add
    the one-time BCD entry. The build without a package does the same.
@@ -281,6 +316,11 @@ what they start. With `update_check` on, they run on the updated package.
      (2026-12-30): `PASS`. The boot files were written with package version
      `0.0.1.0`. The package was updated to `0.0.2.0` before the restart, so
      the deployer boot and the return to Windows came after the update.
+   - Line `5` of run
+     [52806910813](https://github.com/tuna-os/escape-hatch/actions/runs/52806910813)
+     (2026-12-30): `PASS`. The boot files were written with package version
+     `0.0.1.0`, and the deployer boot and the return to Windows came after the
+     update to `0.0.2.0`.
 6. **USB write.** In the USB installer mode, select a disposable USB
    device. The helper must ask for administrator rights, download the
    image and write the device. The device must start a test computer.
@@ -289,6 +329,11 @@ what they start. With `update_check` on, they run on the updated package.
      [52735531385](https://github.com/tuna-os/escape-hatch/actions/runs/52735531385)
      (2026-12-30): `NOT_RUN`. That run did no USB write. It reports this line
      at its end, after the update from `0.0.1.0` to `0.0.2.0`.
+   - Line `6` of run
+     [52806910813](https://github.com/tuna-os/escape-hatch/actions/runs/52806910813)
+     (2026-12-30): `NOT_RUN`, with the reason `manual: no USB stick in the VM,
+     and the write was not requested`. The run reports this line at its end,
+     after the update from `0.0.1.0` to `0.0.2.0`.
    - The write to a virtual USB disk, in the VM E2E: proven, run
      [51642490883](https://github.com/tuna-os/escape-hatch/actions/runs/51642490883)
      (2026-12-24), with package version `0.0.1.0`. The backup GPT was moved to
@@ -401,6 +446,9 @@ what they start. With `update_check` on, they run on the updated package.
    - Line `7` of run
      [52735531385](https://github.com/tuna-os/escape-hatch/actions/runs/52735531385)
      (2026-12-30), with package version `0.0.2.0`: `PASS`.
+   - Line `7` of run
+     [52806910813](https://github.com/tuna-os/escape-hatch/actions/runs/52806910813)
+     (2026-12-30), with package version `0.0.2.0`: `PASS`.
    - The uninstall flow of the app by hand: not run.
    - The removal in Settings: not run.
 8. **Update.** Build the package with a higher version. Do steps 1 to 4
@@ -422,6 +470,19 @@ what they start. With `update_check` on, they run on the updated package.
      the same run show it: after the update and the return to Windows, each
      started a new app process from the package folder, at `0.0.2.0`. These
      are VM desktop checks, not a start by hand.
+   - Line `8` of run
+     [52806910813](https://github.com/tuna-os/escape-hatch/actions/runs/52806910813)
+     (2026-12-30): `PASS`. The run installed version `0.0.2.0` over `0.0.1.0`
+     while the move was armed. It recorded these tasks, each with one action:
+
+     | Task | Before the update | After the update |
+     |---|---|---|
+     | `wootc-recovery` | `C:\wootc\install\wootc.exe recover --startup` | `C:\wootc\install\wootc.exe recover --startup` |
+     | `wootc-recovery-prompt` | `C:\wootc\install\wootc.exe recover --prompt` | `C:\wootc\install\wootc.exe recover --prompt` |
+
+     The hash of that file matched `armed.json`. Line `8` does not show a new
+     start of the app. The lines `2 gui` and `3 gui` of the same run show it,
+     at `0.0.2.0`. These are VM desktop checks, not a start by hand.
    - The update in the VM E2E (`update_check`, off by default): proven, run
      [51466762036](https://github.com/tuna-os/escape-hatch/actions/runs/51466762036).
      The run installed version `0.0.2.0` over `0.0.1.0` while the move was
@@ -451,9 +512,9 @@ what they start. With `update_check` on, they run on the updated package.
      Windows itself with the command that the engine uses. It does not use
      the restart button.
      The check of item 8 now also reads both recovery tasks before the
-     update, and requires the same path and arguments as after it. No run has
-     shown this yet, so the task paths before the update stay unproven. The
-     check does not start the app again. In a run that has the desktop checks, `2 gui` and `3 gui`
+     update, and requires the same path and arguments as after it. Run
+     52806910813 shows this (see its line `8` above). The check does not start
+     the app again. In a run that has the desktop checks, `2 gui` and `3 gui`
      start the app after the update (see the line `8` of run 52735531385
      above).
      Without `update_check`, the run prints `NOT RUN` for this item.

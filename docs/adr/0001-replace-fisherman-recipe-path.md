@@ -1,6 +1,6 @@
 # ADR 0001: replace fisherman's recipe path with `bootc install to-filesystem`
 
-- Status: accepted, partly implemented (2026-12-30)
+- Status: accepted, partly implemented (2026-12-31)
 - Issue: [#952](https://github.com/tuna-os/escape-hatch/issues/952), part of #937
 - Ruled on the maintainer's behalf in the discussion of #952
 
@@ -127,9 +127,36 @@ One PR for each call site:
    can then remove fisherman from the deployer image and the installed system.
    It needs its own refusal before the pull in place of `fisherman validate`.
 
-The Mac Apple silicon path is implemented behind
-`BOOTSAHI_INSTALL_BACKEND=bootc`, off by default. It stays unproven until a run
-passes. Intel Macs still use fisherman.
+Both Mac paths are implemented behind `BOOTSAHI_INSTALL_BACKEND=bootc`, off by
+default, so both Macs still use fisherman. An Intel bootstrap takes the switch
+from the `bootsahi.backend=` kernel argument, which the shipped `grub.cfg` does
+not set.
+
+- Apple silicon (composefs): run 52881728922 passed it on the stand-in image,
+  not on `bonito:gnome-asahi` and not on Apple hardware.
+- Intel (ostree): run 52895085723 (push to main, commit ea42ab9e) passed the
+  install and boot with ext4 and `yellowfin:gnome` in QEMU, not on Apple
+  hardware. The bootstrap runs from RAM, so the path formats the root before the pull and
+  keeps the image store and scratch files on it. A network failure thus leaves
+  a formatted root. It takes only a registry image.
+
+The path does not support xfs and refuses it before any disk change. It takes an
+ext4 root on both Macs, and a btrfs root on Apple silicon only. A btrfs root
+follows fisherman's `customMounts` at the Mac pin: `mkfs.btrfs -f` and a plain
+mount, with no subvolumes, mount options or extra root kernel arguments.
+
+- Apple silicon (composefs): run 52907753695 passed btrfs on the stand-in image,
+  not on Apple hardware.
+- Intel (ostree): in the same run the btrfs install of `yellowfin:gnome` ended,
+  but GRUB then reported "no such device" for the root and the system did not
+  start. The path refuses btrfs there. The cause is not known. A hypothesis, not
+  confirmed from the image: the image's GRUB cannot read btrfs. The Mac app's
+  default is btrfs, so `bootc` cannot yet be the default on an Intel Mac.
+- Intel, fisherman path (the default): it also puts `/boot` on a btrfs root for
+  the same config. This is unmeasured, and run 52933670288 does not show it. To
+  measure it, dispatch `macos-bootstrap-x86_64.yml` with `filesystem=btrfs`.
+  The input changes the fisherman install only, and the job log shows the GRUB
+  files of the result.
 
 fisherman at the Mac pin (`205e07d`) runs some steps whatever the recipe says.
 The bootc path keeps the pull retries (three tries) and the Wi-Fi profile copy.
@@ -145,19 +172,53 @@ It leaves these out on purpose:
 | OEM setup (menu icon, vendor packages) | No menu icon for the architecture. The vendor packages are for ASUS and Framework only. |
 | Print services (`cups-browsed`, `avahi-daemon`, `ipp-usb`) | The image's own defaults apply. |
 | Cache warming | No cache is made during the install. |
-| Scratch on the target disk when `/var` is tmpfs or overlay | The bootc path always uses `/var`. |
+| Scratch on the target disk when `/var` is tmpfs or overlay | The Intel bootc path always uses the target disk. The Apple silicon one always uses `/var`. |
+| Image store redirect and OCI export on a tmpfs root (Intel) | The Intel bootc path binds a directory on the target over `/var/lib/containers` instead, and passes no `--source-imgref`. |
 
-`windows/fisherman` and `macos/bootstrap-image/fisherman.rev` stay unchanged
-until the new path has a passed run. Both bootstraps and the Windows build use
-them until then.
+The deployer path is behind the kernel argument `wootc.backend=bootc`
+(`windows/payload/deployer/deploy-bootc.sh`). Nothing in the product sets it, so
+the default is still fisherman. Two PR smoke cells of `windows-e2e-matrix.yml`
+set it and fail if the path does not run. The unit tests stub every disk,
+container and account tool.
+
+The path takes an ostree image with grub2, an xfs, ext4 or btrfs root and no
+LUKS. A sealed image needs ext4 or btrfs. Every other case is refused before the
+target disk is written.
+
+- Passed: run 52993141789, cell `el10-gnome-win11pro-bootc-backend`
+  (`yellowfin:gnome`, ostree, grub2, no LUKS). It ran on a PR head (aa6dd559),
+  not on main. It passed no `wootc.filesystem`, so the root had the deployer's
+  default. That default is xfs for this image as run 47547302394 saw it, which
+  is an inference. An ext4 root is not proven.
+- **UNPROVEN**: a btrfs root, until the cell
+  `fedora-gnome-win11pro-btrfs-bootc-backend` (`bonito:gnome`) passes. `/boot`
+  stays ext4, so GRUB does not read btrfs. The path makes no subvolumes. The
+  `windows/fisherman` source was not read for this: `deploy.sh` reads the
+  deployment at the top of the root filesystem and adds no `rootflags`.
+
+Still missing:
+
+- LUKS (every type).
+- Composefs and systemd-boot.
+- Graduate.
+
+The path leaves out the other steps that fisherman runs, such as the Wi-Fi
+profile copy and the Plymouth kernel args. It adds no SELinux relabel for the
+files that it writes, apart from the home directory. The effect of both on the
+installed system is unproven.
+
+`windows/fisherman` and `macos/bootstrap-image/fisherman.rev` stay unchanged,
+and the deployer still copies fisherman into the installed system. Both
+bootstraps and the Windows build use them until the new paths are proven.
 
 ## Proof for each move
 
-A move counts only with a run id. No passed run of a new path is recorded yet.
+A move counts only with a run id. The passed runs of a new path, both with ext4,
+are 52881728922 (Apple silicon, stand-in image) and 52895085723 (Intel, QEMU).
 
 | Move | Run | Does not prove |
 |---|---|---|
-| Mac | `macos-selftest.yml`, job `install-selftest` (Apple silicon branch), and `macos-bootstrap-x86_64.yml`, job `build-and-boot` (Intel branch) | The default target is a stand-in image; a dispatch with `install_target_image=ghcr.io/tuna-os/bonito:gnome-asahi` uses the real one. Apple hardware is not run. |
+| Mac | `macos-selftest.yml`, job `install-selftest` (Apple silicon branch), and `macos-bootstrap-x86_64.yml`, job `build-and-boot`, the bootc backend step (Intel branch) | The default target is a stand-in image; a dispatch with `install_target_image=ghcr.io/tuna-os/bonito:gnome-asahi` uses the real one. The Apple silicon `bootc` step installs btrfs, so CI does not repeat that ext4 install. The Intel one installs ext4. Apple hardware is not run. |
 | Deployer | All three: (1) `windows-e2e-matrix.yml`, the composefs, ostree, btrfs, offline and BitLocker cells. (2) LUKS: `windows-e2e-nightly.yml` dispatched with `gui_install=true` and `luks_passphrase=true`. (3) The `oci:` source: the same workflow with `gui_install=true`, `engine_install=true` and `image=ghcr.io/hanthor/bst-template-test:latest` ([custom images](../../windows/docs/custom-images.md)). | No matrix cell installs Linux with LUKS, and no offline cell uses a composefs image. The LUKS dispatch uses an ostree image by default, so LUKS with composefs needs its own `image` input. Run (3) counts only when the deployer log shows an `oci:` source and the first Linux start passes the image digest check; the current path has not proven this yet. TPM2 stays refused. |
 | Graduate | `windows-e2e-nightly.yml` dispatched with `phase3=true`, for an ostree and a composefs image | The hosted matrix skips its `phase3=on` cells. A spare physical disk is not run. |
 
