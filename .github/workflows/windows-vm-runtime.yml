@@ -5,7 +5,8 @@ name: Windows VM runtime (test-signed)
 # the ZIP as a short-lived artifact. It publishes nothing: no release ships it.
 # A Windows job then installs it, boots a probe boot sector with TCG, and records
 # whether the hosted runner can do the same with WHPX. Another has the real
-# helper prepare a persistent Linux disk under WHPX, and records the result.
+# helper prepare a persistent Linux disk under WHPX, boots that disk with no
+# display after a pass, and records both results with pictures of the screen.
 
 on:
   # Pull requests reach this workflow through pr.yml.
@@ -168,14 +169,16 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # Report only for the guest: passed or failed is in the receipt. It boots no
-  # desktop. A harness error or a skipped test fails the job.
+  # Report only for the guest: the preparation and boot outcomes are in the
+  # receipt. It claims no desktop: a person has to open the pictures. A harness
+  # error or a skipped test fails the job.
   windows-prepare:
     needs: build
     runs-on: windows-latest
     # p95 is not known: the job is new. The test stops the helper after 60
-    # minutes, and the rest covers the download, the install and the build.
-    timeout-minutes: 90
+    # minutes and watches the boot for 10, and the rest covers the download, the
+    # install and the build.
+    timeout-minutes: 110
     permissions:
       contents: read
     steps:
@@ -206,24 +209,25 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # A skipped test also passes.
           if (-not (Select-String -Quiet -SimpleMatch '--- PASS: TestRealArchive ' "$env:RUNNER_TEMP/real-archive.log")) { throw 'TestRealArchive did not run' }
-      - name: Prepare a persistent disk with the real helper under WHPX
+      - name: Prepare a persistent disk with the real helper under WHPX, then boot it
         working-directory: windows/app
         env:
           WOOTC_TEST_PREPARE_RECEIPT: ${{ runner.temp }}/vm-prepare-receipt.json
         run: |
           $env:WOOTC_TEST_PREPARE_DRIVE = $env:VM_DRIVE
           $env:WOOTC_TEST_ARTIFACT_PUBLIC_KEY = (Get-Content -Raw "$env:RUNNER_TEMP/bundle/public.hex").Trim()
-          go test . -run '^TestVMPrepareRealHelperWHPX$' -count=1 -v -timeout 70m | Tee-Object "$env:RUNNER_TEMP/prepare.log"
+          go test . -run '^TestVMPrepareRealHelperWHPX$' -count=1 -v -timeout 85m | Tee-Object "$env:RUNNER_TEMP/prepare.log"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Select-String -Quiet -SimpleMatch '--- PASS: TestVMPrepareRealHelperWHPX ' "$env:RUNNER_TEMP/prepare.log")) { throw 'the helper preparation did not run' }
-          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '### VM helper preparation under WHPX', '```json', (Get-Content -Raw $env:WOOTC_TEST_PREPARE_RECEIPT), '```'
-      # Logs and the receipt only: never a disk or the account input file.
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '### VM helper preparation and boot under WHPX', '```json', (Get-Content -Raw $env:WOOTC_TEST_PREPARE_RECEIPT), '```'
+      # Logs, boot pictures and the receipt only: never a disk or the account
+      # input file.
       # Copied to one root: upload-artifact rejects paths that share none.
-      - name: Collect the helper logs
+      - name: Collect the helper logs and boot pictures
         if: always()
         run: |
           $logs = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/vm-prepare-logs"
-          if ($env:VM_ROOT) { Get-ChildItem "$env:VM_ROOT/vm/*.log" -ErrorAction SilentlyContinue | Copy-Item -Destination $logs }
+          if ($env:VM_ROOT) { Get-ChildItem "$env:VM_ROOT/vm/*.log", "$env:VM_ROOT/vm/*-boot-*.png" -ErrorAction SilentlyContinue | Copy-Item -Destination $logs }
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
@@ -232,6 +236,8 @@ jobs:
             ${{ runner.temp }}/vm-prepare-logs/*-builder.log
             ${{ runner.temp }}/vm-prepare-logs/*-serial.log
             ${{ runner.temp }}/vm-prepare-logs/*-builder-error.log
+            ${{ runner.temp }}/vm-prepare-logs/*-boot-error.log
+            ${{ runner.temp }}/vm-prepare-logs/*-boot-*.png
             ${{ runner.temp }}/vm-prepare-receipt.json
           if-no-files-found: warn
           retention-days: 14
