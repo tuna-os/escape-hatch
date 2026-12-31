@@ -120,6 +120,8 @@ jobs:
           check "skopeo"                      'command -v skopeo'
           check "nmcli"                       'command -v nmcli'
           check "blkid"                       'command -v blkid'
+          check "mkfs.ext4"                   'command -v mkfs.ext4'
+          check "mkfs.btrfs"                  'command -v mkfs.btrfs'
           check "bootstrap-release marker"    '[ -f /usr/share/bootsahi/bootstrap-release ]'
           check "trusted signers list (#193)" '[ -s /usr/share/bootsahi/trusted-signers.json ]'
           # The agent's own selftest, run against the agent AS SHIPPED rather

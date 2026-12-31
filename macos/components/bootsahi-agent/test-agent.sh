@@ -1067,7 +1067,7 @@ for fs in ext4 btrfs; do
 	jq --arg fs "$fs" '.filesystem = $fs' "$WORK/bootc.json" >"$PF.json"
 	out=$(
 		log() { echo "$*"; }
-		source "$HERE/bootsahi-agent-bootc.sh"
+		source "$(dirname "$AGENT")/bootsahi-agent-bootc.sh"
 		if PATH="$PF" bootc_preflight "$PF.json"; then echo accepted; fi
 	)
 	check "preflight requires mkfs.$fs" \
