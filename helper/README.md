@@ -152,6 +152,11 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   of `razorfinos-org/razorfin-arm`, wrote it with verification and booted it
   to its desktop (`TBOX_LIVE_READY` after 268 seconds). A start on physical
   ARM hardware and an install are unproven.
+  CI job `kvm-boot-smoke` (by hand, `kvm_boot_smoke` on) builds the catalog
+  `bonito:gnome` stick, writes it and boots it as a USB stick in an x86_64
+  KVM VM until the live system prints `TUNAOS_LIVE_READY` (from the image's
+  own `tunaos-live-ready.service`) or `TBOX_LIVE_READY`. This boot is not
+  run yet (tuna-os/escape-hatch#1061).
 
 - **Bootables listings.** `check-image --bootables OWNER/ID` and
   `build --bootables OWNER/ID` take the image and its signer from the
