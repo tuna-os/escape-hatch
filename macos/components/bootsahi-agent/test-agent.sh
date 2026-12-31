@@ -800,13 +800,28 @@ for a in "\$@"; do u="\$a"; done
 echo "\$u:x:1000:1000::/var/home/\$u:/bin/bash" >>"\$2/etc/passwd"
 EOF
 printf '#!/bin/sh\necho "chpasswd $*" >>"%s"\ncat >>"%s"\n' "$CALLS" "$CALLS" >"$BB/chpasswd"
-# `chroot <deployment> useradd|chpasswd`, as the ostree path runs them.
+# `chroot <deployment> useradd|chpasswd`, as the ostree path runs them. The
+# caller's PATH is the initramfs's, which has no sbin directory (run
+# 52885121025), and the deployment keeps both tools in /usr/sbin.
 cat >"$BB/chroot" <<EOF
 #!/bin/sh
-echo "chroot \$*" >>"$CALLS"
-[ "\$2" = chpasswd ] && exec cat >>"$CALLS"
-[ "\${STUB_USERADD_FAIL:-0}" = 1 ] && exit 9
 d="\$1"
+shift
+path=/usr/local/bin:/usr/bin
+if [ "\$1" = env ]; then
+	path=\${2#PATH=}
+	shift 2
+fi
+echo "chroot \$d \$*" >>"$CALLS"
+case ":\$path:" in
+*:/usr/sbin:*) ;;
+*)
+	echo "chroot: failed to run command '\$1': No such file or directory" >&2
+	exit 127
+	;;
+esac
+[ "\$1" = chpasswd ] && exec cat >>"$CALLS"
+[ "\${STUB_USERADD_FAIL:-0}" = 1 ] && exit 9
 for a in "\$@"; do u="\$a"; done
 echo "\$u:x:1000:1000::/var/home/\$u:/bin/bash" >>"\$d/etc/passwd"
 EOF

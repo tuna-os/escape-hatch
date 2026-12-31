@@ -157,8 +157,10 @@ bootc_create_user() {
     # No --create-home: the deployment has no /home to create it in.
     local useradd=(useradd --root "$deploy") chpasswd=(chpasswd --root "$deploy")
     if [ "$layout" = ostree ]; then
-        useradd=(chroot "$deploy" useradd)
-        chpasswd=(chroot "$deploy" chpasswd)
+        # The initramfs PATH has no sbin directory, where the image keeps both.
+        local in_image=(chroot "$deploy" env PATH=/usr/sbin:/usr/bin:/sbin:/bin)
+        useradd=("${in_image[@]}" useradd)
+        chpasswd=("${in_image[@]}" chpasswd)
     fi
     local args=(--no-create-home --shell /bin/bash)
     [ -z "$fullname" ] || args+=(--comment "$fullname")
