@@ -46,6 +46,13 @@ public sealed record HelperBootables(string Listing, string Name, string Variant
 public sealed record HelperSystem(string Id, string Name, string Note, string From, string File, long Bytes) : HelperEvent;
 public sealed record HelperSystems(IReadOnlyList<HelperSystem> Systems) : HelperEvent;
 
+// moves: the Move catalog joined with the signed Bootables catalog. Only what
+// the Move list shows and matches by is read. Listed is null when there is no
+// listing for the system.
+public sealed record HelperListed(string DisplayName, string Logo, string LogoDark, string Color, bool Preview);
+public sealed record HelperMove(string Id, string Listing, string WindowsImageRef, HelperListed? Listed);
+public sealed record HelperMoves(IReadOnlyList<HelperMove> Moves) : HelperEvent;
+
 public static class HelperEventParser
 {
     // One line of the events stream. Null for a blank or malformed line, a
@@ -77,6 +84,9 @@ public static class HelperEventParser
                 "bootables" => new HelperBootables(Text(root, "listing"), Text(root, "name"), Text(root, "variant"), Text(root, "displayName"), Text(root, "image"), Text(root, "digest"), Flag(root, "installer")),
                 "system" => OtherSystem(root),
                 "systems" => new HelperSystems(Objects(root, "systems").Select(OtherSystem).Where(system => system.Id.Length != 0).ToArray()),
+                "moves" => root.TryGetProperty("moves", out var moves) && moves.ValueKind == JsonValueKind.Array
+                    ? new HelperMoves(Objects(root, "moves").Select(Move).Where(move => move.Id.Length != 0).ToArray())
+                    : null,
                 "version" => new HelperVersion(Text(root, "helper"), Text(root, "engine"), (int)Math.Clamp(Number(root, "protocol"), 0, int.MaxValue)),
                 _ => null,
             };
@@ -89,6 +99,16 @@ public static class HelperEventParser
             ? mounted.EnumerateArray().Where(item => item.ValueKind == JsonValueKind.String).Select(item => item.GetString()!).ToArray()
             : Array.Empty<string>(),
         Flag(drive, "systemDisk"));
+
+    private static HelperMove Move(JsonElement move) => new(Text(move, "id"), Text(move, "listing"),
+        Text(Object(Object(move, "platforms"), "windows-x86_64"), "imageRef"),
+        Object(move, "listed") is { ValueKind: JsonValueKind.Object } listed
+            ? new HelperListed(Text(listed, "displayName"), Text(listed, "logo"), Text(listed, "logoDark"), Text(listed, "color"), Flag(listed, "preview"))
+            : null);
+
+    // The object of that name, or an empty element.
+    private static JsonElement Object(JsonElement parent, string name) =>
+        parent.ValueKind == JsonValueKind.Object && parent.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Object ? value : default;
 
     private static HelperSystem OtherSystem(JsonElement system) => new(Text(system, "id"), Optional(system, "name") is { Length: > 0 } name ? name : Text(system, "id"),
         Text(system, "note"), Text(system, "from"), Text(system, "file"), Math.Max(0, Number(system, "bytes")));
@@ -107,7 +127,7 @@ public static class HelperEventParser
     private static string Text(JsonElement parent, string name) => Optional(parent, name) ?? "";
 
     private static string? Optional(JsonElement parent, string name) =>
-        parent.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        parent.ValueKind == JsonValueKind.Object && parent.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
     private static long Number(JsonElement parent, string name) =>
         parent.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out long number) ? number : 0;
