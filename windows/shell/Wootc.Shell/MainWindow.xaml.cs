@@ -417,7 +417,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     // On the USB writer's screens the header is about the stick, not the
     // system picked for a move, which comes back when the person leaves.
     private ConfigurationImage? pickedForMove;
-    private (ConfigurationImage? Picked, bool Stick)? identityShown;
+    private ConfigurationImage? identityShown;
+    private bool? identityForStick;
     private bool stickIdentity;
     private void ShowIdentity(ConfigurationImage? picked)
     {
@@ -428,8 +429,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     private void RenderIdentity()
     {
         var picked = stickIdentity ? null : pickedForMove;
-        if (identityShown == (picked, stickIdentity)) return;
-        identityShown = (picked, stickIdentity);
+        if (identityForStick == stickIdentity && Equals(identityShown, picked)) return;
+        identityForStick = stickIdentity;
+        identityShown = picked;
         DistributionName.Text = BrandIdentity.Subtitle(brand, picked, stickIdentity);
         AppTitleBar.Subtitle = BrandIdentity.TitleBarSubtitle(brand, picked, stickIdentity);
         if (!BrandIdentity.IsVendorNeutral(brand)) return;
