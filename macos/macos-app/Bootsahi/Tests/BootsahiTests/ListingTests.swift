@@ -89,6 +89,42 @@ final class ListingTests: XCTestCase {
         XCTAssertFalse(BrandLook.looksLikeLogo(png, Data("<svg/>".utf8)))
     }
 
+    // MARK: The kind of computer the stick is for
+
+    func testArchitecturesAreDecodedAndDefaultToAMD64() throws {
+        func decode(_ extra: String) throws -> Listing {
+            let json = """
+            {"listing":"a/x","name":"X","variant":"","displayName":"X","summary":"","variantNote":"","desktop":"kde","desktopName":"KDE","base":"Fedora","family":"f","familyName":"F","familySummary":"","experimental":false,"recommended":false,"logo":"","logoDark":"","color":""\(extra)}
+            """
+            return try JSONDecoder().decode(Listing.self, from: Data(json.utf8))
+        }
+        XCTAssertEqual(try decode("").platforms, ["linux/amd64"])
+        XCTAssertEqual(try decode(#","architectures":["arm64"]"#).platforms, ["linux/arm64"])
+        XCTAssertEqual(try decode(#","architectures":["amd64","arm64"]"#).platforms, ["linux/amd64", "linux/arm64"])
+    }
+
+    func testTheChoiceStaysWithAVersionThatHasThatBuild() {
+        let both = Listing(listing: "a/x", name: "X", architectures: ["amd64", "arm64"])
+        let other = Listing(listing: "a/x-gnome", name: "X", variant: "GNOME", architectures: ["amd64", "arm64"])
+        let pc = Listing(listing: "a/x-kde", name: "X", variant: "KDE", architectures: ["amd64"])
+        let arm = Listing(listing: "a/x-arm", name: "X", variant: "ARM", architectures: ["arm64"])
+        var state = FlowState()
+        _ = state.reduce(.listingsLoaded([both, other, pc, arm]))
+        _ = state.reduce(.selectListing(both.id))
+        XCTAssertEqual(state.platform(for: both), "linux/amd64")
+        XCTAssertEqual(state.platform(for: arm), "linux/arm64")
+
+        _ = state.reduce(.selectListingPlatform("linux/arm64"))
+        _ = state.reduce(.selectListing(other.id))
+        XCTAssertEqual(state.platform(for: other), "linux/arm64", "kept")
+        _ = state.reduce(.selectListing(pc.id))
+        XCTAssertEqual(state.platform(for: pc), "linux/amd64", "it has no ARM build")
+        _ = state.reduce(.selectListingPlatform("linux/arm64"))
+        XCTAssertEqual(state.platform(for: pc), "linux/amd64", "a build it does not have is not taken")
+        _ = state.reduce(.selectListing(both.id))
+        XCTAssertEqual(state.platform(for: both), "linux/amd64", "the choice was reset")
+    }
+
     func testListingsEventIsDecoded() throws {
         let line = """
         {"event":"listings","listings":[{"listing":"a/x","name":"X","variant":"","displayName":"X","summary":"s","variantNote":"","desktop":"kde","desktopName":"KDE Plasma","base":"Fedora","family":"f","familyName":"F","familySummary":"","experimental":false,"recommended":true,"logo":"","logoDark":"","color":"#112233"}]}

@@ -153,6 +153,22 @@ func createVMVars() error {
 	return os.Rename(f.Name(), managedVMVars())
 }
 
+// vmDesktopCommand is the QEMU process that boots the installed disk. The CI
+// boot of a prepared disk uses it too, with no display.
+func vmDesktopCommand(cap VMCapability, disk, display string, extra ...string) (*exec.Cmd, error) {
+	memory, cpus, err := vmResourceBudget(getSystemInfo().RAMGB)
+	if err != nil {
+		return nil, err
+	}
+	desktop := vmDesktop{Accelerator: cap.Accelerator, MemoryMiB: memory, CPUs: cpus, Disk: disk,
+		Code: edk2Code(), Vars: managedVMVars(), Display: display, Name: effectiveBranding().Name + " (VM)"}
+	cmd := exec.Command(cap.QEMUPath, append(desktop.args(), extra...)...)
+	cmd.Dir = filepath.Dir(cap.QEMUPath)
+	cmd.Env = vmProcessEnvironment(cmd.Dir, previewDir())
+	cmd.SysProcAttr = vmProcessAttributes()
+	return cmd, nil
+}
+
 // launchManagedDesktop consumes the already-acquired image lease. Every launch
 // reuses both the raw image and firmware variables; neither is recreated.
 func (a *App) launchManagedDesktop(cap VMCapability, state VMState, release func()) error {
@@ -165,20 +181,10 @@ func (a *App) launchManagedDesktop(cap VMCapability, state VMState, release func
 	if err := createVMVars(); err != nil {
 		return fmt.Errorf("prepare persistent VM firmware: %w", err)
 	}
-	memory, cpus, err := vmResourceBudget(getSystemInfo().RAMGB)
+	cmd, err := vmDesktopCommand(cap, state.DiskPath, "gtk,window-close=off,show-menubar=off")
 	if err != nil {
 		return err
 	}
-	args := []string{"-accel", cap.Accelerator, "-machine", "q35", "-cpu", "max", "-m", fmt.Sprint(memory), "-smp", fmt.Sprint(cpus),
-		"-drive", vmDiskDrive(state.DiskPath),
-		"-drive", "if=pflash,format=raw,readonly=on,file=" + qemuEscape(edk2Code()),
-		"-drive", "if=pflash,format=raw,file=" + qemuEscape(managedVMVars()),
-		"-nic", "user", "-display", "gtk,window-close=off,show-menubar=off", "-qmp", "stdio", "-monitor", "none",
-		"-name", qemuEscape(effectiveBranding().Name + " (VM)")}
-	cmd := exec.Command(cap.QEMUPath, args...)
-	cmd.Dir = filepath.Dir(cap.QEMUPath)
-	cmd.Env = vmProcessEnvironment(cmd.Dir, previewDir())
-	cmd.SysProcAttr = vmProcessAttributes()
 	log, err := os.OpenFile(filepath.Join(wootcDir(), "vm", "qemu.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
 		return err

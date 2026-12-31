@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -20,8 +21,8 @@ import (
 const vmPrepareFixtureImage = "ghcr.io/tuna-os/yellowfin@sha256:ed95623a4943a75b5ea61edb914de5a9b6033c4fb2ddb9de60fa14d88861520d"
 
 // Fixture-only entry point (#953): the app's real helper prepares a persistent
-// disk under WHPX. The guest outcome is report only. The test fails when the
-// harness could not run the helper at all.
+// disk under WHPX, and after a pass that disk is booted. Both guest outcomes are
+// report only. The test fails when the harness could not run the helper or QEMU.
 func TestVMPrepareRealHelperWHPX(t *testing.T) {
 	drive := os.Getenv("WOOTC_TEST_PREPARE_DRIVE")
 	receiptPath := os.Getenv("WOOTC_TEST_PREPARE_RECEIPT")
@@ -99,19 +100,24 @@ func TestVMPrepareRealHelperWHPX(t *testing.T) {
 	if runErr != nil {
 		detail = runErr.Error()
 	}
-	data, err := json.MarshalIndent(map[string]any{
+	receipt := map[string]any{
 		"outcome": outcome, "detail": detail, "accelerator": vmWHPXAccelerator, "image": state.Image,
 		"run_id": state.RunID, "elapsed_seconds": int(elapsed.Seconds()), "volume_free_bytes_before": free,
 		"target_capacity_bytes": plan.Target, "scratch_capacity_bytes": plan.Scratch,
 		"target_peak_bytes": used[0], "scratch_peak_bytes": used[1],
-	}, "", "  ")
-	if err != nil {
-		t.Fatal(err)
+		"boot_outcome": "not run",
 	}
-	if err := os.WriteFile(receiptPath, data, 0600); err != nil {
-		t.Fatal(err)
+	writeReceipt := func() []byte {
+		data, err := json.MarshalIndent(receipt, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(receiptPath, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return data
 	}
-	t.Logf("helper preparation %s after %s: %s", outcome, elapsed, data)
+	t.Logf("helper preparation %s after %s: %s", outcome, elapsed, writeReceipt())
 	// QEMU names a rejected option here, so the job log shows the cause.
 	if stderr, err := os.ReadFile(logs + "-builder-error.log"); err == nil && len(stderr) > 0 {
 		t.Logf("QEMU stderr:\n%s", stderr[max(0, len(stderr)-4096):])
@@ -119,6 +125,123 @@ func TestVMPrepareRealHelperWHPX(t *testing.T) {
 	if outcome == "harness error" {
 		t.Fatal(runErr)
 	}
+	if outcome != "passed" {
+		return
+	}
+
+	boot := bootPreparedDisk(t, cap, state, logs)
+	receipt["boot_outcome"], receipt["boot_detail"] = boot.outcome, boot.detail
+	receipt["boot_elapsed_seconds"], receipt["boot_pictures"] = int(boot.elapsed.Seconds()), boot.pictures
+	t.Logf("boot of the prepared disk: %s", writeReceipt())
+	if stderr, err := os.ReadFile(logs + "-boot-error.log"); err == nil && len(stderr) > 0 {
+		t.Logf("QEMU boot stderr:\n%s", stderr[max(0, len(stderr)-4096):])
+	}
+	if boot.outcome == "harness error" {
+		t.Fatal(boot.detail)
+	}
+}
+
+const (
+	vmBootWindow          = 10 * time.Minute
+	vmBootPictureInterval = 30 * time.Second
+)
+
+type vmBootResult struct {
+	outcome, detail string
+	elapsed         time.Duration
+	pictures        int
+}
+
+// bootPreparedDisk boots the disk as launchManagedDesktop does, with no display
+// and a serial log, and takes a picture of the guest screen at intervals.
+func bootPreparedDisk(t *testing.T, cap VMCapability, state VMState, logs string) vmBootResult {
+	t.Helper()
+	serialPath := logs + "-boot-serial.log"
+	failed := func(err error) vmBootResult {
+		return vmBootResult{outcome: vmBootOutcome(err, false, 0, serialPath), detail: err.Error()}
+	}
+	release, err := acquireVMLock(managedVMRootDisk())
+	if err != nil {
+		return failed(err)
+	}
+	// The session releases the lock when QEMU exits, once it has started.
+	started := false
+	defer func() {
+		if !started {
+			release()
+		}
+	}()
+	state.Phase = vmReady
+	if err := vmLaunchAllowed(state, managedVMRootDisk()); err != nil {
+		return failed(err)
+	}
+	if err := verifyVMDiskReleased(state.DiskPath); err != nil {
+		return failed(err)
+	}
+	if err := createVMVars(); err != nil {
+		return failed(err)
+	}
+	cmd, err := vmDesktopCommand(cap, state.DiskPath, "none", "-serial", "file:"+serialPath)
+	if err != nil {
+		return failed(err)
+	}
+	stderr, err := os.OpenFile(logs+"-boot-error.log", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return failed(err)
+	}
+	defer stderr.Close()
+	cmd.Stderr = stderr
+	session, err := startManagedVM(cmd, vmStatePath(wootcDir()), state, release, ownVMProcess)
+	if err != nil {
+		return failed(err)
+	}
+	started = true
+	defer func() { _ = session.force() }()
+
+	start := time.Now()
+	ticker := time.NewTicker(vmBootPictureInterval)
+	defer ticker.Stop()
+	end := time.After(vmBootWindow)
+	var result vmBootResult
+	exited := false
+	for n, done := 1, false; !done; {
+		select {
+		case <-session.done:
+			exited, done = true, true
+			result.detail = session.snapshot().Error
+		case <-end:
+			done = true
+		case <-ticker.C:
+			if err := saveVMScreen(session, fmt.Sprintf("%s-boot-%02d", logs, n)); err != nil {
+				result.detail = err.Error()
+				t.Logf("picture %d: %v", n, err)
+			} else {
+				result.pictures++
+			}
+			n++
+		}
+	}
+	result.elapsed = time.Since(start)
+	result.outcome = vmBootOutcome(nil, exited, result.pictures, serialPath)
+	return result
+}
+
+// saveVMScreen writes the guest screen to base.png.
+func saveVMScreen(session *vmSession, base string) error {
+	ppm := base + ".ppm"
+	defer os.Remove(ppm)
+	if _, err := session.qmp.request(context.Background(), "screendump", map[string]string{"filename": ppm}); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(ppm)
+	if err != nil {
+		return err
+	}
+	picture, err := vmScreenPNG(data)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(base+".png", picture, 0600)
 }
 
 // vmAllocatedBytes is the space a sparse file takes, not its capacity.

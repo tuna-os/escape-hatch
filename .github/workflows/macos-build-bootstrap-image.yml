@@ -33,6 +33,7 @@ on:
       - "macos/scripts/install-cosign.sh"
       - "macos/scripts/verify-image.sh"
       - "macos/components/**"
+      - ".github/workflows/macos-build-bootstrap-image.yml"
 
 permissions:
   contents: read
@@ -46,7 +47,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  BOOTSTRAP_REPO: ghcr.io/tuna-os/bootsahi-bootstrap
+  BOOTSTRAP_REPO: ghcr.io/tuna-os/escape-hatch/bootsahi-bootstrap
   LOCAL_TAG: localhost/bootsahi-bootstrap:ci
 
 jobs:

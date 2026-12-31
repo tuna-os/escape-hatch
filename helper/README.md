@@ -148,8 +148,10 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   ARM stick of a Bootables listing, writes it and boots it in an emulated ARM
   VM until the live system prints `TBOX_LIVE_READY`. The `arm_listing` input
   chooses the listing. The default is `razorfinos-org/razorfin-arm`.
-  The ARM boot is unproven: the one run failed in the build
-  (tuna-os/tacklebox#650).
+  The ARM boot is proven in that VM: run 52869109083 on main built the stick
+  of `razorfinos-org/razorfin-arm`, wrote it with verification and booted it
+  to its desktop (`TBOX_LIVE_READY` after 268 seconds). A start on physical
+  ARM hardware and an install are unproven.
 
 - **Bootables listings.** `check-image --bootables OWNER/ID` and
   `build --bootables OWNER/ID` take the image and its signer from the
@@ -158,8 +160,9 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   on main signed it. Then it checks the image signature as for `--image`
   (`internal/bootables`, `PROTOCOL.md` item 8, tuna-os/escape-hatch#226).
   `--platform linux/arm64` builds the ARM version of a listing or of a
-  `--image` image (`PROTOCOL.md` item 7, tuna-os/escape-hatch#946). No app
-  passes it yet, and an ARM boot of such a stick is unproven.
+  `--image` image (`PROTOCOL.md` item 7, tuna-os/escape-hatch#946). The macOS
+  app passes it for a listing. The Linux and Windows apps do not yet. The
+  ARM boot evidence is under `arm-listing-smoke` above.
 
 - **Other image-based systems.** `systems` and `system --id ID` read the
   systems of the Bootables catalog that are not bootc images, from the same
