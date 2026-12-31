@@ -46,12 +46,14 @@ qemu-img create -q -f qcow2 "$out/disk.qcow2" 64G
 
 # boot NAME [stick]: start the VM with the empty or installed disk.
 boot() {
-  local name=$1 stick=() extra_args=()
+  local name=$1 stick=() extra_args=() vsock=(-device "vhost-vsock-pci,guest-cid=$cid")
   [ $# -le 2 ] || extra_args=("${@:3}")
   if [ "${2:-}" = stick ]; then
     # A boot with -kernel takes boot index 0 itself.
     local index=,bootindex=0
-    [ "$name" != debug ] || index=""
+    # The debug boot also leaves out the vsock device, which no computer
+    # has, to show if it is what holds up the initramfs.
+    [ "$name" != debug ] || { index=""; vsock=(); }
     stick=(-drive "if=none,id=stick,format=raw,snapshot=on,file=$out/stick.iso"
       -device "usb-storage,drive=stick,removable=on$index")
   fi
@@ -62,7 +64,7 @@ boot() {
     -drive "if=none,id=disk,format=qcow2,file=$out/disk.qcow2" \
     -device virtio-blk-pci,drive=disk,bootindex=1 \
     -device qemu-xhci "${stick[@]}" -nic none -device virtio-vga -display none \
-    -device "vhost-vsock-pci,guest-cid=$cid" \
+    "${vsock[@]}" \
     -smbios "type=11,value=io.systemd.credential.binary:ssh.authorized_keys.root=$cred" \
     -smbios "type=11,value=io.systemd.credential.binary:ssh.ephemeral-authorized_keys-all=$cred" \
     -smbios "type=11,value=io.systemd.credential.binary:tmpfiles.extra=$extra" \
@@ -189,6 +191,9 @@ wait_guest 900 installed ||
 sleep 90
 shot installed-boot
 guest bootc status --format json > "$ev/bootc-status.json"
+# The stick boots permissive; the installed system must not.
+[ "$(guest getenforce)" = Enforcing ] ||
+  { echo "::error::the installed system does not enforce its security policy"; exit 1; }
 guest getent passwd proof
 guest "getent shadow proof | grep -q '^proof:[$]'" ||
   { echo "::error::the account on the installed system has no password"; exit 1; }

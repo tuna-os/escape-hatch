@@ -137,7 +137,9 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   desktop, with the TunaOS installer added, so you can try it and then
   install it with no network. The computer then updates from the image's own
   tag. A system with no desktop gets a stick that starts the TunaOS installer
-  instead (tuna-os/escape-hatch#1000). CI job `custom-image-ghcr` runs it
+  instead (tuna-os/escape-hatch#1000). These sticks boot with SELinux permissive,
+  as Anaconda's installer does, or the install cannot set a password. The
+  installed system enforces its own policy. CI job `custom-image-ghcr` runs it
   against real images on ghcr.io and quay.io. CI job `custom-image-smoke`
   uses `build`. It checks that a wrong signer and an unsigned image are
   refused with nothing written. Then it builds a real ISO from
