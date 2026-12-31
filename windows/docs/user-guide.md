@@ -170,7 +170,7 @@ A failed install can need recovery or cleanup. A one-time entry does not guarant
 The deployer installs the chosen image into the disk file.
 Windows normally returns after that one-time boot.
 Before the first Linux boot, the app opens when you sign in to Windows. The Manage screen shows **Continue**. Click it to start Linux one time.
-After the first Linux boot, the Manage screen shows **Restart into &lt;distro&gt; →** for the same thing.
+After the first Linux boot, choose **Read installation details** on the Manage screen. It then shows **Restart into &lt;distro&gt; →** for the same thing.
 
 Linux then boots directly from the disk file on the Windows drive.
 Its bootc image provides the installed system and update mechanism.
@@ -188,17 +188,23 @@ It works without the internet, keeps its result on your PC and sends nothing.
 
 - **Linux does not start:** hold the power button until the PC is off, then turn it on.
   Press your PC's boot menu key while it starts (often F12, F11, F9 or Esc) and choose **Windows Boot Manager**.
-  In Windows, open wootc, choose **Read installation details**, then **Keep Windows only**.
+  In Windows, open wootc. To try Linux again, choose **Continue** if it shows.
+  If not, choose **Read installation details**, allow the administrator prompt, then **Restart into &lt;distro&gt; →**.
+  To remove Linux instead, choose **Read installation details**, then **Uninstall &lt;distro&gt;**.
+  Your Linux files stay unless you tick **Also delete my Linux data**.
+  If the app offers to delete Linux and give its space back to Windows, removing it deletes your Linux files. Ask for help first.
+  If wootc says that it could not finish setting up, choose **Read installation details**, then **Keep Windows only**.
 - **Go back to Windows:** restart. If a menu shows, choose **Windows**. If no menu shows, Windows starts by itself.
 - **Come back to Linux:** Windows stays the default, unless you chose to keep Linux first.
-  So each restart below can start Windows. Open wootc there and, on the Manage screen,
-  choose **Restart into &lt;distro&gt; →** (or **Continue**).
+  So each restart below can start Windows. Open wootc there and choose **Continue** if it shows.
+  If not, choose **Read installation details**, allow the administrator prompt, then **Restart into &lt;distro&gt; →**.
+  Do not choose **Reinstall**.
 - **No internet or Wi-Fi:** open the menu in the corner of the screen, turn Wi-Fi on and choose your network.
   A network cable, or your phone's internet shared by USB, also works.
 - **Files are missing:** do not delete or reinstall anything. Restart once.
   Then open the file manager, choose **Windows drive** and look in **Users**.
-  If there is no **Users** folder there, for example with BitLocker, start Windows to see your files.
-  A folder that you turned off in **Bring Over From Windows** does not show in your home folder.
+  If you do not see **Windows drive** or **Users**, for example with BitLocker, start Windows to see your files.
+  A folder that you turned off in **Bring Over From Windows** is not connected, and that is expected.
 - **Password refused:** check Caps Lock and the keyboard language on the sign-in screen.
   Your Windows files are not affected, and you can go back to Windows.
 - **Windows is not on the startup list:** do not erase any drive.
@@ -206,6 +212,8 @@ It works without the internet, keeps its result on your PC and sends nothing.
   If not, try **Windows Boot Manager** in the boot menu of the PC.
   If neither is there, ask for help before you change anything.
 - **Updates fail:** connect to the internet, leave the PC on for a while, restart and check again.
+
+After **Remove Windows**, the steps that start Windows no longer apply. **Check Your New System** leaves them out.
 
 ## 4. Bring your stuff over
 

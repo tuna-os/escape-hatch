@@ -11,8 +11,10 @@
 #   wootc-first-boot-check          the window
 #   wootc-first-boot-check --json   the same result as JSON
 import gettext
+import glob
 import json
 import os
+import pwd
 import shutil
 import subprocess
 import sys
@@ -25,12 +27,19 @@ UPDATERS = ("uupd", "bootc-fetch-apply-updates", "rpm-ostreed-automatic")
 # Shown whatever the results are: a check cannot run when Linux does not start,
 # and only the person can tell that their password works.
 ALWAYS = ("login", "go-back", "linux-does-not-start")
+# Stages of "Remove Windows" (payload/graduate/removewin.go). From "converted"
+# on, the Windows folders are copied into Linux and nothing connects them.
+# From "windows-deleted" on, there is no Windows to start.
+COPIED_STAGES = ("converted", "detach-armed", "detached", "windows-deleted", "var-armed",
+                 "var-moved", "root-grown", "done")
+REMOVED_STAGES = COPIED_STAGES[COPIED_STAGES.index("windows-deleted"):]
 
 
-def recovery_steps(users_visible):
+def recovery_steps(users_visible, windows_removed=False):
     """{id: {"title", "steps"}}. No step before the last resort needs a terminal.
 
     users_visible: the drive that "Windows drive" opens has the Users folder.
+    windows_removed: "Remove Windows" deleted Windows, so no step may start it.
     """
     def entry(title, *steps):
         return {"title": title, "steps": list(steps)}
@@ -38,9 +47,12 @@ def recovery_steps(users_visible):
     # Windows stays the firmware default after the one-time boot into Linux,
     # unless the install asked to keep Linux first. So a restart can end in
     # either system, and the way back must be read before the restart.
+    # The button names are those of the Windows app (Maintenance.cs): its
+    # Manage screen has "Restart into" only after it read the installation.
     way_back = _("A restart can start Windows instead of Linux. That is normal. To come back, "
-                 "open wootc in Windows and, on the Manage screen, choose the button that starts "
-                 "with “Restart into” (or “Continue”).")
+                 "open wootc in Windows. Choose “Continue” if it shows. If not, choose “Read "
+                 "installation details”, allow the administrator prompt, then choose the button "
+                 "that starts with “Restart into”. Do not choose “Reinstall”.")
     to_windows = _("Save your work and restart. If a menu shows, choose “Windows”. If no menu "
                    "shows, Windows starts by itself.")
     if users_visible:
@@ -53,7 +65,10 @@ def recovery_steps(users_visible):
             "This system cannot show your Windows folder under “Windows drive”, for example when "
             "BitLocker encrypts the Windows drive. Start Windows to see your files there.")
 
-    return {
+    no_drive = _("If you do not see “Windows drive” or your files there, start Windows and look "
+                 "for them there.")
+
+    steps = {
         "network-offline": entry(
             _("Get online"),
             _("Open the menu in the corner of the screen and turn Wi-Fi on."),
@@ -84,18 +99,17 @@ def recovery_steps(users_visible):
             way_back,
             _("Restart the computer once, then check again."),
             find_files,
-            _("If you do not find them, start Windows and look for them there.")),
+            no_drive),
         "files-partial": entry(
             _("Find the folders that are not connected"),
-            _("A folder that you turned off in “Bring Over From Windows” is not connected, and that "
-              "is expected. With BitLocker, Documents can be a copy and not connected."),
             way_back,
-            _("For any other folder, restart the computer once, then check again."),
+            _("Restart the computer once, then check again."),
             also_there),
         "files-unknown": entry(
             _("Look at your files yourself"),
             _("Open the file manager, then open Documents and Pictures. Open a file that you know."),
-            find_files),
+            find_files,
+            no_drive),
         "windows-entry-missing": entry(
             _("Windows is not on the startup list"),
             _("Do not remove or erase any drive."),
@@ -134,9 +148,41 @@ def recovery_steps(users_visible):
             _("Hold the power button until the computer is off, then turn it on."),
             _("Press your computer's boot menu key while it starts (often F12, F11, F9 or Esc) and "
               "choose “Windows Boot Manager”."),
-            _("In Windows, open wootc and choose “Read installation details”, then “Keep Windows "
-              "only”. It keeps the Linux files, so you can try again later.")),
+            _("In Windows, open wootc. To try Linux again, choose “Continue” if it shows. If not, "
+              "choose “Read installation details”, allow the administrator prompt, then choose the "
+              "button that starts with “Restart into”."),
+            _("If wootc says that it could not finish setting up, choose “Read installation "
+              "details”, then “Keep Windows only”. It keeps the Linux files."),
+            _("To remove Linux instead, choose “Read installation details”, then the button that "
+              "starts with “Uninstall”. Your Linux files stay unless you tick “Also delete my "
+              "Linux data”."),
+            _("If the app offers to delete Linux and give its space back to Windows, Linux is in "
+              "its own space and removing it deletes your Linux files. Ask for help first.")),
     }
+    if not windows_removed:
+        return steps
+
+    for key in ("go-back", "windows-entry-missing", "windows-entry-unknown", "files-missing",
+                "files-partial"):
+        del steps[key]
+    for key in ("updates-failed", "updates-unknown"):
+        steps[key]["steps"].remove(way_back)
+    steps["files-unknown"] = entry(
+        _("Look at your files yourself"),
+        _("Open the file manager, then open Documents and Pictures. Open a file that you know."),
+        _("Your Windows files were copied into these folders. If one is missing, do not delete or "
+          "reinstall anything. Ask for help."))
+    steps["login"] = entry(
+        _("Test your password"),
+        _("Save your work, lock the screen, then unlock it with your password."),
+        _("If the password is refused, check Caps Lock and the keyboard language on the sign-in "
+          "screen. Ask for help before you change anything."))
+    steps["linux-does-not-start"] = entry(
+        _("If Linux does not start"),
+        _("Hold the power button until the computer is off, then turn it on."),
+        _("If a menu shows, try another Linux entry. It can be an older version that still works."),
+        _("Do not erase any drive. Ask for help."))
+    return steps
 
 
 def run(variable, name, *arguments):
@@ -207,25 +253,77 @@ def has_files(folder):
         return False
 
 
-def files():
+def turned_off(*choice):
+    """True when the user turned this off in "Bring Over From Windows". The
+    answer is that of the helper that the folder bridge asks."""
+    helper = os.environ.get("WOOTC_SELECTION_BIN") or os.path.join(
+        os.path.dirname(os.path.realpath(__file__)), "wootc-selection")
+    try:
+        user = pwd.getpwuid(os.getuid()).pw_name
+        done = subprocess.run([helper, user, *choice], capture_output=True, timeout=20)
+    except (KeyError, OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 1
+
+
+def documents_copied(home):
+    """With BitLocker, wootc-copy-windows-documents copies Documents once
+    instead of connecting it, and records that it finished."""
+    pattern = os.path.join(glob.escape(home), ".local", "state", "wootc",
+                           "bitlocker-documents-import-v2-*")
+    for path in glob.glob(pattern):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as stream:
+                if "state=complete" in stream.read().splitlines():
+                    return True
+        except OSError:
+            pass
+    return False
+
+
+def removal_stage():
+    """The stage of "Remove Windows", or "" when it did not start."""
+    path = os.environ.get("WOOTC_RW_OFFER", "/run/wootc/remove-windows-offer.json")
+    try:
+        with open(path, encoding="utf-8") as stream:
+            data = json.load(stream)
+    except (OSError, ValueError):
+        return ""
+    return str(data.get("stage") or "") if isinstance(data, dict) else ""
+
+
+def files(copied):
+    """copied: "Remove Windows" copied the folders into Linux."""
     def result(status, detail, recovery=None):
         return check("files", _("Your Windows files"), status, detail, recovery)
 
+    home = os.path.realpath(os.path.expanduser("~"))
+    if copied:
+        if not any(has_files(os.path.join(home, name)) for name in FOLDERS):
+            return result("unknown", _("Your folders are empty."), "files-unknown")
+        return result("ok", _("Your files were copied to Linux. Open a file that you know to be "
+                              "sure."))
     mounts = mount_points()
     if mounts is None:
         return result("unknown", _("Your folders could not be checked."), "files-unknown")
-    home = os.path.realpath(os.path.expanduser("~"))
     # wootc-convert-dir leaves this marker for a folder that now lives on Linux.
     connected = [name for name in FOLDERS
                  if os.path.join(home, name) in mounts
-                 or os.path.exists(os.path.join(home, ".config", "wootc", f"converted-{name}"))]
-    if not connected:
+                 or os.path.exists(os.path.join(home, ".config", "wootc", f"converted-{name}"))
+                 or (name == "Documents" and documents_copied(home))]
+    missing = [name for name in FOLDERS if name not in connected]
+    if missing:
+        category_off = turned_off("files")
+        missing = [] if category_off else [n for n in missing if not turned_off("files", n)]
+        if category_off or not (connected or missing):
+            return result("ok", _("You turned off your Windows files in “Bring Over From "
+                                  "Windows”, so no folder is expected."))
+    if missing and not connected:
         return result("problem", _("None of your Windows folders is connected."), "files-missing")
-    if len(connected) < len(FOLDERS):
-        missing = ", ".join(name for name in FOLDERS if name not in connected)
-        return result("unknown", _("Not connected: {folders}").format(folders=missing),
+    if missing:
+        return result("unknown", _("Not connected: {folders}").format(folders=", ".join(missing)),
                       "files-partial")
-    if not any(has_files(os.path.join(home, name)) for name in FOLDERS):
+    if not any(has_files(os.path.join(home, name)) for name in connected):
         return result("unknown", _("Your folders are connected, but they are empty."),
                       "files-unknown")
     return result("ok", _("Your folders are connected. Open a file that you know to be sure."))
@@ -287,8 +385,13 @@ def updates():
 
 def report():
     host = os.environ.get("WOOTC_HOST", "/run/wootc/host")
-    return {"version": 1, "checks": [network(), files(), windows_entry(), updates()],
-            "always": list(ALWAYS), "recovery": recovery_steps(os.path.isdir(os.path.join(host, "Users")))}
+    stage = removal_stage()
+    removed = stage in REMOVED_STAGES
+    checks = [network(), files(stage in COPIED_STAGES),
+              None if removed else windows_entry(), updates()]
+    return {"version": 1, "checks": [item for item in checks if item],
+            "always": [key for key in ALWAYS if not (removed and key == "go-back")],
+            "recovery": recovery_steps(os.path.isdir(os.path.join(host, "Users")), removed)}
 
 
 def save(result):

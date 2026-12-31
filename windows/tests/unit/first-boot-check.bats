@@ -26,6 +26,7 @@ setup() {
     export WOOTC_NMCLI_BIN="$T/bin/nmcli" EFIBOOTMGR="$T/bin/efibootmgr"
     export WOOTC_SYSTEMCTL_BIN="$T/bin/systemctl" WOOTC_MOUNTINFO="$T/mountinfo"
     export WOOTC_BUSCTL_BIN="$T/bin/busctl" WOOTC_HOST="$T/host"
+    export WOOTC_SELECTION="$T/selection.json" WOOTC_RW_OFFER="$T/offer.json"
     mkdir -p "$WOOTC_HOST/Users"
     fake busctl 'printf "b true\nb true\n"'
     fake nmcli 'case "$*" in
@@ -218,4 +219,138 @@ assert {c["id"]: c["status"] for c in saved["checks"]}["network"] == "ok"' \
         grep -q "mig_opt [0-9]* $name " payload/deployer/deploy.sh
         grep -q "^ *inst /usr/lib/wootc/migration/$name\$" payload/deployer/module-setup.sh
     done
+}
+
+# The steps must use the buttons of the Windows app, by the app's own labels.
+label() { # label <constant> in Maintenance.cs
+    sed -n "s/.*const string $1 = \"\([^\"]*\)\";.*/\1/p" \
+        "$BATS_TEST_DIRNAME/../../shell/Wootc.Shell.Core/Maintenance.cs"
+}
+
+# named <text> <label>... — the text names each button
+names() {
+    local text="$1" name
+    shift
+    for name in "$@"; do
+        [ -n "$name" ]
+        [[ "$text" == *"$name"* ]] || { echo "missing '$name' in: $text"; return 1; }
+    done
+}
+
+steps() { # steps <recovery id>
+    python3 -c 'import json,sys
+print(" ".join(json.loads(sys.argv[1])["recovery"][sys.argv[2]]["steps"]))' "$output" "$1"
+}
+
+guide() { # guide <bullet title> — one bullet of the printable part of the user guide
+    awk -v start="- **$1" 'index($0, start) == 1 {on=1; print; next}
+        on && /^(- |#)/ {exit} on' "$BATS_TEST_DIRNAME/../../docs/user-guide.md"
+}
+
+# The Manage screen shows "Restart into" only after the details were read.
+@test "every way back to Linux reads the installation details before Restart into" {
+    run_check
+    for id in files-missing files-partial windows-entry-missing windows-entry-unknown \
+              updates-failed updates-unknown; do
+        names "$(steps $id)" "$(label ReadDetails)" "Restart into" "$(label Continue)"
+    done
+    names "$(guide 'Come back to Linux')" "$(label ReadDetails)" "Restart into" "$(label Continue)"
+}
+
+# A finished install that does not start opens the Manage screen, which has no
+# "Keep Windows only" button.
+@test "the steps for a Linux that does not start use the Manage screen's buttons" {
+    run_check
+    for text in "$(steps linux-does-not-start)" "$(guide 'Linux does not start')"; do
+        names "$text" "$(label Continue)" "$(label ReadDetails)" "Uninstall" \
+            "$(label DeleteData)" "$(label KeepWindows)"
+    done
+}
+
+choose() { # choose <files selection JSON>
+    printf '{"selection": {"alice": {"files": %s}}}' "$1" > "$WOOTC_SELECTION"
+}
+
+@test "Files turned off is the user's choice and not a problem" {
+    choose '{"on": false}'
+    mounted
+    run_check
+    [ "$(result files)" = "ok -" ]
+}
+
+@test "a folder that was turned off is not expected to be connected" {
+    choose '{"on": true, "items": {"Music": false}}'
+    mounted Documents Pictures Downloads Videos Desktop
+    run_check
+    [ "$(result files)" = "ok -" ]
+    mounted Documents
+    run_check
+    [ "$(result files)" = "unknown files-partial" ]
+    mounted
+    run_check
+    [ "$(result files)" = "problem files-missing" ]
+}
+
+@test "a turned-off folder with files does not stand in for empty connected ones" {
+    choose '{"on": true, "items": {"Music": false}}'
+    mounted Documents Pictures Downloads Videos Desktop
+    rm "$HOME/Documents/letter.odt"
+    mkdir -p "$HOME/Music"
+    : > "$HOME/Music/song.ogg"
+    run_check
+    [ "$(result files)" = "unknown files-unknown" ]
+}
+
+# With BitLocker, Documents is copied once instead of connected.
+@test "a finished Documents copy counts as a folder that is there" {
+    mounted Pictures Downloads Music Videos Desktop
+    mkdir -p "$HOME/Documents" "$HOME/.local/state/wootc"
+    printf 'version=2\nstate=complete\n' > "$HOME/.local/state/wootc/bitlocker-documents-import-v2-abc"
+    run_check
+    [ "$(result files)" = "ok -" ]
+}
+
+no_windows_entry() {
+    fake efibootmgr 'printf "BootOrder: 0001\nBoot0001* wootc\tHD(1)/File(\\\\EFI\\\\fedora\\\\shimx64.efi)\n"'
+}
+
+removal() { # removal <stage of "Remove Windows">
+    printf '{"offered": false, "stage": "%s", "bridged": []}' "$1" > "$WOOTC_RW_OFFER"
+}
+
+@test "after Remove Windows nothing reports Windows as missing or starts it" {
+    no_windows_entry
+    mounted
+    for stage in windows-deleted "done"; do
+        removal $stage
+        run_check
+        [ "$(result files)" = "ok -" ]
+        python3 -c 'import json,sys
+report = json.loads(sys.argv[1])
+assert "windows-entry" not in [c["id"] for c in report["checks"]]
+assert not {"go-back", "windows-entry-missing", "windows-entry-unknown"} & set(report["recovery"])
+assert "go-back" not in report["always"]
+for key, entry in report["recovery"].items():
+    for step in entry["steps"]:
+        for gone in ("Windows Boot Manager", "Restart into", "start Windows", "In Windows"):
+            assert gone not in step, (key, step)' "$output"
+    done
+}
+
+@test "after Remove Windows, empty folders are not ok and need no Windows step" {
+    mounted
+    rm "$HOME/Documents/letter.odt"
+    removal "done"
+    run_check
+    [ "$(result files)" = "unknown files-unknown" ]
+}
+
+# Between the copy and the deletion, the folders are on Linux but Windows starts.
+@test "a removal that copied the files still checks the Windows boot entry" {
+    no_windows_entry
+    mounted
+    removal converted
+    run_check
+    [ "$(result files)" = "ok -" ]
+    [ "$(result windows-entry)" = "problem windows-entry-missing" ]
 }
