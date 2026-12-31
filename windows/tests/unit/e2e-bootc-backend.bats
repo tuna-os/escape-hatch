@@ -64,3 +64,9 @@ validate() {
     grep -qF 'WOOTC_E2E_BACKEND: ${{ inputs.backend }}' "$wf/windows-e2e-hosted.yml"
     grep -qF 'WOOTC_E2E_BACKEND=' "$E2E/run-matrix.sh"
 }
+
+@test "the matrix has a btrfs cell on the bootc path, in the PR smoke set" {
+    local name=fedora-gnome-win11pro-btrfs-bootc-backend
+    grep -Pq "^smoke\t$name\tghcr.io/tuna-os/bonito:gnome\t11\tpro\t\S+\tfilesystem=btrfs,backend=bootc$" "$E2E/matrix.tsv"
+    grep -qF "'$name'," "$REPO_ROOT/../.github/workflows/windows-e2e-matrix.yml"
+}

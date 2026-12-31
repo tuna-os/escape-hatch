@@ -271,11 +271,17 @@ class WorkflowContract(unittest.TestCase):
             'recovery-bcd-arming-win11pro',
             'recovery-deploy-failure-win11pro',
             'el10-gnome-win11pro-bootc-backend',
+            'fedora-gnome-win11pro-btrfs-bootc-backend',
         }
         self.assertEqual({case['name'] for case in planned}, expected)
-        self.assertEqual({case['name']: case['backend'] for case in planned if case['backend']},
-                         {'el10-gnome-win11pro-bootc-backend': 'bootc'})
-        self.assertEqual({case['image'] for case in planned},
+        bootc = {case['name']: case for case in planned if case['backend']}
+        self.assertEqual({name: (case['image'], case['filesystem'], case['backend'], case['gui_install'])
+                          for name, case in bootc.items()},
+                         {'el10-gnome-win11pro-bootc-backend':
+                              ('ghcr.io/tuna-os/yellowfin:gnome', '', 'bootc', False),
+                          'fedora-gnome-win11pro-btrfs-bootc-backend':
+                              ('ghcr.io/tuna-os/bonito:gnome', 'btrfs', 'bootc', False)})
+        self.assertEqual({case['image'] for case in planned if case['name'] not in bootc},
                          {'ghcr.io/tuna-os/yellowfin:gnome'})
 
     def test_recovery_rows_target_tunaos(self):

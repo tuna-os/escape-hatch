@@ -175,21 +175,32 @@ It leaves these out on purpose:
 | Scratch on the target disk when `/var` is tmpfs or overlay | The Intel bootc path always uses the target disk. The Apple silicon one always uses `/var`. |
 | Image store redirect and OCI export on a tmpfs root (Intel) | The Intel bootc path binds a directory on the target over `/var/lib/containers` instead, and passes no `--source-imgref`. |
 
-The deployer path exists for one case only, behind the kernel argument
-`wootc.backend=bootc` (`windows/payload/deployer/deploy-bootc.sh`). Nothing in
-the product sets it, so the default is still fisherman. One PR smoke cell of
-`windows-e2e-matrix.yml`, `el10-gnome-win11pro-bootc-backend`, sets it and fails
-if the path does not run. The path is **UNPROVEN**: no passed run has installed
-with it. The unit tests stub every disk,
+The deployer path is behind the kernel argument `wootc.backend=bootc`
+(`windows/payload/deployer/deploy-bootc.sh`). Nothing in the product sets it, so
+the default is still fisherman. Two PR smoke cells of `windows-e2e-matrix.yml`
+set it and fail if the path does not run. The unit tests stub every disk,
 container and account tool.
 
-The case is an ostree image with grub2, an xfs or ext4 root and no LUKS. Every
-other case is refused before the target disk is written. Still missing:
+The path takes an ostree image with grub2, an xfs, ext4 or btrfs root and no
+LUKS. A sealed image needs ext4 or btrfs. Every other case is refused before the
+target disk is written.
+
+- Passed: run 52993141789, cell `el10-gnome-win11pro-bootc-backend`
+  (`yellowfin:gnome`, ostree, grub2, no LUKS). It ran on a PR head (aa6dd559),
+  not on main. It passed no `wootc.filesystem`, so the root had the deployer's
+  default. That default is xfs for this image as run 47547302394 saw it, which
+  is an inference. An ext4 root is not proven.
+- **UNPROVEN**: a btrfs root, until the cell
+  `fedora-gnome-win11pro-btrfs-bootc-backend` (`bonito:gnome`) passes. `/boot`
+  stays ext4, so GRUB does not read btrfs. The path makes no subvolumes. The
+  `windows/fisherman` source was not read for this: `deploy.sh` reads the
+  deployment at the top of the root filesystem and adds no `rootflags`.
+
+Still missing:
 
 - LUKS (every type).
 - Composefs and systemd-boot.
-- A btrfs root.
-- A passed run.
+- Graduate.
 
 The path leaves out the other steps that fisherman runs, such as the Wi-Fi
 profile copy and the Plymouth kernel args. It adds no SELinux relabel for the
