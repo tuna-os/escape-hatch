@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	fyne.io/fyne/v2 v2.8.5
 	github.com/tuna-os/iso-builder/safedrives v0.0.0
-	github.com/tuna-os/tacklebox v0.2.1-0.20261231053014-6a22d825a430
+	github.com/tuna-os/tacklebox v0.2.1-0.20261231074446-f4e59cbce0c2
 	golang.org/x/crypto v0.62.0
 	golang.org/x/net v0.65.0
 )
