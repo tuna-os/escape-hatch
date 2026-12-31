@@ -1054,7 +1054,7 @@ $typed = El "Text" ""
 $find = El "Edit" "Search box, Find a setting" "CommandSearchTextBox"
 $other = El "Edit" "Search" "SomeOtherBox"
 $apps = El "Edit" "Search" "SystemSettings_StorageSense_AppSizesListFilter_DisplayStringValue" @($typed)
-$entry = @(if ($env:FAULT -eq "installed") { El "ListItem" "Escape Hatch, TunaOS" })
+$entry = @(if ($env:FAULT -eq "installed") { El "ListItem" "$product, TunaOS" })
 $children = @($find; $other; if ($env:FAULT -ne "no-box") { $apps }; El "ComboBox" "Sort options"; $entry)
 $tree = El "Text" "Settings" "" $children
 function Start-Sleep { }
