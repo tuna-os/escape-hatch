@@ -13,7 +13,7 @@ setup() {
     log() { echo "$*"; }
     err() { echo "$*"; }
     # shellcheck disable=SC1090
-    source <(sed -n '/^inject_deployer_ntfs3g()/,/^}/p;/^check_phase2_ntfs3g()/,/^}/p' "$DEPLOY")
+    source <(sed -n '/^inject_deployer_ntfs3g()/,/^}/p;/^deployment_has_ntfs3()/,/^}/p;/^check_phase2_ntfs3g()/,/^}/p' "$DEPLOY")
 }
 
 @test "a symlinked library and binary arrive as files, not dangling links" {
@@ -73,5 +73,38 @@ deployed_ntfs3g() {
     mkdir -p "$DEPLOY_ROOT/usr/lib/modules/$KVER/kernel/fs/ntfs3"
     : > "$DEPLOY_ROOT/usr/lib/modules/$KVER/kernel/fs/ntfs3/ntfs3.ko.xz"
     run check_phase2_ntfs3g /usr/local/sbin/ntfs-3g
+    [ "$status" -eq 0 ]
+}
+
+# CONFIG_NTFS3_FS=y ships no ntfs3.ko file; either record of it is enough.
+@test "a built-in ntfs3 listed in modules.builtin needs no runnable ntfs-3g" {
+    stub_chroot
+    deployed_ntfs3g 'exit 127'
+    echo kernel/fs/ntfs3/ntfs3.ko > "$DEPLOY_ROOT/usr/lib/modules/$KVER/modules.builtin"
+    run check_phase2_ntfs3g /usr/local/sbin/ntfs-3g
+    [ "$status" -eq 0 ]
+}
+
+@test "a built-in ntfs3 shown only by the kernel config needs no runnable ntfs-3g" {
+    stub_chroot
+    deployed_ntfs3g 'exit 127'
+    echo CONFIG_NTFS3_FS=y > "$DEPLOY_ROOT/usr/lib/modules/$KVER/config"
+    run check_phase2_ntfs3g /usr/local/sbin/ntfs-3g
+    [ "$status" -eq 0 ]
+}
+
+@test "a module that the config promises but the deployment lacks is not ntfs3" {
+    echo CONFIG_NTFS3_FS=m > "$DEPLOY_ROOT/usr/lib/modules/$KVER/config"
+    echo kernel/fs/ext4/ext4.ko > "$DEPLOY_ROOT/usr/lib/modules/$KVER/modules.builtin"
+    run deployment_has_ntfs3
+    [ "$status" -eq 1 ]
+}
+
+@test "with no ntfs-3g at all, only a kernel ntfs3 lets the deploy go on" {
+    run check_phase2_ntfs3g ""
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"[FAIL]"* ]]
+    echo kernel/fs/ntfs3/ntfs3.ko > "$DEPLOY_ROOT/usr/lib/modules/$KVER/modules.builtin"
+    run check_phase2_ntfs3g ""
     [ "$status" -eq 0 ]
 }

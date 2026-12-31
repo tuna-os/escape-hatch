@@ -1646,12 +1646,25 @@ inject_deployer_ntfs3g() {
     log "  Injected the deployer's own ntfs-3g into the deployment (the image had none)"
 }
 
-# check_phase2_ntfs3g <path in the deployment> — without a kernel ntfs3, Phase 2
-# depends on this binary, so it must execute inside $DEPLOY_ROOT.
+# deployment_has_ntfs3 — kernel $KVER of $DEPLOY_ROOT can mount NTFS itself. A
+# built-in ntfs3 has no .ko file: modules.builtin or the config records it.
+deployment_has_ntfs3() {
+    local mods="$DEPLOY_ROOT/usr/lib/modules/$KVER"
+    find "$mods" -name 'ntfs3.ko*' -print -quit 2>/dev/null | grep -q . ||
+        grep -q '/ntfs3\.ko$' "$mods/modules.builtin" 2>/dev/null ||
+        grep -qx 'CONFIG_NTFS3_FS=y' "$mods/config" 2>/dev/null
+}
+
+# check_phase2_ntfs3g <path in the deployment, or ""> — without a kernel ntfs3,
+# Phase 2 depends on this binary, so it must exist and execute in $DEPLOY_ROOT.
 check_phase2_ntfs3g() {
     local bin="$1" out
-    if find "$DEPLOY_ROOT/usr/lib/modules/$KVER" -name 'ntfs3.ko*' -print -quit 2>/dev/null | grep -q .; then
-        return 0
+    deployment_has_ntfs3 && return 0
+    if [[ -z "$bin" ]]; then
+        err "  [FAIL] no NTFS driver for Phase 2: the image has no ntfs-3g and kernel $KVER has no ntfs3"
+        err "         Phase 2 could not mount the Windows volume that holds root.disk."
+        err "         Refusing to finish a deployment that cannot boot."
+        return 1
     fi
     out=$(timeout 60 chroot "$DEPLOY_ROOT" "$bin" --version 2>&1) && return 0
     err "  [FAIL] $bin cannot execute in the deployment: $(printf '%s' "$out" | tail -c 400 | tr '\n' ' ')"
@@ -2725,18 +2738,11 @@ if [[ -n "$VERIFY_ROOT" ]]; then
 
         # Fail CLOSED. Without an NTFS driver Phase 2 cannot reach root.disk, so
         # deploying is guaranteed to end in an emergency shell. Say so now.
-        if (( ${#NTFS_BINS[@]} == 0 )) && \
-           ! find "$DEPLOY_ROOT/usr/lib/modules/$KVER" -name 'ntfs3.ko*' -print -quit 2>/dev/null | grep -q .; then
-            err "  [FAIL] no NTFS driver for Phase 2: the image has no ntfs-3g and kernel $KVER has no ntfs3"
-            err "         Phase 2 could not mount the Windows volume that holds root.disk."
-            err "         Refusing to finish a deployment that cannot boot."
-            exit 1
-        fi
+        # The first entry is the one wootc-attach tries first.
+        check_phase2_ntfs3g "${NTFS_BINS[0]:-}" || exit 1
 
         DRACUT_INSTALL_ARGS=()
         if (( ${#NTFS_BINS[@]} > 0 )); then
-            # The first entry is the one wootc-attach tries first.
-            check_phase2_ntfs3g "${NTFS_BINS[0]}" || exit 1
             DRACUT_INSTALL_ARGS=(--install "${NTFS_BINS[*]}")
             log "  Including userspace NTFS driver in Phase-2 initramfs: ${NTFS_BINS[*]}"
         else

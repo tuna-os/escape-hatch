@@ -548,10 +548,10 @@ goes for good.
   mount, because the overlay in front of that initramfs brings its own
   ntfs-3g. `wootc-esp-sync` then replaces the file with the `/boot` initramfs,
   which has no overlay. The deployer now copies the file contents, and it
-  stops the deployment if the kernel has no ntfs3 and ntfs-3g cannot run
-  there. The debug shell also records which ntfs-3g and libraries the
-  initramfs has. No run has tried these changes. The cancelled removal and
-  the power loss remain unproven.
+  stops the deployment if the kernel has no ntfs3 (module or built in) and
+  ntfs-3g cannot run there. The debug shell also records which ntfs-3g and
+  libraries the initramfs has. No run has tried these changes. The cancelled
+  removal and the power loss remain unproven.
 - The app offers "Replace Windows" on every channel since that run. Before
   it takes space, it refuses the cases that no E2E has run:
   - BitLocker on C: (only the E2E cell can run it, see below);
