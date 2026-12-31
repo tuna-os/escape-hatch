@@ -153,9 +153,10 @@ mount, with no subvolumes, mount options or extra root kernel arguments.
   confirmed from the image: the image's GRUB cannot read btrfs. The Mac app's
   default is btrfs, so `bootc` cannot yet be the default on an Intel Mac.
 - Intel, fisherman path (the default): it also puts `/boot` on a btrfs root for
-  the same config. This is unmeasured. To measure it, dispatch
-  `macos-bootstrap-x86_64.yml` with `filesystem=btrfs`. The input changes the
-  fisherman install only, and the job log shows the GRUB files of the result.
+  the same config. This is unmeasured, and run 52933670288 does not show it. To
+  measure it, dispatch `macos-bootstrap-x86_64.yml` with `filesystem=btrfs`.
+  The input changes the fisherman install only, and the job log shows the GRUB
+  files of the result.
 
 fisherman at the Mac pin (`205e07d`) runs some steps whatever the recipe says.
 The bootc path keeps the pull retries (three tries) and the Wi-Fi profile copy.
