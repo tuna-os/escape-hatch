@@ -19,8 +19,12 @@ sandbox does at run time is **unproven**. No app was submitted to App Review.
 ## Apple's rules
 
 The [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/)
-(last updated October 16, 2026; read on 2026-12-31) say of Mac App Store apps:
+(last updated October 16, 2026; read on 2026-12-31) say of Mac App Store apps
+(2.4.4 and 2.5.2 also cover other apps):
 
+- 2.4.4: "Apps should never suggest or require a restart of the device or
+  modifications to system settings unrelated to the core functionality of the
+  app."
 - 2.4.5(i): they "must be appropriately sandboxed".
 - 2.4.5(iv): they "may not download or install standalone apps, kexts,
   additional code, or resources to add functionality or significantly change
@@ -42,22 +46,30 @@ escalation."
 ## Golden-path operations
 
 "Prohibited" means that a rule above forbids it. No entitlement changes that.
+"Review risk" means that App Review decides. "Unproven" means that neither a
+cited rule nor a test settles it. Paths that start with `MacMove` or
+`MediaWriterCore` are under `macos/macos-app/`. The export, the snapshot
+thinning and the resize in `MacMoveCore` run from the `tunaos-mac-move` command
+line tool today, not from a screen of the app.
 
 | Operation | Where it is done | In the Mac App Store |
 |---|---|---|
 | List drives (`diskutil`) | `helper/internal/drives/enumerate_darwin.go` | Unproven. A child process inherits the sandbox. |
 | Download images | `helper/`, `macos/macos-app/Bootsahi/Sources/MediaWriterCore/` | Entitlement: [`network.client`](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.network.client). Review risk, see below. |
 | Build the image with the bundled engine | `macos/scripts/build-media-helper.sh` | Unproven. The tools need [sandbox inheritance](https://developer.apple.com/documentation/xcode/embedding-a-helper-tool-in-a-sandboxed-app). |
-| Save an image to a file that the person picks | not in the app today | Entitlement: [`files.user-selected.read-write`](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.files.user-selected.read-write) |
+| Save an image to a file that the person picks | `saveISO()` in `Views/WriteFlowView.swift`, offered when `canSaveISO` in `MediaWriterCore/FlowState.swift` is true (not for cell links, nor for other systems whose file is not an `.iso`). `MediaWriterCore/FlowController.swift` passes the path to a spawned helper. | Entitlement: [`files.user-selected.read-write`](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.files.user-selected.read-write). Unproven whether the save-panel grant reaches the child process under the sandbox. |
 | Raw USB write to `/dev/rdiskN` | `helper/internal/writer/open_darwin.go` | **Prohibited**: it runs as root. |
 | Ask for root through `osascript` | `HelperClient.swift` in `MediaWriterCore` | **Prohibited**: 2.4.5(v). |
 | Root daemon through `SMAppService` | proposed in [ADR 0002](0002-elevated-install-backend.md), not built | **Prohibited** as a way to get root: 2.4.5(v). |
+| Preflight probes: `system_profiler`, `diskutil info`, `fdesetup status`, `csrutil status`, `tmutil listlocalsnapshots`, `diskutil apfs resizeContainer ... limits` | `MacMove/Sources/MacMoveCore/MacProfileCollector.swift`. The app runs them only in drive mode (`MoveWelcomeView.swift`). | Unproven in a sandbox. |
+| Export the person's files and settings. It reads Desktop, Documents, Downloads, Pictures, Music and Movies; Firefox `profiles.ini`, `installs.ini` and whole profiles; Chrome and Edge bookmarks and history; `~/Library/Fonts`; the wallpaper file; and the `Info.plist` of apps in the folders it is given. The caller gives it the look, identity and Wi-Fi settings, with the Wi-Fi password. | `MacMove/Sources/MacMoveCore/BoxExporter.swift` | Folders that the person picks: `files.user-selected.read-write` can cover them (unproven for this flow). User-selected access does not cover silent reads of other apps' data, such as the browser profiles: **prohibited** (2.5.2). |
+| Thin local Time Machine snapshots (`tmutil thinlocalsnapshots`). This deletes snapshots and is a system change separate from the resize. | `MacMove/Sources/MacMoveCore/ContainerShrinker.swift` | Unproven. It changes data outside the container, so 2.5.2 is a risk. |
 | APFS resize and new partitions | `macos/macos-app/MacMove/Sources/MacMoveCore/ContainerShrinker.swift`, and the pinned asahi-installer | **Prohibited** on the startup disk: root, and data outside the container (2.5.2). |
 | Write `install-config.json` to the new EFI partition | `InstallConfigWriter.swift` in `Bootsahi/Backend` | **Prohibited**: data outside the container (2.5.2). |
 | `bputil`, `bless`, `systemsetup` | the pinned asahi-installer (`InstallBackend.swift` starts it), `StartupDisk.swift` | **Prohibited**: root. |
 | Bundled Python backend | `macos/scripts/build-install-backend.sh` | Bundled code is permitted. The backend's work is not (rows above). |
 | Download the system that gets installed | the pinned asahi-installer and `macos/components/bootsahi-agent/` | **Prohibited**: it installs another system (2.5.2). |
-| Shut down and start in Recovery | `RecoveryWalkthroughView.swift`: the person does it | Permitted: the app only shows the steps. |
+| Shut down and start in Recovery | `RecoveryWalkthroughView.swift` asks the person to do it | Review risk (2.4.4). A restart is arguably core to an installer, but App Review decides. |
 
 ## Can a helper or a user approval cover the gap?
 
@@ -95,8 +107,8 @@ No.
 
 | Choice | What a newcomer gets | Judgment |
 |---|---|---|
-| Picker and preflight | Advice, then a second download | Dead end |
-| Picker and download to a file | An image, then another tool to write it | Dead end. More steps than today. |
+| Picker and preflight | Advice, then a second download | Dead end. It also depends on the preflight probes, which are unproven in a sandbox. |
+| Picker and download to a file | An image, then another tool to write it | Not worth it. This is today's "Save as ISO File" path, without the direct USB write, and that path is not offered for every source. It takes more steps than the direct USB write. The bundled engine, the child process's file access and the reading of 2.4.5(iv) and 2.5.2 are unproven. |
 | USB only | Not possible: the write needs root | Not feasible |
 | Launcher that hands off to the DMG | Two installs for one app | Review risk: 4.2.3(i) says an app should work without another app. |
 | **Developer ID notarized DMG** | The full app in one download | **Recommended** |
