@@ -290,7 +290,7 @@ public final class FlowController: ObservableObject {
         cancelRequested = false
         // Keep the Mac awake for a 10–30 minute download/build/write.
         let activity = ProcessInfo.processInfo.beginActivity(
-            options: [.userInitiated, .idleSystemSleepDisabled], reason: Strings.progressTitleUSB)
+            options: [.userInitiated, .idleSystemSleepDisabled], reason: job.source.mediumText.jobName)
         defer { ProcessInfo.processInfo.endActivity(activity) }
         switch job.destination {
         case .isoFile(let url):

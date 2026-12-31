@@ -226,8 +226,8 @@ Error kinds with extra fields:
    the registry of `REF`, `https://ghcr.io` or `https://quay.io`.
    The live overlay carries the installer. Thus the result starts the system
    to try it, and has an installer only if the image has its own. An app must
-   not call it an installer (#1000; the Linux app follows this, the macOS and
-   Windows apps do not yet).
+   not call it an installer (#1000; the Linux and macOS apps follow this, the
+   Windows app does not yet).
 
    `--bootables OWNER/ID` builds the image of a Bootables listing (item 8).
    The helper emits the `bootables` event, and then does the same steps as
