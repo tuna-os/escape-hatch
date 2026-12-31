@@ -45,9 +45,20 @@ class Rules(unittest.TestCase):
         self.assertIn("run URL", self.broken(change))
 
     def test_named_test_must_exist(self):
-        for ref in ("no/such/file::x", "docs/migrators.md::no-such-test-name"):
+        prefix = "windows/app/boot_txn_test.go::TestBootTxnPowerCut"
+        for ref in ("no/such/file::x", "docs/migrators.md::no-such-test-name", prefix):
             change = lambda x: self.cell(x, "unproven").update(tests=[ref])
             self.assertIn(ref, self.broken(change))
+
+    def test_unproven_needs_a_test(self):
+        change = lambda x: self.cell(x, "unproven").update(tests=[])
+        self.assertIn("needs an entry in `tests`", self.broken(change))
+
+    def test_not_run_has_no_test(self):
+        def change(x):
+            self.cell(x, "unproven").update(status="not run")
+
+        self.assertIn("cannot have `tests`", self.broken(change))
 
     def test_not_applicable_needs_a_reason(self):
         change = lambda x: self.cell(x, "not applicable").pop("note")

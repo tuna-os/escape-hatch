@@ -48,10 +48,15 @@ def problems(matrix):
             found.append(f"{name}: needs a known `outcome` (bootable system and next step)")
         if status == "proven" and not RUN_URL.fullmatch(cell.get("run", "")):
             found.append(f"{name}: proven needs a run URL in `run`")
+        if status == "unproven" and not cell.get("tests"):
+            found.append(f"{name}: unproven needs an entry in `tests`")
+        if status == "not run" and cell.get("tests"):
+            found.append(f"{name}: not run cannot have `tests`")
         for ref in cell.get("tests", []):
             file, _, text = ref.partition("::")
             path = ROOT / file
-            if not (text and path.is_file() and text in path.read_text(encoding="utf-8")):
+            whole = rf"(?<![\w-]){re.escape(text)}(?![\w-])"
+            if not (text and path.is_file() and re.search(whole, path.read_text(encoding="utf-8"))):
                 found.append(f"{name}: no such test or harness input: {ref}")
     for path, info in matrix["paths"].items():
         unproven = [c for c in matrix["cells"]
@@ -69,8 +74,8 @@ def render(matrix):
         "What happens when a move or a USB write stops part way (#1134).",
         "",
         "- **proven**: a passed run covers this cell.",
-        "- **unproven**: a test or a harness input exists. No passed run on record covers the cell.",
-        "- **not run**: no run has tried the cell.",
+        "- **unproven**: the cell names a test or a harness input. No passed run on record covers it.",
+        "- **not run**: the cell names no test or harness input.",
         "- **not applicable**: the fault cannot happen there. The cell gives the reason.",
         "",
         "The bootable system and the next step are **expected** results until the cell is proven.",

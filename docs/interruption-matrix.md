@@ -4,8 +4,8 @@
 What happens when a move or a USB write stops part way (#1134).
 
 - **proven**: a passed run covers this cell.
-- **unproven**: a test or a harness input exists. No passed run on record covers the cell.
-- **not run**: no run has tried the cell.
+- **unproven**: the cell names a test or a harness input. No passed run on record covers it.
+- **not run**: the cell names no test or harness input.
 - **not applicable**: the fault cannot happen there. The cell gives the reason.
 
 The bootable system and the next step are **expected** results until the cell is proven.
@@ -13,33 +13,33 @@ The next step is for the person. It is not yet text that an app shows.
 
 | Path | proven | unproven | not run | not applicable | Newcomer-recommended |
 |---|---|---|---|---|---|
-| Windows, keep Windows | 0 | 5 | 11 | 0 | no |
-| Windows, replace Windows | 0 | 1 | 8 | 7 | no |
-| macOS, write a USB installer | 0 | 3 | 4 | 9 | no |
+| Windows, keep Windows | 0 | 9 | 7 | 0 | no |
+| Windows, replace Windows | 0 | 5 | 4 | 7 | no |
+| macOS, write a USB installer | 0 | 4 | 3 | 9 | no |
 | macOS, install beside macOS | 0 | 0 | 16 | 0 | no |
-| Linux, keep the old system | 0 | 4 | 8 | 4 | no |
+| Linux, keep the old system | 0 | 6 | 6 | 4 | no |
 | Linux, remove the old system | 0 | 0 | 6 | 10 | no |
 
 ## Windows, keep Windows
 
 | Phase | Fault | Status | Bootable system | Next step | Test or note |
 |---|---|---|---|---|---|
-| download | cancel | unproven | Windows | Open the app. Resume, retry or remove the unfinished install. | `windows/tests/e2e/matrix.tsv::recovery-image-pull-win11pro`<br>`windows/tests/e2e/matrix.tsv::recovery-image-pull-win10pro`<br>The E2E setup script simulates the failure. It is not a person who cancels in the app. |
+| download | cancel | unproven | Windows | Open the app. Resume, retry or remove the unfinished install. | `windows/tests/e2e/matrix.tsv::recovery-image-pull-win11pro`<br>`windows/tests/e2e/matrix.tsv::recovery-image-pull-win10pro`<br>`windows/app/ocipull_test.go::TestBlobDownloadStopsAtOnceWhenCancelled`<br>`windows/app/ocipull_test.go::TestBlobDownloadCancelDuringAStall`<br>`windows/app/install_recovery_test.go::TestRunPipelineJournalsCancellation`<br>`windows/app/helpers_test.go::TestDownloadFileHonoursCancellation`<br>The E2E rows simulate a failure in the setup script, not a cancel by a person. The unit tests cancel the context: during a download from a fake registry, or before a download or the first install step starts. |
 | download | power-loss | not run | Windows | Open the app. Resume, retry or remove the unfinished install. |  |
-| download | network-drop | not run | Windows | Open the app. Resume, retry or remove the unfinished install. |  |
-| download | disk-full | not run | Windows | Open the app. Resume, retry or remove the unfinished install. |  |
-| partition | cancel | unproven | Windows | Open the app. Resume, retry or remove the unfinished install. | `windows/tests/e2e/matrix.tsv::recovery-root-disk-win11pro`<br>The E2E setup script simulates the failure. It is not a person who cancels in the app. |
+| download | network-drop | unproven | Windows | Reconnect first. Then open the app. Resume, retry or remove the unfinished install. | `windows/app/ocipull_test.go::TestBlobDownloadSurvivesOneNetworkFault`<br>`windows/app/ocipull_test.go::TestBlobDownloadRetriesAStalledAttempt`<br>`windows/app/ocipull_test.go::TestBlobDownloadFromASilentRegistryEnds`<br>Unit tests against a fake registry: one dropped or refused request, one silent attempt, and a registry that stays silent. No network is cut. |
+| download | disk-full | unproven | Windows | Free some space first. Then open the app. Resume, retry or remove the unfinished install. | `windows/app/install_space_test.go::TestCheckInstallSpaceRefusesWhatTheDeployerWould`<br>`windows/app/install_space_test.go::TestValidateInstallConfigRefusesWhenScratchDoesNotFit`<br>Unit tests with a given free-space figure: the app refuses before the start. No disk fills during the step. |
+| partition | cancel | unproven | Windows | Open the app. Resume, retry or remove the unfinished install. | `windows/tests/e2e/matrix.tsv::recovery-root-disk-win11pro`<br>`windows/app/install_resume_test.go::TestInstallDiscardsOnlyTheInterruptedAttemptsOwnRootDisk`<br>The E2E setup script simulates the failure, not a cancel by a person. The unit test writes a cancel record by hand and checks that the next install may discard that attempt's root.disk. |
 | partition | power-loss | not run | Windows | Open the app. Resume, retry or remove the unfinished install. |  |
-| partition | network-drop | not run | Windows | Open the app. Resume, retry or remove the unfinished install. |  |
-| partition | disk-full | not run | Windows | Open the app. Resume, retry or remove the unfinished install. |  |
+| partition | network-drop | not run | Windows | Reconnect first. Then open the app. Resume, retry or remove the unfinished install. |  |
+| partition | disk-full | unproven | Windows | Free some space first. Then open the app. Resume, retry or remove the unfinished install. | `windows/app/install_space_test.go::TestCheckInstallSpaceRefusesWhatTheDeployerWould`<br>`windows/app/install_space_test.go::TestValidateInstallConfigRefusesWhenScratchDoesNotFit`<br>Unit tests with a given free-space figure: the app refuses before the start. No disk fills during the step. |
 | copy | cancel | unproven | Windows | Open the app. Resume, retry or remove the unfinished install. | `windows/tests/e2e/matrix.tsv::recovery-deploy-failure-win11pro`<br>The deployer exits on purpose. |
 | copy | power-loss | not run | Windows | Open the app. Resume, retry or remove the unfinished install. |  |
-| copy | network-drop | not run | Windows | Open the app. Resume, retry or remove the unfinished install. |  |
-| copy | disk-full | not run | Windows | Open the app. Resume, retry or remove the unfinished install. |  |
+| copy | network-drop | not run | Windows | Reconnect first. Then open the app. Resume, retry or remove the unfinished install. |  |
+| copy | disk-full | not run | Windows | Free some space first. Then open the app. Resume, retry or remove the unfinished install. |  |
 | bootloader | cancel | unproven | Windows | Open the app. Repair the start entries, or remove the install. | `windows/tests/e2e/matrix.tsv::recovery-efi-staging-win11pro`<br>`windows/tests/e2e/matrix.tsv::recovery-bcd-arming-win11pro`<br>`windows/tests/e2e/matrix.tsv::recovery-bcd-arming-win10pro`<br>`windows/tests/e2e/matrix.tsv::recovery-pre-reboot-win11pro`<br>The E2E setup script simulates the failure. It is not a person who cancels in the app. |
-| bootloader | power-loss | unproven | Windows | Open the app. Repair the start entries, or remove the install. | `windows/app/boot_txn_test.go::TestBootTxnPowerCutAtEveryBoundary`<br>Unit test against a simulated firmware store. No VM run. |
-| bootloader | network-drop | not run | Windows | Open the app. Repair the start entries, or remove the install. |  |
-| bootloader | disk-full | not run | Windows | Open the app. Repair the start entries, or remove the install. |  |
+| bootloader | power-loss | unproven | Windows | Open the app. Repair the start entries, or remove the install. | `windows/app/boot_txn_test.go::TestBootTxnPowerCutAtEveryBoundary`<br>`windows/app/esp_ownership_test.go::TestInterruptedStagingLeavesTheESPReinstallable`<br>Unit tests: a simulated firmware store, and an EFI file copy that returns an error part way. No VM run. |
+| bootloader | network-drop | not run | Windows | Reconnect first. Then open the app. Repair the start entries, or remove the install. |  |
+| bootloader | disk-full | unproven | Windows | Free some space first. Then open the app. Repair the start entries, or remove the install. | `windows/app/esp_phase2_test.go::TestPhase2ESPSpaceBoundary`<br>`.github/workflows/windows-e2e-nightly.yml::small_esp_refusal`<br>The app refuses a too small EFI partition before the start. No disk fills during the step. [`windows/docs/status.md`](../windows/docs/status.md) keeps the E2E refusal unproven. |
 
 ## Windows, replace Windows
 
@@ -49,35 +49,35 @@ The next step is for the person. It is not yet text that an app shows.
 | download | power-loss | not applicable | — | — | Replace Windows copies the installed Linux and downloads no image. The first install is in the keep path. [#949](https://github.com/tuna-os/escape-hatch/issues/949). |
 | download | network-drop | not applicable | — | — | Replace Windows copies the installed Linux and downloads no image. The first install is in the keep path. [#949](https://github.com/tuna-os/escape-hatch/issues/949). |
 | download | disk-full | not applicable | — | — | Replace Windows copies the installed Linux and downloads no image. The first install is in the keep path. [#949](https://github.com/tuna-os/escape-hatch/issues/949). |
-| partition | cancel | not run | Before Windows is deleted: Windows and Linux. After: the new Linux | Start Linux. The removal continues after a restart. | `.github/workflows/windows-e2e-nightly.yml::interrupt_removal`<br>`interrupt_removal=cancel`: the removal is not confirmed. [#949](https://github.com/tuna-os/escape-hatch/issues/949). |
-| partition | power-loss | not run | Before Windows is deleted: Windows and Linux. After: the new Linux | Start Linux. The removal continues after a restart. | `.github/workflows/windows-e2e-nightly.yml::interrupt_removal`<br>`interrupt_removal=power-loss`: between two steps, not in the middle of a write. [#949](https://github.com/tuna-os/escape-hatch/issues/949). |
+| partition | cancel | unproven | Windows and Linux | Nothing was removed. Both systems start. Remove Windows can be chosen again. | `.github/workflows/windows-e2e-nightly.yml::interrupt_removal`<br>`interrupt_removal=cancel`: the removal is not confirmed, so nothing may change. [#949](https://github.com/tuna-os/escape-hatch/issues/949). |
+| partition | power-loss | unproven | Before Windows is deleted: Windows and Linux. After: the new Linux | Start Linux. The removal continues after a restart. | `.github/workflows/windows-e2e-nightly.yml::interrupt_removal`<br>`interrupt_removal=power-loss`: between two steps, not in the middle of a write. [#949](https://github.com/tuna-os/escape-hatch/issues/949). |
 | partition | network-drop | not applicable | — | — | These steps use local disks only. [#949](https://github.com/tuna-os/escape-hatch/issues/949). |
-| partition | disk-full | not run | Before Windows is deleted: Windows and Linux. After: the new Linux | Start Linux. The removal continues after a restart. | [#949](https://github.com/tuna-os/escape-hatch/issues/949). |
+| partition | disk-full | unproven | Before Windows is deleted: Windows and Linux. After: the new Linux | Start Linux and free some space first. The removal then continues after a restart. | `windows/payload/graduate/removewin_test.go::TestRemoveWindowsRefusesBeforeTheCommitPoint`<br>`windows/payload/graduate/removewin_test.go::TestBitLockerRemovalRefusesWhileDocumentsAreNotCopied`<br>Unit tests: the removal refuses when the files do not fit, before Windows is deleted. No disk fills during the step. [#949](https://github.com/tuna-os/escape-hatch/issues/949). |
 | copy | cancel | not run | Windows, or Linux in root.disk | Start Linux. Then start the move again from Windows. | [#949](https://github.com/tuna-os/escape-hatch/issues/949). |
-| copy | power-loss | unproven | Windows, or Linux in root.disk | Start Linux. Then start the move again from Windows. | `windows/payload/graduate/graduate_test.go::TestInterruptedCopyIsClearedOnTheNextPhase2Boot`<br>Unit test only. [#949](https://github.com/tuna-os/escape-hatch/issues/949). |
+| copy | power-loss | unproven | Windows, or Linux in root.disk | Start Linux. Then start the move again from Windows. | `windows/payload/graduate/graduate_test.go::TestInterruptedCopyIsClearedOnTheNextPhase2Boot`<br>`windows/payload/graduate/graduate_test.go::TestResumeOverwritesOnlyOurOwnRecordedPartialCopy`<br>Unit tests: a partial copy and its record are written by hand. No power is cut. [#949](https://github.com/tuna-os/escape-hatch/issues/949). |
 | copy | network-drop | not applicable | — | — | These steps use local disks only. [#949](https://github.com/tuna-os/escape-hatch/issues/949). |
-| copy | disk-full | not run | Windows, or Linux in root.disk | Start Linux. Then start the move again from Windows. | [#949](https://github.com/tuna-os/escape-hatch/issues/949). |
-| bootloader | cancel | not run | Before Windows is deleted: Windows and Linux. After: the new Linux | Start Linux. The removal continues after a restart. | [#949](https://github.com/tuna-os/escape-hatch/issues/949). |
+| copy | disk-full | unproven | Windows, or Linux in root.disk | Start Linux and free some space first. Then start the move again from Windows. | `windows/payload/graduate/graduate_test.go::TestRefusals`<br>Unit test: a source that is larger than the target is refused before the copy. No disk fills during the copy. [#949](https://github.com/tuna-os/escape-hatch/issues/949). |
+| bootloader | cancel | not run | Before Windows is deleted: Windows and Linux. After: the new Linux | Start Linux. The removal continues after a restart. | This step comes after the confirmation and after Windows is deleted. The boot service removes the start entries, and the engine has no cancel step. [#949](https://github.com/tuna-os/escape-hatch/issues/949). |
 | bootloader | power-loss | not run | Before Windows is deleted: Windows and Linux. After: the new Linux | Start Linux. The removal continues after a restart. | [#949](https://github.com/tuna-os/escape-hatch/issues/949). |
 | bootloader | network-drop | not applicable | — | — | These steps use local disks only. [#949](https://github.com/tuna-os/escape-hatch/issues/949). |
-| bootloader | disk-full | not run | Before Windows is deleted: Windows and Linux. After: the new Linux | Start Linux. The removal continues after a restart. | [#949](https://github.com/tuna-os/escape-hatch/issues/949). |
+| bootloader | disk-full | not run | Before Windows is deleted: Windows and Linux. After: the new Linux | Start Linux and free some space first. The removal then continues after a restart. | [#949](https://github.com/tuna-os/escape-hatch/issues/949). |
 
 ## macOS, write a USB installer
 
 | Phase | Fault | Status | Bootable system | Next step | Test or note |
 |---|---|---|---|---|---|
-| download | cancel | unproven | macOS, unchanged | Do not use the stick. Open the app and write it again. | `macos/macos-app/Bootsahi/Tests/BootsahiTests/WriteFlowControllerTests.swift::testCancelDuringBuild`<br>Test with a fake helper. |
-| download | power-loss | not run | macOS, unchanged | Do not use the stick. Open the app and write it again. |  |
-| download | network-drop | unproven | macOS, unchanged | Do not use the stick. Open the app and write it again. | `macos/macos-app/Bootsahi/Tests/BootsahiTests/WriteFlowControllerTests.swift::testBuildFailure`<br>Test with a fake helper. |
-| download | disk-full | not run | macOS, unchanged | Do not use the stick. Open the app and write it again. |  |
+| download | cancel | unproven | macOS, unchanged | The stick is unchanged. Start again in the app. | `macos/macos-app/Bootsahi/Tests/BootsahiTests/WriteFlowControllerTests.swift::testCancelDuringBuild`<br>`helper/internal/engine/engine_test.go::TestBuildCancel`<br>The app test uses a fake helper. The helper test uses a fake build engine that hangs, and cancels it. |
+| download | power-loss | not run | macOS, unchanged | The stick is unchanged. Start again in the app. |  |
+| download | network-drop | unproven | macOS, unchanged | Reconnect first. The stick is unchanged. Then start again in the app. | `macos/macos-app/Bootsahi/Tests/BootsahiTests/WriteFlowControllerTests.swift::testBuildFailure`<br>`helper/internal/engine/engine_test.go::TestBuildNetworkFailure`<br>The app test uses a fake helper. The helper test uses a fake build engine that reports a name lookup error. No network is cut. |
+| download | disk-full | unproven | macOS, unchanged | Free some space on the Mac first. The stick is unchanged. Then start again in the app. | `helper/internal/engine/engine_test.go::TestBuildRefusesWithoutSpace`<br>`helper/internal/engine/space_test.go::TestCheckSpaceRefusesWhenTheDiskIsTooSmall`<br>Unit tests: the helper refuses before the download. No disk fills during it. |
 | partition | cancel | not applicable | — | — | The writer copies one whole image to the stick. It does not change the disk or the start entries of the Mac. |
 | partition | power-loss | not applicable | — | — | The writer copies one whole image to the stick. It does not change the disk or the start entries of the Mac. |
 | partition | network-drop | not applicable | — | — | The writer copies one whole image to the stick. It does not change the disk or the start entries of the Mac. |
 | partition | disk-full | not applicable | — | — | The writer copies one whole image to the stick. It does not change the disk or the start entries of the Mac. |
-| copy | cancel | unproven | macOS, unchanged | Do not use the stick. Open the app and write it again. | `macos/macos-app/Bootsahi/Tests/BootsahiTests/WriteFlowControllerTests.swift::testCancelDuringWrite`<br>Test with a fake helper. |
+| copy | cancel | unproven | macOS, unchanged | Do not use the stick. Open the app and write it again. | `macos/macos-app/Bootsahi/Tests/BootsahiTests/WriteFlowControllerTests.swift::testCancelDuringWrite`<br>`helper/internal/writer/writer_test.go::TestCopyCancel`<br>The app test uses a fake helper. The writer test cancels a write to a device in memory. |
 | copy | power-loss | not run | macOS, unchanged | Do not use the stick. Open the app and write it again. |  |
 | copy | network-drop | not applicable | — | — | The write reads a local file. |
-| copy | disk-full | not run | macOS, unchanged | Do not use the stick. Open the app and write it again. |  |
+| copy | disk-full | not run | macOS, unchanged | Use a larger stick. Then open the app and write it. |  |
 | bootloader | cancel | not applicable | — | — | The writer copies one whole image to the stick. It does not change the disk or the start entries of the Mac. |
 | bootloader | power-loss | not applicable | — | — | The writer copies one whole image to the stick. It does not change the disk or the start entries of the Mac. |
 | bootloader | network-drop | not applicable | — | — | The writer copies one whole image to the stick. It does not change the disk or the start entries of the Mac. |
@@ -89,20 +89,20 @@ The next step is for the person. It is not yet text that an app shows.
 |---|---|---|---|---|---|
 | download | cancel | not run | macOS | Hold the power button at start and choose macOS. No app has a resume or undo step yet. |  |
 | download | power-loss | not run | macOS | Hold the power button at start and choose macOS. No app has a resume or undo step yet. |  |
-| download | network-drop | not run | macOS | Hold the power button at start and choose macOS. No app has a resume or undo step yet. |  |
-| download | disk-full | not run | macOS | Hold the power button at start and choose macOS. No app has a resume or undo step yet. |  |
+| download | network-drop | not run | macOS | Hold the power button at start and choose macOS. Reconnect before another try. No app has a resume or undo step yet. |  |
+| download | disk-full | not run | macOS | Hold the power button at start and choose macOS. Free some space before another try. No app has a resume or undo step yet. |  |
 | partition | cancel | not run | macOS | Hold the power button at start and choose macOS. No app has a resume or undo step yet. |  |
 | partition | power-loss | not run | macOS | Hold the power button at start and choose macOS. No app has a resume or undo step yet. |  |
-| partition | network-drop | not run | macOS | Hold the power button at start and choose macOS. No app has a resume or undo step yet. |  |
-| partition | disk-full | not run | macOS | Hold the power button at start and choose macOS. No app has a resume or undo step yet. |  |
+| partition | network-drop | not run | macOS | Hold the power button at start and choose macOS. Reconnect before another try. No app has a resume or undo step yet. |  |
+| partition | disk-full | not run | macOS | Hold the power button at start and choose macOS. Free some space before another try. No app has a resume or undo step yet. |  |
 | copy | cancel | not run | macOS | Hold the power button at start and choose macOS. No app has a resume or undo step yet. |  |
 | copy | power-loss | not run | macOS | Hold the power button at start and choose macOS. No app has a resume or undo step yet. |  |
-| copy | network-drop | not run | macOS | Hold the power button at start and choose macOS. No app has a resume or undo step yet. |  |
-| copy | disk-full | not run | macOS | Hold the power button at start and choose macOS. No app has a resume or undo step yet. |  |
+| copy | network-drop | not run | macOS | Hold the power button at start and choose macOS. Reconnect before another try. No app has a resume or undo step yet. |  |
+| copy | disk-full | not run | macOS | Hold the power button at start and choose macOS. Free some space before another try. No app has a resume or undo step yet. |  |
 | bootloader | cancel | not run | macOS | Hold the power button at start and choose macOS. No app has a resume or undo step yet. |  |
 | bootloader | power-loss | not run | macOS | Hold the power button at start and choose macOS. No app has a resume or undo step yet. |  |
-| bootloader | network-drop | not run | macOS | Hold the power button at start and choose macOS. No app has a resume or undo step yet. |  |
-| bootloader | disk-full | not run | macOS | Hold the power button at start and choose macOS. No app has a resume or undo step yet. |  |
+| bootloader | network-drop | not run | macOS | Hold the power button at start and choose macOS. Reconnect before another try. No app has a resume or undo step yet. |  |
+| bootloader | disk-full | not run | macOS | Hold the power button at start and choose macOS. Free some space before another try. No app has a resume or undo step yet. |  |
 
 ## Linux, keep the old system
 
@@ -110,20 +110,20 @@ The next step is for the person. It is not yet text that an app shows.
 |---|---|---|---|---|---|
 | download | cancel | not run | The old system | Run the move again. |  |
 | download | power-loss | not run | The old system | Run the move again. |  |
-| download | network-drop | not run | The old system | Run the move again. |  |
-| download | disk-full | unproven | The old system | Run the move again. | `.github/workflows/bootc-migrate-e2e-tests.yml::fill_disk`<br>`bootc-migrate/tests/run-e2e.sh::E2E_FILL_DISK`<br>The disk is full before the start and the move must refuse. It does not fill during the download. The cell does not gate. |
+| download | network-drop | unproven | The old system | Reconnect first. Then run the move again. | `bootc-migrate/crates/bootc-migrate-core/src/migration/pull.rs::phase2_does_not_pull_when_resolution_fails`<br>Unit test: the image lookup returns an error, so no pull starts. No network drops during a pull. |
+| download | disk-full | unproven | The old system | Free some space first. Then run the move again. | `.github/workflows/bootc-migrate-e2e-tests.yml::fill_disk`<br>`bootc-migrate/tests/run-e2e.sh::E2E_FILL_DISK`<br>The disk is full before the start and the move must refuse. It does not fill during the download. The cell does not gate. It failed in runs [51034481926](https://github.com/tuna-os/escape-hatch/actions/runs/51034481926), [52412698486](https://github.com/tuna-os/escape-hatch/actions/runs/52412698486) and [52440730114](https://github.com/tuna-os/escape-hatch/actions/runs/52440730114), and passed in [run 51069946214](https://github.com/tuna-os/escape-hatch/actions/runs/51069946214). |
 | partition | cancel | not applicable | — | — | The move works in place and changes no partition. |
 | partition | power-loss | not applicable | — | — | The move works in place and changes no partition. |
 | partition | network-drop | not applicable | — | — | The move works in place and changes no partition. |
 | partition | disk-full | not applicable | — | — | The move works in place and changes no partition. |
 | copy | cancel | not run | The old system | Run the move again. |  |
 | copy | power-loss | unproven | The old system | Run the move again. | `.github/workflows/bootc-migrate-e2e-tests.yml::power_loss`<br>`bootc-migrate/tests/run-e2e.sh::E2E_POWER_LOSS`<br>Cuts at Phases 3 and 4. The cell gates, but no passed run is on record. |
-| copy | network-drop | not run | The old system | Run the move again. |  |
-| copy | disk-full | not run | The old system | Run the move again. |  |
-| bootloader | cancel | unproven | The old system, or the new one if its start entry was set | Run the move again. It resumes or rolls back where it recorded the step. | `.github/workflows/bootc-migrate-e2e-tests.yml::boot_txn_fault`<br>`bootc-migrate/tests/run-e2e.sh::E2E_BOOT_TXN_FAULT`<br>The tool stops itself (composefs to OSTree only). The resume cell passed in [run 52799582120](https://github.com/tuna-os/escape-hatch/actions/runs/52799582120), which is not a cancel by a person. The ESP wipe cell has not passed. |
+| copy | network-drop | not run | The old system | Reconnect first. Then run the move again. |  |
+| copy | disk-full | not run | The old system | Free some space first. Then run the move again. |  |
+| bootloader | cancel | unproven | The old system, or the new one if its start entry was set | Run the move again. It resumes or rolls back where it recorded the step. | `.github/workflows/bootc-migrate-e2e-tests.yml::boot_txn_fault`<br>`bootc-migrate/tests/run-e2e.sh::E2E_BOOT_TXN_FAULT`<br>The tool stops itself (composefs to OSTree only), which is not a cancel by a person. The resume cell passed in [run 52799582120](https://github.com/tuna-os/escape-hatch/actions/runs/52799582120). For the ESP wipe cell, `bootc-migrate/docs/testing.md` only infers a pass in run 52942484813. |
 | bootloader | power-loss | unproven | The old system, or the new one if its start entry was set | Run the move again. It resumes or rolls back where it recorded the step. | `.github/workflows/bootc-migrate-e2e-tests.yml::power_loss`<br>`bootc-migrate/tests/run-e2e.sh::E2E_POWER_LOSS`<br>Cut at Phase 5. The cell gates, but no passed run is on record. |
-| bootloader | network-drop | not run | The old system, or the new one if its start entry was set | Run the move again. It resumes or rolls back where it recorded the step. |  |
-| bootloader | disk-full | not run | The old system, or the new one if its start entry was set | Run the move again. It resumes or rolls back where it recorded the step. |  |
+| bootloader | network-drop | not run | The old system, or the new one if its start entry was set | Reconnect first. Then run the move again. It resumes or rolls back where it recorded the step. |  |
+| bootloader | disk-full | unproven | The old system, or the new one if its start entry was set | Free some space first, also on the EFI partition. Then run the move again. | `bootc-migrate/crates/bootc-migrate-core/src/migration/boot.rs::phase5_rebuilds_off_the_esp_and_a_failure_changes_nothing`<br>`bootc-migrate/crates/bootc-migrate-core/src/migration/boot.rs::phase5_refuses_a_small_esp_and_changes_nothing`<br>Unit tests: an initrd build that reports a full disk, and a too small EFI partition. The `utah -> utah` cell failed on a full EFI partition in run 52799582120. `bootc-migrate/docs/testing.md` keeps the fix unproven. |
 
 ## Linux, remove the old system
 
@@ -140,8 +140,8 @@ The next step is for the person. It is not yet text that an app shows.
 | copy | cancel | not run | The new system | Run Remove again. |  |
 | copy | power-loss | not run | The new system | Run Remove again. |  |
 | copy | network-drop | not applicable | — | — | The removal uses local disks only. |
-| copy | disk-full | not run | The new system | Run Remove again. |  |
+| copy | disk-full | not run | The new system | Free some space first. Then run Remove again. |  |
 | bootloader | cancel | not run | The new system | Run Remove again. |  |
 | bootloader | power-loss | not run | The new system | Run Remove again. |  |
 | bootloader | network-drop | not applicable | — | — | The removal uses local disks only. |
-| bootloader | disk-full | not run | The new system | Run Remove again. |  |
+| bootloader | disk-full | not run | The new system | Free some space first. Then run Remove again. |  |
