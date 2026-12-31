@@ -143,6 +143,13 @@ jobs:
           - 'brand/brand.json'
         scripts:
           - 'scripts/**'
+          # scripts/data-contract.test.mjs: the contract and the fixtures it cites.
+          - 'docs/data-contract.*'
+          - 'windows/tests/e2e/migration-check.py'
+          - 'windows/tests/e2e/lib/remove-windows.sh'
+          - 'windows/tests/e2e/remove-windows-check.py'
+          - 'bootc-migrate/tests/lived-in.sh'
+          - 'bootc-migrate/tests/run-e2e.sh'
           - '.github/workflows/scripts.yml'
         windows-bitlocker-fixture-controls:
           - 'windows/tests/e2e/fixture-bitlocker-*.ps1'
