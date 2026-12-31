@@ -101,6 +101,15 @@ def accent_css(color: str, dark: bool) -> str:
             .format(*("#%02x%02x%02x" % c for c in (fill, text))))
 
 
+def tile_css(color: str, name: str) -> str:
+    """The style of the letter tile of a system with this brand colour, or ""."""
+    brand = parse_color(color)
+    if brand is None:
+        return ""
+    fill = "#{:02x}{:02x}{:02x}".format(*_readable(brand, (255, 255, 255), (0, 0, 0)))
+    return f".{name} avatar {{ background-image: none; background-color: {fill}; color: #ffffff; }}"
+
+
 # -- loading ---------------------------------------------------------
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *_args):

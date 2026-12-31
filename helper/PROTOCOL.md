@@ -98,7 +98,8 @@ Error kinds with extra fields:
    ```
    {"event":"catalog",...,"generatedAt":"2026-12-22T06:00:00Z",
     "targets":[{...,"tested":"untested","testNote":"No test has installed ...","variant":"NVIDIA"}],
-    "withheld":[{"id":"hummingbird:gnome:linux/amd64","note":"It failed ..."}]}
+    "withheld":[{"id":"hummingbird:gnome:linux/amd64","note":"It failed ..."}],
+    "unoffered":[{"image":"ghcr.io/tuna-os/wolffish:tuna","platform":"linux/amd64"}]}
    ```
 
    - `tested`: `passed` or `untested`. Absent when the snapshot has no test
@@ -112,6 +113,9 @@ Error kinds with extra fields:
    - `withheld`: targets that failed their last test or have a known defect.
      They are not in `targets`. An app never offers them; `build --target`
      refuses them with a `usage` error.
+   - `unoffered`: TunaOS images that no target installs. `build --bootables`
+     and `build --image` refuse them with a `usage` error, although
+     `check-image` passes. An app refuses them after the check.
    - `generatedAt`: when the snapshot was made.
 
    To make a USB stick, an app lists an untested target like any other, with

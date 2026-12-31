@@ -132,10 +132,28 @@ def cmd_version(_args):
     emit("version", helper="0.0.0-fake", engine="fake", protocol=1)
 
 
-def cmd_catalog(_args):
+# TunaOS images that the helper's catalog has and does not offer.
+UNOFFERED = [{"image": "ghcr.io/tuna-os/wolffish:tuna", "platform": p} for p in ("linux/amd64", "linux/arm64")]
+
+
+def read_catalog():
     path = os.environ.get("FAKE_HELPER_CATALOG") or os.path.join(HERE, "fixtures", "catalog.json")
     with open(path, encoding="utf-8") as fh:
-        catalog = json.load(fh)
+        return {"unoffered": UNOFFERED, **json.load(fh)}
+
+
+def tunaos_images():
+    """What `build --bootables` and `build --image` refuse: an image of the catalog."""
+    catalog = read_catalog()
+    images = {t["image"] for t in catalog["targets"]} | {u["image"] for u in catalog["unoffered"]}
+    for held in catalog.get("withheld", []):
+        variant, flavor, _platform = held["id"].split(":")
+        images.add(f"ghcr.io/tuna-os/{variant}:{flavor}")
+    return images
+
+
+def cmd_catalog(_args):
+    catalog = read_catalog()
     maybe_fail("catalog", True)
     emit("log", level="warn", message="Using the catalog bundled with the helper (offline).")
     write(catalog)
@@ -167,8 +185,43 @@ def cmd_drives(_args):
     emit("drives", drives=drives())
 
 
+def listing(listing_id, name, variant="", desktop="gnome", family="fake", **more):
+    """An item of the `listings` event."""
+    return {"listing": listing_id, "name": name, "variant": variant,
+            "displayName": f"{name} {variant}".strip(), "summary": f"{name}, a desktop for tests.",
+            "variantNote": "", "desktop": desktop, "desktopName": {"gnome": "GNOME", "kde": "KDE Plasma"}.get(desktop, ""),
+            "base": "Fedora", "family": family, "familyName": f"{family.title()} Project",
+            "familySummary": "Desktops of the fake catalog.", "experimental": False, "recommended": False,
+            "logo": "", "logoDark": "", "color": "", "architectures": ["amd64", "arm64"], **more}
+
+
+FAKE_CATALOG = [
+    listing("fake/known-os", "Fake OS", recommended=True, color="#2f9e8f"),
+    listing("fake/known-os-kde", "Fake OS", "KDE", "kde", variantNote="For people who know KDE."),
+    listing("fake/other-os", "Other OS", desktop="kde", family="other", experimental=True, color="#8a2be2"),
+    listing("fake/pc-os", "PC Only OS", family="other", architectures=["amd64"]),
+    listing("fake/server-os", "Server OS", desktop="none", family="other"),
+    listing("tuna-os/yellowfin-gnome", "Yellowfin", family="tunaos", architectures=["amd64"]),
+]
+
 # Bootables listings the fake catalog has; any other listing is unknown.
-FAKE_LISTINGS = {"fake/known-os": "Fake OS", "fake/other-os": "Other OS"}
+FAKE_LISTINGS = {item["listing"]: item["displayName"] for item in FAKE_CATALOG}
+FAKE_LISTINGS.update({"tuna-os/wahoo-gnome": "Wahoo", "tuna-os/wolffish-tuna": "Wolffish Tuna"})
+
+# The image of a TunaOS listing; any other is ghcr.io/OWNER/ID:latest.
+TUNAOS_LISTINGS = {"tuna-os/yellowfin-gnome": "ghcr.io/tuna-os/yellowfin:gnome",
+                   "tuna-os/wahoo-gnome": "ghcr.io/tuna-os/wahoo:gnome",
+                   "tuna-os/wolffish-tuna": "ghcr.io/tuna-os/wolffish:tuna"}
+
+
+def listing_image(listing):
+    return TUNAOS_LISTINGS.get(listing, f"ghcr.io/{listing}:latest")
+
+
+def cmd_listings(_args):
+    delay()
+    maybe_fail("listings", True)
+    emit("listings", listings=FAKE_CATALOG)
 
 
 def bootables(listing, signer=""):
@@ -177,7 +230,7 @@ def bootables(listing, signer=""):
     if listing not in FAKE_LISTINGS:
         emit("error", kind="usage", message=f"Bootables has no listing {listing}.", reason="unknown", listing=listing)
         sys.exit(2)
-    image = f"ghcr.io/{listing}:latest"
+    image = listing_image(listing)
     digest = "sha256:" + hashlib.sha256(listing.encode()).hexdigest()
     emit("bootables", listing=listing, name=FAKE_LISTINGS[listing], variant="", displayName=FAKE_LISTINGS[listing],
          image=image, digest=digest)
@@ -270,6 +323,8 @@ def cmd_build(args):
         custom_image(args.image, args.signed_by, os.environ.get("FAKE_HELPER_BUILD_SIGNER", ""))
     if args.bootables:
         bootables(args.bootables, os.environ.get("FAKE_HELPER_BUILD_SIGNER", ""))
+        if listing_image(args.bootables) in tunaos_images():
+            fail("usage", f"{listing_image(args.bootables)} is a TunaOS image. Choose it from the list of images instead.", 2)
     size = int(os.environ.get("FAKE_HELPER_ISO_BYTES", str(2 * 1024 * 1024)))
     log(f"building {args.target or args.request or args.bootables or args.image} -> {args.out}")
     # Forward compatibility: unknown events and stray lines must be ignored.
@@ -368,10 +423,14 @@ def main():
     p.add_argument("--out", required=True)
     p.add_argument("--workdir")
     p.add_argument("--flatpaks")
+    p.add_argument("--platform")
     p = sub.add_parser("check-image", parents=[common])
     p.add_argument("--bootables")
     p.add_argument("--image")
     p.add_argument("--signed-by")
+    p.add_argument("--platform")
+    p = sub.add_parser("listings", parents=[common])
+    p.add_argument("--all-platforms", action="store_true")
     sub.add_parser("systems", parents=[common])
     p = sub.add_parser("system", parents=[common])
     p.add_argument("--id")
@@ -394,7 +453,7 @@ def main():
     _events_path = args.events
     {"version": cmd_version, "catalog": cmd_catalog, "drives": cmd_drives, "build": cmd_build,
      "medium": cmd_medium, "write": cmd_write, "check-image": cmd_check_image,
-     "systems": cmd_systems, "system": cmd_system, "moves": cmd_moves}[args.command](args)
+     "systems": cmd_systems, "listings": cmd_listings, "system": cmd_system, "moves": cmd_moves}[args.command](args)
 
 
 if __name__ == "__main__":

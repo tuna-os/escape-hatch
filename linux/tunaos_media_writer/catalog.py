@@ -132,7 +132,7 @@ def _installer_pin(obj: Any) -> InstallerPin | None:
 class Catalog:
     def __init__(self, desktops, bases, targets, default_target: str = "", snapshot_digest: str = "",
                  withheld: dict[str, str] | None = None, tested_on: date | None = None,
-                 default_forced: bool = False):
+                 default_forced: bool = False, unoffered: frozenset[tuple[str, str]] = frozenset()):
         self.desktops: tuple[Desktop, ...] = tuple(desktops)
         self.bases: tuple[Base, ...] = tuple(bases)
         self.targets: tuple[Target, ...] = tuple(targets)
@@ -142,6 +142,9 @@ class Catalog:
         self.snapshot_digest = snapshot_digest
         # Targets that failed their test, with the helper's sentence. Never offered.
         self.withheld = withheld or {}
+        # (image, platform) that no target installs and that the helper builds
+        # neither as a Bootables listing nor as a typed image.
+        self.unoffered = unoffered
         # When the test results were last read; None when there are none.
         self.tested_on = tested_on
 
@@ -179,7 +182,9 @@ class Catalog:
             except ValueError:
                 pass
         return cls(desktops, bases, targets, _s(data, "defaultTarget"), _s(data, "snapshotDigest"),
-                   {w["id"]: _s(w, "note") for w in items("withheld")}, tested_on)
+                   {w["id"]: _s(w, "note") for w in items("withheld")}, tested_on,
+                   unoffered=frozenset((_s(u, "image"), _s(u, "platform"))
+                                       for u in data.get("unoffered") or [] if isinstance(u, dict)))
 
     def _default_targets(self, platform: str) -> list[Target]:
         return [

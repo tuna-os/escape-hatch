@@ -138,6 +138,42 @@ class Systems:
 
 
 @dataclass(frozen=True)
+class Listing:
+    """A system of the signed Bootables catalog, as `listings` reports it
+    (helper/PROTOCOL.md item 8). Its name, words, logo and colour are the
+    project's own."""
+
+    listing: str  # OWNER/ID
+    name: str
+    variant: str = ""  # "" for the standard version
+    display_name: str = ""
+    summary: str = ""
+    variant_note: str = ""  # who this version is for
+    desktop: str = ""  # "none" for a server or base image
+    desktop_name: str = ""
+    base: str = ""
+    family: str = ""
+    family_name: str = ""
+    family_summary: str = ""
+    experimental: bool = False
+    recommended: bool = False  # suggested as a first desktop
+    logo: str = ""
+    logo_dark: str = ""
+    color: str = ""  # #rrggbb, or ""
+    architectures: tuple[str, ...] = ()  # "amd64", "arm64"; none = an old helper: amd64
+
+    @property
+    def platforms(self) -> tuple[str, ...]:
+        found = [a for a in ("amd64", "arm64") if a in self.architectures]
+        return tuple(f"linux/{a}" for a in found or ["amd64"])
+
+
+@dataclass(frozen=True)
+class Listings:
+    listings: tuple[Listing, ...]
+
+
+@dataclass(frozen=True)
 class Signature:
     """Who signed a custom image (`check-image`, `build --image`)."""
 
@@ -168,7 +204,7 @@ class Moves:
     listed: dict[str, Listed]
 
 
-Event = Union[Progress, Log, Error, Version, Drives, CatalogEvent, Done, Bootables, System, Systems, Signature, Moves]
+Event = Union[Progress, Log, Error, Version, Drives, CatalogEvent, Done, Bootables, System, Systems, Signature, Moves, Listings]
 
 
 def _int(obj: dict[str, Any], key: str) -> int:
@@ -209,6 +245,22 @@ def _system(obj: Any) -> System | None:
     return System(id=_str(obj, "id"), name=_str(obj, "name") or _str(obj, "id"), summary=_str(obj, "summary"),
                   base=_str(obj, "base"), experimental=obj.get("experimental") is True, note=_str(obj, "note"),
                   place=_str(obj, "from"), file=_str(obj, "file"), bytes=_int(obj, "bytes"))
+
+
+def _listing(obj: Any) -> Listing | None:
+    if not isinstance(obj, dict) or not _str(obj, "listing"):
+        return None
+    name = _str(obj, "name") or _str(obj, "listing")
+    builds = obj.get("architectures")
+    return Listing(
+        listing=_str(obj, "listing"), name=name, variant=_str(obj, "variant"),
+        display_name=_str(obj, "displayName") or name, summary=_str(obj, "summary"),
+        variant_note=_str(obj, "variantNote"), desktop=_str(obj, "desktop"),
+        desktop_name=_str(obj, "desktopName"), base=_str(obj, "base"), family=_str(obj, "family"),
+        family_name=_str(obj, "familyName"), family_summary=_str(obj, "familySummary"),
+        experimental=obj.get("experimental") is True, recommended=obj.get("recommended") is True,
+        logo=_str(obj, "logo"), logo_dark=_str(obj, "logoDark"), color=_str(obj, "color"),
+        architectures=tuple(a for a in builds if isinstance(a, str)) if isinstance(builds, list) else ())
 
 
 def _moves(items: Any) -> Moves | None:
@@ -275,6 +327,10 @@ def parse_event(line: str | bytes) -> Event | None:
         raw = obj.get("systems")
         systems = [_system(s) for s in raw] if isinstance(raw, list) else []
         return Systems(systems=tuple(s for s in systems if s is not None))
+    if name == "listings":
+        raw = obj.get("listings")
+        listings = [_listing(item) for item in raw] if isinstance(raw, list) else []
+        return Listings(listings=tuple(item for item in listings if item is not None))
     if name == "moves":
         return _moves(obj.get("moves"))
     if name == "signature":
