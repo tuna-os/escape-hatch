@@ -56,7 +56,7 @@ public enum Strings {
     }
     public static func moveStart(name: String) -> String { String(localized: "Move to \(name)") }
     public static func moveRunning(name: String) -> String { String(localized: "Moving to \(name)") }
-    public static let moveRunningHint = String(localized: "Keep this computer on and plugged in. This can take a while.")
+    public static let moveRunningHint = SwitchStrings.keepComputerOnWarning
     public static let moveDoneTitle = String(localized: "Shut down to finish")
     public static func moveDoneBody(name: String) -> String {
         String(localized: "Choose Apple menu > Shut Down and wait 25 seconds. Then press and hold the power button until you see \u{201C}Loading startup options\u{2026}\u{201D}, and choose TunaOS in the list. The first start downloads \(name).")
@@ -194,7 +194,7 @@ public enum Strings {
     // 2. Destination
     public static let destinationTitle = String(localized: "Choose a USB Stick")
     public static let drivesGroup = String(localized: "USB Sticks")
-    public static let drivesGroupDescription = String(localized: "Everything on the USB stick you pick will be erased")
+    public static let drivesGroupDescription = SwitchStrings.eraseDrivesWarning
     public static let noDrivesTitle = String(localized: "Plug In a USB Stick")
     public static let noDrives = String(localized: "It will show up here. 8 GB or larger works best.")
     public static func noDrives(size: String) -> String {
@@ -218,8 +218,8 @@ public enum Strings {
     public static func eraseTitle(name: String, size: String) -> String {
         String(localized: "Erase \(name) (\(size))?")
     }
-    public static let eraseMessage = String(localized: "Everything on it will be deleted.")
-    public static let untestedWarning = String(localized: "This system is not tested. It may not install or start.")
+    public static let eraseMessage = SwitchStrings.eraseBodyWarning
+    public static let untestedWarning = SwitchStrings.untestedWarning
     public static func eraseMessage(volumes: String) -> String {
         String(localized: "Everything on it will be deleted, including \(volumes).")
     }
@@ -242,7 +242,7 @@ public enum Strings {
     public static let partNow = String(localized: "Now")
     public static let buildHint = String(localized: "This step can take 10 minutes or more")
     public static let permissionHint = String(localized: "macOS asks for your password so the app can write to the USB stick.")
-    public static let keepPluggedIn = String(localized: "Keep the USB stick plugged in until this finishes")
+    public static let keepPluggedIn = SwitchStrings.keepStickInWarning
     public static func savingTo(path: String) -> String { String(localized: "Saving to \(path)") }
     public static let elevationPrompt = String(localized: "Escape Hatch needs your password to write to the USB stick.")
 

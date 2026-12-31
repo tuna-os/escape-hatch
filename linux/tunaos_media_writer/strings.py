@@ -12,9 +12,11 @@ import gettext
 from typing import NamedTuple
 
 # The words that the Windows and macOS apps share, from brand/strings.json:
-# the three switch modes, the start page and the two labels.
+# the three switch modes, the start page, the two labels and the warnings.
 from .switch_strings import (  # noqa: F401
     MODE_MIGRATE, MODE_WRITE, NOT_TESTED, PREVIEW, START_TITLE, SWITCH_MODE_TEXT,
+    WARNING_ERASE_BODY, WARNING_ERASE_DRIVES, WARNING_KEEP_COMPUTER_ON, WARNING_KEEP_STICK_IN,
+    WARNING_UNTESTED,
 )
 
 _translation = gettext.translation("tunaos-media-writer", fallback=True)
@@ -125,7 +127,7 @@ SYSTEM_SIZE = _("{size} download")
 DESTINATION_TITLE = _("Choose a USB Stick")
 CELL_IMAGE = _("Installer image: {digest}")
 DRIVES_GROUP = _("USB Sticks")
-DRIVES_GROUP_DESCRIPTION = _("Everything on the USB stick you pick will be erased")
+DRIVES_GROUP_DESCRIPTION = WARNING_ERASE_DRIVES
 NO_DRIVES_TITLE = _("Plug In a USB Stick")
 NO_DRIVES_SUBTITLE = _("It will show up here. 8 GB or larger works best.")
 NO_DRIVES_SUBTITLE_SIZE = _("It will show up here. It must hold at least {size}.")
@@ -135,9 +137,9 @@ SYSTEM_IMAGE = _("The {name} installer comes from {place}. The app compares it w
 SAVE_GROUP = _("Or")
 SAVE_ISO_SUBTITLE = _("An ISO file. Write it to a USB stick later with a different app.")
 ERASE_HEADING = _("Erase {name} ({size})?")
-ERASE_BODY = _("Everything on it will be deleted.")
+ERASE_BODY = WARNING_ERASE_BODY
 ERASE_BODY_CONTENTS = _("{summary}. Everything on it will be deleted.")
-ERASE_UNTESTED = _("This system is not tested. It may not install or start.")
+ERASE_UNTESTED = WARNING_UNTESTED
 ERASE_CELL = _("The installer image is {digest}.")
 ERASE_BOOTABLES = _("{signer} built and signed the system.")
 ERASE_SYSTEM = _("The {name} installer comes from {place}.")
@@ -190,7 +192,7 @@ BUILD_PHASES = {
     "esp": _("Making the start-up files"),
 }
 BUILD_HINT = _("This step can take 10 minutes or more")
-PROGRESS_KEEP_PLUGGED = _("Keep the USB stick plugged in until this finishes")
+PROGRESS_KEEP_PLUGGED = WARNING_KEEP_STICK_IN
 PROGRESS_SAVE = _("Saving to {path}")
 PROGRESS_PERCENT = _("{percent}%")
 PROGRESS_BYTES = _("{current} of {total}")
@@ -352,7 +354,7 @@ MIGRATE_CONFIRM_BODY = _("This computer will switch to {name}. Type “{word}”
 MIGRATE_CONFIRM_ENTRY = _("Type here")
 MIGRATE_START = _("Move to {name}")
 MIGRATE_RUNNING = _("Moving to {name}")
-MIGRATE_RUNNING_HINT = _("Keep this computer on and plugged in. This can take a while.")
+MIGRATE_RUNNING_HINT = WARNING_KEEP_COMPUTER_ON
 # The stages of a running move, in order.
 MIGRATE_STAGES = (
     _("Checking this computer"),

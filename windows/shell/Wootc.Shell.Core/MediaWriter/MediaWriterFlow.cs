@@ -575,7 +575,7 @@ public static class MediaWriterText
 
     // The shared label, in lower case: it shows inside "(not tested)".
     public static readonly string NotTested = SwitchStrings.NotTested.ToLowerInvariant();
-    public const string UntestedWarning = "This system is not tested. It may not install or start.";
+    public const string UntestedWarning = SwitchStrings.UntestedWarning;
 
     public const string BootablesNotChecked = "This link cannot be opened. The app could not check the Bootables listing.";
 

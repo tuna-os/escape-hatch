@@ -36,8 +36,10 @@ diff, then commit it.
 `brand/strings.json` holds the words that all three apps share: the name and
 help text of each switch mode, the start page title and the names of its two
 modes, and the "Not tested" and "Preview" labels (the Windows app has no
-"Preview" label). The shared warnings are not in it yet. The words name no
-system. After a change,
+"Preview" label). It also holds the shared warnings. The Windows app shows
+only the warning for a system that is not tested. It does not show the other
+four: the two about erasing the USB stick, "keep the USB stick plugged in" and
+"keep this computer on". The words name no system. After a change,
 run `python3 brand/gen_strings.py` and commit the generated files. CI runs it
 with `--check` and fails when a generated file is out of date.
 
