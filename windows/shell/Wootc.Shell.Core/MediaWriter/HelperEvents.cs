@@ -46,6 +46,8 @@ public sealed record HelperBootables(string Listing, string Name, string Variant
 public sealed record HelperSystem(string Id, string Name, string Note, string From, string File, long Bytes) : HelperEvent;
 public sealed record HelperSystems(IReadOnlyList<HelperSystem> Systems) : HelperEvent;
 
+// listings: every system of the signed Bootables catalog that the helper builds.
+public sealed record HelperListings(IReadOnlyList<Listing> Listings) : HelperEvent;
 // moves: the Move catalog joined with the signed Bootables catalog. Only what
 // the Move list shows and matches by is read. Listed is null when there is no
 // listing for the system.
@@ -84,6 +86,7 @@ public static class HelperEventParser
                 "bootables" => new HelperBootables(Text(root, "listing"), Text(root, "name"), Text(root, "variant"), Text(root, "displayName"), Text(root, "image"), Text(root, "digest"), Flag(root, "installer")),
                 "system" => OtherSystem(root),
                 "systems" => new HelperSystems(Objects(root, "systems").Select(OtherSystem).Where(system => system.Id.Length != 0).ToArray()),
+                "listings" => new HelperListings(Objects(root, "listings").Select(ListedSystem).Where(listing => listing.Id.Length != 0).ToArray()),
                 "moves" => root.TryGetProperty("moves", out var moves) && moves.ValueKind == JsonValueKind.Array
                     ? new HelperMoves(Objects(root, "moves").Select(Move).Where(move => move.Id.Length != 0).ToArray())
                     : null,
@@ -112,6 +115,11 @@ public static class HelperEventParser
 
     private static HelperSystem OtherSystem(JsonElement system) => new(Text(system, "id"), Optional(system, "name") is { Length: > 0 } name ? name : Text(system, "id"),
         Text(system, "note"), Text(system, "from"), Text(system, "file"), Math.Max(0, Number(system, "bytes")));
+
+    private static Listing ListedSystem(JsonElement listing) => new(Text(listing, "listing"), Text(listing, "name"), Text(listing, "variant"),
+        Text(listing, "displayName"), Text(listing, "summary"), Text(listing, "variantNote"), Text(listing, "desktop"), Text(listing, "desktopName"),
+        Text(listing, "base"), Text(listing, "family"), Text(listing, "familyName"), Text(listing, "familySummary"),
+        Flag(listing, "experimental"), Flag(listing, "recommended"), Text(listing, "logo"), Text(listing, "logoDark"), Text(listing, "color"));
 
     private static CatalogLabel Label(JsonElement label) => new(Text(label, "id"), Text(label, "label"));
 

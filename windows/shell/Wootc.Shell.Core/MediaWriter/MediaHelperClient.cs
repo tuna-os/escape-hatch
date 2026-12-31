@@ -7,7 +7,7 @@ public enum HelperOutcomeKind { Succeeded, Failed, Cancelled, ElevationDeclined 
 // What one helper run ended with. Succeeded needs both the subcommand's
 // result event (done for build, medium, write and system --out; signature for
 // check-image; the event of the same name for catalog, drives, version,
-// moves, systems and system) and exit code 0 (helper/PROTOCOL.md); anything else
+// moves, systems, system and listings) and exit code 0 (helper/PROTOCOL.md); anything else
 // is a failure, a cancellation or a declined elevation, never an assumed
 // success.
 public sealed record HelperOutcome(HelperOutcomeKind Kind, int? ExitCode, HelperEvent? Result, string ErrorKind, string Message)
@@ -90,6 +90,7 @@ public sealed class MediaHelperClient : IMediaHelper
                     "moves" => update => update is HelperMoves,
                     "check-image" => update => update is HelperSignature,
                     "systems" => update => update is HelperSystems,
+                    "listings" => update => update is HelperListings,
                     // With --out it downloads the installer and ends with done.
                     "system" when !arguments.Contains("--out") => update => update is HelperSystem,
                     _ => update => update is HelperDone,

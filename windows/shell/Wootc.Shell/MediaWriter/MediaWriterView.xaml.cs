@@ -1,6 +1,8 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Wootc.Shell.Core.MediaWriter;
+using XamlImage = Microsoft.UI.Xaml.Controls.Image;
 
 namespace Wootc.Shell.MediaWriter;
 
@@ -13,6 +15,10 @@ public sealed partial class MediaWriterView : UserControl
     private IReadOnlyList<WriterImage>? shownImages;
     private IReadOnlyList<WriterDrive>? shownDrives;
     private WriterScreen? shownScreen;
+    private (IReadOnlyList<Listing>? Listings, string Desktop, string Search) shownList;
+    private IReadOnlyList<Listing>? shownDesktops;
+    private Listing? shownListing;
+    private bool checkingListing;
 
     public MediaWriterView()
     {
@@ -22,7 +28,24 @@ public sealed partial class MediaWriterView : UserControl
         WriterRunsOn.Text = MediaWriterText.StickRunsOn(MediaWriterFlow.HostPlatform());
         WriterThisComputerHeading.Text = MediaWriterText.ForThisComputer;
         WriterMoveButton.Content = MediaWriterText.MoveInstead;
+        WriterPickTitle.Text = MediaWriterText.PickTitle;
+        WriterPickSubtitle.Text = MediaWriterText.PickSubtitle;
+        WriterSystemSearch.PlaceholderText = MediaWriterText.PickSearch;
+        AutomationProperties.SetName(WriterSystemSearch, MediaWriterText.PickSearch);
+        WriterDesktopChoice.Header = MediaWriterText.PickDesktop;
+        AutomationProperties.SetName(WriterDesktopChoice, MediaWriterText.PickDesktop);
+        WriterNoMatch.Text = MediaWriterText.PickNoMatch;
+        WriterPickSource.Content = MediaWriterText.PickSource;
+        WriterVersionChoice.Header = MediaWriterText.VersionLabel;
+        AutomationProperties.SetName(WriterVersionChoice, MediaWriterText.VersionLabel);
+        WriterSystemScreenshots.Content = MediaWriterText.SeeScreenshots;
+        // The logos are chosen per theme.
+        ActualThemeChanged += (_, _) => { shownList = default; shownListing = null; Render(); };
     }
+
+    // Draws a listing's logo over its letter, with the window's ImageLook
+    // checks; the letter stays when there is none to show.
+    public Action<XamlImage, TextBlock, Listing>? ShowLogo { get; set; }
 
     // The person wants the systems for this computer.
     public event Action? MoveRequested;
@@ -122,6 +145,8 @@ public sealed partial class MediaWriterView : UserControl
             WriterDetails.Text = string.Join(Environment.NewLine, model.Details);
             WriterDetails.Visibility = model.Details.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
 
+            RenderSystems(model);
+
             // Keyboard focus follows the step, starting on its safe control.
             if (shownScreen != screen)
             {
@@ -139,6 +164,153 @@ public sealed partial class MediaWriterView : UserControl
             }
         }
         finally { rendering = false; }
+    }
+
+    private void RenderSystems(MediaWriterFlow model)
+    {
+        WriterSystemsPanel.Visibility = model.Listings.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        var picked = model.PickedListing;
+        WriterSystemList.Visibility = picked is null ? Visibility.Visible : Visibility.Collapsed;
+        WriterSystemPage.Visibility = picked is null ? Visibility.Collapsed : Visibility.Visible;
+        if (!ReferenceEquals(shownDesktops, model.Listings))
+        {
+            shownDesktops = model.Listings;
+            WriterDesktopChoice.ItemsSource = SystemList.Desktops(model.Listings).Prepend(new CatalogLabel("", MediaWriterText.PickAnyDesktop)).ToArray();
+            WriterDesktopChoice.SelectedIndex = 0;
+        }
+        RenderList(model.Listings);
+        if (picked is not null && picked != shownListing) RenderPage(model.Listings, picked);
+        shownListing = picked;
+        WriterSystemContinueButton.IsEnabled = !model.CheckingListing;
+        WriterSystemStatus.Text = model.CheckingListing ? MediaWriterText.CheckingSignature : model.ListingProblem;
+        // A system that passed is now the installer image above.
+        if (checkingListing && !model.CheckingListing && picked is not null && model.ListingProblem.Length == 0
+            && model.SelectedImage?.Bootables?.Listing == picked.Id)
+            WriterImageChoice.Focus(FocusState.Programmatic);
+        checkingListing = model.CheckingListing;
+    }
+
+    // Built again only when what it shows changes: a render per progress
+    // step would lose the person's place.
+    private void RenderList(IReadOnlyList<Listing> listings)
+    {
+        string desktop = (WriterDesktopChoice.SelectedItem as CatalogLabel)?.Id ?? "";
+        string search = WriterSystemSearch.Text;
+        if (shownList == (listings, desktop, search)) return;
+        shownList = (listings, desktop, search);
+        var shown = SystemList.Shown(listings, desktop, search);
+        WriterSystemGroups.Children.Clear();
+        AddGroup(MediaWriterText.NewHere, MediaWriterText.NewHereBody, shown.NewHere);
+        foreach (var family in shown.Families) AddGroup(family.Name, family.Summary, family.Systems);
+        WriterNoMatch.Visibility = shown.NewHere.Count == 0 && shown.Families.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void AddGroup(string name, string summary, IReadOnlyList<SystemGroup> systems)
+    {
+        if (systems.Count == 0) return;
+        var heading = new TextBlock { Text = name, TextWrapping = TextWrapping.Wrap, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] };
+        AutomationProperties.SetHeadingLevel(heading, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level4);
+        WriterSystemGroups.Children.Add(heading);
+        if (summary.Length != 0) WriterSystemGroups.Children.Add(new TextBlock { Text = summary, TextWrapping = TextWrapping.Wrap });
+        foreach (var system in systems) WriterSystemGroups.Children.Add(Row(system.First));
+    }
+
+    private Button Row(Listing listing)
+    {
+        var letter = new TextBlock { Text = Letter(listing), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var logo = new XamlImage { Visibility = Visibility.Collapsed };
+        var mark = new Grid { Width = 32, Height = 32 };
+        mark.Children.Add(letter);
+        mark.Children.Add(logo);
+        ShowLogo?.Invoke(logo, letter, listing);
+
+        string[] lines = new[] { listing.Summary, listing.Facts }.Concat(MediaWriterText.ListingRowTags(listing)).Where(line => line.Length != 0).ToArray();
+        var words = new StackPanel();
+        words.Children.Add(new TextBlock { Text = listing.Name, TextWrapping = TextWrapping.Wrap, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
+        foreach (string line in lines) words.Children.Add(new TextBlock { Text = line, TextWrapping = TextWrapping.Wrap });
+
+        var content = new Grid { ColumnSpacing = 12 };
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(words, 1);
+        content.Children.Add(mark);
+        content.Children.Add(words);
+
+        var row = new Button { Content = content, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        AutomationProperties.SetAutomationId(row, "WriterSystem:" + listing.Id);
+        AutomationProperties.SetName(row, listing.Name);
+        AutomationProperties.SetHelpText(row, string.Join(". ", lines));
+        row.Click += (_, _) =>
+        {
+            flow?.SelectListing(listing.Id);
+            DispatcherQueue.TryEnqueue(() => WriterSystemContinueButton.Focus(FocusState.Programmatic));
+        };
+        return row;
+    }
+
+    private void RenderPage(IReadOnlyList<Listing> listings, Listing listing)
+    {
+        WriterSystemName.Text = listing.Name;
+        WriterSystemSummary.Text = listing.Summary;
+        WriterSystemTag.Text = MediaWriterText.ListingTag(listing);
+        WriterSystemTag.Visibility = WriterSystemTag.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        var versions = SystemList.Versions(listing.Id, listings)
+            .Select(version => new CatalogLabel(version.Id, version.Variant.Length == 0 ? MediaWriterText.StandardVersion : version.Variant)).ToArray();
+        WriterVersionChoice.ItemsSource = versions;
+        WriterVersionChoice.SelectedItem = versions.FirstOrDefault(version => version.Id == listing.Id);
+        WriterVersionChoice.Visibility = versions.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
+        WriterSystemFacts.Text = $"{MediaWriterText.DesktopLabel}: {listing.DesktopName}{Environment.NewLine}{MediaWriterText.BaseLabel}: {listing.Base}";
+        WriterSystemNote.Text = listing.VariantNote;
+        WriterSystemNote.Visibility = listing.VariantNote.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        WriterSystemScreenshots.NavigateUri = listing.Page;
+        WriterSystemLetter.Text = Letter(listing);
+        WriterSystemLetter.Visibility = Visibility.Visible;
+        WriterSystemLogo.Source = null;
+        WriterSystemLogo.Visibility = Visibility.Collapsed;
+        ShowLogo?.Invoke(WriterSystemLogo, WriterSystemLetter, listing);
+    }
+
+    private static string Letter(Listing listing) => listing.Name.Length == 0 ? "" : listing.Name[..1].ToUpperInvariant();
+
+    private void SystemSearch_TextChanged(object sender, TextChangedEventArgs args)
+    {
+        if (!rendering) Render();
+    }
+
+    private void DesktopChoice_SelectionChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (!rendering) Render();
+    }
+
+    private void VersionChoice_SelectionChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (!rendering && WriterVersionChoice.SelectedItem is CatalogLabel version) flow?.SelectListing(version.Id);
+    }
+
+    private void SystemBack_Click(object sender, RoutedEventArgs args)
+    {
+        if (flow?.PickedListing is not { } left) return;
+        flow.SelectListing(null);
+        // After the render that shows the list again.
+        DispatcherQueue.TryEnqueue(() => FocusRow(left.Id));
+    }
+
+    // Back to the person's place in the list, or to the search box when the
+    // filter hides that system.
+    private void FocusRow(string id)
+    {
+        if (flow is not { } model) return;
+        var (listings, desktop, search) = shownList;
+        string? row = listings is null ? null : SystemList.RowOf(id, model.Listings, SystemList.Shown(listings, desktop, search));
+        Control focus = WriterSystemGroups.Children.OfType<Button>()
+            .FirstOrDefault(button => AutomationProperties.GetAutomationId(button) == "WriterSystem:" + row) is { } found ? found : WriterSystemSearch;
+        WriterSystemList.UpdateLayout();
+        focus.Focus(FocusState.Programmatic);
+    }
+
+    private async void SystemContinue_Click(object sender, RoutedEventArgs args)
+    {
+        if (flow is not null) await flow.OpenListingAsync();
     }
 
     private void ImageChoice_SelectionChanged(object sender, SelectionChangedEventArgs args)

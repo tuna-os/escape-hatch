@@ -129,6 +129,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         OtherComputerDetail.Text = MediaWriterText.OtherComputerDetail;
         OtherComputerButton.Content = MediaWriterText.WriteMode;
         // The writer offers the way back to the move, where the move is allowed.
+        WriterView.ShowLogo = (logo, letter, listing) => ShowListLogo(logo, letter, new ConfigurationImage(listing.Id, listing.Name, "", "",
+            false, "", false, "", false, Logo: listing.Logo, LogoDark: listing.LogoDark));
         WriterView.MoveRequested += () =>
         {
             ModeChoice.SelectedIndex = 0;
@@ -171,9 +173,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         lookTheme = BrandRoot.ActualTheme;
         BrandRoot.ActualThemeChanged += (_, _) => { if (!refreshingTheme && BrandRoot.ActualTheme != lookTheme) RefreshImageLook(); };
         policy = RegistryPolicySource.ReadMachinePolicy(OrganizationPolicy.PolicyKey(brandJson));
-        // Bootables links open systems from outside the catalog; a limited
-        // choice of systems, by policy or by brand, refuses them.
-        writer = CreateWriter(policy.AllowedImages.Count != 0 || brand.HideCustomImage ? PolicyText.BootablesRefused : "");
+        // The writer's list and links reach systems from outside the catalog;
+        // policy or brand can limit that choice.
+        writer = CreateWriter(ChoiceRefusals.For(policy, brand));
         writer.Changed += () => DispatcherQueue.TryEnqueue(() =>
         {
             if (!closing && !MigrateShown) Show(ModeBackButton, requestedPage != MigratePage.Mode && writer.OffersLeave);
@@ -234,7 +236,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 
     // The helper and its write-medium engine sit beside the shell; staged
     // images and the helper's event files go to the user's cache.
-    private MediaWriterFlow CreateWriter(string bootablesRefusal)
+    private MediaWriterFlow CreateWriter(ChoiceRefusals refusals)
     {
         string cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Escape Hatch");
 #if NATIVE_GALLERY
@@ -247,7 +249,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         var helper = new MediaHelperClient(Path.Combine(AppContext.BaseDirectory, MediaHelperClient.HelperFileName), new SystemHelperProcessLauncher(), Path.Combine(cache, "runs"));
 #endif
         mediaHelper = helper;
-        return new MediaWriterFlow(helper, cache, MediaWriterFlow.HostPlatform(), bootablesRefusal);
+        return new MediaWriterFlow(helper, cache, MediaWriterFlow.HostPlatform(), refusals.Bootables, refusals.Systems);
     }
 
     // "Move This Computer" is the selected mode, on the mode page and after it.
@@ -596,6 +598,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     private void ShowListLogo(XamlImage logo, TextBlock letter, ConfigurationImage image)
     {
         logo.Source = null;
+        // A download still running is for what was shown before.
+        logo.Tag = null;
         logo.Visibility = Visibility.Collapsed;
         letter.Visibility = Visibility.Visible;
         if (highContrast) return;
