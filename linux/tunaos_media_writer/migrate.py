@@ -135,6 +135,26 @@ RUN_STAGE_COUNT = len(_RUN_STAGE_MARKERS)
 # route empties /boot, and `bootc switch` has staged the new system.
 INSTALL_STAGE = 2
 
+# `bootc switch` can stage the new system and the move still fail before
+# "Staged deployment verified". Only its own non-zero exit says it did not.
+_SWITCH_STARTED = re.compile(r"^Staging deployment of .* via `bootc switch`")
+_SWITCH_FAILED = re.compile(r"bootc switch \S+ failed \(exit exit status: \d+\)")
+
+# What the tool says about earlier work that did not finish.
+_PENDING = re.compile(r"Pending OSTree transaction")
+_BOOT_TXN = re.compile(r"\[boot-txn\] (?:existing transaction|startup classification):.*")
+_BOOT_TXN_SETTLED = re.compile(r"classification[=:] ?(?:complete|failed)\b")
+
+
+def reports_unfinished_work(line: str, host: HostKind) -> bool:
+    """This output line of bootc-rebase reports an earlier install that can
+    still change what the computer starts. On a package host every boot
+    journal counts: there /boot is replaced, however the journal ended."""
+    if _PENDING.search(line):
+        return True
+    journal = _BOOT_TXN.search(line)
+    return bool(journal) and (host is HostKind.PACKAGE or not _BOOT_TXN_SETTLED.search(journal.group()))
+
 
 def run_stage(line: str) -> int | None:
     """The stage (0-based) that this output line starts, or None."""
@@ -529,7 +549,13 @@ def last_line(lines: list[str]) -> str:
 
 # -- the flow --------------------------------------------------------
 class MigrateFlow:
-    def __init__(self, rules: Rules | None = None) -> None:
+    def __init__(self, rules: Rules | None = None, state_path: str | None = None) -> None:
+        """state_path: a file that exists while a move may have left changes
+        behind, so that the app still knows it when it is opened again."""
+        self._state_path = state_path
+        # A move reached the install, in this run of the app or an earlier one.
+        self.unfinished = state_path is not None and os.path.exists(state_path)
+        self._switching = False  # this run started `bootc switch`
         self.rules = rules or Rules(Policy())
         self.step = MigrateStep.PROBING
         self.unavailable: Unavailable | None = None
@@ -731,8 +757,7 @@ class MigrateFlow:
         """(title, body) of the failed page in plain words: what happened,
         what to do next, and whether the old system still starts."""
         title, body = self._failure_reason_text()
-        safety = (strings.MIGRATE_OLD_SYSTEM_STARTS if self.run_stage < INSTALL_STAGE
-                  else strings.MIGRATE_OLD_SYSTEM_UNSURE)
+        safety = strings.MIGRATE_OLD_SYSTEM_UNSURE if self.unfinished else strings.MIGRATE_OLD_SYSTEM_STARTS
         return title, f"{body}\n\n{safety}"
 
     def _failure_reason_text(self) -> tuple[str, str]:
@@ -966,6 +991,7 @@ class MigrateFlow:
             return False
         self.log = []
         self.run_stage = 0
+        self._switching = False
         self.scan_percent = None
         self.error = ""
         self.failure = None
@@ -983,6 +1009,11 @@ class MigrateFlow:
         for listener in list(self._line_listeners):
             listener(line)
         stage = run_stage(line)
+        if (stage is not None and stage >= INSTALL_STAGE) or reports_unfinished_work(line, self.host_kind):
+            self._mark_unfinished()
+        elif _SWITCH_STARTED.match(line):
+            self._switching = True
+            self._save_state(True)  # the app may close during the switch
         if stage is not None and stage > self.run_stage:
             self.run_stage = stage
             self._changed()
@@ -992,12 +1023,37 @@ class MigrateFlow:
         error, the tool's own report (failure_reason())."""
         self._require(MigrateStep.RUNNING)
         if ok:
+            self.unfinished = False
+            self._save_state(False)
             self.step = MigrateStep.DONE
         else:
+            if self._switching and not _SWITCH_FAILED.search(error):
+                self._mark_unfinished()
+            elif self._switching and not self.unfinished:
+                self._save_state(False)
             self.error = error
             self.failure = failure or classify_failure(error)
             self.step = MigrateStep.FAILED
         self._changed()
+
+    def _mark_unfinished(self) -> None:
+        if not self.unfinished:
+            self.unfinished = True
+            self._save_state(True)
+
+    def _save_state(self, unfinished: bool) -> None:
+        """A file that cannot be written leaves what this run knows."""
+        if self._state_path is None:
+            return
+        try:
+            if unfinished:
+                os.makedirs(os.path.dirname(self._state_path), exist_ok=True)
+                with open(self._state_path, "w", encoding="ascii"):
+                    pass
+            else:
+                os.remove(self._state_path)
+        except OSError:
+            pass
 
     def go_back_started(self) -> None:
         """`bootc-rebase undo --reboot` runs; the computer restarts when it

@@ -381,18 +381,45 @@ def test_run_stage_follows_both_routes_markers():
     assert RUN_STAGE_COUNT == len(strings.MIGRATE_STAGES)
 
 
-def failed_flow(failure, *lines):
-    flow = MigrateFlow()
-    flow.probed(BLUEFIN, load_offers())
+def running_flow(flow=None, package_host=False):
+    """A flow with a move running: a new one, or flow after a failed move."""
+    if flow is None:
+        flow = MigrateFlow()
+    if flow.step is MigrateStep.FAILED:
+        flow.back()
+    else:
+        flow.probed(None if package_host else BLUEFIN, load_offers(), package_host=package_host)
     flow.select(flow.visible_offers[0])
     flow.scanned(ScanResult(True))
     flow.planned(PlanResult("", True))
     flow.proceed()
     flow.start(migrate.CONFIRM_WORD)
+    return flow
+
+
+def failed_flow(failure, *lines, flow=None, error="Error: x", package_host=False):
+    flow = running_flow(flow, package_host)
     for line in lines:
         flow.output(line)
-    flow.finished(False, "Error: x", failure)
+    flow.finished(False, error, failure)
     return flow
+
+
+def assert_unsure(flow):
+    body = flow.failure_text[1]
+    assert strings.MIGRATE_OLD_SYSTEM_UNSURE in body
+    assert strings.MIGRATE_OLD_SYSTEM_STARTS not in body
+
+
+def assert_starts(flow):
+    body = flow.failure_text[1]
+    assert strings.MIGRATE_OLD_SYSTEM_STARTS in body
+    assert strings.MIGRATE_OLD_SYSTEM_UNSURE not in body
+
+
+SWITCHING = "Staging deployment of ghcr.io/x/y@sha256:0 via `bootc switch`..."
+SWITCH_FAILED = "Error: bootc switch ghcr.io/x/y@sha256:0 failed (exit exit status: 1)"
+LATE = "Staged deployment verified: ghcr.io/x/y:z"
 
 
 @pytest.mark.parametrize("failure", list(migrate.Failure))
@@ -414,6 +441,76 @@ def test_a_failure_from_the_install_on_promises_nothing(failure, line):
     body = failed_flow(failure, line).failure_text[1]
     assert strings.MIGRATE_OLD_SYSTEM_UNSURE in body
     assert strings.MIGRATE_OLD_SYSTEM_STARTS not in body
+
+
+@pytest.mark.parametrize("error", [
+    "Error: bootc status failed after switch: x",
+    "Error: failed to execute bootc status: x",
+    "Error: parsing bootc status json: x",
+    "Error: bootc switch staged 'a' but the requested target was 'b'",
+    "Error: no staged deployment found after bootc switch",
+    "Error: waiting for bootc switch",
+    "Error: writing bootc switch progress",
+    "",  # the tool was killed
+])
+def test_a_failure_after_the_switch_began_promises_nothing(error):
+    assert_unsure(failed_flow(None, SWITCHING, error=error))
+
+
+def test_a_switch_that_failed_itself_keeps_the_promise(tmp_path):
+    state = tmp_path / "state" / "unfinished"
+    flow = failed_flow(None, SWITCHING, error=SWITCH_FAILED, flow=MigrateFlow(state_path=str(state)))
+    assert_starts(flow)
+    assert not state.exists()
+
+
+def test_a_retry_that_fails_early_still_promises_nothing():
+    flow = failed_flow(None, LATE)
+    assert_unsure(failed_flow(None, "Pulling ghcr.io/x/y:z", flow=flow))
+    assert_unsure(failed_flow(None, SWITCHING, error=SWITCH_FAILED, flow=flow))
+
+
+@pytest.mark.parametrize("lines", [[LATE], [SWITCHING]])
+def test_the_app_opened_again_still_promises_nothing(tmp_path, lines):
+    state = str(tmp_path / "state" / "unfinished")
+    running = running_flow(MigrateFlow(state_path=state))
+    for line in lines:
+        running.output(line)
+    # The app closes during the move, then opens and fails early.
+    assert_unsure(failed_flow(None, flow=MigrateFlow(state_path=state)))
+
+
+def test_a_finished_move_forgets_the_unfinished_one(tmp_path):
+    state = tmp_path / "unfinished"
+    flow = failed_flow(None, LATE, flow=MigrateFlow(state_path=str(state)))
+    assert state.exists()
+    running_flow(flow).finished(True)
+    assert not state.exists()
+
+
+def test_an_unwritable_state_still_promises_nothing_in_this_run(tmp_path):
+    (tmp_path / "file").write_text("")
+    flow = failed_flow(None, LATE, flow=MigrateFlow(state_path=str(tmp_path / "file" / "unfinished")))
+    assert_unsure(failed_flow(None, flow=flow))
+
+
+@pytest.mark.parametrize("line", [
+    "Error: Pending OSTree transaction detected: staged deployment (next boot will apply).",
+    "  \u26a0 Pending OSTree transaction: stale transaction temp files in OSTree repo \u2014 aborting",
+    "[boot-txn] existing transaction: phase=Begun, classification=needs-repair",
+    "[boot-txn] existing transaction: phase=Prepared, classification=resumable",
+    "[boot-txn] startup classification: in-progress (phase Committed, target ghcr.io/x/y:z)",
+])
+def test_unfinished_work_that_the_tool_reports_promises_nothing(line):
+    assert_unsure(failed_flow(None, line))
+
+
+@pytest.mark.parametrize("classification", ["complete", "failed"])
+def test_a_settled_boot_transaction_counts_on_a_package_host_only(classification):
+    line = f"[boot-txn] existing transaction: phase=Committed, classification={classification}"
+    assert_starts(failed_flow(None, line))
+    # There /boot is already replaced, whatever the journal calls the result.
+    assert_unsure(failed_flow(None, line, package_host=True))
 
 
 def test_an_unknown_failure_says_what_to_do_next():
