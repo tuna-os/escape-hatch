@@ -827,8 +827,10 @@ jobs:
           rm "$OUT/stick.iso"
           echo "STICK=$dev" >> "$GITHUB_ENV"
 
-      # The proof is TBOX_LIVE_READY on the serial port, which only the booted
-      # live system prints.
+      # The proof is a readiness marker on the serial port, which only the booted
+      # live system prints. bonito:gnome ships tunaos-live-ready.service
+      # (TUNAOS_LIVE_READY), so the engine adds no tbox-live-ready.service
+      # (TBOX_LIVE_READY) to it. Accept both, as iso-e2e.sh does.
       - name: boot the stick in a KVM VM
         run: |
           cp /usr/share/OVMF/OVMF_VARS_4M.fd "$RUNNER_TEMP/vars.fd"
@@ -847,7 +849,7 @@ jobs:
           ready=""
           end=$((SECONDS + BOOT_TIMEOUT))
           while [ "$SECONDS" -lt "$end" ] && kill -0 "$qemu" 2>/dev/null; do
-            if grep -aq 'TBOX_LIVE_READY uptime=' "$serial"; then ready=1; break; fi
+            if grep -aqE '(TUNAOS|TBOX)_LIVE_READY uptime=' "$serial"; then ready=1; break; fi
             sleep 5
           done
           echo "screendump $EVIDENCE/screen.png -f png" | socat -t 30 - "UNIX-CONNECT:$mon" \
@@ -855,10 +857,10 @@ jobs:
           kill "$qemu" 2>/dev/null || true
           if [ -z "$ready" ]; then
             tail -n 60 "$EVIDENCE/qemu.log" "$serial"
-            echo "::error::$TARGET: no TBOX_LIVE_READY on the serial port"
+            echo "::error::$TARGET: no TUNAOS_LIVE_READY or TBOX_LIVE_READY on the serial port"
             exit 1
           fi
-          grep -a 'TBOX_LIVE_READY uptime=' "$serial" | tee "$EVIDENCE/ready.txt"
+          grep -aE '(TUNAOS|TBOX)_LIVE_READY uptime=' "$serial" | tee "$EVIDENCE/ready.txt"
 
       - name: summary
         if: always()
