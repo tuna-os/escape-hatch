@@ -3,6 +3,8 @@
 # captures and a small record of what the host could see. A fake clock drives
 # the wait.
 
+bats_require_minimum_version 1.5.0
+
 setup() {
     REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
     T="$BATS_TEST_TMPDIR"
@@ -107,6 +109,81 @@ wait_status() {
     grep -qx 'screen_changed=no' "$SILENT"
 }
 
+# The text that the QEMU keys of each demo_sendkeys call type, a line each.
+typed_text() {
+    awk 'BEGIN {
+        n["spc"]=" "; n["minus"]="-"; n["equal"]="="; n["slash"]="/"; n["dot"]="."
+        n["comma"]=","; n["semicolon"]=";"; n["apostrophe"]="\047"
+        n["shift-semicolon"]=":"; n["shift-slash"]="?"; n["shift-dot"]=">"
+        n["shift-7"]="&"; n["shift-4"]="$"; n["shift-9"]="("; n["shift-0"]=")"
+        n["shift-backslash"]="|"; n["shift-minus"]="_"
+    }
+    { out=""
+      for (i=1; i<=NF; i++) {
+          if ($i=="ret") out=out "<ret>"
+          else if ($i in n) out=out n[$i]
+          else if ($i ~ /^shift-[a-z]$/) out=out toupper(substr($i,7))
+          else if ($i ~ /^[a-z0-9]$/) out=out $i
+          else out=out "<" $i ">"
+      }
+      print out }' "$1"
+}
+
+# cat, head and tail are not in every initramfs; sed, ls and dmesg are in
+# dracut's base module.
+@test "each command of the mount retry is typed whole and entered" {
+    demo_sendkeys() { echo "$*" >> "$T/keys"; }
+    graduation_probe_mount
+    cat > "$T/expected" <<'EOT'
+<ctrl-alt-f9>
+exec >/dev/ttyS0 2>&1<ret>
+echo wootc-probe-begin; mkdir -p /run/p<ret>
+for d in $(blkid -t TYPE=ntfs -o device); do echo $d; ntfs-3g -o rw,umask=000,nosuid,nodev $d /run/p; echo rc=$?; umount /run/p; done<ret>
+ls -l /dev/fuse; sed -n p /proc/cmdline; dmesg | sed -e :a -e '$q;N;16,$D;ba'<ret>
+journalctl -b --no-pager -o short-monotonic -u wootc-attach<ret>
+EOT
+    diff "$T/expected" <(typed_text "$T/keys")
+}
+
+@test "the serial tail is of the stuck boot, not of the probe" {
+    demo_sendkeys() { echo 'wootc-probe-begin' > "$PTY"; }
+    [ "$(wait_status 'Graduation boot' 2700)" = 1 ]
+    sed -n '/^--- serial: last 15 lines/,/^--- host/p' "$SILENT" > "$T/tail"
+    grep -qx 'last serial line' "$T/tail"
+    run ! grep -q 'wootc-probe-begin' "$T/tail"
+}
+
+@test "a long line of the probe is wrapped, not cut" {
+    demo_sendkeys() { { echo wootc-probe-begin; printf '%0250d-end\n' 0; } > "$PTY"; }
+    graduation_probe_mount
+    grep -q -- '-end$' "$ARTIFACT_DIR/graduation-boot-probe.txt"
+}
+
+# Only a silent boot has used up the one-time boot: a reset at any other
+# failure could start the armed move.
+graduation_check_calls() {
+    qga_powershell() { echo 'graduation armed'; }
+    graduation_arm_debug_shell() { :; }
+    graduation_restart_into_linux() { :; }
+    graduation_windows_record() { echo windows-record >> "$T/calls"; }
+    : > "$T/calls"
+    step() { :; }
+    local rc=0
+    linux_graduation_check guid C: reset_vm > /dev/null || rc=$?
+    [ "$rc" -eq 1 ]
+}
+
+@test "Windows is asked only after a silent Graduation boot" {
+    graduation_check_calls
+    grep -qx windows-record "$T/calls"
+}
+
+@test "a Windows that never went down is not reset" {
+    qga_wait_down() { return 1; }
+    graduation_check_calls
+    [ ! -s "$T/calls" ]
+}
+
 @test "a debug shell that does not answer is named in the record" {
     demo_sendkeys() { :; }
     [ "$(wait_status 'Graduation boot' 2700)" = 1 ]
@@ -116,8 +193,11 @@ wait_status() {
 @test "shell text becomes QEMU key names" {
     [ "$(graduation_keys 'aB1 >/&;-.$()=|,_' | tr '\n' ' ')" = \
         'a shift-b 1 spc shift-dot slash shift-7 semicolon minus dot shift-4 shift-9 shift-0 equal shift-backslash comma shift-minus ret ' ]
-    run graduation_keys '~'
+    [ "$(graduation_keys "?:'" | tr '\n' ' ')" = 'shift-slash shift-semicolon apostrophe ret ' ]
+    # No part of a line that cannot be typed is sent.
+    run graduation_keys 'a~'
     [ "$status" -ne 0 ]
+    [ -z "$output" ]
 }
 
 @test "after a silent Graduation boot Windows is asked what it saw" {
@@ -136,6 +216,18 @@ wait_status() {
     qga_powershell() { printf '%s' "$1" > "$T/script"; printf 'DEBUGSHELL=fedora\r\n'; }
     [ "$(graduation_arm_debug_shell)" = DEBUGSHELL=fedora ]
     grep -qF 'EFI/$dir/grub.cfg' "$T/script"
-    grep -qF 'systemd.debug_shell' "$T/script"
+    # An initrd honors only the rd. form.
+    grep -qF ' rd.systemd.debug_shell ' "$T/script"
     grep -qF 'mountvol.exe' "$T/script"
+}
+
+@test "the record says why Windows could not be asked" {
+    echo 'screen_changed=no' > "$SILENT"
+    reset_vm() { return 1; }
+    graduation_windows_record reset_vm C:
+    grep -q 'Windows not asked: the reset failed' "$SILENT"
+    reset_vm() { :; }
+    qga_wait_windows() { return 1; }
+    graduation_windows_record reset_vm C:
+    grep -q 'Windows not asked: it did not answer' "$SILENT"
 }

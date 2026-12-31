@@ -43,7 +43,8 @@ graduation_screen_changed() {
 # collect evidence.
 
 # graduation_arm_debug_shell — from Windows, before the Graduation boot: give
-# each Phase 2 line of the wootc menus a root shell on tty9.
+# each Phase 2 line of the wootc menus a root shell on tty9. An initrd honors
+# only rd.systemd.debug_shell, which the booted system ignores.
 graduation_arm_debug_shell() {
     local script
     # shellcheck source=tests/e2e/lib/engine-install.sh
@@ -56,7 +57,7 @@ graduation_arm_debug_shell() {
         $path = $espRoot + "EFI/$dir/grub.cfg"
         if (-not [IO.File]::Exists($path)) { continue }
         $old = [IO.File]::ReadAllText($path)
-        $new = $old -replace "(?m)^([ \t]*linux(efi)? [^\r\n]*wootc\.host_uuid=[^\r\n]*)", "`$1 systemd.debug_shell vconsole.keymap=us"
+        $new = $old -replace "(?m)^([ \t]*linux(efi)? [^\r\n]*wootc\.host_uuid=[^\r\n]*)", "`$1 rd.systemd.debug_shell vconsole.keymap=us"
         if ($new -cne $old) { [IO.File]::WriteAllText($path, $new); Write-Output "DEBUGSHELL=$dir" }
     }
 '"$(engine_install_esp_release_ps)"
@@ -65,46 +66,54 @@ graduation_arm_debug_shell() {
 }
 
 # graduation_keys <text> — the QEMU key names that type <text> and Enter, on a
-# US keyboard, one per line.
+# US keyboard, one per line. Prints nothing if a character has no key: a part
+# of a line, without Enter, would run into the next one.
 graduation_keys() {
     local text="$1" i c
+    local -a names=()
     local -A key=([' ']=spc ['-']=minus ['=']=equal ['/']=slash ['.']=dot [',']=comma
-        [';']=semicolon ['>']=shift-dot ['&']=shift-7 ['$']=shift-4 ['(']=shift-9
+        [';']=semicolon [':']=shift-semicolon ["'"]=apostrophe ['?']=shift-slash
+        ['>']=shift-dot ['&']=shift-7 ['$']=shift-4 ['(']=shift-9
         [')']=shift-0 ['|']=shift-backslash ['_']=shift-minus)
     for ((i = 0; i < ${#text}; i++)); do
         c="${text:i:1}"
         case "$c" in
-            [a-z0-9]) echo "$c" ;;
-            [A-Z]) echo "shift-${c,,}" ;;
-            *) [ -n "${key[$c]:-}" ] || return 1; echo "${key[$c]}" ;;
+            [a-z0-9]) names+=("$c") ;;
+            [A-Z]) names+=("shift-${c,,}") ;;
+            *) [ -n "${key[$c]:-}" ] || return 1; names+=("${key[$c]}") ;;
         esac
     done
-    echo ret
+    printf '%s\n' "${names[@]}" ret
 }
 
 # graduation_probe_mount — in the debug shell of a stuck Graduation boot, mount
 # the Windows drive as wootc-attach did and send what the guest says to the
-# serial console. Writes graduation-boot-probe.txt.
+# serial console. Writes graduation-boot-probe.txt. The guest commands keep to
+# what the initramfs has: it has sed, but cat and tail are not guaranteed.
 graduation_probe_mount() {
-    local line keys probe="$ARTIFACT_DIR/graduation-boot-probe.txt" out
-    demo_sendkeys ctrl-alt-f9 || true
+    local line typed keys probe="$ARTIFACT_DIR/graduation-boot-probe.txt" out notes=""
+    demo_sendkeys ctrl-alt-f9 || notes+=$'the switch to the debug shell was not sent\n'
     sleep 5
     # shellcheck disable=SC2016  # expanded in the guest
     for line in 'exec >/dev/ttyS0 2>&1' \
         'echo wootc-probe-begin; mkdir -p /run/p' \
         'for d in $(blkid -t TYPE=ntfs -o device); do echo $d; ntfs-3g -o rw,umask=000,nosuid,nodev $d /run/p; echo rc=$?; umount /run/p; done' \
-        'ls -l /dev/fuse; cat /proc/cmdline; dmesg | tail -n 15' \
+        'ls -l /dev/fuse; sed -n p /proc/cmdline; dmesg | sed -e :a -e '\''$q;N;16,$D;ba'\' \
         'journalctl -b --no-pager -o short-monotonic -u wootc-attach'; do
-        mapfile -t keys < <(graduation_keys "$line")
-        demo_sendkeys "${keys[@]}" || true
+        if ! typed=$(graduation_keys "$line"); then
+            notes+="no key for a character, not typed: $line"$'\n'
+            continue
+        fi
+        mapfile -t keys <<< "$typed"
+        demo_sendkeys "${keys[@]}" || notes+="not all keys were sent: $line"$'\n'
         sleep 15
     done
     vm_screendump graduation-boot-shell || true
-    snapshot_serial || true
+    snapshot_serial || notes+=$'the serial console could not be copied again\n'
     out=$(tail -c 65536 "$PTY" 2>/dev/null \
         | LC_ALL=C sed -E $'s/\x1b(\\[[0-9;?]*[A-Za-z]|\\(B)//g' \
-        | LC_ALL=C tr -cd '\n\40-\176' | sed -n '/^wootc-probe-begin/,$p' | cut -c1-200 | head -n 80 || true)
-    printf '%s\n' "${out:-no output from the debug shell (see graduation-boot-shell)}" > "$probe"
+        | LC_ALL=C tr -cd '\n\40-\176' | sed -n '/^wootc-probe-begin/,$p' | fold -w 200 | head -n 120 || true)
+    printf '%s%s\n' "$notes" "${out:-no output from the debug shell (see graduation-boot-shell)}" > "$probe"
 }
 
 # graduation_windows_record <reset-command> <storage-root> — after a silent
@@ -112,8 +121,10 @@ graduation_probe_mount() {
 # move to the record. The one-time boot is used up, so Windows starts.
 graduation_windows_record() {
     local root="$2" out="$ARTIFACT_DIR/graduation-boot-windows.txt" script
-    "$1" || return 0
-    WOOTC_WINDOWS_WAIT_REPORT=info qga_wait_windows 600 || return 0
+    local silent="$ARTIFACT_DIR/graduation-boot-silent.txt"
+    "$1" || { echo '--- Windows not asked: the reset failed ---' >> "$silent" || true; return 0; }
+    WOOTC_WINDOWS_WAIT_REPORT=info qga_wait_windows 600 \
+        || { echo '--- Windows not asked: it did not answer after the reset ---' >> "$silent" || true; return 0; }
     # shellcheck disable=SC2016  # PowerShell variables
     script='fsutil dirty query C:
 "HiberbootEnabled=" + (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power").HiberbootEnabled
@@ -126,25 +137,27 @@ foreach ($n in "json", "log") {
     if (Test-Path -LiteralPath $p) { Get-Content -LiteralPath $p -Tail 30 } else { "absent" }
 }'
     qga_powershell "$script" 2>/dev/null | tr -d '\r' | cut -c1-300 > "$out" || true
-    { echo '--- Windows after a reset ---'; cat "$out"; } >> "$ARTIFACT_DIR/graduation-boot-silent.txt" || true
+    { echo '--- Windows after a reset ---'; cat "$out"; } >> "$silent" || true
 }
 
 # graduation_silent_record — what the host can see of a Graduation boot that
 # never answered (#949), in graduation-boot-silent.txt. The mount retry and the
 # serial come first: CI shows only the start of the record. It never stops the run.
 graduation_silent_record() {
-    local record="$ARTIFACT_DIR/graduation-boot-silent.txt" snapshot=ok
+    local record="$ARTIFACT_DIR/graduation-boot-silent.txt" snapshot=ok serial
     vm_screendump graduation-boot-timeout || true
     snapshot_serial || snapshot=failed
+    # Before the probe: it copies the serial console again, with its own output.
+    serial=$(tail -c 65536 "$PTY" 2>/dev/null \
+        | LC_ALL=C sed -E $'s/\x1b(\\[[0-9;?]*[A-Za-z]|\\(B)//g' \
+        | LC_ALL=C tr -cd '\n\40-\176' | grep '[^ ]' | tail -n 15 | cut -c1-160 || true)
     graduation_probe_mount || true
     {
         printf 'screen_changed=%s\nserial_snapshot=%s\n' "$(graduation_screen_changed)" "$snapshot"
         echo '--- mount retried in the debug shell ---'
         cat "$ARTIFACT_DIR/graduation-boot-probe.txt" 2>/dev/null || true
         echo '--- serial: last 15 lines ---'
-        tail -c 65536 "$PTY" 2>/dev/null \
-            | LC_ALL=C sed -E $'s/\x1b(\\[[0-9;?]*[A-Za-z]|\\(B)//g' \
-            | LC_ALL=C tr -cd '\n\40-\176' | grep '[^ ]' | tail -n 15 | cut -c1-160 || true
+        printf '%s\n' "$serial"
         echo '--- host storage and QEMU monitor ---'
         host_status_report | LC_ALL=C tr -cd '\n\40-\176' || true
     } > "$record" || { warn "Could not write $record"; return 0; }
@@ -152,9 +165,11 @@ graduation_silent_record() {
 }
 
 # graduation_wait_linux <label> <seconds> — after a restart: Linux, or fail.
-# The Graduation boot keeps a screen every 450 s.
+# The Graduation boot keeps a screen every 450 s. GRADUATION_SILENT says that
+# Windows went down for it and then no agent answered.
 graduation_wait_linux() {
     local label="$1" budget="$2" deadline seen="" next="" shot=0
+    GRADUATION_SILENT=false
     qga_wait_down "$label" 300 || return 1
     deadline=$(deadline_in "$budget")
     if [ "$label" = "Graduation boot" ]; then next=$(deadline_in 450); fi
@@ -173,7 +188,10 @@ graduation_wait_linux() {
         windows) product_fail "$label did not happen: Windows answered after the one-time boot"; return 2 ;;
         *)
             infra_fail "$label: no agent identified itself within $((budget / 60)) minutes"
-            [ -z "$next" ] || graduation_silent_record || true
+            if [ -n "$next" ]; then
+                GRADUATION_SILENT=true
+                graduation_silent_record || true
+            fi
             return 1 ;;
     esac
 }
@@ -229,7 +247,12 @@ linux_graduation_check() {
     #    this boot can take many minutes longer than a plain Phase 2 boot.
     rc=0
     graduation_wait_linux "Graduation boot" 2700 || rc=$?
-    [ "$rc" -ne 1 ] || { graduation_windows_record "$reset" "$root" || true; return 1; }
+    if [ "$rc" -eq 1 ]; then
+        # Only a silent boot has used up the one-time boot. A reset at any
+        # other failure could start the armed move.
+        [ "$GRADUATION_SILENT" != true ] || graduation_windows_record "$reset" "$root" || true
+        return 1
+    fi
     [ "$rc" -eq 0 ] || return 0
     qga_call exec /bin/sh -c "cat $LINUX_GRADUATION_HOST/linux-graduation.json" > "$record" 2>/dev/null || true
     qga_call exec /bin/sh -c "cat $LINUX_GRADUATION_HOST/linux-room.json" > "$room" 2>/dev/null || true
