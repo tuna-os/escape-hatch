@@ -11,7 +11,6 @@
 //! live system.
 
 use serde::Serialize;
-use std::fmt::Write as _;
 use std::path::Path;
 
 use crate::source_host::{self, HostKind, PackageDb};
@@ -434,14 +433,19 @@ pub fn decision(checks: &[Check]) -> Verdict {
 pub fn render(checks: &[Check]) -> String {
     let mut s = String::from("=== Package host readiness ===\n");
     for c in checks {
-        let tag = match c.verdict {
-            Verdict::Ready => "ok",
-            Verdict::Warning => "WARNING",
-            Verdict::Refused => "REFUSED",
-        };
-        let _ = writeln!(s, "  [{tag}] {}: {}", c.name, c.detail);
+        s.push_str(&render_check(c));
     }
     s
+}
+
+/// One check as a line of a report.
+pub(crate) fn render_check(c: &Check) -> String {
+    let tag = match c.verdict {
+        Verdict::Ready => "ok",
+        Verdict::Warning => "WARNING",
+        Verdict::Refused => "REFUSED",
+    };
+    format!("  [{tag}] {}: {}\n", c.name, c.detail)
 }
 
 /// One line of /proc/self/mountinfo, for the fields the checks use.
@@ -555,6 +559,12 @@ fn mount_facts(sys: &Path, m: &MountInfoLine) -> MountFacts {
 /// The filesystem mounted at `point` in a mountinfo text.
 pub(crate) fn mounted_at(sys: &Path, mountinfo: &str, point: &str) -> Option<MountFacts> {
     mount_at(&parse_mountinfo(mountinfo), point).map(|m| mount_facts(sys, m))
+}
+
+/// Whether the layers under `source` can be read at all. When not,
+/// [`MountFacts::on_luks`] and `on_lvm` are `false` without meaning "no".
+pub(crate) fn layers_readable(sys: &Path, source: &str) -> bool {
+    source_majmin(source).is_some_and(|mm| sys.join("dev/block").join(mm).exists())
 }
 
 /// `name (pid N)` for every running process whose comm is a package manager.

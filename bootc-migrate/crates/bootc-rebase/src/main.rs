@@ -739,13 +739,7 @@ fn run() -> Result<()> {
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {
-                println!(
-                    "{} ({}): root {}, ESP {}",
-                    report.distro, report.host, report.root_fs, report.esp
-                );
-                for refusal in &report.refusals {
-                    println!("REFUSED: {refusal}");
-                }
+                print!("{}", report.render());
             }
             Ok(())
         }
