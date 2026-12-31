@@ -75,6 +75,8 @@ def render(matrix):
         "",
         "- **proven**: a passed run covers this cell.",
         "- **unproven**: the cell names a test or a harness input. No passed run on record covers it.",
+        "  A test counts when it gives the records of an interrupted run, requests a cancel, makes the step fail,",
+        "  gives the error of the fault, or refuses before the start. The note says which.",
         "- **not run**: the cell names no test or harness input.",
         "- **not applicable**: the fault cannot happen there. The cell gives the reason.",
         "",
