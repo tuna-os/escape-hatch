@@ -102,6 +102,31 @@ class WorkflowSafety(unittest.TestCase):
         filters = block(block((WORKFLOWS / 'pr.yml').read_text(), 'filters: |'), 'windows-vm-runtime:')
         self.assertIn("- 'windows/app/vm_probe*.go'", filters)
 
+    def test_the_vm_runtime_lane_prepares_a_disk_with_the_real_helper(self):
+        # #953: the guest outcome is report-only, but a skipped test fails.
+        source = (WORKFLOWS / 'windows-vm-runtime.yml').read_text()
+        job = block(block(source, 'jobs:'), 'windows-prepare:')
+        self.assertIn('needs: build', job)
+        self.assertIn('runs-on: windows-latest', job)
+        self.assertRegex(job, r'timeout-minutes: \d+')
+        self.assertEqual(block(job, 'permissions:').strip(), 'contents: read')
+        self.assertIn('persist-credentials: false', job)
+        self.assertIn("-run '^TestVMPrepareRealHelperWHPX$'", job)
+        for test in ('TestRealArchive', 'TestVMPrepareRealHelperWHPX'):
+            self.assertIn(f"'--- PASS: {test} '", job)
+        self.assertNotIn('continue-on-error', job)
+        self.assertNotIn('Enable-WindowsOptionalFeature', job)
+        upload = job.split('actions/upload-artifact@')[1]
+        self.assertIn('retention-days: 14', upload)
+        # Logs and the receipt only: never a disk or the account input.
+        paths = block(upload, 'path: |').splitlines()
+        self.assertTrue(paths)
+        for path in paths:
+            self.assertTrue(path.endswith(('.log', 'vm-prepare-receipt.json')), path)
+        filters = block(block((WORKFLOWS / 'pr.yml').read_text(), 'filters: |'), 'windows-vm-runtime:')
+        for path in ('vm_prepare*_test.go', 'vm_windows.go', 'vm_builder_result.go'):
+            self.assertIn(f"- 'windows/app/{path}'", filters)
+
     def test_write_permissions_are_scoped_to_publishing_and_retry(self):
         allowed = {'windows-release.yml': {'publish:'},
                    'windows-e2e-gui.yml': {'publish:'},

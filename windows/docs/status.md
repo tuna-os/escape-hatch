@@ -81,6 +81,20 @@ short-lived artifact. It also checks that runtime on a hosted Windows runner and
 records whether WHPX works there. No release ships the runtime, so a released
 build cannot set up the Linux window. The desktop on Windows is still unproven.
 
+Run `52854859887` recorded this on a hosted `windows-latest` runner:
+
+| Observable | Result |
+|---|---|
+| WHPX boot sector probe (`whpx,kernel-irqchip=off`) | passed; no detail and no QEMU stderr |
+| `HypervisorPlatform` feature | Enabled |
+| RAM | 16 GiB |
+| Free space | C: 24.4 GiB, D: 219.3 GiB |
+
+The probe runs a 512-byte boot sector. It installs no Linux and shows no desktop,
+so the desktop is unproven. A second job in the same workflow has the real helper
+prepare a persistent disk under WHPX on such a runner. Its result is report
+only, and it is not run until a run id is here.
+
 The [Windows preflight evidence](experiments/vm-first-2026-09-26.md#experiment-3-windows-hypervisor-prerequisites)
 used a disposable target and scratch disk. It did not install a distro.
 The 2 GiB helper reached its readiness marker in 396 seconds and powered off.
