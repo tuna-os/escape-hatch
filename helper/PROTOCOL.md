@@ -513,6 +513,45 @@ Error kinds with extra fields:
    is `#rrggbb` or `""`. The list only shows what there is: when the user
    picks a listing, run `check-image --bootables` before step 2.
 
+   `moves` emits the Move catalog (`../catalog/catalog.json`, built into
+   the helper) joined with the Bootables catalog. It takes no filter for an
+   app or a computer, so every app gets the same list. No app reads it yet.
+
+   ```
+   {"event":"moves","moves":[{"id":"bluefin","listing":"ublue-os/bluefin","noListing":"",
+    "name":"Bluefin Classic","desktopName":"GNOME","distinguisher":"","base":"Universal Blue (Fedora)",
+    "description":"...",
+    "platforms":{"windows-x86_64":{"imageRef":"...","status":"green","evidence":{"ref":"https://...","date":"2026-08-22"}},
+     "macos-arm64":{"imageRef":"...","verified":false},
+     "linux":{"imageRef":"...","proven":[{"host":"bootc","ref":"https://..."}]}},
+    "listed":{"displayName":"Bluefin","logo":"https://raw.githubusercontent.com/...","logoDark":"",
+     "color":"#3550ec","signer":"ublue-os/bluefin","architectures":["amd64","arm64"],"preview":false}}]}
+   ```
+
+   There is one item for each entry that is not `held`, in the order of the
+   catalog. The catalog gets the same check as for `listings`, with the same
+   errors.
+
+   - `id`, `listing`, `noListing`, `name`, `desktopName`, `distinguisher`,
+     `base` and `description` come from the Move catalog. A field that the
+     entry does not have is `""`.
+   - `platforms` has only the platforms of the entry, each with its
+     `imageRef` and its test result as recorded: `status` and `evidence`
+     (Windows), `verified` and `evidence` (macOS), and `proven` for each
+     kind of host (Linux). `evidence` and `proven` are absent when nothing
+     is recorded. The helper does not merge or rank results.
+   - `listed` comes from the Bootables catalog. It is `null` when the entry
+     has no listing, the catalog has no such listing, or has it two times. A
+     listing that this item refuses is still described. `displayName`,
+     `logo`, `logoDark` and `color` follow the rules of `listings`. `signer`
+     is written as for `--signed-by` (`OWNER/REPO[@BRANCH]`), or
+     `OWNER/REPO@BRANCH:PATH` for a key. It is `""` when the catalog names
+     no signer that the helper accepts. `architectures` are the processor
+     types. `preview` is the listing's `experimental`.
+
+   `listed` is for display only. It does not change which signer a build or
+   a move trusts.
+
 9. `systems` and `system --id ID [--out PATH]`: systems of the Bootables
    catalog that are not bootc images, such as Ubuntu Core Desktop and
    Vanilla OS. bootc cannot install them, so there is nothing to build. The

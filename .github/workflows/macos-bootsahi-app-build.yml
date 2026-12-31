@@ -29,6 +29,8 @@ on:
     paths:
       - "macos/macos-app/**"
       - "helper/**"
+      - "catalog/go.mod"
+      - "catalog/embed.go"
       - "brand/**"
       - "macos/scripts/build-media-helper.sh"
       - "macos/scripts/build-app.sh"
