@@ -3202,8 +3202,9 @@ QGAEOF
 
     # First-boot hold (#265): an image that restarts during its first boot
     # (Bazzite adds kernel arguments and reboots) lands in Linux again, not in
-    # Windows; once the boot settles the next boot is Windows's again. Only
-    # BootNext is written, never BootOrder (see wootc-boot-hold).
+    # Windows; once the boot settles the next boot is Windows's again. The
+    # hold writes BootNext, never BootOrder (see wootc-boot-hold). Only
+    # stage_keep_default below, on request, installs a BootOrder writer.
     install -m755 /usr/lib/wootc/migration/wootc-boot-hold \
         "$DEPLOY_ROOT/var/usrlocal/bin/wootc-boot-hold"
     install -m644 /usr/lib/wootc/migration/wootc-boot-hold.service \

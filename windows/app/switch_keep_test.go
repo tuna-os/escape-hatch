@@ -87,7 +87,12 @@ func TestSwitchKeepSurvivesRepairBoot(t *testing.T) {
 }
 
 func TestSwitchKeepIsNotANativeAppOption(t *testing.T) {
-	if _, err := decodeNativeInstallPlan([]byte(`{"switchKeep":true}`)); err == nil {
+	// A complete plan, so that the added key is the only reason to refuse it.
+	if _, err := decodeNativeInstallPlan([]byte(nativeInstallPlanFixture)); err != nil {
+		t.Fatal(err)
+	}
+	plan := strings.TrimSuffix(nativeInstallPlanFixture, "}") + `,"switchKeep":true}`
+	if _, err := decodeNativeInstallPlan([]byte(plan)); err == nil {
 		t.Error("the app's install plan accepted switchKeep")
 	}
 }

@@ -35,7 +35,8 @@ elif len(sys.argv) == 3 and sys.argv[1] == '-o':
     open(os.path.join(root, 'writes'), 'a').write(sys.argv[2] + '\\n')
     if os.path.exists(os.path.join(root, 'refuse')):
         sys.exit(1)
-    open(os.path.join(root, 'order'), 'w').write(sys.argv[2])
+    if not os.path.exists(os.path.join(root, 'ignore')):
+        open(os.path.join(root, 'order'), 'w').write(sys.argv[2])
 else:
     sys.exit(2)
 '''
@@ -101,7 +102,9 @@ class KeepTests(Fixture):
         self.assertEqual(self.order(), '0004,0000,0001')
 
     def test_a_failed_boot_writes_nothing(self):
-        for states in (('maintenance',), ('starting', 'stopping'), ('running', 'stopping')):
+        # The last one is still finished when first checked, and not after the grace.
+        for states in (('maintenance',), ('starting', 'stopping'), ('running', 'stopping'),
+                       ('running', 'running', 'stopping')):
             with self.subTest(states=states):
                 self.systemd_says(*states)
                 self.keep()
@@ -124,11 +127,17 @@ class KeepTests(Fixture):
         self.assertEqual(self.writes(), [])
 
     def test_a_boot_from_another_entry_writes_nothing(self):
-        for current in ('0000', '0001', '0009'):
+        # A Linux loader's file name on the removable-media or Microsoft path
+        # is not the entry of the installed system.
+        others = ['Boot000%d* other\tHD(1,GPT,aa)/File(\\EFI\\%s\\shimx64.efi)' % (number, folder)
+                  for number, folder in ((2, 'BOOT'), (3, 'Microsoft\\Boot'))]
+        self.put('entries', '\n'.join([WINDOWS, DISK, LINUX, *others]))
+        for current in ('0000', '0001', '0002', '0003', '0009'):
             with self.subTest(current=current):
                 self.firmware(current=current, order='0000,0004,0001')
                 self.keep()
                 self.assertEqual(self.writes(), [])
+                self.assertFalse(self.state.exists())
 
     def test_a_repeated_boot_respects_a_later_choice(self):
         self.keep()
@@ -136,6 +145,14 @@ class KeepTests(Fixture):
         self.keep()
         self.assertEqual(self.writes(), ['0004,0000,0001'])
         self.assertEqual(self.order(), '0000,0004,0001')
+
+    def test_a_write_the_firmware_ignores_is_tried_on_the_next_boot(self):
+        self.put('ignore', '')  # efibootmgr succeeds, the order stays
+        self.keep()
+        self.assertFalse(self.state.exists())
+        (self.root / 'ignore').unlink()
+        self.keep()
+        self.assertEqual(self.order(), '0004,0000,0001')
 
     def test_linux_already_first_is_not_rewritten(self):
         self.firmware(current='0004', order='0004,0000')
