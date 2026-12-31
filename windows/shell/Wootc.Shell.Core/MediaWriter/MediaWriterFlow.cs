@@ -349,10 +349,21 @@ public sealed class MediaWriterFlow
             Problem = $"The USB drives could not be listed: {outcome.Message}";
             Drives = [];
         }
-        else Drives = received.Drives.Where(drive => !drive.SystemDisk).Select(drive => new WriterDrive(drive.Id, MediaWriterText.DriveLabel(drive), drive)).ToArray();
+        else Drives = ListDrives(received.Drives);
         // A drive that is no longer listed is no longer selected.
         SelectedDrive = Drives.FirstOrDefault(drive => drive.Id == SelectedDrive?.Id);
         Raise();
+    }
+
+    // Two sticks can share a name and a size and have no drive letter. They
+    // are numbered, so the erase question says which one it means.
+    private static WriterDrive[] ListDrives(IReadOnlyList<HelperDrive> found)
+    {
+        var drives = found.Where(drive => !drive.SystemDisk).Select(drive => new WriterDrive(drive.Id, MediaWriterText.DriveLabel(drive), drive)).ToArray();
+        var shared = drives.GroupBy(drive => drive.Label).Where(group => group.Count() > 1)
+            .SelectMany(group => group.Select((drive, index) => (drive.Id, Label: $"{drive.Label}, number {index + 1}")))
+            .ToDictionary(entry => entry.Id, entry => entry.Label);
+        return drives.Select(drive => shared.TryGetValue(drive.Id, out var label) ? drive with { Label = label } : drive).ToArray();
     }
 
     public void Continue()
@@ -569,8 +580,9 @@ public static class MediaWriterText
     public static string DriveLabel(HelperDrive drive)
     {
         string name = drive.Name.Length != 0 ? drive.Name : "Unnamed drive";
-        string mounted = drive.Mounted.Count == 0 ? "" : $", in use as {string.Join(", ", drive.Mounted)}";
-        return $"{name} — {Size(drive.SizeBytes)} ({drive.Bus}, {drive.Path}{mounted})";
+        // Drive letters as Windows shows them: "E:", not "E:\".
+        string letters = drive.Mounted.Count == 0 ? "" : $" ({string.Join(", ", drive.Mounted.Select(path => path.TrimEnd('\\')))})";
+        return $"{name} — {Size(drive.SizeBytes)}{letters}";
     }
 
     // The shared label, in lower case: it shows inside "(not tested)".

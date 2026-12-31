@@ -256,6 +256,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         WriterView.Visibility = writing ? Visibility.Visible : Visibility.Collapsed;
         WriterView.OfferMove(modes.MigrateAvailable);
         if (writing) WriterView.Start(writer);
+        stickIdentity = writing;
+        RenderIdentity();
         // The status reads by itself; the person does not start it.
         // A standard account first reads that an administrator's password is
         // needed, then starts the read with Check this PC.
@@ -412,15 +414,24 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 
     // The header and the title bar follow the picked system for a
     // vendor-neutral brand; a vendor's own build keeps its name.
-    private ConfigurationImage? identityShown;
-    private bool identityRendered;
+    // On the USB writer's screens the header is about the stick, not the
+    // system picked for a move, which comes back when the person leaves.
+    private ConfigurationImage? pickedForMove;
+    private (ConfigurationImage? Picked, bool Stick)? identityShown;
+    private bool stickIdentity;
     private void ShowIdentity(ConfigurationImage? picked)
     {
-        if (identityRendered && Equals(identityShown, picked)) return;
-        identityRendered = true;
-        identityShown = picked;
-        DistributionName.Text = BrandIdentity.Subtitle(brand, picked);
-        AppTitleBar.Subtitle = BrandIdentity.TitleBarSubtitle(brand, picked);
+        pickedForMove = picked;
+        RenderIdentity();
+    }
+
+    private void RenderIdentity()
+    {
+        var picked = stickIdentity ? null : pickedForMove;
+        if (identityShown == (picked, stickIdentity)) return;
+        identityShown = (picked, stickIdentity);
+        DistributionName.Text = BrandIdentity.Subtitle(brand, picked, stickIdentity);
+        AppTitleBar.Subtitle = BrandIdentity.TitleBarSubtitle(brand, picked, stickIdentity);
         if (!BrandIdentity.IsVendorNeutral(brand)) return;
         string letter = picked is null ? "" : BrandIdentity.Monogram(picked);
         SystemMarkLetter.Text = letter;

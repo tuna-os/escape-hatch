@@ -390,6 +390,7 @@ A brand with no `catalog` of its own is vendor-neutral. The shipped `tunaos` bui
 - The header shows the app's name and a neutral mark in the Windows accent colour.
   The line under the name says what the app does until a person picks a system.
 - After a pick, that line, the mark's letter and the title bar's subtitle name the picked system.
+- On the USB writer's screens, the line says that the app is making a USB stick, and no system picked for a move shows.
 - The install and done pages name the picked system, not the brand's distribution.
 - The manage page, the virtual machine page and the done page's way back say "Linux".
   They may not know which system is installed, and the way back names the manage page's button.
