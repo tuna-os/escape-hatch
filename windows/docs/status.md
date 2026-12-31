@@ -69,7 +69,7 @@ real BitLocker/TPM, signed setup, firmware mutation or VM promotion of the same 
 |---|:--:|---|
 | Windows-hosted VM readiness | 🟡 | Experimental helper preflight passed under nested WHPX: both disks, DHCP, scratch mounts, and matching serial/IPC marker. That preflight installed no target; the next row has the fixture desktop. The app's own path to a desktop is unproven |
 | Persistent target preparation and first desktop | 🟡 | Fixture only, on a hosted Windows runner: run `53007585997` prepared the disk and showed its desktop in a QEMU window. The app's own launch path and the "Try first" screen are unproven |
-| Guest work survives VM restart and native promotion | 🟡 | Run `53007585997`: a marker file of the first boot is there in a second VM boot. A direct start of that disk is not run ([plan](experiments/vm-direct-start-plan.md)). Migration acceptance remains open |
+| Guest work survives VM restart and native promotion | 🟡 | Run `53007585997`: a marker file of the first boot is there in a second VM boot. The job now also tries the native boot export of the disk, report only; on a real prepared disk it is not run until a receipt shows it. A direct start of that disk is not run ([plan](experiments/vm-direct-start-plan.md)). Migration acceptance remains open |
 
 On the review page of a first installation, the opt-in panel
 (`WOOTC_EXPERIMENTAL_VM=1`) has the heading "Try first". There, a PC that
