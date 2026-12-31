@@ -149,6 +149,10 @@ on:
       # Secure Boot on. Needs a composefs image on the signed-GRUB chain and
       # the script path. See tests/e2e/lib/stage1.sh.
       stage1: { type: boolean, default: false }
+      # "Switch and keep" (#948): install with wootc.switch=keep, then prove
+      # that Linux is the default start and Windows is still listed. The script
+      # path only. See tests/e2e/lib/switch-keep.sh.
+      switch_keep: { type: boolean, default: false }
       # Run `ujust check-anticheat` on the installed Bazzite and publish its
       # output (#112). A failed requirement is a warning that names it; a run
       # without a complete result fails.
@@ -864,6 +868,7 @@ jobs:
           WOOTC_E2E_FIRMWARE_DB: ${{ inputs.firmware_db }}
           WOOTC_E2E_OWN_KERNEL: ${{ inputs.own_kernel && '1' || '0' }}
           WOOTC_E2E_STAGE1: ${{ inputs.stage1 && '1' || '0' }}
+          WOOTC_E2E_SWITCH_KEEP: ${{ inputs.switch_keep && '1' || '0' }}
           WOOTC_E2E_WINDOWS_STYLE: ${{ inputs.windows_style }}
           WOOTC_E2E_WINDOWS_LANGUAGE: ${{ inputs.windows_language }}
           WOOTC_E2E_ANTICHEAT: ${{ inputs.anticheat_check && '1' || '0' }}
