@@ -73,6 +73,8 @@ jobs:
           - 'helper/**'
           - 'iso-builder/native/**'
           - 'iso-builder/safedrives/**'
+          - 'catalog/go.mod'
+          - 'catalog/embed.go'
           - 'windows/app/**'
           - 'windows/slurp/**'
           - '.github/workflows/govulncheck.yml'
@@ -89,6 +91,8 @@ jobs:
           - 'linux/tunaos_media_writer/launch.py'
           - 'linux/tunaos_media_writer/migrate.py'
           - 'catalog/catalog.json'
+          - 'catalog/go.mod'
+          - 'catalog/embed.go'
         iso-builder-ci:
           - 'iso-builder/**'
           - '.github/workflows/iso-builder-*.yml'
@@ -106,6 +110,8 @@ jobs:
         macos-bootsahi-app-build:
           - 'macos/macos-app/**'
           - 'helper/**'
+          - 'catalog/go.mod'
+          - 'catalog/embed.go'
           - 'brand/**'
           - 'macos/scripts/build-media-helper.sh'
           - 'macos/scripts/build-app.sh'
