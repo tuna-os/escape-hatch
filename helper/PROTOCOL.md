@@ -225,9 +225,13 @@ Error kinds with extra fields:
    has no live overlay and no qualification. The request's `registry` is
    the registry of `REF`, `https://ghcr.io` or `https://quay.io`.
    The live overlay carries the installer. Thus the result starts the system
-   to try it, and has an installer only if the image has its own. An app must
-   not call it an installer (#1000; the Linux, macOS and Windows apps follow
-   this).
+   to try it, and has an installer only if the image has its own. The
+   `signature` event says this with `"installer":false`, and the `bootables`
+   event of a listing says it with the same field. `installer` is true only
+   when the helper adds the installer to such an image. An app must call the
+   result an installer only when the field is true. A false or missing field
+   means that the app must not (#1000). The Linux app reads the field; the
+   macOS and Windows apps do not call the result an installer.
 
    `--bootables OWNER/ID` builds the image of a Bootables listing (item 8).
    The helper emits the `bootables` event, and then does the same steps as
@@ -324,8 +328,10 @@ Error kinds with extra fields:
    ```
    {"event":"signature","image":"ghcr.io/owner/name:latest","signedBy":"owner/name",
     "signedByUrl":"https://github.com/owner/name","branch":"main","method":"keyless",
-    "signedDigest":"sha256:...","platformDigest":"sha256:..."}
+    "signedDigest":"sha256:...","platformDigest":"sha256:...","installer":false}
    ```
+
+   `installer` is explained under `build --image` (item 3).
 
    A key signer adds the key fields, and `method` is `key`:
 
@@ -333,7 +339,7 @@ Error kinds with extra fields:
    {"event":"signature","image":"ghcr.io/ublue-os/bluefin:stable","signedBy":"ublue-os/bluefin",
     "signedByUrl":"https://github.com/ublue-os/bluefin","branch":"main","method":"key",
     "keyPath":"cosign.pub","keyUrl":"https://raw.githubusercontent.com/ublue-os/bluefin/refs/heads/main/cosign.pub",
-    "keySha256":"...","signedDigest":"sha256:...","platformDigest":"sha256:..."}
+    "keySha256":"...","signedDigest":"sha256:...","platformDigest":"sha256:...","installer":false}
    ```
 
    Show `signedBy` as the repository that signed the image. For a key,
@@ -472,7 +478,8 @@ Error kinds with extra fields:
 
    ```
    {"event":"bootables","listing":"ublue-os/bazzite","name":"Bazzite","variant":"GNOME",
-    "displayName":"Bazzite GNOME","image":"ghcr.io/ublue-os/bazzite:stable","digest":"sha256:..."}
+    "displayName":"Bazzite GNOME","image":"ghcr.io/ublue-os/bazzite:stable","digest":"sha256:...",
+    "installer":false}
    ```
 
    `image` is the entry's `image` and `tag`. `digest` is the digest in

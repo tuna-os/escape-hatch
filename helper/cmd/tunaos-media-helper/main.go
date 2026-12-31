@@ -705,10 +705,17 @@ func isForbidden(err error) bool {
 	return errors.As(err, &se) && se.Status == 403
 }
 
+// customImageInstaller is the `installer` field of the `bootables` and
+// `signature` events: whether a build of an image that is not in the catalog
+// puts the TunaOS installer on it. The apps choose their words by it, so set
+// it to true only together with the code that adds the installer (#1000).
+const customImageInstaller = false
+
 // signatureEvent tells the GUI who built the image it is about to use.
 func signatureEvent(r *imagesig.Resolved) any {
 	ev := signerFields(r.Signer)
 	ev["event"], ev["image"], ev["signedDigest"], ev["platformDigest"] = "signature", r.Image, r.SignedDigest, r.PlatformDigest
+	ev["installer"] = customImageInstaller
 	return ev
 }
 
@@ -828,6 +835,7 @@ func resolveBootables(ctx context.Context, em *protocol.Emitter, spec, platform 
 	em.Emit(map[string]any{
 		"event": "bootables", "listing": entry.Listing.String(), "name": entry.Name, "variant": entry.Variant,
 		"displayName": entry.DisplayName(), "image": entry.Image, "digest": entry.Digest,
+		"installer": customImageInstaller,
 	})
 	return entry, nil
 }

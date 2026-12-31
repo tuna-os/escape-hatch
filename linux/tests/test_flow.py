@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from tunaos_media_writer import protocol, strings
@@ -16,6 +18,7 @@ from tunaos_media_writer.flow import (
     error_text,
     stage_for_phase,
 )
+from tunaos_media_writer.protocol import parse_event
 
 DRIVE = protocol.Drive("usb-1", "/dev/sdb", "Stick", 16_000_000_000, "usb", True)
 SOURCE = Source(label="GNOME on Kitten", save_name="tunaos-yellowfin-gnome.iso", target_id="yellowfin:gnome:linux/amd64")
@@ -428,6 +431,21 @@ def test_only_an_image_without_the_live_overlay_may_have_no_installer():
     error = protocol.Error("engine", "It stopped.")
     assert error_text(error, installs[0])[0] == strings.INSTALLER_TEXT.failed
     assert error_text(error, tries[0])[0] == strings.TRY_TEXT.failed
+
+
+@pytest.mark.parametrize("reported, installer", [(True, True), (False, False), (None, False)])
+def test_the_helper_says_whether_a_listing_or_typed_image_is_an_installer(reported, installer):
+    """The `installer` flag of the `bootables` event (a listing) and of the
+    `signature` event (a typed image); a helper without it adds none."""
+    flag = {} if reported is None else {"installer": reported}
+    listed = parse_event(json.dumps({"event": "bootables", "listing": "a/b", "displayName": "B",
+                                     "image": "ghcr.io/a/b:latest", "digest": DIGEST, **flag}))
+    signed = parse_event(json.dumps({"event": "signature", "image": "ghcr.io/a/b:latest", "signedBy": "a/b", **flag}))
+    for source in (Source.from_bootables(listed, signed), Source.from_image(signed, "a/b")):
+        assert source.may_lack_installer is not installer
+        assert source.medium_text is (strings.INSTALLER_TEXT if installer else strings.TRY_TEXT)
+        assert not source.from_tunaos  # an installer on it does not make it TunaOS
+        assert source.os_name == source.label
 
 
 def test_source_from_bootables():
