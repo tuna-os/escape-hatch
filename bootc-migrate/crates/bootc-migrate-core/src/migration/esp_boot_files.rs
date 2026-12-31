@@ -4,6 +4,8 @@
 //! `dracut --rebuild` writes the new initrd next to the old one. On a 512 MiB
 //! ESP there is no room for two, so the ESP sees only the finished file.
 
+use super::boot::remove_entries;
+use super::bootloader::BlsEntry;
 use anyhow::{Context, Result, bail};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -71,6 +73,69 @@ impl StagedBootFiles {
             );
         }
         Ok(())
+    }
+
+    /// Put the files, `entry` and the boot loader on the ESP, in an order
+    /// that keeps a bootable entry there if the run is interrupted. `old` are
+    /// the entries of earlier runs, and `replaced` those of them that boot
+    /// from `boot_dir`.
+    ///
+    /// The inner error is a failure of `install_loader`: the new entry and
+    /// files are removed again, an entry of the same name comes back, and the
+    /// caller can use another boot loader.
+    pub(super) fn publish<T>(
+        &self,
+        esp: &Path,
+        boot_dir: &Path,
+        entry: &BlsEntry,
+        old: &[PathBuf],
+        replaced: &[PathBuf],
+        install_loader: impl FnOnce() -> Result<T>,
+    ) -> Result<Result<T>> {
+        remove_entries(replaced, &[])?;
+        self.install(boot_dir)?;
+
+        // The entry is there before the loader can start and look for it.
+        let staged_dir = esp.join("loader/entries.staged");
+        let entries_dir = esp.join("loader/entries");
+        for dir in [&staged_dir, &entries_dir] {
+            fs::create_dir_all(dir)
+                .with_context(|| format!("creating ESP entries dir: {}", dir.display()))?;
+        }
+        let staged_entry = staged_dir.join(&entry.filename);
+        let entry_path = entries_dir.join(&entry.filename);
+        // The name holds no digest, so an old entry can have it too.
+        let previous = fs::read(&entry_path).ok();
+        fs::write(&staged_entry, entry.render())
+            .and_then(|()| fs::File::open(&staged_entry)?.sync_all())
+            .with_context(|| format!("writing staged BLS entry: {}", entry.filename))?;
+        fs::rename(&staged_entry, &entry_path)
+            .with_context(|| format!("failed to promote ESP BLS entry: {}", entry.filename))?;
+
+        let loader = match install_loader() {
+            Ok(loader) => loader,
+            Err(e) => {
+                match previous {
+                    Some(body) => fs::write(&entry_path, body)
+                        .with_context(|| format!("restoring {}", entry_path.display()))?,
+                    None => remove_entries(std::slice::from_ref(&entry_path), &[])?,
+                }
+                fs::remove_dir_all(boot_dir)
+                    .with_context(|| format!("removing {}", boot_dir.display()))?;
+                return Ok(Err(e));
+            }
+        };
+
+        // composefs is the default; the 3 s timeout lets the user pick the
+        // OSTree fallback during the evaluation window.
+        let default_id = entry.filename.trim_end_matches(".conf");
+        fs::write(
+            esp.join("loader/loader.conf"),
+            format!("default {default_id}\ntimeout 3\nconsole-mode keep\n"),
+        )
+        .context("failed to write loader.conf")?;
+        remove_entries(old, &[entry_path])?;
+        Ok(Ok(loader))
     }
 
     /// Copy the files into `boot_dir`. No boot entry may name them now: the
@@ -156,6 +221,70 @@ mod tests {
         staged.check_room(&boot_dir, free).unwrap();
         staged.install(&boot_dir).unwrap();
         assert_eq!(names_and_sizes(&boot_dir), want);
+    }
+
+    /// Every moment of the publish step has a bootable entry, or keeps the old
+    /// loader's: the old entry goes last, and the loader is installed only
+    /// when the new entry and its files are there.
+    #[test]
+    fn publish_orders_the_entries_around_the_loader() {
+        let scratch = tempfile::tempdir().unwrap();
+        let staged = StagedBootFiles::build(scratch.path(), |vmlinuz, initrd| {
+            write_sized(vmlinuz, 1)?;
+            write_sized(initrd, 1)
+        })
+        .unwrap();
+        for (loader_works, same_name) in [(true, false), (false, false), (false, true)] {
+            let esp = tempfile::tempdir().unwrap();
+            let entries = esp.path().join("loader/entries");
+            fs::create_dir_all(&entries).unwrap();
+            let old = entries.join(if same_name {
+                "bootc_new.conf"
+            } else {
+                "bootc_old.conf"
+            });
+            let replaced = entries.join("bootc_replaced.conf");
+            for path in [&old, &replaced] {
+                fs::write(path, "old").unwrap();
+            }
+            let boot_dir = esp.path().join("EFI/Linux/bootc_composefs-new");
+            let entry = BlsEntry {
+                title: "new".into(),
+                version: "1".into(),
+                linux: "/vmlinuz".into(),
+                initrds: vec!["/initrd".into()],
+                options: String::new(),
+                filename: "bootc_new.conf".into(),
+                sort_key: "new".into(),
+            };
+            let published = staged
+                .publish(
+                    esp.path(),
+                    &boot_dir,
+                    &entry,
+                    &[old.clone(), replaced.clone()],
+                    std::slice::from_ref(&replaced),
+                    || {
+                        assert!(old.exists() && !replaced.exists());
+                        assert!(entries.join("bootc_new.conf").exists());
+                        assert!(boot_dir.join("initrd").exists());
+                        if loader_works { Ok(()) } else { bail!("no") }
+                    },
+                )
+                .unwrap();
+            assert_eq!(published.is_ok(), loader_works);
+            // Without the loader, the old entry is the caller's to remove.
+            assert_eq!(old.exists(), !loader_works);
+            assert_eq!(
+                entries.join("bootc_new.conf").exists(),
+                loader_works || same_name
+            );
+            if !loader_works {
+                assert_eq!(fs::read_to_string(&old).unwrap(), "old");
+            }
+            assert_eq!(boot_dir.exists(), loader_works);
+            assert_eq!(esp.path().join("loader/loader.conf").exists(), loader_works);
+        }
     }
 
     #[test]

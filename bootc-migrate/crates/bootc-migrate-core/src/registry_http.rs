@@ -3,9 +3,10 @@
 //!
 //! The transport policy is here. Only a URL that the caller marks as local may
 //! start over plain HTTP, and a redirect must always use HTTPS. No
-//! configuration file is read. TLS is OpenSSL with the system CA store, and the
-//! usual proxy variables apply.
+//! configuration file is read. TLS is OpenSSL with the system CA store. The
+//! proxy variables apply as for `curl` (see [`crate::registry_proxy`]).
 
+use crate::registry_proxy::proxy_for;
 use anyhow::{Context, Result, anyhow, bail};
 use std::time::Duration;
 use ureq::http::{Response, Uri, header};
@@ -55,6 +56,7 @@ impl Get<'_> {
                 .timeout_per_read(Some(STALL_TIMEOUT))
                 .timeout_global(self.timeout)
                 .user_agent(concat!("bootc-migrate/", env!("CARGO_PKG_VERSION")))
+                .proxy(proxy_for(&url, |name| std::env::var(name).ok())?)
                 .tls_config(
                     TlsConfig::builder()
                         .provider(TlsProvider::NativeTls)

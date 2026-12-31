@@ -14,8 +14,10 @@ A migration reads the target image in two different ways:
   artifacts must always come from one generation of the image.
 - **An HTTP or HTTPS registry endpoint.** The tool reads single files from
   the image through the registry `/v2/` API, with its own HTTP client. It
-  needs no `curl`. It uses the CA store of the system and the usual proxy
-  variables. The capability
+  needs no `curl`. It uses the CA store of the system. It reads the proxy
+  variables as `curl` does, SOCKS proxies included: `https_proxy`,
+  `HTTPS_PROXY`, `http_proxy` (lower case only), `ALL_PROXY` and `NO_PROXY`.
+  The capability
   scan (`bootc-rebase scan`), the cross-base gate, and desktop detection use
   only this path. Phases 4 and 5 use it as a fallback when a file is absent
   from the mounted image.

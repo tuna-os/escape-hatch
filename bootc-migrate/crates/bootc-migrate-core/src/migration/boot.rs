@@ -107,24 +107,35 @@ fn bootc_bls_entry_targets_verity(entry_path: &Path, verity: &str) -> Result<boo
     }))
 }
 
-/// Remove the BLS entries of an earlier run, before new ones are written.
-fn remove_stale_entries(entries: &[PathBuf], verity: &VerityDigest, force: bool) -> Result<()> {
-    if entries.is_empty() {
-        return Ok(());
-    }
-    if force {
-        println!("[phase5] --force: re-running Phase 5 over existing BLS entries.");
-    } else {
-        println!(
-            "[phase5] replacing stale ComposeFS BLS entry/entries for {}.",
-            verity.as_hex()
-        );
-    }
-    for entry in entries {
-        fs::remove_file(entry)
-            .with_context(|| format!("removing stale BLS entry {}", entry.display()))?;
+/// Remove the BLS entries of an earlier run, except the paths in `keep`,
+/// which this run has written. An entry that is gone already is fine.
+pub(super) fn remove_entries(entries: &[PathBuf], keep: &[PathBuf]) -> Result<()> {
+    for entry in entries.iter().filter(|entry| !keep.contains(entry)) {
+        match fs::remove_file(entry) {
+            Ok(()) => println!("[phase5] removed the old BLS entry {}.", entry.display()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(e)
+                    .with_context(|| format!("removing old BLS entry {}", entry.display()));
+            }
+        }
     }
     Ok(())
+}
+
+/// Whether `loader.conf` makes one of `entries` the default. Phase 5 writes it
+/// after the boot loader, so a run that was interrupted has not done so.
+fn loader_default_is_one_of(esp: &Path, entries: &[PathBuf]) -> bool {
+    let conf = fs::read_to_string(esp.join("loader/loader.conf")).unwrap_or_default();
+    conf.lines().any(|line| {
+        let mut fields = line.split_whitespace();
+        fields.next() == Some("default")
+            && fields.next().is_some_and(|id| {
+                entries
+                    .iter()
+                    .any(|entry| entry.file_stem().is_some_and(|stem| stem == id))
+            })
+    })
 }
 
 // ---- Phase 5 ----
@@ -148,6 +159,8 @@ pub fn phase5_setup_bootloader(
         force,
         ensure_esp_mounted,
         super::image_access::open_target,
+        |esp| get_free_space(esp),
+        super::initrd::rebuild_initrd_with_lvm_if_needed,
     )
 }
 
@@ -162,6 +175,8 @@ fn phase5_setup_bootloader_with_mounts(
     force: bool,
     ensure_esp_mounted: impl FnOnce(&PreflightReport) -> Result<String>,
     open_target: impl FnOnce(&str, &str, &Path, &str, &str) -> Result<super::image_access::TargetMount>,
+    esp_free_space: impl FnOnce(&Path) -> Result<u64>,
+    rebuild_initrd: impl Fn(&str, &Path, &str, &Path) -> Result<()>,
 ) -> Result<()> {
     println!("=== Phase 5: Setting Up Bootloader ===");
 
@@ -198,14 +213,20 @@ fn phase5_setup_bootloader_with_mounts(
     } else {
         Vec::new()
     };
-    let entry_targets = existing_entries
-        .iter()
-        .map(|entry| bootc_bls_entry_targets_verity(entry, verity.as_hex()))
-        .collect::<Result<Vec<_>>>()?;
-    let has_current = entry_targets.iter().any(|matches| *matches);
-    let has_stale = entry_targets.iter().any(|matches| !matches);
+    let mut current_entries = Vec::new();
+    let mut has_stale = false;
+    for entry in &existing_entries {
+        if bootc_bls_entry_targets_verity(entry, verity.as_hex())? {
+            current_entries.push(entry.clone());
+        } else {
+            has_stale = true;
+        }
+    }
+    let finished = esp
+        .as_ref()
+        .is_none_or(|esp| loader_default_is_one_of(Path::new(esp), &current_entries));
 
-    if has_current && !has_stale && !force {
+    if !current_entries.is_empty() && !has_stale && !force && finished {
         println!(
             "A BLS entry for ComposeFS {} already exists in {}. Skipping Phase 5.",
             verity.as_hex(),
@@ -213,11 +234,15 @@ fn phase5_setup_bootloader_with_mounts(
         );
         return Ok(());
     }
+    if force && !existing_entries.is_empty() {
+        println!("[phase5] --force: re-running Phase 5 over existing BLS entries.");
+    }
 
-    // On the systemd-boot path the old entries stay until the new boot files
-    // are built and known to fit on the ESP.
+    // The old entries stay until the new one is written. Only an entry for
+    // this rootfs goes first, because its boot files get replaced. On the
+    // systemd-boot path that happens after the build (StagedBootFiles).
     if !use_systemd_boot {
-        remove_stale_entries(&existing_entries, verity, force)?;
+        remove_entries(&current_entries, &[])?;
     }
 
     let temp_mount =
@@ -379,121 +404,98 @@ fn phase5_setup_bootloader_with_mounts(
                 // LVM. An error here means the composefs entry cannot boot;
                 // stop before the ESP and the boot entries change.
                 if have_initrd {
-                    super::initrd::rebuild_initrd_with_lvm_if_needed(
-                        &kver,
-                        &mount_path,
-                        target_image,
-                        initrd,
-                    )?;
+                    rebuild_initrd(&kver, &mount_path, target_image, initrd)?;
                 }
                 Ok(())
             })?;
             staged.check_room(
                 &esp_boot_dir,
-                get_free_space(esp_path).context("reading the free space of the ESP")?,
+                esp_free_space(esp_path).context("reading the free space of the ESP")?,
             )?;
             Some(staged)
         } else {
             None
         };
 
-        remove_stale_entries(&existing_entries, verity, force)?;
-
-        match install_systemd_boot_from_target(
-            esp_path,
-            &mount_path,
-            target_image,
-            mount_ok,
-            report.secure_boot.enabled == Some(true),
-        ) {
-            Ok(shim_layout) => {
-                staged
-                    .context("systemd-boot was installed, but there are no boot files")?
-                    .install(&esp_boot_dir)?;
-                let esp_vmlinuz = esp_boot_dir.join("vmlinuz");
-                let esp_initrd = esp_boot_dir.join("initrd");
-
-                // Now that vmlinuz + initrd are on the ESP, compute their
-                // boot_digest (sha256(vmlinuz || initrd)) and patch the .origin
-                // file. `bootc status` requires this digest to set soft-reboot
-                // capability; without it, status fails with "Could not find
-                // boot digest for deployment".
-                if have_initrd
-                    && let Err(e) = patch_origin_boot_digest(verity, &esp_vmlinuz, &esp_initrd)
-                {
-                    eprintln!("[phase5] warning: failed to patch origin boot_digest: {e:#}");
-                }
-
-                // Build composefs BLS entry.
-                let composefs_entry = bootloader::BlsEntry {
-                    title: bls_entry_title(&target_os, "composefs"),
-                    version: kver.clone(),
-                    linux: format!("/EFI/Linux/{}/vmlinuz", boot_dir_name),
-                    initrds: vec![format!("/EFI/Linux/{}/initrd", boot_dir_name)],
-                    options: options_str.clone(),
-                    filename: bls_entry_filename(&target_os, verity.as_hex(), 1),
-                    sort_key: format!("bootc-{}-0", target_os.id),
-                };
-
-                // Stage + atomic-rename. Only the composefs entry goes on the ESP.
-                //
-                // We intentionally do NOT write an OSTree fallback BLS entry here:
-                // `bootc status` (`Parsers/bls_config.rs::boot_artifact_info`) treats
-                // every non-EFI BLS entry on the ESP as a composefs deployment and
-                // bails with "No composefs= param" if it finds one without a
-                // composefs= cmdline. Adding such an entry breaks `bootc status` and
-                // every downstream that depends on it. Recovery is still possible
-                // via firmware menu (`Fedora\shimx64.efi` remains in NVRAM BootOrder)
-                // or by selecting the OSTree GRUB entry from /boot/loader/entries.
-                let staged_dir = esp_path.join("loader/entries.staged");
-                fs::create_dir_all(&staged_dir).with_context(|| {
-                    format!("creating ESP staged entries dir: {}", staged_dir.display())
-                })?;
-                let entries_dir = esp_path.join("loader/entries");
-                fs::create_dir_all(&entries_dir).with_context(|| {
-                    format!("creating ESP entries dir: {}", entries_dir.display())
-                })?;
-                let to_promote: Vec<&bootloader::BlsEntry> = vec![&composefs_entry];
-                for entry in &to_promote {
-                    fs::write(staged_dir.join(&entry.filename), entry.render())
-                        .with_context(|| format!("writing staged BLS entry: {}", entry.filename))?;
-                    fs::rename(
-                        staged_dir.join(&entry.filename),
-                        entries_dir.join(&entry.filename),
+        if let Some(staged) = staged {
+            // Build composefs BLS entry. Only the composefs entry goes on the
+            // ESP.
+            //
+            // We intentionally do NOT write an OSTree fallback BLS entry here:
+            // `bootc status` (`Parsers/bls_config.rs::boot_artifact_info`) treats
+            // every non-EFI BLS entry on the ESP as a composefs deployment and
+            // bails with "No composefs= param" if it finds one without a
+            // composefs= cmdline. Adding such an entry breaks `bootc status` and
+            // every downstream that depends on it. Recovery is still possible
+            // via firmware menu (`Fedora\shimx64.efi` remains in NVRAM BootOrder)
+            // or by selecting the OSTree GRUB entry from /boot/loader/entries.
+            let composefs_entry = bootloader::BlsEntry {
+                title: bls_entry_title(&target_os, "composefs"),
+                version: kver.clone(),
+                linux: format!("/EFI/Linux/{}/vmlinuz", boot_dir_name),
+                initrds: vec![format!("/EFI/Linux/{}/initrd", boot_dir_name)],
+                options: options_str.clone(),
+                filename: bls_entry_filename(&target_os, verity.as_hex(), 1),
+                sort_key: format!("bootc-{}-0", target_os.id),
+            };
+            let published = staged.publish(
+                esp_path,
+                &esp_boot_dir,
+                &composefs_entry,
+                &existing_entries,
+                &current_entries,
+                || {
+                    install_systemd_boot_from_target(
+                        esp_path,
+                        &mount_path,
+                        target_image,
+                        mount_ok,
+                        report.secure_boot.enabled == Some(true),
                     )
-                    .with_context(|| {
-                        format!("failed to promote ESP BLS entry: {}", entry.filename)
-                    })?;
+                },
+            )?;
+            match published {
+                Ok(shim_layout) => {
+                    // Now that vmlinuz + initrd are on the ESP, compute their
+                    // boot_digest (sha256(vmlinuz || initrd)) and patch the
+                    // .origin file. `bootc status` requires this digest to set
+                    // soft-reboot capability; without it, status fails with
+                    // "Could not find boot digest for deployment".
+                    if have_initrd
+                        && let Err(e) = patch_origin_boot_digest(
+                            verity,
+                            &esp_boot_dir.join("vmlinuz"),
+                            &esp_boot_dir.join("initrd"),
+                        )
+                    {
+                        eprintln!("[phase5] warning: failed to patch origin boot_digest: {e:#}");
+                    }
+
+                    // Register the loader in NVRAM (best-effort). With the shim
+                    // chain, an entry for systemd-boot itself would not start
+                    // with Secure Boot on.
+                    match shim_layout {
+                        Some(layout) => register_shim_nvram(esp, layout),
+                        None => register_systemd_boot_nvram(esp),
+                    }
+
+                    sd_boot_installed = true;
+                    println!(
+                        "systemd-boot installed from target image. Composefs is the default; \
+                         OSTree fallback available in the loader menu (3s timeout)."
+                    );
                 }
-
-                // loader.conf: composefs is the default, 3s timeout so the user can pick the
-                // OSTree fallback during the evaluation window.
-                let default_id = composefs_entry.filename.trim_end_matches(".conf");
-                let loader_conf = format!("default {}\ntimeout 3\nconsole-mode keep\n", default_id);
-                fs::write(esp_path.join("loader/loader.conf"), loader_conf)
-                    .context("failed to write loader.conf")?;
-
-                // Register the loader in NVRAM (best-effort). With the shim
-                // chain, an entry for systemd-boot itself would not start
-                // with Secure Boot on.
-                match shim_layout {
-                    Some(layout) => register_shim_nvram(esp, layout),
-                    None => register_systemd_boot_nvram(esp),
+                Err(e) => {
+                    eprintln!(
+                        "Warning: could not install systemd-boot from target image ({e:#}). \
+                         Falling back to GRUB2 path."
+                    );
                 }
-
-                sd_boot_installed = true;
-                println!(
-                    "systemd-boot installed from target image. Composefs is the default; \
-                     OSTree fallback available in the loader menu (3s timeout)."
-                );
             }
-            Err(e) => {
-                eprintln!(
-                    "Warning: could not install systemd-boot from target image ({}). \
-                     Falling back to GRUB2 path.",
-                    e
-                );
-            }
+        } else {
+            eprintln!(
+                "Warning: the target image does not ship systemd-boot. Falling back to GRUB2 path."
+            );
         }
     }
 
@@ -533,12 +535,7 @@ fn phase5_setup_bootloader_with_mounts(
 
         // As on the systemd-boot path: stop before the entries are promoted.
         if have_grub_initrd {
-            super::initrd::rebuild_initrd_with_lvm_if_needed(
-                &kver,
-                &mount_path,
-                target_image,
-                &grub_initrd,
-            )?;
+            rebuild_initrd(&kver, &mount_path, target_image, &grub_initrd)?;
         }
 
         // Composefs entry (priority 1)
@@ -575,6 +572,11 @@ fn phase5_setup_bootloader_with_mounts(
             fs::rename(&src, &dst)
                 .with_context(|| format!("failed to promote staged entry: {}", entry.filename))?;
         }
+        let written: Vec<PathBuf> = entries
+            .iter()
+            .map(|entry| entries_dir.join(&entry.filename))
+            .collect();
+        remove_entries(&existing_entries, &written)?;
 
         // Set the composefs entry as the persistent default via saved_entry.
         // bootupd-shipped grub.cfg only has `set default="${saved_entry}"` — it does NOT
@@ -1671,6 +1673,8 @@ mod tests {
             false,
             |_| panic!("dry run attempted to mount the ESP"),
             |_, _, _, _, _| Err(anyhow!("unexpected target-image access during dry run")),
+            |_| panic!("dry run read the free space"),
+            |_, _, _, _| panic!("dry run rebuilt an initrd"),
         )
         .unwrap();
     }
@@ -1691,6 +1695,8 @@ mod tests {
             false,
             |_| Ok(esp.path().to_string_lossy().into_owned()),
             |_, _, _, _, _| Err(anyhow!("unexpected target-image access during dry run")),
+            |_| panic!("dry run read the free space"),
+            |_, _, _, _| panic!("dry run rebuilt an initrd"),
         )
         .unwrap();
     }
@@ -1744,6 +1750,140 @@ mod tests {
             }
         }
         out
+    }
+
+    const VERITY: &str = "ab";
+
+    /// An ESP with the entry and the boot loader of an earlier run.
+    fn used_esp(verity: &str) -> TempDir {
+        let esp = tempdir().unwrap();
+        for dir in ["loader/entries", "EFI/BOOT", "EFI/Linux"] {
+            fs::create_dir_all(esp.path().join(dir)).unwrap();
+        }
+        fs::write(
+            esp.path().join("loader/entries/bootc_old-1.conf"),
+            format!("options composefs={verity}\n"),
+        )
+        .unwrap();
+        fs::write(esp.path().join("EFI/BOOT/BOOTX64.EFI"), "old loader").unwrap();
+        esp
+    }
+
+    /// The paths and file contents of a tree.
+    fn snapshot(root: &Path) -> Vec<(String, Option<Vec<u8>>)> {
+        let mut out: Vec<_> = walkdir_relative(root)
+            .into_iter()
+            .map(|path| {
+                let body = fs::read(root.join(&path)).ok();
+                (path, body)
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// Run Phase 5 on `esp` with a target image that ships systemd-boot.
+    fn run_phase5(
+        esp: &Path,
+        free: u64,
+        rebuild: impl Fn(&str, &Path, &str, &Path) -> Result<()>,
+    ) -> Result<()> {
+        run_phase5_with(esp, true, free, rebuild)
+    }
+
+    fn run_phase5_unforced(
+        esp: &Path,
+        rebuild: impl Fn(&str, &Path, &str, &Path) -> Result<()>,
+    ) -> Result<()> {
+        run_phase5_with(esp, false, u64::MAX, rebuild)
+    }
+
+    fn run_phase5_with(
+        esp: &Path,
+        force: bool,
+        free: u64,
+        rebuild: impl Fn(&str, &Path, &str, &Path) -> Result<()>,
+    ) -> Result<()> {
+        let target = tempdir().unwrap();
+        let modules = target.path().join("usr/lib/modules/6.1.0");
+        fs::create_dir_all(&modules).unwrap();
+        fs::write(modules.join("vmlinuz"), "kernel").unwrap();
+        fs::write(modules.join("initramfs.img"), "initrd").unwrap();
+        let loader = target.path().join("usr/lib/systemd/boot/efi");
+        fs::create_dir_all(&loader).unwrap();
+        fs::write(loader.join("systemd-bootx64.efi"), "new loader").unwrap();
+        phase5_setup_bootloader_with_mounts(
+            &preflight_report(None),
+            &VerityDigest::from_hex(&VERITY.repeat(64)),
+            "example.invalid/image:latest",
+            "config",
+            false,
+            "systemd-boot",
+            force,
+            |_| Ok(esp.to_string_lossy().into_owned()),
+            |_, _, _, _, _| {
+                Ok(super::super::image_access::TargetMount::unmounted(
+                    target.path(),
+                ))
+            },
+            |_| Ok(free),
+            rebuild,
+        )
+    }
+
+    /// #1115: the rebuild runs off the ESP, and a failed one changes nothing.
+    #[test]
+    fn phase5_rebuilds_off_the_esp_and_a_failure_changes_nothing() {
+        let esp = used_esp("0ld");
+        let before = snapshot(esp.path());
+        let err = run_phase5(esp.path(), u64::MAX, |_, _, _, initrd| {
+            assert!(!initrd.starts_with(esp.path()), "{}", initrd.display());
+            assert_eq!(snapshot(esp.path()), before);
+            Err(anyhow!("No space left on device"))
+        })
+        .unwrap_err();
+        assert!(format!("{err:#}").contains("No space left"), "{err:#}");
+        assert_eq!(snapshot(esp.path()), before);
+    }
+
+    #[test]
+    fn phase5_refuses_a_small_esp_and_changes_nothing() {
+        let esp = used_esp("0ld");
+        let before = snapshot(esp.path());
+        let err = run_phase5(esp.path(), 0, |_, _, _, _| Ok(())).unwrap_err();
+        assert!(format!("{err:#}").contains("too small"), "{err:#}");
+        assert_eq!(snapshot(esp.path()), before);
+    }
+
+    /// The old entry and boot loader stay when the copy to the ESP fails.
+    #[test]
+    fn phase5_keeps_the_old_entry_when_the_copy_fails() {
+        let esp = used_esp("0ld");
+        let boot_dir = format!("EFI/Linux/bootc_composefs-{}", VERITY.repeat(64));
+        fs::write(esp.path().join(boot_dir), "in the way").unwrap();
+        let before = snapshot(esp.path());
+        run_phase5(esp.path(), u64::MAX, |_, _, _, _| Ok(())).unwrap_err();
+        assert_eq!(snapshot(esp.path()), before);
+    }
+
+    /// A run that stopped before `loader.conf` must not be taken as complete.
+    #[test]
+    fn phase5_runs_again_until_loader_conf_names_the_entry() {
+        let esp = used_esp(&VERITY.repeat(64));
+        let rebuilt = std::cell::Cell::new(false);
+        let stop = |_: &str, _: &Path, _: &str, _: &Path| {
+            rebuilt.set(true);
+            Err(anyhow!("stop here"))
+        };
+        run_phase5_unforced(esp.path(), stop).unwrap_err();
+        assert!(rebuilt.replace(false));
+        fs::write(
+            esp.path().join("loader/loader.conf"),
+            "default bootc_old-1\n",
+        )
+        .unwrap();
+        run_phase5_unforced(esp.path(), stop).unwrap();
+        assert!(!rebuilt.get());
     }
 
     #[test]
