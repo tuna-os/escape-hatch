@@ -281,6 +281,7 @@ final class WriteFlowControllerTests: XCTestCase {
         let calls = invocations().filter { !$0.hasPrefix("drives") }
         XCTAssertEqual(calls.count, 1)
         XCTAssertTrue(calls[0].hasPrefix("check-image --bootables ublue-os/bazzite"), calls[0])
+        XCTAssertFalse(calls[0].contains("--platform"), calls[0])
         XCTAssertFalse(calls.contains { $0.hasPrefix("build") || $0.hasPrefix("write") })
     }
 
@@ -305,7 +306,25 @@ final class WriteFlowControllerTests: XCTestCase {
         let build = try XCTUnwrap(calls.first { $0.hasPrefix("build") })
         XCTAssertTrue(build.hasPrefix("build --bootables ublue-os/bazzite --out \(staged)"), build)
         XCTAssertFalse(build.contains("--image") || build.contains("--target"), build)
+        XCTAssertFalse(build.contains("--platform"), build)
         XCTAssertTrue(calls.contains { $0.hasPrefix("write --iso \(staged)") })
+    }
+
+    func testTheChosenPlatformGoesToTheCheckAndTheBuild() async throws {
+        for platform in ["linux/arm64", "linux/amd64"] {
+            try? FileManager.default.removeItem(at: argsLog)
+            let controller = makeController()
+            controller.open(bootables: "ublue-os/bazzite", platform: platform)
+            await waitUntil("step 2") { controller.state.step == .destination }
+            await chooseDriveAndErase(controller)
+            await waitUntil("done") { controller.state.step == .done }
+            let calls = invocations()
+            let check = try XCTUnwrap(calls.first { $0.hasPrefix("check-image") })
+            XCTAssertTrue(check.hasPrefix("check-image --bootables ublue-os/bazzite --platform \(platform)"), check)
+            let build = try XCTUnwrap(calls.first { $0.hasPrefix("build") })
+            XCTAssertTrue(build.hasPrefix("build --bootables ublue-os/bazzite --out "), build)
+            XCTAssertTrue(build.contains(" --platform \(platform)"), build)
+        }
     }
 
     /// The catalog changed between the check and the build: the signer of

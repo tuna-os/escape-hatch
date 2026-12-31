@@ -496,14 +496,18 @@ Error kinds with extra fields:
      the catalog names.
 
    `listings` emits every listing that this item does not refuse without
-   `--platform`, project by project in the order of the site:
+   `--platform`, project by project in the order of the site. With
+   `--all-platforms` it also emits the listings that have only an `arm64`
+   build. `architectures` names the builds that this item does not refuse:
+   `["amd64"]`, `["arm64"]` or `["amd64","arm64"]`. Pass the one for the
+   stick as `--platform` to `check-image` and `build`:
 
    ```
    {"event":"listings","listings":[{"listing":"ublue-os/bazzite","name":"Bazzite","variant":"",
     "displayName":"Bazzite","summary":"...","variantNote":"...","desktop":"kde","desktopName":"KDE Plasma",
     "base":"Fedora","family":"universal-blue","familyName":"Universal Blue","familySummary":"...",
     "experimental":false,"recommended":true,"logo":"https://raw.githubusercontent.com/...",
-    "logoDark":"","color":"#8a2be2"}]}
+    "logoDark":"","color":"#8a2be2","architectures":["amd64","arm64"]}]}
    ```
 
    The catalog gets the same check, with the same errors. Servers and base

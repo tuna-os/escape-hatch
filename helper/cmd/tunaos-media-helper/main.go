@@ -41,7 +41,7 @@ commands:
   check-image (--image REF [SIGNER] | --bootables OWNER/ID) [--platform linux/amd64|linux/arm64]
   build (--target ID | --request FILE | --image REF [SIGNER] | --bootables OWNER/ID) --out PATH [--platform linux/amd64|linux/arm64] [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]
   medium --cell REF --out PATH [--resume] [--layout-name NAME]
-  listings
+  listings [--all-platforms]
   moves
   systems
   system --id ID [--out PATH]
@@ -207,7 +207,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return medium(ctx, em, stderr, *cell, *out, *resume, *layoutName)
 		}
 	case "listings":
-		cmd = listListings
+		all := fs.Bool("all-platforms", false, "also list the listings with only an arm64 build")
+		cmd = func(ctx context.Context, em *protocol.Emitter) error { return listListings(ctx, em, *all) }
 	case "moves":
 		cmd = listMoves
 	case "systems":
