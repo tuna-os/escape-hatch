@@ -89,27 +89,43 @@ check() { # description expected actual
 # Boot diagnostics for the job log (a root that GRUB cannot read, #952). They
 # decide nothing: call each with "|| true", so a missing file does not stop the run.
 diag_esp() { # mounted TUNAESP
-	local f
+	local f seen=no
 	while IFS= read -r f; do
+		seen=yes
 		echo "---- TUNAESP/${f#"$1"/} ----"
 		cat "$f"
 		echo
 	done < <(find "$1" -type f \( -iname grub.cfg -o -iname bootuuid.cfg \) | sort)
+	[ "$seen" = yes ] || echo "no grub.cfg or bootuuid.cfg seen on TUNAESP"
 }
+# Only boot/grub and boot/grub2 count on TUNAROOT: the GRUB files of a
+# deployment (ostree/deploy/.../usr) are OS packages that GRUB does not read.
 diag_root() { # TUNAROOT device, its mount point, mounted TUNAESP
-	local f says
-	echo "---- TUNAROOT: UUID=$(blkid -p -s UUID -o value "$1") TYPE=$(blkid -p -s TYPE -o value "$1") ----"
-	if [ -z "$(find "$2" -type d \( -name grub -o -name grub2 \) -print -quit)" ]; then
-		echo "no GRUB files seen on TUNAROOT"
+	local d f uuid type mods says seen=no dirs=()
+	uuid=$(blkid -p -s UUID -o value "$1" || true)
+	type=$(blkid -p -s TYPE -o value "$1" || true)
+	echo "---- TUNAROOT: UUID=${uuid:-unknown} TYPE=${type:-unknown} ----"
+	if ! mountpoint -q "$2"; then
+		echo "TUNAROOT is not mounted: its GRUB files were not checked"
 		return
 	fi
-	f=$(find "$2" -name btrfs.mod)
-	echo "btrfs.mod on TUNAROOT: ${f:-none}"
+	for d in "$2/boot/grub" "$2/boot/grub2"; do
+		# A link could lead out of the mounted disk, to files of this host.
+		if [ -d "$d" ] && [ ! -L "$d" ]; then dirs+=("$d"); fi
+	done
+	if [ "${#dirs[@]}" -eq 0 ] || [ -z "$(find "${dirs[@]}" ! -type d -print -quit)" ]; then
+		echo "no GRUB files seen in boot/grub or boot/grub2 on TUNAROOT"
+		return
+	fi
+	mods=$(find "${dirs[@]}" -name btrfs.mod | while IFS= read -r f; do echo "${f#"$2"/}"; done)
+	echo "btrfs.mod in the boot GRUB directories of TUNAROOT: ${mods:-none}"
 	while IFS= read -r f; do
+		seen=yes
 		says=no
 		grep -qa btrfs "$f" && says=yes
 		echo "TUNAESP/${f#"$3"/} mentions btrfs: $says"
 	done < <(find "$3" -type f -iname grubx64.efi | sort)
+	[ "$seen" = yes ] || echo "no grubx64.efi seen on TUNAESP"
 }
 
 # ── 1. The disk ─────────────────────────────────────────────────────────────
