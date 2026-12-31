@@ -33,7 +33,7 @@ jobs:
     needs: [queue-tests, queue-catalog]
     # Both are skipped on a pull request.
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - name: Merge queue

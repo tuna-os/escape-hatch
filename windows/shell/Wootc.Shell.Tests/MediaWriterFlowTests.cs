@@ -584,6 +584,40 @@ public sealed class MediaWriterFlowTests : IDisposable
         Assert.False((flow.SelectedImage with { Bootables = null, System = system }).MayLackInstaller);
     }
 
+    // The listing as the helper reports it: with `installer` true or false, or
+    // without the field.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [InlineData(null)]
+    public async Task AListingIsAnInstallerOnlyWhenTheHelperSaysSo(bool? installer)
+    {
+        string listedLine = installer is { } value ? Listed[..^1] + $",\"installer\":{(value ? "true" : "false")}}}" : Listed;
+        var launcher = Helper(run =>
+        {
+            if (run.Subcommand[0] != "check-image") return null;
+            run.Emit(listedLine);
+            run.Emit(Signed());
+            return 0;
+        });
+        var flow = Flow(launcher);
+        await flow.LoadAsync();
+        flow.OpenLink(LaunchLink.Parse(BazziteLink));
+        await flow.LinkCheck.WaitAsync(TimeSpan.FromSeconds(10));
+
+        var image = flow.SelectedImage!;
+        bool mayLack = installer != true;
+        Assert.Equal(mayLack, image.MayLackInstaller);
+        var drive = new WriterDrive("usb", "Stick", new HelperDrive("usb", "", "Stick", 1, "usb", true, [], false));
+        string signer = MediaWriterText.BootablesSigner(image.Bootables!);
+        foreach (string text in new[] { MediaWriterText.SourceAbout(image.Bootables!), MediaWriterText.EraseWarning(image, drive) })
+        {
+            Assert.Contains(signer, text);
+            Assert.Equal(mayLack, text.Contains(MediaWriterText.TryOnly, StringComparison.Ordinal));
+        }
+        Assert.Equal(mayLack, MediaWriterText.DoneBody(image, new HelperDone(null, null, 1, null, null, true)).Contains(MediaWriterText.TryOnly, StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task ABootablesLinkIsCheckedThenSelectedButNeverWrittenByItself()
     {

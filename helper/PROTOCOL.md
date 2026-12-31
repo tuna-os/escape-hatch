@@ -230,8 +230,8 @@ Error kinds with extra fields:
    event of a listing says it with the same field. `installer` is true only
    when the helper adds the installer to such an image. An app must call the
    result an installer only when the field is true. A false or missing field
-   means that the app must not (#1000). The Linux app reads the field; the
-   macOS and Windows apps do not call the result an installer.
+   means that the app must not (#1000). The Linux, macOS and Windows apps
+   read the field.
 
    `--bootables OWNER/ID` builds the image of a Bootables listing (item 8).
    The helper emits the `bootables` event, and then does the same steps as
@@ -526,10 +526,12 @@ Error kinds with extra fields:
 
    `moves` emits the Move catalog (`../catalog/catalog.json`, built into
    the helper) joined with the Bootables catalog. It takes no filter for an
-   app or a computer, so every app gets the same list. Only the Linux app
-   reads it: it takes `displayName` (not for TunaOS systems), `logo`,
-   `logoDark`, `color` and `preview` for the systems of its own bundled
-   catalog. The Windows and macOS apps do not read it yet.
+   app or a computer, so every app gets the same list. The Linux and Windows
+   apps read it: they take `displayName` (not for TunaOS systems), `logo`,
+   `logoDark`, `color` and `preview`. The Linux app applies them to the
+   systems of its own bundled catalog, by `id`. The Windows app applies an
+   item to a system that its engine offers only when `id`, `listing` and the
+   `windows-x86_64` `imageRef` all match. The macOS app does not read it yet.
 
    ```
    {"event":"moves","moves":[{"id":"bluefin","listing":"ublue-os/bluefin","noListing":"",

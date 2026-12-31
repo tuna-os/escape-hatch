@@ -184,12 +184,16 @@ public struct BootablesEvent: Codable, Equatable, Sendable {
     public var displayName: String
     public var image: String
     public var digest: String?
+    /// The helper puts an installer on the stick. A helper without the field
+    /// adds none.
+    public var installer: Bool?
 
-    public init(listing: String, displayName: String, image: String, digest: String? = nil) {
+    public init(listing: String, displayName: String, image: String, digest: String? = nil, installer: Bool? = nil) {
         self.listing = listing
         self.displayName = displayName
         self.image = image
         self.digest = digest
+        self.installer = installer
     }
 }
 

@@ -23,6 +23,8 @@
 #   FAKE_HELPER_SIGNED_BY=OWNER/REPO   signer `check-image`/`build --bootables` report
 #                               (default ublue-os/bazzite; `build` uses
 #                               FAKE_HELPER_BUILD_SIGNED_BY when set)
+#   FAKE_HELPER_INSTALLER=true|false  `installer` of the `bootables` event
+#                               (default: no field, as an older helper)
 #   FAKE_HELPER_SYSTEM_BYTES=N  size of the installer `system`/`systems` report
 #   FAKE_HELPER_SYSTEM_VERIFIED=false   `system --out` ends unchecked
 #   FAKE_HELPER_FAIL=system     refuse the system with a `usage` error
@@ -129,7 +131,7 @@ case "$cmd" in
       emit '{"event":"error","kind":"usage","reason":"not-listed","listing":"'"$bootables"'","message":"Bootables does not list that system."}'
       exit 2
     fi
-    emit "{\"event\":\"bootables\",\"listing\":\"$bootables\",\"name\":\"Fake\",\"displayName\":\"Fake $bootables\",\"image\":\"ghcr.io/ublue-os/bazzite:stable\",\"digest\":\"sha256:fake\"}"
+    emit "{\"event\":\"bootables\",\"listing\":\"$bootables\",\"name\":\"Fake\",\"displayName\":\"Fake $bootables\",\"image\":\"ghcr.io/ublue-os/bazzite:stable\",\"digest\":\"sha256:fake\"${FAKE_HELPER_INSTALLER:+,\"installer\":$FAKE_HELPER_INSTALLER}}"
     emit "{\"event\":\"signature\",\"image\":\"ghcr.io/ublue-os/bazzite:stable\",\"signedBy\":\"${FAKE_HELPER_SIGNED_BY:-ublue-os/bazzite}\",\"method\":\"keyless\"}"
     ;;
   build)

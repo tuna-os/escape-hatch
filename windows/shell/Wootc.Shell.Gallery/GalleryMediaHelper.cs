@@ -3,8 +3,8 @@ using Wootc.Shell.Core.MediaWriter;
 namespace Wootc.Shell.Gallery;
 
 // The screen gallery's media helper: a recorded catalog with two tested
-// images and an untested one, a short Bootables list, and two recorded USB
-// sticks. A build or a write
+// images and an untested one, a short Bootables list, two recorded USB sticks
+// and the Move list's two listings. A build or a write
 // only replays progress: it starts no process and touches no disk or file.
 public sealed class GalleryMediaHelper : IMediaHelper
 {
@@ -38,6 +38,14 @@ public sealed class GalleryMediaHelper : IMediaHelper
             "universal-blue", "Universal Blue", "Images built on Fedora.", false, false, "", "", ""),
     ]);
 
+    // Bootables listings for two systems of the recorded configuration, one of
+    // them a preview, so that the screen gallery shows the tag.
+    private static readonly HelperMoves Listings = new(
+    [
+        new("bluefin", "ublue-os/bluefin", "ghcr.io/ublue-os/bluefin:stable", new("Bluefin", "", "", "#3550ec", true)),
+        new("aurora", "ublue-os/aurora", "ghcr.io/ublue-os/aurora:stable", new("Aurora", "", "", "#2eb9df", false)),
+    ]);
+
     public async Task<HelperOutcome> RunAsync(IReadOnlyList<string> arguments, bool elevated, Action<HelperEvent> onEvent, CancellationToken cancellationToken)
     {
         HelperEvent? answer;
@@ -49,6 +57,7 @@ public sealed class GalleryMediaHelper : IMediaHelper
                 "drives" => Sticks,
                 "systems" => new HelperSystems([]),
                 "listings" => Listed,
+                "moves" => Listings,
                 "build" => await Replay(new HelperProgress("erofs", 45, 100, "steps", "Building the system image"), new HelperDone("staged.iso", null, ImageBytes, null, null, true)),
                 "write" => await Replay(new HelperProgress("write", 2_834_000_000, ImageBytes, "bytes", "Writing to the USB drive"), new HelperDone(null, @"\\.\PhysicalDrive1", ImageBytes, null, null, true)),
                 _ => null,

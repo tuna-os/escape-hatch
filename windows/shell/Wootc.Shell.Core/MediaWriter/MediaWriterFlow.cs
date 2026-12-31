@@ -8,13 +8,13 @@ public enum WriterStage { None, Staging, Writing, Cancelling }
 
 public sealed record WriterImage(string TargetId, string Label, CatalogTarget Target, WriterBootables? Bootables = null, HelperSystem? System = null)
 {
-    // The helper adds no live overlay, so no installer, to an image that is
-    // not in the catalog (helper/PROTOCOL.md, `build`).
-    public bool MayLackInstaller => Bootables is not null;
+    // An image that is not in the catalog has an installer only when the
+    // helper says it adds one (`installer`, helper/PROTOCOL.md).
+    public bool MayLackInstaller => Bootables is { Installer: false };
 }
 // A Bootables listing that check-image --bootables accepted: the image the
 // signed Bootables catalog names, and the repository that signed it.
-public sealed record WriterBootables(string Listing, string Image, string Digest, string SignedBy);
+public sealed record WriterBootables(string Listing, string Image, string Digest, string SignedBy, bool Installer = false);
 public sealed record WriterDrive(string Id, string Label, HelperDrive Drive);
 
 // The "Write a USB Installer" mode: pick an image and a USB stick, confirm
@@ -326,7 +326,7 @@ public sealed class MediaWriterFlow
         string id = "bootables:" + listing;
         string name = listed.DisplayName.Length != 0 ? listed.DisplayName : listing;
         var target = new CatalogTarget(id, "", "", "linux/amd64", "bootables", "generic", listed.Image, 0);
-        var image = new WriterImage(id, name, target, new WriterBootables(listing, listed.Image, listed.Digest, signature.SignedBy));
+        var image = new WriterImage(id, name, target, new WriterBootables(listing, listed.Image, listed.Digest, signature.SignedBy, listed.Installer));
         Images = [.. Images.Where(candidate => candidate.TargetId != id), image];
         SelectedImage = image;
         LinkRefused = false;
@@ -653,7 +653,8 @@ public static class MediaWriterText
         $"Choose the USB stick to erase. Disks that hold Windows or the {ImageListName(image).ToLowerInvariant()} are never listed.";
 
     public static string SourceAbout(WriterBootables listed) =>
-        $"{BootablesSigner(listed)} The app makes the system image on this PC, then writes it to the USB stick. {TryOnly}";
+        $"{BootablesSigner(listed)} The app makes the {(listed.Installer ? "installer" : "system image")} on this PC, then writes it to the USB stick."
+        + (listed.Installer ? "" : " " + TryOnly);
 
     public static string Phase(string phase, string current, WriterImage? image = null) => phase switch
     {
@@ -729,7 +730,7 @@ public static class MediaWriterText
 
     public static string EraseWarning(WriterImage image, WriterDrive drive, bool untested = false) =>
         (untested ? UntestedWarning + " " : "") + $"Everything on {drive.Label} will be erased and replaced with {(image.MayLackInstaller ? image.Label : $"the {image.Label} installer")}. This cannot be undone."
-        + (image.Bootables is { } listed ? $" {TryOnly} {BootablesSigner(listed)}" : image.System is { } system ? " " + SystemSource(system) : "");
+        + (image.Bootables is { } listed ? $"{(image.MayLackInstaller ? " " + TryOnly : "")} {BootablesSigner(listed)}" : image.System is { } system ? " " + SystemSource(system) : "");
 
     public static string DoneTitle(WriterImage? image) => image?.MayLackInstaller == true ? "The USB stick is ready" : "The USB installer is ready";
 

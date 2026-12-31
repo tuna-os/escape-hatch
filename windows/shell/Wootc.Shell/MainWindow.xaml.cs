@@ -52,6 +52,12 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     private DispatcherQueueTimer? checkTimer;
     // The "Write a USB Installer" mode; its helper runs only once the mode is shown.
     private readonly MediaWriterFlow writer;
+    // The helper the writer runs; "Move This Computer" reads listings with it.
+    private IMediaHelper? mediaHelper;
+    // The Bootables listings of the helper's `moves`; empty until it answers.
+    private IReadOnlyList<HelperMove> moves = [];
+    private Task? movesRead;
+    private readonly CancellationTokenSource movesCancel = new();
     // Machine policy, read once at start. The shell only presents it; the
     // engine reads and enforces the same policy on its own.
     private readonly OrganizationPolicy policy;
@@ -206,7 +212,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 #endif
         // Closing the window disconnects both sessions; the engine treats that
         // as a cancellation request for any running install.
-        Closed += async (_, _) => { closing=true; writer.Cancel(); driveTimer?.Stop(); checkTimer?.Stop(); InvalidateConfigurationRead(); if (installGate is not null) await installGate.DisposeAsync(); if (maintenanceGate is not null) await maintenanceGate.DisposeAsync(); if (vmGate is not null) await vmGate.DisposeAsync(); await controller.DisposeAsync(); };
+        Closed += async (_, _) => { closing=true; writer.Cancel(); movesCancel.Cancel(); driveTimer?.Stop(); checkTimer?.Stop(); InvalidateConfigurationRead(); if (installGate is not null) await installGate.DisposeAsync(); if (maintenanceGate is not null) await maintenanceGate.DisposeAsync(); if (vmGate is not null) await vmGate.DisposeAsync(); await controller.DisposeAsync(); };
     }
 
     private static void WriteE2EEnvironmentProbe()
@@ -230,7 +236,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 
     // The helper and its write-medium engine sit beside the shell; staged
     // images and the helper's event files go to the user's cache.
-    private static MediaWriterFlow CreateWriter(ChoiceRefusals refusals)
+    private MediaWriterFlow CreateWriter(ChoiceRefusals refusals)
     {
         string cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Escape Hatch");
 #if NATIVE_GALLERY
@@ -242,6 +248,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 #else
         var helper = new MediaHelperClient(Path.Combine(AppContext.BaseDirectory, MediaHelperClient.HelperFileName), new SystemHelperProcessLauncher(), Path.Combine(cache, "runs"));
 #endif
+        mediaHelper = helper;
         return new MediaWriterFlow(helper, cache, MediaWriterFlow.HostPlatform(), refusals.Bootables, refusals.Systems);
     }
 
@@ -680,6 +687,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(ConfigurationButton, $"ConfigurationGeneration:{generation}; State:pending");
         long flushedRequest = 0;
         configurationError = null;
+        // Beside the engine's read: neither waits for the other.
+        if (moves.Count == 0 && movesRead is not { IsCompleted: false }) movesRead = ReadMovesAsync();
         RenderPage();
         try
         {
@@ -744,6 +753,35 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         }
         if (generation == configurationGeneration) RefreshConfiguration();
         RenderPage();
+    }
+
+    // The Bootables names, logos and Preview marks for the Move list. Without
+    // them the list stays as the engine gave it; the next read asks again.
+    private async Task ReadMovesAsync()
+    {
+        moves = await MoveListings.ReadAsync(mediaHelper!, movesCancel.Token);
+        if (!closing) RenderPage();
+    }
+
+    // Takes the listings into the list, the header and the pages that follow.
+    // The rows change in place, so the selection, the focus and the scroll
+    // position stay, and nothing of the plan is read again.
+    private void ShowMoves()
+    {
+        if (configuration is null) return;
+        string blocked = configuration.InstallationBlockedReason;
+        if (!configuration.ApplyMoves(moves)) return;
+        listLogos.Clear();
+        int index = 0;
+        foreach (var item in ImageChoice.Items.OfType<ListViewItem>())
+        {
+            string id = ((ConfigurationImage)item.Tag).Id;
+            ShowImage(configuration, item, configuration.Images.Single(image => image.Id == id), index++);
+        }
+        if (pickedForMove is not null) ShowIdentity(configuration.SelectedImage);
+        // Text that names the system. A drive directive's own refusal stays.
+        if (InstallBlockedReason.Text == blocked) InstallBlockedReason.Text = configuration.InstallationBlockedReason;
+        RenderVM();
     }
 
     private void InvalidateConfigurationRead()
@@ -874,52 +912,66 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         ExperimentalWarning.IsOpen = model.HasExperimental && model.ShowExperimental;
         foreach (var image in MigrateFlow.Ordered(model.OfferedImages))
         {
-            var text = new StackPanel { Spacing = 4 };
-            text.Children.Add(new TextBlock { Text = MigrateFlow.ImageTitle(image), Style = TextStyle("BodyStrongTextBlockStyle") });
-            // No Foreground inside a list item: it would break the selected
-            // state in high contrast, where the line keeps full contrast.
-            text.Children.Add(new TextBlock { Text = MigrateFlow.ImageDetail(image), Style = TextStyle("BodyTextBlockStyle"), Opacity = highContrast ? 1 : 0.8 });
-            // The code name in small print (catalog/README.md "Display names").
-            if (MigrateFlow.ImageCodeName(image) is { Length: > 0 } codeName)
-                text.Children.Add(new TextBlock { Text = codeName, Style = TextStyle("CaptionTextBlockStyle"), Opacity = highContrast ? 1 : 0.7 });
-            // The system a migrate link named.
-            if (model.LinkedImage is { } linked && linked.Id == image.Id)
-                text.Children.Add(new TextBlock { Text = "From a link", Style = TextStyle("CaptionTextBlockStyle"), Opacity = highContrast ? 1 : 0.7 });
-            // An image with the one-time MOK step says so, so a person can
-            // choose one without it.
-            if (MokGuide.PickerNote(image) is { } mokNote)
-            {
-                var note = new TextBlock { Text = mokNote, Style = TextStyle("CaptionTextBlockStyle"), TextWrapping = TextWrapping.Wrap, Opacity = highContrast ? 1 : 0.7 };
-                AutomationProperties.SetAutomationId(note, $"ImageChoiceMok{index}");
-                text.Children.Add(note);
-            }
-            if (image.Experimental) text.Children.Add(new TextBlock { Text = MigrateFlow.ExperimentalNote, TextWrapping = TextWrapping.Wrap });
-            else if (!image.Admitted) text.Children.Add(new TextBlock { Text = image.AdmissionBlockedReason, TextWrapping = TextWrapping.Wrap });
-            // Each row: the system's mark in a tile, then its words.
-            var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(0, 10, 0, 10) };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var tile = new Border { Style = (Style)RootScroll.Resources["SystemTileStyle"] };
-            AutomationProperties.SetAccessibilityView(tile, AccessibilityView.Raw);
-            // The official logo from its listing replaces the letter once it loads.
-            var letter = new TextBlock { Text = BrandIdentity.Monogram(image), Style = TextStyle("SubtitleTextBlockStyle"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            var logo = new XamlImage { Margin = new Thickness(6), Stretch = Stretch.Uniform, Visibility = Visibility.Collapsed };
-            AutomationProperties.SetAccessibilityView(logo, AccessibilityView.Raw);
-            var mark = new Grid();
-            mark.Children.Add(letter);
-            mark.Children.Add(logo);
-            tile.Child = mark;
-            listLogos.Add((logo, letter, image));
-            ShowListLogo(logo, letter, image);
-            row.Children.Add(tile);
-            Grid.SetColumn(text, 1);
-            row.Children.Add(text);
-            var item = new ListViewItem { Content = row, Tag = image };
+            var item = new ListViewItem();
+            ShowImage(model, item, image, index);
             AutomationProperties.SetAutomationId(item, $"ImageChoice{index++}");
-            AutomationProperties.SetName(item, MokGuide.AccessibleName(image));
             ImageChoice.Items.Add(item);
         }
         SelectImageItem(model.SelectedImage);
+    }
+
+    // What one entry of the list of systems shows.
+    private void ShowImage(ConsumerConfiguration model, ListViewItem item, ConfigurationImage image, int index)
+    {
+        var text = new StackPanel { Spacing = 4 };
+        text.Children.Add(new TextBlock { Text = MigrateFlow.ImageTitle(image), Style = TextStyle("BodyStrongTextBlockStyle") });
+        if (image.Preview)
+        {
+            var tag = new Border { Style = (Style)RootScroll.Resources["PreviewTagStyle"], Child = new TextBlock { Text = MigrateFlow.Preview, Style = TextStyle("CaptionTextBlockStyle") } };
+            AutomationProperties.SetAutomationId(tag, $"ImageChoicePreview{index}");
+            text.Children.Add(tag);
+        }
+        // No Foreground inside a list item: it would break the selected
+        // state in high contrast, where the line keeps full contrast.
+        text.Children.Add(new TextBlock { Text = MigrateFlow.ImageDetail(image), Style = TextStyle("BodyTextBlockStyle"), Opacity = highContrast ? 1 : 0.8 });
+        // The code name in small print (catalog/README.md "Display names").
+        if (MigrateFlow.ImageCodeName(image) is { Length: > 0 } codeName)
+            text.Children.Add(new TextBlock { Text = codeName, Style = TextStyle("CaptionTextBlockStyle"), Opacity = highContrast ? 1 : 0.7 });
+        // The system a migrate link named.
+        if (model.LinkedImage is { } linked && linked.Id == image.Id)
+            text.Children.Add(new TextBlock { Text = "From a link", Style = TextStyle("CaptionTextBlockStyle"), Opacity = highContrast ? 1 : 0.7 });
+        // An image with the one-time MOK step says so, so a person can
+        // choose one without it.
+        if (MokGuide.PickerNote(image) is { } mokNote)
+        {
+            var note = new TextBlock { Text = mokNote, Style = TextStyle("CaptionTextBlockStyle"), TextWrapping = TextWrapping.Wrap, Opacity = highContrast ? 1 : 0.7 };
+            AutomationProperties.SetAutomationId(note, $"ImageChoiceMok{index}");
+            text.Children.Add(note);
+        }
+        if (image.Experimental) text.Children.Add(new TextBlock { Text = MigrateFlow.ExperimentalNote, TextWrapping = TextWrapping.Wrap });
+        else if (!image.Admitted) text.Children.Add(new TextBlock { Text = image.AdmissionBlockedReason, TextWrapping = TextWrapping.Wrap });
+        // Each row: the system's mark in a tile, then its words.
+        var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(0, 10, 0, 10) };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var tile = new Border { Style = (Style)RootScroll.Resources["SystemTileStyle"] };
+        AutomationProperties.SetAccessibilityView(tile, AccessibilityView.Raw);
+        // The official logo from its listing replaces the letter once it loads.
+        var letter = new TextBlock { Text = BrandIdentity.Monogram(image), Style = TextStyle("SubtitleTextBlockStyle"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var logo = new XamlImage { Margin = new Thickness(6), Stretch = Stretch.Uniform, Visibility = Visibility.Collapsed };
+        AutomationProperties.SetAccessibilityView(logo, AccessibilityView.Raw);
+        var mark = new Grid();
+        mark.Children.Add(letter);
+        mark.Children.Add(logo);
+        tile.Child = mark;
+        listLogos.Add((logo, letter, image));
+        ShowListLogo(logo, letter, image);
+        row.Children.Add(tile);
+        Grid.SetColumn(text, 1);
+        row.Children.Add(text);
+        item.Content = row;
+        item.Tag = image;
+        AutomationProperties.SetName(item, MokGuide.AccessibleName(image));
     }
 
     // The person turned "Show untested systems" on or off: list the systems
@@ -1351,7 +1403,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         if (VMPanel.Visibility != Visibility.Visible) return;
         var image = ChosenImage;
         string blocked = VMText.PrepareBlockedReason(image?.ImageRef, LinuxUsername.Text, LinuxPassword.Password, LinuxPasswordConfirmation.Password);
-        var view = VMScreen.For(vmGate, BrandIdentity.ForScreens(brand, null), image?.Name, blocked, noSystemYet: VMScreen.NoSystemYet(shownPage, controller.Route));
+        var view = VMScreen.For(vmGate, BrandIdentity.ForScreens(brand, null), image is null ? null : MigrateFlow.ImageTitle(image), blocked, noSystemYet: VMScreen.NoSystemYet(shownPage, controller.Route));
         VMLines.Children.Clear();
         bool headed = view.Lines.Any(line => line.Id == "VMHeading");
         foreach (var line in view.Lines)
@@ -1672,6 +1724,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     {
         var page = MigrateFlow.Page(new(controller.Connection, controller.Route, configuration is not null,
             installGate?.State ?? InstallGateState.Idle, installGate?.Progress is not null, requestedPage, logonRoute is not null));
+        if (MoveListings.MayRename(page)) ShowMoves();
         bool turnedOff = modes.Initial == ShellMode.TurnedOff;
         Show(ModePage, !turnedOff && page == MigratePage.Mode);
         // Every other page without a Back of its own; an install has none.
