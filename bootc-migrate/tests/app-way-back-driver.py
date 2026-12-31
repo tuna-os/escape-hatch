@@ -156,6 +156,9 @@ def scenario(app, action: str, out: str, result: dict):
         add_toast(toast)
 
     win.toasts.add_toast = record
+    # No mode takes a click until the organization's policy is read. An earlier
+    # ask opens nothing and probes nothing, and the app stays at "probing".
+    yield lambda: win.flow.rules.loaded
     win.modes.set(Mode.MIGRATE)
     migrate.controller.enter()
     yield lambda: flow.step not in (MigrateStep.PROBING,)

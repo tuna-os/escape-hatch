@@ -771,6 +771,17 @@ assert_package_install() {
             ssh $SSH_OPTS root@localhost \
                 "! grep -ril 'previous system' /boot/loader/entries /boot/grub2/custom.cfg /boot/grub/custom.cfg 2>/dev/null | grep -q ." || {
                 soft_fail "$when: a Previous system boot entry is still present"; }
+            # #1048: the old system's firmware entry is gone too. Every shim or
+            # GRUB entry on a disk must now carry the target's os-release NAME.
+            local name nvram entries left
+            name=$(ssh $SSH_OPTS root@localhost '. /etc/os-release && printf %s "$NAME"')
+            nvram=$(ssh $SSH_OPTS root@localhost "efibootmgr -v")
+            echo "  firmware entries $when:"
+            printf '%s\n' "$nvram" | sed 's/^/    [nvram] /'
+            entries=$(printf '%s\n' "$nvram" | grep -i '^Boot[0-9A-F]\{4\}.*HD(.*\\\(shim\|grub\)[^\\]*\.efi' || true)
+            left=$(printf '%s\n' "$entries" | sed 's/^Boot[0-9A-F]\{4\}[* ] //; s/\t.*//' | grep -vxF "$name" || true)
+            [ -n "$entries" ] || soft_fail "$when: no shim or GRUB firmware entry was found"
+            [ -z "$left" ] || soft_fail "$when: firmware entries of the old system are left: $left"
             local marker
             marker=$(ssh $SSH_OPTS root@localhost "cat /var/home/realuser/home-package-marker 2>/dev/null")
             [ "$marker" = "package-home-data" ] || {
