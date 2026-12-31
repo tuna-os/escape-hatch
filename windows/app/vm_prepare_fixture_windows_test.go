@@ -106,6 +106,8 @@ func TestVMPrepareRealHelperWHPX(t *testing.T) {
 		"target_capacity_bytes": plan.Target, "scratch_capacity_bytes": plan.Scratch,
 		"target_peak_bytes": used[0], "scratch_peak_bytes": used[1],
 		"boot_outcome": "not run",
+		// The runner's processor: hosted runners do not all have the same one.
+		"host_cpu": os.Getenv("PROCESSOR_IDENTIFIER"),
 	}
 	writeReceipt := func() []byte {
 		data, err := json.MarshalIndent(receipt, "", "  ")
@@ -122,6 +124,11 @@ func TestVMPrepareRealHelperWHPX(t *testing.T) {
 	if stderr, err := os.ReadFile(logs + "-builder-error.log"); err == nil && len(stderr) > 0 {
 		t.Logf("QEMU stderr:\n%s", stderr[max(0, len(stderr)-4096):])
 	}
+	if outcome != "passed" {
+		for _, suffix := range []string{"-builder.log", "-serial.log"} {
+			t.Logf("end of %s:\n%s", suffix[1:], vmLogTail(logs+suffix, hash))
+		}
+	}
 	if outcome == "harness error" {
 		t.Fatal(runErr)
 	}
@@ -136,6 +143,7 @@ func TestVMPrepareRealHelperWHPX(t *testing.T) {
 	if stderr, err := os.ReadFile(logs + "-boot-error.log"); err == nil && len(stderr) > 0 {
 		t.Logf("QEMU boot stderr:\n%s", stderr[max(0, len(stderr)-4096):])
 	}
+	t.Logf("end of boot-serial.log:\n%s", vmLogTail(logs+"-boot-serial.log", hash))
 	if boot.outcome == "harness error" {
 		t.Fatal(boot.detail)
 	}

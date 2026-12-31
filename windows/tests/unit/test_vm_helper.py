@@ -29,6 +29,22 @@ builder_main
         self.assertEqual(result.stdout.strip(), '/usr/sbin:/usr/bin:/sbin:/bin')
         self.assertTrue(result.stderr.strip().endswith('/chroot'), result.stderr)
 
+    def test_cpu_report_names_the_missing_x86_64_v3_flags(self):
+        # An EL10 image stops in glibc on such a CPU (run 52904176467).
+        v3 = 'cx16 lahf_lm popcnt sse4_1 sse4_2 ssse3 avx avx2 bmi1 bmi2 f16c fma abm movbe xsave'
+        for flags, missing in ((v3, 'none'), (v3.replace('avx2 ', '').replace('abm ', ''), 'avx2,abm')):
+            with tempfile.NamedTemporaryFile('w') as cpuinfo:
+                cpuinfo.write(f'model name\t: Example CPU\nflags\t\t: fpu {flags}\n')
+                cpuinfo.flush()
+                result = self.run_helper(f'CPUINFO={cpuinfo.name}; report_cpu')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout,
+                             f'wootc-builder: cpu=Example CPU x86-64-v3-missing={missing}\n')
+        # Diagnostics only: an unreadable file never stops the preparation.
+        result = self.run_helper('CPUINFO=/nonexistent; report_cpu')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('x86-64-v3-missing=unknown', result.stdout)
+
     def test_pinned_image_and_ids(self):
         base = 'RUN_ID=run_123456 INSTALL_ID=install_123456; '
         result = self.run_helper(base + 'IMAGE=ghcr.io/example/os@sha256:' + 'a' * 64 + '; validate_contract')

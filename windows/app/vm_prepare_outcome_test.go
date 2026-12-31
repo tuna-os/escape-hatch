@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -23,6 +24,35 @@ func vmPrepareOutcome(runErr error, ipcPath, serialPath string) string {
 		}
 	}
 	return "harness error"
+}
+
+const vmLogTailBytes = 4096
+
+// vmLogTail is the end of a guest log for the test output, without the password
+// hash. A missing log gives nothing.
+func vmLogTail(path, passwordHash string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	// Redact before the cut, so that no part of the hash stays at the start.
+	text := strings.ReplaceAll(string(data), passwordHash, "[redacted]")
+	return text[max(0, len(text)-vmLogTailBytes):]
+}
+
+func TestVMLogTail(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "serial.log")
+	if got := vmLogTail(path, "hash"); got != "" {
+		t.Fatalf("tail of an absent log = %q", got)
+	}
+	content := "first\n" + strings.Repeat("x", vmLogTailBytes) + "\nsecret $6$a$b\nlast\n"
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got := vmLogTail(path, "$6$a$b")
+	if strings.Contains(got, "first") || !strings.HasSuffix(got, "\nsecret [redacted]\nlast\n") || len(got) > vmLogTailBytes+len("[redacted]") {
+		t.Fatalf("tail of %d bytes ends %q", len(got), got[max(0, len(got)-40):])
+	}
 }
 
 func TestVMPrepareOutcome(t *testing.T) {
