@@ -14,6 +14,8 @@ Environment:
   FAKE_HELPER_BUILD_SIGNER  the repository that build --bootables/--image reports as the signer
                             ("none": build --image reports no signature)
   FAKE_HELPER_DIGEST     the platform digest that --image finds (a moved tag)
+  FAKE_HELPER_MOVES      JSON file with the `moves` list replacing the default one
+  FAKE_HELPER_MOVES_GATE  `moves` answers only once this file exists
 """
 
 import argparse
@@ -137,6 +139,27 @@ def cmd_catalog(_args):
     maybe_fail("catalog", True)
     emit("log", level="warn", message="Using the catalog bundled with the helper (offline).")
     write(catalog)
+
+
+FAKE_MOVES = [{"id": "aurora", "listed": {"displayName": "Aurora", "logo": "", "logoDark": "", "color": "#9141ac",
+                                          "signer": "ublue-os/aurora", "architectures": ["amd64"], "preview": True}}]
+
+
+def cmd_moves(_args):
+    gate = os.environ.get("FAKE_HELPER_MOVES_GATE")
+    while gate and not os.path.exists(gate):
+        time.sleep(0.02)
+    maybe_fail("moves", True)
+    override = os.environ.get("FAKE_HELPER_MOVES")
+    if not override:
+        emit("moves", moves=FAKE_MOVES)
+        return
+    with open(override, encoding="utf-8") as fh:
+        text = fh.read()
+    try:
+        emit("moves", **json.loads(text))
+    except json.JSONDecodeError:
+        sys.stdout.write(text + "\n")
 
 
 def cmd_drives(_args):
@@ -333,6 +356,7 @@ def main():
     sub.add_parser("version", parents=[common])
     p = sub.add_parser("catalog", parents=[common])
     p.add_argument("--base-url")
+    sub.add_parser("moves", parents=[common])
     p = sub.add_parser("drives", parents=[common])
     p.add_argument("--exclude")
     p = sub.add_parser("build", parents=[common])
@@ -370,7 +394,7 @@ def main():
     _events_path = args.events
     {"version": cmd_version, "catalog": cmd_catalog, "drives": cmd_drives, "build": cmd_build,
      "medium": cmd_medium, "write": cmd_write, "check-image": cmd_check_image,
-     "systems": cmd_systems, "system": cmd_system}[args.command](args)
+     "systems": cmd_systems, "system": cmd_system, "moves": cmd_moves}[args.command](args)
 
 
 if __name__ == "__main__":

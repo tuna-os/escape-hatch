@@ -526,7 +526,10 @@ Error kinds with extra fields:
 
    `moves` emits the Move catalog (`../catalog/catalog.json`, built into
    the helper) joined with the Bootables catalog. It takes no filter for an
-   app or a computer, so every app gets the same list. No app reads it yet.
+   app or a computer, so every app gets the same list. Only the Linux app
+   reads it: it takes `displayName` (not for TunaOS systems), `logo`,
+   `logoDark`, `color` and `preview` for the systems of its own bundled
+   catalog. The Windows and macOS apps do not read it yet.
 
    ```
    {"event":"moves","moves":[{"id":"bluefin","listing":"ublue-os/bluefin","noListing":"",
