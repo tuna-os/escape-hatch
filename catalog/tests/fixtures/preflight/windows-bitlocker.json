@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "platform": "windows",
+  "checks": [
+    {"id": "esp-space", "status": "pass"},
+    {"id": "disk-space", "status": "pass"},
+    {"id": "encryption", "status": "warn", "reason": "BitLocker is on. Save the recovery key somewhere other than this PC first."},
+    {"id": "secure-boot", "status": "pass"},
+    {"id": "architecture", "status": "pass"},
+    {"id": "ram", "status": "pass"},
+    {"id": "network", "status": "pass"},
+    {"id": "wifi", "status": "unknown", "reason": "The known-issue data is not published yet.", "alternative": {"action": "usb-try", "text": "Start the system from a USB stick and try it first."}, "acknowledged": true},
+    {"id": "gpu", "status": "unknown", "reason": "The known-issue data is not published yet.", "alternative": {"action": "usb-try", "text": "Start the system from a USB stick and try it first."}, "acknowledged": true}
+  ],
+  "backup": {
+    "state": "confirmed",
+    "what": [
+      "Documents and photos"
+    ],
+    "where": "An external drive",
+    "verification": "Opened files from the copy"
+  },
+  "summary": {
+    "willChange": [
+      "Drive C: gets smaller, and the PC gets a Linux boot entry."
+    ],
+    "kept": [
+      "Windows and your files"
+    ],
+    "goBack": [
+      "Choose Windows in the boot menu."
+    ],
+    "powerLoss": "Fixture text: what a power loss does is unproven."
+  },
+  "verdict": "ready"
+}

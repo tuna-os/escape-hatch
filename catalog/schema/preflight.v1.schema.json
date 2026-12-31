@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Escape Hatch preflight result, version 1 (docs/adr/0003)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "platform", "checks", "backup", "summary", "verdict"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "platform": {"enum": ["windows", "macos", "linux"]},
+    "checks": {"type": "array", "items": {"$ref": "#/$defs/check"}},
+    "backup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state"],
+      "properties": {
+        "state": {"enum": ["confirmed", "waived", "not-answered"]},
+        "what": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 1},
+        "where": {"type": "string", "pattern": "\\S"},
+        "verification": {"type": "string", "pattern": "\\S"},
+        "consequence": {"type": "string", "pattern": "\\S"}
+      },
+      "allOf": [
+        {
+          "if": {"required": ["state"], "properties": {"state": {"enum": ["confirmed"]}}},
+          "then": {"required": ["what", "where", "verification"]}
+        },
+        {
+          "if": {"required": ["state"], "properties": {"state": {"enum": ["waived"]}}},
+          "then": {"required": ["consequence"]}
+        }
+      ]
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["willChange", "kept", "goBack", "powerLoss"],
+      "properties": {
+        "willChange": {
+          "type": "array",
+          "items": {"type": "string", "pattern": "\\S"},
+          "minItems": 1
+        },
+        "kept": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 1},
+        "goBack": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 1},
+        "powerLoss": {"type": "string", "pattern": "\\S"}
+      }
+    },
+    "verdict": {"enum": ["ready", "blocked"]}
+  },
+  "allOf": [
+    {
+      "if": {"required": ["verdict"], "properties": {"verdict": {"enum": ["ready"]}}},
+      "then": {
+        "properties": {
+          "checks": {
+            "items": {
+              "anyOf": [
+                {"properties": {"status": {"enum": ["pass", "warn"]}}},
+                {
+                  "required": ["acknowledged"],
+                  "properties": {
+                    "id": {"enum": ["wifi", "gpu"]},
+                    "status": {"const": "unknown"},
+                    "acknowledged": {"const": true}
+                  }
+                }
+              ]
+            },
+            "allOf": [
+              {"contains": {"required": ["id"], "properties": {"id": {"const": "esp-space"}}}},
+              {"contains": {"required": ["id"], "properties": {"id": {"const": "disk-space"}}}},
+              {"contains": {"required": ["id"], "properties": {"id": {"const": "encryption"}}}},
+              {"contains": {"required": ["id"], "properties": {"id": {"const": "secure-boot"}}}},
+              {"contains": {"required": ["id"], "properties": {"id": {"const": "architecture"}}}},
+              {"contains": {"required": ["id"], "properties": {"id": {"const": "ram"}}}},
+              {"contains": {"required": ["id"], "properties": {"id": {"const": "network"}}}},
+              {"contains": {"required": ["id"], "properties": {"id": {"const": "wifi"}}}},
+              {"contains": {"required": ["id"], "properties": {"id": {"const": "gpu"}}}}
+            ]
+          },
+          "backup": {"properties": {"state": {"enum": ["confirmed", "waived"]}}}
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "status"],
+      "properties": {
+        "id": {
+          "enum": [
+            "esp-space",
+            "disk-space",
+            "encryption",
+            "secure-boot",
+            "architecture",
+            "ram",
+            "network",
+            "wifi",
+            "gpu",
+            "firmware",
+            "power",
+            "system-state"
+          ]
+        },
+        "status": {"enum": ["pass", "warn", "block", "unknown"]},
+        "reason": {"type": "string", "pattern": "\\S"},
+        "alternative": {"$ref": "#/$defs/alternative"},
+        "acknowledged": {"type": "boolean"}
+      },
+      "allOf": [
+        {
+          "if": {"required": ["status"], "properties": {"status": {"enum": ["warn"]}}},
+          "then": {"required": ["reason"]}
+        },
+        {
+          "if": {"required": ["status"], "properties": {"status": {"enum": ["block", "unknown"]}}},
+          "then": {"required": ["reason", "alternative"]}
+        }
+      ]
+    },
+    "alternative": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action", "text"],
+      "properties": {
+        "action": {"enum": ["usb-try", "other-desktop", "other-image", "fix-and-retry", "stop"]},
+        "text": {"type": "string", "pattern": "\\S"}
+      }
+    }
+  }
+}

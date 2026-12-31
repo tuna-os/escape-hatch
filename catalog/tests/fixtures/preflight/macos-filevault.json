@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "platform": "macos",
+  "checks": [
+    {"id": "esp-space", "status": "pass"},
+    {"id": "disk-space", "status": "pass"},
+    {"id": "encryption", "status": "warn", "reason": "FileVault is on. Keep the FileVault recovery key; the new system is encrypted too."},
+    {"id": "secure-boot", "status": "warn", "reason": "You approve a lower startup security for the new system in macOS Recovery."},
+    {"id": "architecture", "status": "pass"},
+    {"id": "ram", "status": "pass"},
+    {"id": "network", "status": "pass"},
+    {"id": "wifi", "status": "unknown", "reason": "The known-issue data is not published yet.", "alternative": {"action": "usb-try", "text": "Start the system from a USB stick and try it first."}, "acknowledged": true},
+    {"id": "gpu", "status": "unknown", "reason": "The known-issue data is not published yet.", "alternative": {"action": "usb-try", "text": "Start the system from a USB stick and try it first."}, "acknowledged": true}
+  ],
+  "backup": {
+    "state": "confirmed",
+    "what": [
+      "Documents and photos"
+    ],
+    "where": "An external drive",
+    "verification": "Opened files from the copy"
+  },
+  "summary": {
+    "willChange": [
+      "The macOS volume gets smaller, and Linux is added beside it."
+    ],
+    "kept": [
+      "macOS and your files"
+    ],
+    "goBack": [
+      "Hold the power button and choose macOS."
+    ],
+    "powerLoss": "Fixture text: what a power loss does is unproven."
+  },
+  "verdict": "ready"
+}
