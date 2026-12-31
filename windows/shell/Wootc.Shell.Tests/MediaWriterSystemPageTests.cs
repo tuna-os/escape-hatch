@@ -9,10 +9,14 @@ namespace Wootc.Shell.Tests;
 public sealed class MediaWriterSystemPageTests
 {
     private static readonly BrandColor White = new(255, 255, 255);
-    private static readonly BrandColor DarkGround = new(51, 51, 51);
+    // The link's ground is the window's card while the pointer is over the
+    // link: WinUI's card and subtle fills over #f3f3f3 and #202020.
+    private static readonly BrandColor LightSurface = new(240, 240, 240);
+    private static readonly BrandColor DarkSurface = new(53, 53, 53);
 
     [Theory]
     [InlineData("#3550ec")]
+    [InlineData("#4a89a8")]
     [InlineData("#fff200")]
     [InlineData("#000000")]
     [InlineData("#ffffff")]
@@ -21,7 +25,7 @@ public sealed class MediaWriterSystemPageTests
         foreach (bool dark in new[] { false, true })
         {
             var look = ImageLook.PageLook(color, dark, highContrast: false)!.Value;
-            Assert.True(BrandColor.Contrast(look.Link, dark ? DarkGround : White) >= BrandTheme.BodyContrast, $"link {color} dark={dark}");
+            Assert.True(BrandColor.Contrast(look.Link, dark ? DarkSurface : LightSurface) >= BrandTheme.BodyContrast, $"link {color} dark={dark}");
             Assert.True(BrandColor.Contrast(look.Button.Fill, look.Button.Label) >= BrandTheme.BodyContrast, $"button {color} dark={dark}");
             // The letter on the tile is white in both themes.
             Assert.True(BrandColor.Contrast(look.Tile, White) >= BrandTheme.BodyContrast, $"tile {color} dark={dark}");

@@ -62,15 +62,17 @@ public static class ImageLook
     }
 
     // The colours of a system's page in the USB writer (#945), or null to keep
-    // the window's own: no usable colour, or high contrast. The grounds and
-    // the shades are those of the Mac app (BrandLook.swift).
+    // the window's own: no usable colour, or high contrast. The shades move as
+    // in the Mac app (BrandLook.swift), but the link reads on this window's
+    // card while the pointer is over it, not on the Mac's white.
     public static PageColors? PageLook(string color, bool dark, bool highContrast)
     {
         if (highContrast || ColorOf(color) is not { } brand) return null;
         var white = new BrandColor(255, 255, 255);
-        var fill = Readable(brand, white, new BrandColor(0, 0, 0));
-        var link = dark ? Readable(brand, new BrandColor(51, 51, 51), white) : fill;
-        return new(AccentFor(brand, dark), link, fill);
+        var black = new BrandColor(0, 0, 0);
+        var tile = Readable(brand, white, black);
+        var link = dark ? Readable(brand, new BrandColor(53, 53, 53), white) : Readable(brand, new BrandColor(240, 240, 240), black);
+        return new(AccentFor(brand, dark), link, tile);
     }
 
     // The colour, moved toward black or white until it reads on the ground.

@@ -295,8 +295,9 @@ logo, the name, the summary, **For a Different Computer**, the tag, the version,
 the computer type, the desktop, the base, the variant note and the link to the
 screenshots. The computer type is always **Intel or AMD PC** (#946). The
 system's colour from its listing is on **Continue**, on the screenshots link and
-on the tile behind the letter (`ImageLook.PageLook`). Each shade reads at 4.5:1
-in light and dark. With no colour, a refused value or high contrast, the page
+on the tile behind the letter (`ImageLook.PageLook`). In light and dark, the
+button label and the letter read at 4.5:1 on their shade. The link reads at 4.5:1
+on the page's card, also while the pointer is over it. With no colour, a refused value or high contrast, the page
 keeps the window's colours. These colours and this layout are not yet proven on
 Windows. **Continue** checks who signed it, and only then makes it the installer
 image. An organization or a brand that limits the systems gets no list. An ARM
