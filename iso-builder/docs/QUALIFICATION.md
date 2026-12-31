@@ -206,8 +206,17 @@ The `full-<slug>-diag` artifact holds the result:
 | --- | --- |
 | `TUNAOS_LUKS_E2E_TPM_AUTOUNLOCK_CONFIRMED` | proven: the disk unlocked |
 | `TUNAOS_LUKS_E2E_TPM_AUTOUNLOCK_FAILED reason=qemu-launch` | not run: the last start never ran |
-| `TUNAOS_LUKS_E2E_TPM_AUTOUNLOCK_FAILED` with another `reason` | the disk did not unlock (a red run, and a valid result) |
-| neither line | not run: the run stopped before the last start |
+| `TUNAOS_LUKS_E2E_TPM_AUTOUNLOCK_FAILED reason=passphrase-still-required` | proven: the disk did not unlock (a red run, and a valid result) |
+| `TUNAOS_LUKS_E2E_TPM_AUTOUNLOCK_FAILED reason=timeout` | unproven: inconclusive, see below |
+| neither line | unproven: the run stopped without a result |
+
+`reason=timeout` means that the harness saw no login and no passphrase prompt
+that it knows. QEMU can exit, or the guest can hang or be too slow, before or
+after the unlock. Read `installed-tpm-autounlock-serial.log` in the same
+artifact. Record "did not unlock" only if it shows that the disk asked for a
+passphrase.
+
+With neither line, the last start did not run, or the run stopped during it.
 
 Record the run id, the image and installer digests from the
 `browser-evidence-<slug>-*` artifact, and the result here.
