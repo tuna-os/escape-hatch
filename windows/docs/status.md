@@ -109,10 +109,29 @@ logs record:
 
 That run did not boot the prepared disk. The job now boots it after a pass, with
 the QEMU arguments the app uses but no display, and keeps pictures of the guest
-screen for 10 minutes. This boot is not run until a run id is here. Its
+screen for 10 minutes. This boot is not run until a run id of a boot is here. Its
 `captured` outcome says only that QEMU stayed up and wrote pictures. A picture
 from a hidden VM is not proof of a desktop in a window on Windows, and no
 desktop is claimed until someone has looked at one.
+
+Run `52904176467` (attempt 1) is the first run of the job with the boot step.
+Its preparation failed, so the boot did not run. The receipt and helper logs
+record:
+
+| Observable | Result |
+|---|---|
+| Outcome and detail | `failed`; `builder did not supply one completed, successful installation receipt` |
+| Boot outcome and detail | `not run`; no detail |
+| Elapsed time | preparation 138 seconds; no boot time |
+| Boot pictures | 0 |
+| Peak disk use | target 0 bytes, scratch 6,770,196,480 bytes |
+| Serial log | the image was pulled; in `bootc install`: `Fatal glibc error: CPU does not support x86-64-v3` |
+
+The passing run used the same image and accelerator. The logs of both runs do
+not show the CPU of the runner or of the guest, so why one guest lacked
+x86-64-v3 is unproven. The helper now writes the guest CPU and its missing
+x86-64-v3 flags to the serial log, and the receipt names the runner CPU and that
+guest report. These diagnostics are not run on Windows.
 
 In run `52884018335`, that job stopped with a harness error: QEMU exited before
 the guest started. The helper's arguments used `-drive serial=`, which QEMU no
