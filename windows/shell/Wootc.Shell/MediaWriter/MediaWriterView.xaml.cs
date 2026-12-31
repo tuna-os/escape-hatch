@@ -1,6 +1,8 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Wootc.Shell.Core;
 using Wootc.Shell.Core.MediaWriter;
 using XamlImage = Microsoft.UI.Xaml.Controls.Image;
 
@@ -19,6 +21,7 @@ public sealed partial class MediaWriterView : UserControl
     private IReadOnlyList<Listing>? shownDesktops;
     private Listing? shownListing;
     private bool checkingListing;
+    private readonly bool highContrast = new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast;
 
     public MediaWriterView()
     {
@@ -36,7 +39,10 @@ public sealed partial class MediaWriterView : UserControl
         AutomationProperties.SetName(WriterDesktopChoice, MediaWriterText.PickDesktop);
         WriterNoMatch.Text = MediaWriterText.PickNoMatch;
         WriterPickSource.Content = MediaWriterText.PickSource;
-        WriterVersionChoice.Header = MediaWriterText.VersionLabel;
+        WriterVersionLabel.Text = MediaWriterText.VersionLabel;
+        WriterSystemComputer.Text = MediaWriterText.ForOtherComputer;
+        // A logo takes the letter's place, and the tile behind it.
+        WriterSystemLetter.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => ShowTile());
         AutomationProperties.SetName(WriterVersionChoice, MediaWriterText.VersionLabel);
         WriterSystemScreenshots.Content = MediaWriterText.SeeScreenshots;
         // The logos are chosen per theme.
@@ -262,6 +268,7 @@ public sealed partial class MediaWriterView : UserControl
 
     private void RenderPage(IReadOnlyList<Listing> listings, Listing listing)
     {
+        WriterSystemFamily.Text = listing.FamilyName;
         WriterSystemName.Text = listing.Name;
         WriterSystemSummary.Text = listing.Summary;
         WriterSystemTag.Text = MediaWriterText.ListingTag(listing);
@@ -270,8 +277,9 @@ public sealed partial class MediaWriterView : UserControl
             .Select(version => new CatalogLabel(version.Id, version.Variant.Length == 0 ? MediaWriterText.StandardVersion : version.Variant)).ToArray();
         WriterVersionChoice.ItemsSource = versions;
         WriterVersionChoice.SelectedItem = versions.FirstOrDefault(version => version.Id == listing.Id);
-        WriterVersionChoice.Visibility = versions.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
-        WriterSystemFacts.Text = $"{MediaWriterText.DesktopLabel}: {listing.DesktopName}{Environment.NewLine}{MediaWriterText.BaseLabel}: {listing.Base}";
+        WriterVersionRow.Visibility = versions.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
+        WriterSystemFacts.Children.Clear();
+        foreach (var (label, value) in MediaWriterText.PageFacts(listing)) WriterSystemFacts.Children.Add(Fact(label, value));
         WriterSystemNote.Text = listing.VariantNote;
         WriterSystemNote.Visibility = listing.VariantNote.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         WriterSystemScreenshots.NavigateUri = listing.Page;
@@ -279,7 +287,60 @@ public sealed partial class MediaWriterView : UserControl
         WriterSystemLetter.Visibility = Visibility.Visible;
         WriterSystemLogo.Source = null;
         WriterSystemLogo.Visibility = Visibility.Collapsed;
+        ApplyPageLook(listing);
         ShowLogo?.Invoke(WriterSystemLogo, WriterSystemLetter, listing);
+    }
+
+    private Grid Fact(string label, string value)
+    {
+        var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(0, 8, 0, 8) };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var words = new TextBlock { Text = value, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Right, Opacity = highContrast ? 1 : 0.8 };
+        Grid.SetColumn(words, 1);
+        row.Children.Add(new TextBlock { Text = label });
+        row.Children.Add(words);
+        return row;
+    }
+
+    // The system's own colour on the Continue button, the screenshots link and
+    // the letter's tile. With none, the window's accent stays.
+    private void ApplyPageLook(Listing listing)
+    {
+        var look = ImageLook.PageLook(listing.Color, ActualTheme == ElementTheme.Dark, highContrast);
+        static SolidColorBrush Brush(BrandColor c) => new(Microsoft.UI.ColorHelper.FromArgb(255, c.R, c.G, c.B));
+        static void Set(Control control, string key, BrandColor? color)
+        {
+            if (color is { } chosen) control.Resources[key] = Brush(chosen);
+            else control.Resources.Remove(key);
+        }
+        foreach (string part in new[] { "Background", "BorderBrush" })
+        {
+            Set(WriterSystemContinueButton, "AccentButton" + part, look?.Button.Fill);
+            Set(WriterSystemContinueButton, $"AccentButton{part}PointerOver", look?.Button.PointerOver);
+            Set(WriterSystemContinueButton, $"AccentButton{part}Pressed", look?.Button.Pressed);
+        }
+        foreach (string state in new[] { "", "PointerOver", "Pressed" })
+        {
+            Set(WriterSystemContinueButton, "AccentButtonForeground" + state, look?.Button.Label);
+            Set(WriterSystemScreenshots, "HyperlinkButtonForeground" + state, look?.Link);
+        }
+        // Controls read theme resources when the theme changes.
+        foreach (var control in new Control[] { WriterSystemContinueButton, WriterSystemScreenshots })
+        {
+            control.RequestedTheme = ActualTheme == ElementTheme.Dark ? ElementTheme.Light : ElementTheme.Dark;
+            control.RequestedTheme = ElementTheme.Default;
+        }
+        WriterSystemTile.Fill = look is { } colors ? Brush(colors.Tile) : null;
+        ShowTile();
+    }
+
+    private void ShowTile()
+    {
+        bool tile = WriterSystemTile.Fill is not null && WriterSystemLetter.Visibility == Visibility.Visible;
+        WriterSystemTile.Visibility = tile ? Visibility.Visible : Visibility.Collapsed;
+        if (tile) WriterSystemLetter.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
+        else WriterSystemLetter.ClearValue(TextBlock.ForegroundProperty);
     }
 
     private static string Letter(Listing listing) => listing.Name.Length == 0 ? "" : listing.Name[..1].ToUpperInvariant();

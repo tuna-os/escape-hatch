@@ -290,7 +290,15 @@ end of the page, leads back to the move, where the move is allowed.
 Under **For a Different Computer**, below the USB stick step, the writer lists
 the desktops of the Bootables catalog, grouped by project, with a search box and
 a desktop filter, as the Mac app does (#945). A picked system has a page with its
-versions. **Continue** checks who signed it, and only then makes it the installer
+versions. The page has the content and words of the Mac page: the project, the
+logo, the name, the summary, **For a Different Computer**, the tag, the version,
+the computer type, the desktop, the base, the variant note and the link to the
+screenshots. The computer type is always **Intel or AMD PC** (#946). The
+system's colour from its listing is on **Continue**, on the screenshots link and
+on the tile behind the letter (`ImageLook.PageLook`). Each shade reads at 4.5:1
+in light and dark. With no colour, a refused value or high contrast, the page
+keeps the window's colours. These colours and this layout are not yet proven on
+Windows. **Continue** checks who signed it, and only then makes it the installer
 image. An organization or a brand that limits the systems gets no list. An ARM
 PC gets no list either and refuses a `bootables` link. Some of these systems
 have an `arm64` build, but the Windows writer cannot make a stick from it yet
@@ -545,7 +553,7 @@ The screens are `startup` (the mode page), `system`, `apps`, `account`, `review`
 `install-failed` (the install stopped with an error, with ✖ at the failed step and Back in place of Cancel),
 `writer` and `writer-untested` (the USB installer, with a tested and an untested
 image), `usb-start`, `usb-choose`, `usb-this-computer`, `usb-systems` (the Bootables
-list), `usb-confirm`, `usb-building`,
+list), `usb-system` (the page of one system), `usb-confirm`, `usb-building`,
 `usb-writing` and `usb-done` (a whole USB write), `interrupted` (with Details open),
 `manage`, `manage-uninstall-confirm`, `linux-window` (the manage page with
 `WOOTC_EXPERIMENTAL_VM=1`), `recovery` and

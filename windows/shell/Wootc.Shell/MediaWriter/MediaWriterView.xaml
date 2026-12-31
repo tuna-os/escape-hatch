@@ -40,19 +40,33 @@
         </StackPanel>
         <StackPanel x:Name="WriterSystemPage" Visibility="Collapsed" Spacing="8">
           <Button x:Name="WriterSystemBackButton" Content="Back" Click="SystemBack_Click" AutomationProperties.AutomationId="WriterSystemBack" />
-          <Grid Width="96" Height="96" HorizontalAlignment="Left" AutomationProperties.AccessibilityView="Raw">
+          <TextBlock x:Name="WriterSystemFamily" HorizontalAlignment="Center" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="WriterSystemFamily" />
+          <Grid Width="96" Height="96" HorizontalAlignment="Center" AutomationProperties.AccessibilityView="Raw">
+            <Ellipse x:Name="WriterSystemTile" Visibility="Collapsed" AutomationProperties.AccessibilityView="Raw" />
             <TextBlock x:Name="WriterSystemLetter" Style="{StaticResource TitleTextBlockStyle}" HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
             <Image x:Name="WriterSystemLogo" Visibility="Collapsed" AutomationProperties.AccessibilityView="Raw" />
           </Grid>
-          <TextBlock x:Name="WriterSystemName" Style="{StaticResource SubtitleTextBlockStyle}" TextWrapping="Wrap" AutomationProperties.AutomationId="WriterSystemName" AutomationProperties.HeadingLevel="Level3" />
-          <TextBlock x:Name="WriterSystemSummary" TextWrapping="Wrap" />
-          <TextBlock x:Name="WriterSystemTag" Style="{StaticResource BodyStrongTextBlockStyle}" AutomationProperties.AutomationId="WriterSystemTag" />
-          <ComboBox x:Name="WriterVersionChoice" DisplayMemberPath="Label" SelectionChanged="VersionChoice_SelectionChanged" AutomationProperties.AutomationId="WriterVersionChoice" />
-          <TextBlock x:Name="WriterSystemFacts" TextWrapping="Wrap" AutomationProperties.AutomationId="WriterSystemFacts" />
-          <TextBlock x:Name="WriterSystemNote" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-          <HyperlinkButton x:Name="WriterSystemScreenshots" AutomationProperties.AutomationId="WriterSystemScreenshots" />
-          <Button x:Name="WriterSystemContinueButton" Content="Continue" Style="{StaticResource AccentButtonStyle}" Click="SystemContinue_Click" AutomationProperties.AutomationId="WriterSystemContinue" />
-          <TextBlock x:Name="WriterSystemStatus" TextWrapping="Wrap" AutomationProperties.AutomationId="WriterSystemStatus" AutomationProperties.LiveSetting="Polite" />
+          <TextBlock x:Name="WriterSystemName" Style="{StaticResource TitleTextBlockStyle}" HorizontalAlignment="Center" HorizontalTextAlignment="Center" TextWrapping="Wrap" AutomationProperties.AutomationId="WriterSystemName" AutomationProperties.HeadingLevel="Level3" />
+          <TextBlock x:Name="WriterSystemSummary" HorizontalAlignment="Center" HorizontalTextAlignment="Center" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+          <TextBlock x:Name="WriterSystemComputer" HorizontalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+          <TextBlock x:Name="WriterSystemTag" HorizontalAlignment="Center" Style="{StaticResource BodyStrongTextBlockStyle}" AutomationProperties.AutomationId="WriterSystemTag" />
+          <Border Padding="16,4" CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+            <StackPanel>
+              <Grid x:Name="WriterVersionRow" ColumnSpacing="12" Padding="0,4">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="WriterVersionLabel" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+                <ComboBox x:Name="WriterVersionChoice" Grid.Column="1" HorizontalAlignment="Right" DisplayMemberPath="Label" SelectionChanged="VersionChoice_SelectionChanged" AutomationProperties.AutomationId="WriterVersionChoice" />
+              </Grid>
+              <StackPanel x:Name="WriterSystemFacts" />
+            </StackPanel>
+          </Border>
+          <TextBlock x:Name="WriterSystemNote" HorizontalAlignment="Center" HorizontalTextAlignment="Center" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+          <HyperlinkButton x:Name="WriterSystemScreenshots" HorizontalAlignment="Center" AutomationProperties.AutomationId="WriterSystemScreenshots" />
+          <Button x:Name="WriterSystemContinueButton" Content="Continue" Style="{StaticResource AccentButtonStyle}" Click="SystemContinue_Click" HorizontalAlignment="Center" AutomationProperties.AutomationId="WriterSystemContinue" />
+          <TextBlock x:Name="WriterSystemStatus" HorizontalAlignment="Center" TextWrapping="Wrap" AutomationProperties.AutomationId="WriterSystemStatus" AutomationProperties.LiveSetting="Polite" />
         </StackPanel>
       </StackPanel>
 
