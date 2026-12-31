@@ -55,6 +55,14 @@ jobs:
       filters: |
         actionlint:
           - '.github/**'
+          # The files that docs/interruption-matrix.json names.
+          - 'bootc-migrate/tests/run-e2e.sh'
+          - 'docs/interruption-matrix.json'
+          - 'docs/interruption-matrix.md'
+          - 'macos/macos-app/Bootsahi/Tests/BootsahiTests/WriteFlowControllerTests.swift'
+          - 'windows/app/boot_txn_test.go'
+          - 'windows/payload/graduate/graduate_test.go'
+          - 'windows/tests/e2e/matrix.tsv'
         actions-security:
           - '.github/**'
           - '**/.github/**'
