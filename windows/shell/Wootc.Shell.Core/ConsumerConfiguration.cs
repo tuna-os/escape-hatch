@@ -17,7 +17,10 @@ public sealed record ConfigurationImage(string Id, string Name, string ImageRef,
     // The boot stack: "Replace Windows" depends on it (OffersReplaceWindows).
     bool ComposeFs = false, string Bootloader = "",
     // The Bootables OWNER/ID: links and policy take it where they take Id.
-    string Listing = "")
+    string Listing = "",
+    // From the helper's `moves` (MoveListings): the Bootables name of a system
+    // that is not TunaOS, and whether its project calls it a preview. Display only.
+    string ListedName = "", bool Preview = false)
 {
     // An image without a listing is never named by an empty value.
     public bool IsNamedBy(string name) => name.Length != 0 && (name == Id || name == Listing);
@@ -218,6 +221,20 @@ public sealed class ConsumerConfiguration
         profileAccounts = null;
         ProfileWarnings = Array.Empty<string>();
         ResolveLink();
+    }
+
+    // The Bootables listings arrived, possibly after the list was shown. Only
+    // how systems look changes: the selected and linked ones stay. False when
+    // nothing changed.
+    public bool ApplyMoves(IReadOnlyList<HelperMove> moves)
+    {
+        if (catalogue is null) return false;
+        var images = MoveListings.Overlay(catalogue.Images, moves);
+        if (images.SequenceEqual(catalogue.Images)) return false;
+        catalogue = catalogue with { Images = images };
+        selected = images.FirstOrDefault(image => image.Id == selected?.Id);
+        LinkedImage = images.FirstOrDefault(image => image.Id == LinkedImage?.Id);
+        return true;
     }
 
     // A migrate link: remember the image, and resolve it to an offered image
