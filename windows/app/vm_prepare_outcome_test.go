@@ -55,6 +55,36 @@ func TestVMLogTail(t *testing.T) {
 	}
 }
 
+// vmGuestCPU is the CPU that the helper reported in its serial log. The line is
+// written before the pull, so the log tail usually does not reach it.
+func vmGuestCPU(serialPath string) string {
+	data, err := os.ReadFile(serialPath)
+	if err != nil {
+		return ""
+	}
+	_, report, found := strings.Cut(string(data), "wootc-builder: cpu=")
+	if !found {
+		return ""
+	}
+	report, _, _ = strings.Cut(report, "\n")
+	return "cpu=" + strings.TrimSpace(report)
+}
+
+func TestVMGuestCPU(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "serial.log")
+	if got := vmGuestCPU(path); got != "" {
+		t.Fatalf("CPU of an absent log = %q", got)
+	}
+	// The line is far from the end after a long pull, and the console adds CR.
+	content := "boot\r\nwootc-builder: cpu=Example CPU x86-64-v3-missing=avx2\r\n" + strings.Repeat("x\r\n", vmLogTailBytes)
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := vmGuestCPU(path), "cpu=Example CPU x86-64-v3-missing=avx2"; got != want {
+		t.Fatalf("guest CPU = %q, want %q", got, want)
+	}
+}
+
 func TestVMPrepareOutcome(t *testing.T) {
 	exit := fmt.Errorf("VM preparation did not complete: %w", &exec.ExitError{})
 	absent := (*string)(nil)

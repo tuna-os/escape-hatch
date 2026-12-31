@@ -108,6 +108,8 @@ func TestVMPrepareRealHelperWHPX(t *testing.T) {
 		"boot_outcome": "not run",
 		// The runner's processor: hosted runners do not all have the same one.
 		"host_cpu": os.Getenv("PROCESSOR_IDENTIFIER"),
+		// The processor that the accelerator gave the helper's guest.
+		"guest_cpu": vmGuestCPU(logs + "-serial.log"),
 	}
 	writeReceipt := func() []byte {
 		data, err := json.MarshalIndent(receipt, "", "  ")

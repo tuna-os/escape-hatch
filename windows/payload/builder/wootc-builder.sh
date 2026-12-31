@@ -229,7 +229,7 @@ report_cpu() {
         /^model name/ && model == "" { model = $0; sub(/^[^:]*: */, "", model) }
         /^flags/ && !seen { seen = 1; for (i = 3; i <= NF; i++) has[$i] = 1 }
         END {
-            n = split("cx16 lahf_lm popcnt sse4_1 sse4_2 ssse3 avx avx2 bmi1 bmi2 f16c fma abm movbe xsave", need, " ")
+            n = split("cx16 lahf_lm popcnt pni sse4_1 sse4_2 ssse3 avx avx2 bmi1 bmi2 f16c fma abm movbe xsave", need, " ")
             for (i = 1; i <= n; i++) if (!(need[i] in has)) missing = missing (missing == "" ? "" : ",") need[i]
             if (!seen) missing = "unknown"
             printf "wootc-builder: cpu=%s x86-64-v3-missing=%s\n", (model == "" ? "unknown" : model), (missing == "" ? "none" : missing)

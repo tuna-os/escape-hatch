@@ -130,8 +130,8 @@ record:
 The passing run used the same image and accelerator. The logs of both runs do
 not show the CPU of the runner or of the guest, so why one guest lacked
 x86-64-v3 is unproven. The helper now writes the guest CPU and its missing
-x86-64-v3 flags to the serial log, and the receipt names the runner CPU. These
-diagnostics are not run on Windows.
+x86-64-v3 flags to the serial log, and the receipt names the runner CPU and that
+guest report. These diagnostics are not run on Windows.
 
 In run `52884018335`, that job stopped with a harness error: QEMU exited before
 the guest started. The helper's arguments used `-drive serial=`, which QEMU no
