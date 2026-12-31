@@ -14,7 +14,7 @@ require (
 	github.com/sigstore/sigstore-go v1.4.2
 	github.com/tuna-os/iso-builder/safedrives v0.0.0-20261230213653-7852c0756666
 	github.com/tuna-os/media-writer/catalog v0.0.0
-	github.com/tuna-os/tacklebox v0.2.1-0.20261231074446-f4e59cbce0c2
+	github.com/tuna-os/tacklebox v0.2.1-0.20261231085920-d42a18ae6671
 	golang.org/x/sys v0.51.0
 	google.golang.org/protobuf v1.36.12
 	howett.net/plist v1.0.1
