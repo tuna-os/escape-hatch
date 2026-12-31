@@ -523,7 +523,7 @@ The screens are `startup` (the mode page), `system`, `apps`, `account`, `review`
 `done-restart-failed` (the gallery refuses the restart),
 `install-failed` (the install stopped with an error, with ✖ at the failed step and Back in place of Cancel),
 `writer` and `writer-untested` (the USB installer, with a tested and an untested
-image), `usb-choose`, `usb-this-computer`, `usb-confirm`, `usb-building`,
+image), `usb-start`, `usb-choose`, `usb-this-computer`, `usb-confirm`, `usb-building`,
 `usb-writing` and `usb-done` (a whole USB write), `interrupted` (with Details open),
 `manage`, `manage-uninstall-confirm`, `linux-window` (the manage page with
 `WOOTC_EXPERIMENTAL_VM=1`), `recovery` and

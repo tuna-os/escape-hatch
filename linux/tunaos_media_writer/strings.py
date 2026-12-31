@@ -9,9 +9,13 @@ texts take the name of that system (flow.Source.os_name, migrate.Offer.title).
 """
 
 import gettext
+from typing import NamedTuple
 
-# The three switch modes, the same words as the Windows and macOS apps.
-from .switch_strings import SWITCH_MODE_TEXT  # noqa: F401
+# The words that the Windows and macOS apps share, from brand/strings.json:
+# the three switch modes, the start page and the two labels.
+from .switch_strings import (  # noqa: F401
+    MODE_MIGRATE, MODE_WRITE, NOT_TESTED, PREVIEW, START_TITLE, SWITCH_MODE_TEXT,
+)
 
 _translation = gettext.translation("tunaos-media-writer", fallback=True)
 _ = _translation.gettext
@@ -21,6 +25,40 @@ APP_NAME = _("Escape Hatch")
 # The system of the catalog on step 1. Not translated: it is a name.
 TUNAOS = "TunaOS"
 INSTALL_DOCS_URL = "https://tunaos.org/docs/intro"
+
+
+class MediumText(NamedTuple):
+    """The texts that say what the USB stick or file is for."""
+
+    save: str
+    save_dialog: str
+    building: str
+    packing: str  # the last build phase, "iso"
+    done_drive: str
+    done_file: str
+    failed: str
+
+
+INSTALLER_TEXT = MediumText(
+    save=_("Save the Installer as a File…"),
+    save_dialog=_("Save the installer file"),
+    building=_("Making the installer"),
+    packing=_("Making the installer file"),
+    done_drive=_("To install {name}, start your computer from the USB stick"),
+    done_file=_("The installer file is saved"),
+    failed=_("Could not make the installer"),
+)
+# A Bootables listing or the user's own image: the helper adds no installer.
+TRY_TEXT = MediumText(
+    save=_("Save the System as a File…"),
+    save_dialog=_("Save the system file"),
+    building=_("Making the system to try"),
+    packing=_("Making the system file"),
+    done_drive=_("To try {name}, start your computer from the USB stick"),
+    done_file=_("The system file is saved"),
+    failed=_("Could not make the system to try"),
+)
+TRY_ONLY = _("This starts the system so that you can try it. It may have no installer.")
 
 # An organization's settings (policy.py)
 TURNED_OFF = _("Turned off by your organization.")
@@ -35,11 +73,8 @@ CHOOSE_TITLE = _("Choose your desktop")
 CHOOSE_DESCRIPTION = _("Pick how your computer should look and feel")
 BASE_GROUP = _("System")
 BASE_ROW = _("Based on")
-# Next to a system that no test has installed.
-NOT_TESTED = _("Not tested")
-# Next to a system that its own project calls a preview.
-PREVIEW = _("Preview")
-BASE_NOT_TESTED = _("{base} (not tested)")
+# NOT_TESTED shows next to a system that no test has installed, PREVIEW next
+# to a system that its own project calls a preview.
 TESTED_ON = _("Test results from {date}")
 CONTINUE = _("Continue")
 # A menu item: a file that iso.tunaos.org saves with the choices made there.
@@ -98,9 +133,7 @@ DRIVE_TOO_SMALL = _("Too small: {name} needs {size}")
 # "github.com/canonical/ubuntu-core-desktop" is the place.
 SYSTEM_IMAGE = _("The {name} installer comes from {place}. The app compares it with the checksum that the project publishes.")
 SAVE_GROUP = _("Or")
-SAVE_ISO = _("Save the Installer as a File…")
 SAVE_ISO_SUBTITLE = _("An ISO file. Write it to a USB stick later with a different app.")
-SAVE_DIALOG_TITLE = _("Save the installer file")
 ERASE_HEADING = _("Erase {name} ({size})?")
 ERASE_BODY = _("Everything on it will be deleted.")
 ERASE_BODY_CONTENTS = _("{summary}. Everything on it will be deleted.")
@@ -123,6 +156,12 @@ DRIVE_CONTAINS_NOTHING = _("contains no files")
 DRIVE_CONTAINS_ONE = _("contains {first}")
 
 
+def base_not_tested(base: str) -> str:
+    """A choice in the base picker that no test has installed, with the shared
+    label in lower case."""
+    return _("{base} ({label})").format(base=base, label=NOT_TESTED.lower())
+
+
 def drive_contains_more(first: str, others: int) -> str:
     return ngettext("contains {first} and {count} other item", "contains {first} and {count} other items",
                     others).format(first=first, count=others)
@@ -132,7 +171,6 @@ def drive_contains_more(first: str, others: int) -> str:
 STAGE_PREPARING = _("Getting ready")
 STAGE_DOWNLOADING = _("Downloading the system")
 STAGE_DOWNLOADING_NAMED = _("Downloading {name}")
-STAGE_BUILDING = _("Making the installer")
 STAGE_WAITING_PERMISSION = _("Waiting for permission")
 STAGE_WRITING = _("Writing to the USB stick")
 STAGE_VERIFYING = _("Checking the USB stick")
@@ -144,12 +182,12 @@ PART_WRITE = _("Write")
 PART_CHECK = _("Check")
 PART_DONE = _("Done")
 PART_NOW = _("Now")
+# The last phase, "iso", is MediumText.packing.
 BUILD_PHASES = {
     "unpack": _("Unpacking the system"),
     "overlay": _("Adding the live session"),
     "erofs": _("Packing the system"),
     "esp": _("Making the start-up files"),
-    "iso": _("Making the installer file"),
 }
 BUILD_HINT = _("This step can take 10 minutes or more")
 PROGRESS_KEEP_PLUGGED = _("Keep the USB stick plugged in until this finishes")
@@ -168,8 +206,6 @@ CANCELLED = _("Canceled")
 
 # Step 4: done
 DONE_DRIVE_TITLE = _("Your USB stick is ready")
-DONE_DRIVE_BODY = _("To install {name}, start your computer from the USB stick")
-DONE_FILE_TITLE = _("The installer file is saved")
 DONE_FILE_BODY = _("Saved to {path}")
 SHOW_IN_FILES = _("Show in Files")
 # Only after a TunaOS stick: the link goes to its guide.
@@ -177,6 +213,7 @@ INSTALL_DOCS = _("How to Install TunaOS")
 START_OVER = _("Make Another")
 
 # Errors
+# The title of "engine" is MediumText.failed.
 ERROR_TITLE = {
     # Before a system is picked, only the list of systems downloads.
     "network": _("Could not load the list of systems"),
@@ -186,7 +223,6 @@ ERROR_TITLE = {
     "verify-mismatch": _("The USB stick did not verify"),
     "image-mismatch": _("This system is being updated"),
     "image-changed": _("The image changed"),
-    "engine": _("Could not make the installer"),
     "usage": _("Something went wrong"),
 }
 ERROR_TITLE_FALLBACK = _("Something went wrong")
@@ -221,12 +257,9 @@ QUIT_KEEP = _("Keep Working")
 QUIT = _("Quit")
 
 # Start page: pick a mode
-START_TITLE = _("What would you like to do?")
-MODE_MIGRATE = _("Move This Computer to a New System")
 MODE_MIGRATE_SUBTITLE = _("Switch the system this computer runs. Your files stay.")
 # The header bar title of the move pages: short, so it fits at 360 px.
 MIGRATE_PAGE_TITLE = _("Move Computer")
-MODE_WRITE = _("Write a USB Installer")
 MODE_WRITE_SUBTITLE = _("Make a USB stick that installs a new system on any computer")
 BACK_TO_START = _("Back to the Start")
 
@@ -268,7 +301,7 @@ OFFER_CODE_NAME = _("Code name: {name}")
 OFFER_BASED_ON = _("Based on {base}")
 OFFER_PRODUCT_SUBTITLE = _("{desktop}, based on {base}")
 MIGRATE_NO_OFFERS = _("No Other Systems Available")
-MIGRATE_UNTESTED = _("Not tested")
+MIGRATE_UNTESTED = NOT_TESTED
 MIGRATE_UNTESTED_DESCRIPTION = _("No move from this app to these systems is proven for this kind of computer yet")
 # On a computer with an NVIDIA card (MigrateFlow.gpu_warning).
 MIGRATE_NO_NVIDIA_DRIVER = _("This computer has an NVIDIA graphics card, but this system has no NVIDIA driver. The desktop can be slow or fail to start.")

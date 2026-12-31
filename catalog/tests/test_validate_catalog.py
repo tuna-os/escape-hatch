@@ -323,3 +323,15 @@ def test_a_linux_result_names_its_kind_of_computer_and_its_run(doc):
 def test_an_incomplete_or_unknown_linux_result_is_rejected(doc, result):
     entry(doc, "bluefin")["platforms"]["linux"]["proven"] = [result]
     assert errors(doc)
+
+
+def test_offered_systems_are_never_called_experimental():
+    """An untested system reads "Not tested" (#941). The status value keeps the
+    word; no name or description a person reads has it."""
+    texts = {
+        (e["id"], where, key): block.get(key, "")
+        for e in CATALOG["entries"] if "held" not in e
+        for where, block in [("entry", e), *e["platforms"].items()]
+        for key in ("name", "description")
+    }
+    assert [k for k, v in texts.items() if "experimental" in v.lower()] == []
