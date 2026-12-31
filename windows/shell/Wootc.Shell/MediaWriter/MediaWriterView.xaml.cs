@@ -170,6 +170,10 @@ public sealed partial class MediaWriterView : UserControl
     {
         WriterSystemsPanel.Visibility = model.Listings.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         var picked = model.PickedListing;
+        // A link opens or closes a page on its own. Focus inside the part
+        // that goes away moves to the image, which names what is selected.
+        if (HoldsFocus(picked is null ? WriterSystemPage : WriterSystemList))
+            WriterImageChoice.Focus(FocusState.Programmatic);
         WriterSystemList.Visibility = picked is null ? Visibility.Visible : Visibility.Collapsed;
         WriterSystemPage.Visibility = picked is null ? Visibility.Collapsed : Visibility.Visible;
         if (!ReferenceEquals(shownDesktops, model.Listings))
@@ -188,6 +192,14 @@ public sealed partial class MediaWriterView : UserControl
             && model.SelectedImage?.Bootables?.Listing == picked.Id)
             WriterImageChoice.Focus(FocusState.Programmatic);
         checkingListing = model.CheckingListing;
+    }
+
+    private bool HoldsFocus(UIElement part)
+    {
+        if (part.Visibility != Visibility.Visible || XamlRoot is null) return false;
+        var element = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(XamlRoot) as DependencyObject;
+        while (element is not null && element != part) element = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(element);
+        return element is not null;
     }
 
     // Built again only when what it shows changes: a render per progress

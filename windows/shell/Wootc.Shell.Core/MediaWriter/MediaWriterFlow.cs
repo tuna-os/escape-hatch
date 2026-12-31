@@ -35,6 +35,10 @@ public sealed class MediaWriterFlow
     private int bootablesGeneration;
     // The running check was chosen in the list, not opened from a link.
     private bool checkingPicked;
+    // The open page is a link's, so a newer choice closes it.
+    private bool pageFromLink;
+    // A link passed before the list arrived; its page opens with the list.
+    private string? waitingPage;
     private readonly string bootablesRefusal;
     private readonly string systemsRefusal;
     private bool loadingCatalog;
@@ -160,7 +164,27 @@ public sealed class MediaWriterFlow
         var outcome = await helper.RunAsync(["listings"], false, _ => { }, CancellationToken.None);
         if (!outcome.Succeeded || outcome.Result is not HelperListings received) return;
         Listings = received.Listings;
+        // Only while the link's system is still the selected one.
+        if (waitingPage is { } wanted && SelectedImage?.Bootables?.Listing == wanted) OpenLinkPage(wanted);
+        waitingPage = null;
         Raise();
+    }
+
+    // The page of a link's system, as the Mac app opens it.
+    private void OpenLinkPage(string listing)
+    {
+        ListingProblem = "";
+        PickedListing = Listings.FirstOrDefault(candidate => candidate.Id == listing);
+        pageFromLink = PickedListing is not null;
+    }
+
+    private void CloseLinkPage()
+    {
+        waitingPage = null;
+        if (!pageFromLink) return;
+        pageFromLink = false;
+        PickedListing = null;
+        ListingProblem = "";
     }
 
     // Opens a system's page, changes its version, or goes back to the list
@@ -178,6 +202,7 @@ public sealed class MediaWriterFlow
         }
         ListingProblem = "";
         PickedListing = Listings.FirstOrDefault(listing => listing.Id == id);
+        pageFromLink = false;
         Raise();
     }
 
@@ -236,6 +261,7 @@ public sealed class MediaWriterFlow
     public void Preselect(string imageRef)
     {
         if (Screen == WriterScreen.Working) { Refuse(SelectedImage?.MayLackInstaller == true ? MediaWriterText.NoStickWhileWritingToTry : MediaWriterText.NoStickWhileWriting); return; }
+        CloseLinkPage();
         if (catalog is null)
         {
             // This choice is newer than a link still waiting for the catalog.
@@ -260,6 +286,7 @@ public sealed class MediaWriterFlow
     {
         // The newest link wins: a listing still being checked is dropped.
         StopBootablesCheck();
+        CloseLinkPage();
         if (request.Bootables.Length != 0) { LinkCheck = CheckBootablesAsync(request.Bootables); return; }
         if (request.System.Length != 0) { LinkCheck = CheckSystemAsync(request.System); return; }
         if (catalog!.Withheld.FirstOrDefault(candidate => candidate.Id == request.TargetId) is { } withheld)
@@ -329,6 +356,11 @@ public sealed class MediaWriterFlow
         var image = new WriterImage(id, name, target, new WriterBootables(listing, listed.Image, listed.Digest, signature.SignedBy, listed.Installer));
         Images = [.. Images.Where(candidate => candidate.TargetId != id), image];
         SelectedImage = image;
+        if (!picked)
+        {
+            if (Listings.Count == 0) waitingPage = listing;
+            else OpenLinkPage(listing);
+        }
         LinkRefused = false;
         LinkMessage = $"{(picked ? "Selected" : "Opened from a link:")} {name}, from Bootables. {MediaWriterText.BootablesSigner(image.Bootables!)}";
         ReturnToChoose();
@@ -396,6 +428,7 @@ public sealed class MediaWriterFlow
             LinkRefused = false;
             LinkMessage = "";
         }
+        if (chosen != SelectedImage) CloseLinkPage();
         SelectedImage = chosen;
         Raise();
     }
