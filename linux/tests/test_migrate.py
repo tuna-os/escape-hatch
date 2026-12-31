@@ -41,6 +41,8 @@ from tunaos_media_writer.migrate import (
     scan_progress,
 )
 from tunaos_media_writer.migrate_controller import MigrateController
+from tunaos_media_writer.policy import Policy
+from tunaos_media_writer.rules import Rules
 
 import fake_host
 
@@ -234,6 +236,25 @@ def test_shipped_catalog_offers_experimental_systems_after_the_rest(booted, prov
     experimental = [flow.experimental(o) for o in flow.visible_offers]
     assert experimental == sorted(experimental)
     assert [o.id for o in flow.visible_offers if not flow.experimental(o)] == proven
+
+
+@pytest.mark.parametrize("booted, link, rules, shown", [
+    (BLUEFIN, "", {}, True),  # a proven system to list
+    (DAKOTA, "", {}, False),  # the proven system runs already
+    (BLUEFIN, "dakota", {}, False),  # a link puts it in the group on top
+    (BLUEFIN, "", {"default_image": "dakota"}, False),  # so does DefaultImage
+    (BLUEFIN, "", {"allowed_images": frozenset({"bluefin-lts"})}, False),  # only unproven ones are allowed
+    (BLUEFIN, "", {"allowed_images": frozenset()}, True),  # the "no systems" row
+])
+def test_the_group_for_this_computer_has_no_heading_without_a_row(booted, link, rules, shown):
+    offers = [Offer("dakota", "Dakota", "", DAKOTA, proven=frozenset({HostKind.BOOTC})),
+              Offer("bluefin-lts", "Bluefin LTS", "", "l")]
+    flow = MigrateFlow()
+    flow.rules = Rules(Policy(**rules))
+    if link:
+        flow.set_link(link)
+    flow.probed(booted, offers)
+    assert flow.shows_offers_group is shown
 
 
 def test_a_held_entry_is_not_offered(tmp_path):

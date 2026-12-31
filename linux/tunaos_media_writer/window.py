@@ -1427,11 +1427,12 @@ class MigratePages:
         self.no_offers_row.set_title(
             strings.NO_ALLOWED_IMAGES if self.flow.none_allowed else strings.MIGRATE_NO_OFFERS)
         # The system on top: the one a link named, else the organization's.
-        link = linked if linked in offers else self.flow.default_offer
+        link = self.flow.top_offer
         self.linked_group.set_title(
             strings.MIGRATE_LINKED_GROUP if linked in offers else strings.MIGRATE_DEFAULT_GROUP)
         self.linked_group.set_visible(link is not None)
         self.offers_group.set_title(strings.MIGRATE_OTHERS_GROUP if link else strings.FOR_THIS_COMPUTER)
+        self.offers_group.set_visible(self.flow.shows_offers_group)
         self.experimental_group.set_visible(any(self.flow.experimental(offer) and offer != link for offer in offers))
         for offer in offers:
             row = Adw.ActionRow(title=GLib.markup_escape_text(offer.title), activatable=True)

@@ -593,6 +593,19 @@ class MigrateFlow:
         """The listed system that DefaultImage names."""
         return next((o for o in self.visible_offers if self.rules.preselects(o.image_ref, o.id)), None)
 
+    @property
+    def top_offer(self) -> Offer | None:
+        """The system in a group of its own: the one a link named, else the
+        organization's DefaultImage."""
+        return self.linked_offer if self.linked_offer in self.visible_offers else self.default_offer
+
+    @property
+    def shows_offers_group(self) -> bool:
+        """The group for the proven systems has a row: one of them below
+        the top system, or the one that says the list is empty."""
+        offers, top = self.visible_offers, self.top_offer
+        return not offers or any(offer != top and not self.experimental(offer) for offer in offers)
+
     def _refusal(self, offer: Offer) -> str:
         """Why the organization does not let this computer move to offer."""
         if self.rules.migrate_off:

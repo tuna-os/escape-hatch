@@ -269,7 +269,7 @@ OFFER_BASED_ON = _("Based on {base}")
 OFFER_PRODUCT_SUBTITLE = _("{desktop}, based on {base}")
 MIGRATE_NO_OFFERS = _("No Other Systems Available")
 MIGRATE_UNTESTED = _("Not tested")
-MIGRATE_UNTESTED_DESCRIPTION = _("Nobody has tested these systems from start to finish yet")
+MIGRATE_UNTESTED_DESCRIPTION = _("No move from this app to these systems is proven for this kind of computer yet")
 # On a computer with an NVIDIA card (MigrateFlow.gpu_warning).
 MIGRATE_NO_NVIDIA_DRIVER = _("This computer has an NVIDIA graphics card, but this system has no NVIDIA driver. The desktop can be slow or fail to start.")
 MIGRATE_NVIDIA_CHOOSE = _("Choose {name} instead.")

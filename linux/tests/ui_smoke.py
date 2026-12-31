@@ -402,6 +402,7 @@ def scenario(app: Application, out: str):
     # Desktop first for TunaOS images, the product name for any other.
     titles = [row.get_title() for row in migrate.offer_rows]
     assert titles == [GLib.markup_escape_text(o.title) for o in migrate.flow.visible_offers], titles
+    assert migrate.offers_group.get_visible()
     assert any(title.startswith("TunaOS GNOME") for title in titles) and "Bluefin" in titles, titles
     # Letters while no logo loads, then the logos.
     assert len(migrate._offer_logos) == len(titles)
@@ -504,6 +505,13 @@ def scenario(app: Application, out: str):
     migrate.flow.clear_link()
     migrate.flow._changed()
     assert not migrate.linked_group.get_visible()
+    # A link puts the one proven system of a bootc host on top: no empty
+    # heading stays below it.
+    migrate.controller.open_link("dakota", "keep")
+    assert migrate.linked_group.get_visible() and not migrate.offers_group.get_visible()
+    migrate.flow.clear_link()
+    migrate.flow._changed()
+    assert migrate.offers_group.get_visible()
 
     def to_confirm():
         migrate.offer_rows[dakota].emit("activated")
