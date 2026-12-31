@@ -66,6 +66,9 @@ func vmDiskDrive(path string) string {
 	return "file=" + strings.ReplaceAll(path, ",", ",,") + ",format=raw,if=virtio"
 }
 
+// vmDesktopDisplay is the window that shows the desktop on Windows.
+const vmDesktopDisplay = "gtk,window-close=off,show-menubar=off"
+
 // vmDesktop is one boot of the installed disk. The app and the CI boot of a
 // prepared disk (#953) both build QEMU's arguments from it.
 type vmDesktop struct {

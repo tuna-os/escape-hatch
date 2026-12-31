@@ -176,7 +176,7 @@ jobs:
     needs: build
     runs-on: windows-latest
     # p95 is not known: the job is new. The test stops the helper after 60
-    # minutes and watches two boots for up to 19, and the rest covers the download,
+    # minutes and watches three boots for up to 24, and the rest covers the download,
     # the install and the build.
     timeout-minutes: 110
     permissions:
