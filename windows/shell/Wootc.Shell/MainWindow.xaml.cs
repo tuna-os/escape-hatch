@@ -764,7 +764,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     // position stay, and nothing of the plan is read again.
     private void ShowMoves()
     {
-        if (configuration is null || !configuration.ApplyMoves(moves)) return;
+        if (configuration is null) return;
+        string blocked = configuration.InstallationBlockedReason;
+        if (!configuration.ApplyMoves(moves)) return;
         listLogos.Clear();
         int index = 0;
         foreach (var item in ImageChoice.Items.OfType<ListViewItem>())
@@ -773,6 +775,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             ShowImage(configuration, item, configuration.Images.Single(image => image.Id == id), index++);
         }
         if (pickedForMove is not null) ShowIdentity(configuration.SelectedImage);
+        // Text that names the system. A drive directive's own refusal stays.
+        if (InstallBlockedReason.Text == blocked) InstallBlockedReason.Text = configuration.InstallationBlockedReason;
+        RenderVM();
     }
 
     private void InvalidateConfigurationRead()
@@ -1394,7 +1399,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         if (VMPanel.Visibility != Visibility.Visible) return;
         var image = ChosenImage;
         string blocked = VMText.PrepareBlockedReason(image?.ImageRef, LinuxUsername.Text, LinuxPassword.Password, LinuxPasswordConfirmation.Password);
-        var view = VMScreen.For(vmGate, BrandIdentity.ForScreens(brand, null), image?.Name, blocked, noSystemYet: VMScreen.NoSystemYet(shownPage, controller.Route));
+        var view = VMScreen.For(vmGate, BrandIdentity.ForScreens(brand, null), image is null ? null : MigrateFlow.ImageTitle(image), blocked, noSystemYet: VMScreen.NoSystemYet(shownPage, controller.Route));
         VMLines.Children.Clear();
         bool headed = view.Lines.Any(line => line.Id == "VMHeading");
         foreach (var line in view.Lines)

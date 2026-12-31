@@ -159,6 +159,37 @@ public sealed class MoveListingsTests
         Assert.False(model.ApplyMoves([Move(Listed())]));
     }
 
+    // Every refusal that names the system, and the Linux window's message,
+    // use the listed name. 25 GB of working space is more than Windows keeps.
+    [Theory]
+    [InlineData(40, 100, 20, 0, null)]  // below the system's own minimum
+    [InlineData(40, 100, 40, 0, null)]  // install space not known yet
+    [InlineData(40, 50, 40, 25, null)]  // the minimum does not fit
+    [InlineData(40, 50, 40, 25, 40)]    // the organization's size does not fit
+    [InlineData(0, 40, 20, 25, null)]   // no size fits
+    [InlineData(0, 60, 50, 25, null)]   // the chosen size does not fit
+    public void RefusalsUseTheListedName(int minimum, int freeGb, int diskGb, int reserveGb, int? fixedGb)
+    {
+        var model = new ConsumerConfiguration("wootc");
+        model.ApplyCatalogue(new(1, "wootc", "embedded", new string('a', 64), [Image() with { MinDiskSizeGb = minimum }], "alpha", false,
+            new ConfigurationDefaults(40, "none", "auto", false, false),
+            [new ConfigurationStorage("volume", "F", "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222",
+                "0123456789abcdef", (long)freeGb << 30, 100)]));
+        model.ApplyOrganizationPolicy(OrganizationPolicy.None with { DiskSizeGb = fixedGb });
+        Assert.True(model.SelectImage("bluefin"));
+        Assert.True(model.SelectStorage("volume"));
+        (model.Username, model.Password, model.PasswordConfirmation) = ("james", "secret", "secret");
+        if (reserveGb != 0) model.ApplyInstallSpace(new(Ref, "F", reserveGb, "registry"));
+        model.DiskSizeGb = diskGb;
+        Assert.NotEqual("", model.FormProblem);
+
+        Assert.True(model.ApplyMoves([Move(Listed("Listed Name"))]));
+
+        Assert.DoesNotContain("Bluefin Classic", model.FormProblem);
+        Assert.Contains("Listed Name", model.FormProblem);
+        Assert.Contains("Listed Name", VMText.StartingBody(MigrateFlow.ImageTitle(model.SelectedImage!), new Branding { Name = "wootc" }));
+    }
+
     [Fact]
     public void NoListingsChangeNothing()
     {
