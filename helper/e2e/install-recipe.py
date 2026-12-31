@@ -1,10 +1,16 @@
 # Run inside the installer's Flatpak sandbox in a live session: print the
 # recipe that the installer's own code makes for these choices. The wizard's
 # pages are not clicked; this is what they would have collected.
+import glob
 import json
+import os
 import sys
 
-sys.path.insert(1, "/app/share/bootc-installer")
+# The package's folder carries the app's build name, so find it.
+found = glob.glob("/app/share/*/bootc_installer")
+if not found:
+    sys.exit("no bootc_installer package under /app/share")
+sys.path.insert(1, os.path.dirname(found[0]))
 
 from bootc_installer.utils.processor import Processor
 from bootc_installer.utils.recipe import RecipeLoader
