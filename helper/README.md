@@ -149,6 +149,10 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   chooses the listing. The default is `razorfinos-org/razorfin-arm`.
   The ARM boot is unproven: the one run failed in the build
   (tuna-os/tacklebox#650).
+  CI job `kvm-boot-smoke` (by hand, `kvm_boot_smoke` on) builds the catalog
+  `bonito:gnome` stick, writes it and boots it as a USB stick in an x86_64
+  KVM VM until the live system prints `TBOX_LIVE_READY`. This boot is not
+  run yet (tuna-os/escape-hatch#1061).
 
 - **Bootables listings.** `check-image --bootables OWNER/ID` and
   `build --bootables OWNER/ID` take the image and its signer from the
