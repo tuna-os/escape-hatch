@@ -407,6 +407,59 @@ public sealed class MediaWriterListingTests : IDisposable
         Assert.Null(flow.PickedListing);
     }
 
+    // Continue is a newer choice than a link's page that has not opened yet,
+    // whether the page waits for the list or for the link's check.
+    [Theory]
+    [InlineData("check", false)]
+    [InlineData("check", true)]
+    [InlineData("list", false)]
+    [InlineData("list", true)]
+    public async Task APageStillToComeDoesNotOpenAfterContinue(string first, bool back)
+    {
+        var (flow, load, release) = await LinkedBeforeTheList(first);
+        // The check has not answered yet when the list is read first.
+        if (first == "list")
+            while (flow.Drives.Count == 0) await Task.Delay(10);
+        flow.SelectDrive("usb-1");
+        flow.Continue();
+        Assert.Equal(WriterScreen.Confirm, flow.Screen);
+        if (back) flow.Back();
+        release.SetResult();
+        await load;
+        await flow.LinkCheck;
+        Assert.Null(flow.PickedListing);
+        Assert.Equal("bootables:ublue-os/bazzite", flow.SelectedImage!.TargetId);
+    }
+
+    // A link that comes after Continue is the newer choice.
+    [Fact]
+    public async Task ALinkAfterContinueStillOpensItsPage()
+    {
+        var flow = Flow(Helper());
+        await flow.LoadAsync();
+        flow.SelectDrive("usb-1");
+        flow.Continue();
+        flow.OpenLink(LaunchLink.Parse(BazziteLink));
+        await flow.LinkCheck;
+        Assert.Equal(WriterScreen.Choose, flow.Screen);
+        Assert.True(flow.PageShown);
+    }
+
+    // The writer's title is shared by all its screens, so a page hides it only
+    // while the page itself is on screen.
+    [Fact]
+    public async Task ThePageIsShownOnlyOnTheChoiceStep()
+    {
+        var flow = Flow(Helper());
+        await flow.LoadAsync();
+        flow.SelectDrive("usb-1");
+        Assert.False(flow.PageShown);
+        flow.SelectListing("ublue-os/bluefin");
+        Assert.True(flow.PageShown);
+        flow.Continue();
+        Assert.False(flow.PageShown);
+    }
+
     // Holds back the answer that is not `first` until `release` is set.
     private async Task<(MediaWriterFlow, Task, TaskCompletionSource)> LinkedBeforeTheList(string first)
     {
@@ -487,5 +540,52 @@ public sealed class MediaWriterListingTests : IDisposable
         flow.SelectListing("ublue-os/bluefin");
         flow.OpenLink(LaunchLink.Parse(TargetLink));
         Assert.Equal("ublue-os/bluefin", flow.PickedListing?.Id);
+    }
+
+    // The page stands alone, so a pass closes it: the person lands on the
+    // stick step with the system selected (#945).
+    [Theory]
+    [InlineData("pick")]
+    [InlineData("link")]
+    public async Task APassedCheckFromThePageClosesIt(string openedBy)
+    {
+        var flow = Flow(Helper());
+        await flow.LoadAsync();
+        if (openedBy == "link")
+        {
+            flow.OpenLink(LaunchLink.Parse(BazziteLink));
+            await flow.LinkCheck;
+        }
+        else flow.SelectListing("ublue-os/bazzite");
+        Assert.NotNull(flow.PickedListing);
+        await flow.OpenListingAsync();
+        Assert.Null(flow.PickedListing);
+        Assert.Equal("bootables:ublue-os/bazzite", flow.SelectedImage!.TargetId);
+        Assert.Equal("", flow.ListingProblem);
+    }
+
+    [Fact]
+    public async Task AFailedCheckKeepsThePageOpen()
+    {
+        var flow = Flow(Helper(run => Task.FromResult<int?>(run.Subcommand[0] == "check-image" ? 1 : null)));
+        await flow.LoadAsync();
+        flow.SelectListing("ublue-os/bazzite");
+        await flow.OpenListingAsync();
+        Assert.Equal("ublue-os/bazzite", flow.PickedListing?.Id);
+        Assert.NotEqual("", flow.ListingProblem);
+    }
+
+    // "Write a USB installer" on the move asks for the stick step, so no page
+    // may cover it.
+    [Theory]
+    [InlineData("ghcr.io/tuna-os/yellowfin:gnome")]
+    [InlineData("ghcr.io/someone/unlisted:latest")]
+    public async Task AStickOfferClosesAPageThePersonOpened(string image)
+    {
+        var flow = Flow(Helper());
+        await flow.LoadAsync();
+        flow.SelectListing("ublue-os/bluefin");
+        flow.Preselect(image);
+        Assert.Null(flow.PickedListing);
     }
 }

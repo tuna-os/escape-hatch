@@ -20,7 +20,7 @@ public sealed partial class MediaWriterView : UserControl
     private (IReadOnlyList<Listing>? Listings, string Desktop, string Search) shownList;
     private IReadOnlyList<Listing>? shownDesktops;
     private Listing? shownListing;
-    private bool checkingListing;
+    private bool pageOpen;
     private readonly bool highContrast = new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast;
 
     public MediaWriterView()
@@ -159,7 +159,8 @@ public sealed partial class MediaWriterView : UserControl
                 shownScreen = screen;
                 Control? focus = screen switch
                 {
-                    WriterScreen.Choose => WriterImageChoice,
+                    // A link may open a page as the step comes back.
+                    WriterScreen.Choose => model.PickedListing is null ? WriterImageChoice : WriterSystemBackButton,
                     WriterScreen.Confirm => WriterBackButton,
                     WriterScreen.Working => WriterCancelButton,
                     WriterScreen.Done or WriterScreen.Failed or WriterScreen.Cancelled => WriterStartOverButton,
@@ -176,12 +177,26 @@ public sealed partial class MediaWriterView : UserControl
     {
         WriterSystemsPanel.Visibility = model.Listings.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         var picked = model.PickedListing;
-        // A link opens or closes a page on its own. Focus inside the part
-        // that goes away moves to the image, which names what is selected.
-        if (HoldsFocus(picked is null ? WriterSystemPage : WriterSystemList))
-            WriterImageChoice.Focus(FocusState.Programmatic);
-        WriterSystemList.Visibility = picked is null ? Visibility.Visible : Visibility.Collapsed;
+        // The page stands alone: the rest of the step goes while it is open.
+        bool closed = pageOpen && picked is null;
+        // Focus inside a part that goes away must move to one that stays.
+        bool hidesFocus = picked is null ? HoldsFocus(WriterSystemPage)
+            : HoldsFocus(WriterStickStep) || HoldsFocus(WriterSystemList) || HoldsFocus(WriterThisComputerArea);
+        pageOpen = picked is not null;
+        var others = picked is null ? Visibility.Visible : Visibility.Collapsed;
+        // The title is shared by every screen of the writer.
+        WriterHeading.Visibility = model.PageShown ? Visibility.Collapsed : Visibility.Visible;
+        WriterStickStep.Visibility = others;
+        WriterSystemList.Visibility = others;
+        WriterThisComputerArea.Visibility = others;
         WriterSystemPage.Visibility = picked is null ? Visibility.Collapsed : Visibility.Visible;
+        // A pass, or a newer choice, closes the page: the image names what is
+        // selected. Back moves focus to the row after this.
+        if ((closed || hidesFocus) && model.Screen == WriterScreen.Choose)
+        {
+            WriterChoosePanel.UpdateLayout();
+            (picked is null ? (Control)WriterImageChoice : WriterSystemBackButton).Focus(FocusState.Programmatic);
+        }
         if (!ReferenceEquals(shownDesktops, model.Listings))
         {
             shownDesktops = model.Listings;
@@ -193,11 +208,6 @@ public sealed partial class MediaWriterView : UserControl
         shownListing = picked;
         WriterSystemContinueButton.IsEnabled = !model.CheckingListing;
         WriterSystemStatus.Text = model.CheckingListing ? MediaWriterText.CheckingSignature : model.ListingProblem;
-        // A system that passed is now the installer image above.
-        if (checkingListing && !model.CheckingListing && picked is not null && model.ListingProblem.Length == 0
-            && model.SelectedImage?.Bootables?.Listing == picked.Id)
-            WriterImageChoice.Focus(FocusState.Programmatic);
-        checkingListing = model.CheckingListing;
     }
 
     private bool HoldsFocus(UIElement part)
