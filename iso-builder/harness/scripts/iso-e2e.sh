@@ -3776,8 +3776,10 @@ run_strict_gui_install() {
 		rm -f "$CANDIDATE_CONSOLE"
 		E2E_SERIAL_ARGS=(-chardev "socket,id=e2eserial,path=${CANDIDATE_CONSOLE},server=on,wait=off,logfile=${SERIAL_LOG},logappend=on" -serial chardev:e2eserial)
 	fi
-	# The live branding report below must never read an earlier boot's verdict.
-	[[ -z "${SERIAL_LOG:-}" ]] || : >"$SERIAL_LOG"
+	# SERIAL_LOG may hold the only copy of an earlier leg's failed boot, so it
+	# is never emptied here. The live branding report reads from this offset.
+	local live_from
+	live_from="$(stat -c%s "${SERIAL_LOG:-}" 2>/dev/null || echo 0)"
 	boot_live_iso || rc=$?
 	E2E_SERIAL_ARGS=("${live_diag_saved[@]}")
 	if [[ "$rc" -eq 0 && "${TUNAOS_LIVE_SERIAL_DIAG:-0}" == 1 ]]; then
@@ -3849,7 +3851,7 @@ run_strict_gui_install() {
 	[[ "$rc" -ne 0 || "$shutdown_rc" -eq 0 ]] || rc="$shutdown_rc"
 	# Keep each leg's backend/boot serial before the next VM reuses SERIAL_LOG.
 	cp -f "$SERIAL_LOG" "${OUTPUT_DIR}/strict-${mode}-live-serial.log" 2>/dev/null || true
-	strict_branding_live_report "$mode"
+	strict_branding_live_report "$mode" "$live_from"
 	INSTALL_DISK="$saved_disk"
 	dur1=$(date +%s)
 	echo "$((dur1 - dur0))" >"${OUTPUT_DIR}/strict-${mode}-install-duration.txt"
@@ -4261,14 +4263,15 @@ strict_branding_collect() {
 }
 
 strict_branding_live_report() {
-	# $1 = plain|luks. Reads the live boot's saved serial log, writes
-	# strict-<mode>-live-branding.json and records one evidence line. Report
-	# only, whatever TUNAOS_STRICT_BRANDING says: always returns 0.
-	local mode="$1" summary result failed
-	local log="${OUTPUT_DIR}/strict-${mode}-live-serial.log"
+	# $1 = plain|luks, $2 = SERIAL_LOG's size before the live boot. Reads only
+	# the live boot's serial, writes strict-<mode>-live-branding.json and
+	# records one evidence line. Report only, whatever TUNAOS_STRICT_BRANDING
+	# says: always returns 0.
+	local mode="$1" from="$2" summary result failed
 	local out="${OUTPUT_DIR}/strict-${mode}-live-branding.json"
-	summary="$(python3 "${SCRIPT_DIR}/lib/branding_marker.py" summarize --log "$log" --out "$out")" || {
-		echo "WARNING: strict live boot (${mode}): branding marker parser failed on ${log}" >&2
+	summary="$(python3 "${SCRIPT_DIR}/lib/branding_marker.py" summarize \
+		--log <(tail -c "+$((from + 1))" "${SERIAL_LOG:-}" 2>/dev/null) --out "$out")" || {
+		echo "WARNING: strict live boot (${mode}): branding marker parser failed" >&2
 		return 0
 	}
 	result="$(sed -nE 's/^result=([a-z_]+) .*/\1/p' <<<"$summary")"

@@ -12,6 +12,12 @@ SCRIPTS = Path(__file__).parents[1] / "scripts"
 SOURCE = (SCRIPTS / "iso-e2e.sh").read_text()
 
 
+EARLIER_BOOT = (
+    "TUNAOS_BRANDING_OK variant=bonito desktop=gnome checks=9 skipped=0\n"
+    "You are in emergency mode.\n"
+)
+
+
 def function(name):
     start = SOURCE.index(name + "() {")
     following = re.compile(r"(?m)^[A-Za-z_][A-Za-z0-9_]*\(\) \{").search(SOURCE, start + len(name) + 4)
@@ -25,7 +31,7 @@ def run_live_leg(tmp_path, live_log, boot_rc=0):
 strict_require_vm_stopped() { :; }
 qemu-img() { :; }
 df() { :; }
-boot_live_iso() { [[ "$BOOT_RC" == 0 ]] || return "$BOOT_RC"; printf '%s' "$LIVE_LOG" >"$SERIAL_LOG"; }
+boot_live_iso() { [[ "$BOOT_RC" == 0 ]] || return "$BOOT_RC"; printf '%s' "$LIVE_LOG" >>"$SERIAL_LOG"; }
 strict_offline_verify_netdev() { :; }
 wait_for_ready() { :; }
 strict_capture_live_inputs() { :; }
@@ -38,8 +44,9 @@ INSTALL_DISK=original
 run_strict_gui_install plain
 """
     serial = tmp_path / "serial.log"
-    # Left over from an earlier installed boot: never the live verdict.
-    serial.write_text("TUNAOS_BRANDING_OK variant=bonito desktop=gnome checks=9 skipped=0\n")
+    # Left over from an earlier installed boot: never the live verdict, and
+    # possibly the only copy of that boot's serial, so it must survive.
+    serial.write_text(EARLIER_BOOT)
     result = subprocess.run(
         ["bash", "-c", body], capture_output=True, text=True, check=False, timeout=20,
         env={**os.environ, "OUTPUT_DIR": str(tmp_path), "SERIAL_LOG": str(serial),
@@ -50,6 +57,8 @@ run_strict_gui_install plain
     verdict = json.loads((tmp_path / "strict-plain-live-branding.json").read_text())
     evidence = [line for line in (tmp_path / "evidence.log").read_text().splitlines()
                 if line.startswith("live_plain_branding=")]
+    kept = [path for path in tmp_path.rglob("*.log") if EARLIER_BOOT in path.read_text()]
+    assert kept, "the earlier boot's serial was destroyed"
     return result, verdict, evidence
 
 
