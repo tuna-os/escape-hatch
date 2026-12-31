@@ -83,7 +83,8 @@ The list follows the order of the work. Each item is one PR.
    deployer path already does the switch.
 6. Windows: the finish step on the same disk (`wootc-graduate
    remove-windows`) exists. Still to prove: a cancelled removal (the E2E input
-   `interrupt_removal=cancel`, not run) and a power loss (not run).
+   `interrupt_removal=cancel`, not run) and a power loss (the E2E input
+   `interrupt_removal=power-loss` exists, not run).
 7. macOS: ask for admin rights before the Asahi backend starts. Add undo: the
    removal of the Linux partitions from macOS.
 8. macOS: suggest the account name from the macOS user, as Windows does.
