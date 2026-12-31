@@ -1,0 +1,136 @@
+{
+  "runs": {
+    "windows-gate": {"repo": "tuna-os/wootc", "id": "44911373316", "date": "2026-11-21"},
+    "windows-remove": {"repo": "tuna-os/escape-hatch", "id": "49196929194", "date": "2026-12-14"},
+    "linux-nightly": {"repo": "tuna-os/escape-hatch", "id": "51034481926", "date": "2026-12-22"}
+  },
+  "paths": [
+    {
+      "id": "windows-keep",
+      "label": "Windows, keep",
+      "note": "Evidence is for bluefin:stable with Windows still installed. Other images are unproven."
+    },
+    {
+      "id": "windows-replace",
+      "label": "Windows, replace",
+      "note": "Linux moves to its own partitions, and you later remove Windows from Linux."
+    },
+    {
+      "id": "linux-keep",
+      "label": "Linux, keep",
+      "note": "Evidence is for Bluefin to Dakota (btrfs on LUKS), where the old system stays for rollback. Other routes are unproven."
+    },
+    {
+      "id": "linux-replace",
+      "label": "Linux, replace",
+      "note": "You remove the old system after the move (`bootc-rebase commit`)."
+    },
+    {
+      "id": "macos-usb",
+      "label": "macOS, USB stick",
+      "note": "You write a USB stick and install from it. No run on a Mac yet."
+    },
+    {
+      "id": "macos-beside",
+      "label": "macOS, beside",
+      "note": "Linux is installed beside macOS. No run on a Mac yet."
+    }
+  ],
+  "classes": [
+    {"id": "files", "label": "Files"},
+    {"id": "account", "label": "User account"},
+    {"id": "password", "label": "Your old password"},
+    {"id": "wifi", "label": "Wi-Fi networks"},
+    {"id": "wallpaper", "label": "Wallpaper"},
+    {"id": "browser", "label": "Browser data"},
+    {"id": "apps", "label": "Apps"},
+    {"id": "dotfiles", "label": "Dotfiles"},
+    {"id": "ssh", "label": "SSH keys"}
+  ],
+  "cells": {
+    "windows-keep": {
+      "files": {"status": "carried", "note": "Documents, Desktop, Pictures, Downloads, Music and Videos. They are shared with Windows, not copied. With BitLocker, only a copy of Documents, and this run did not check it.", "evidence": {"run": "windows-gate", "file": "windows/tests/e2e/migration-check.py", "assertion": "\"folders\""}},
+      "account": {"status": "carried", "note": "A new administrator account with your name and full name.", "evidence": {"run": "windows-gate", "file": "windows/tests/e2e/migration-check.py", "assertion": "\"account-fullname\""}},
+      "password": {"status": "not-carried", "note": "You set a new password in the app."},
+      "wifi": {"status": "carried", "note": "Personal networks. Enterprise networks are not carried. The VM has no radio: the fixture planted the Windows exports, and no connection was tried.", "evidence": {"run": "windows-gate", "file": "windows/tests/e2e/migration-check.py", "assertion": "\"wifi\""}},
+      "wallpaper": {"status": "carried", "note": "The current wallpaper, only with Windows-Style Mode on. Other wallpapers that you added are unproven.", "evidence": {"run": "windows-gate", "file": "windows/tests/e2e/migration-check.py", "assertion": "\"look-applied\""}},
+      "browser": {"status": "unproven", "note": "The fixture checked bookmarks and history after it ran the importer itself. No run checked the import at first start."},
+      "apps": {"status": "carried", "note": "Linux apps that you confirm, from Flathub. Windows programs and most of their settings are not carried.", "evidence": {"run": "windows-gate", "file": "windows/tests/e2e/migration-check.py", "assertion": "\"apps-flatpak-install\""}},
+      "dotfiles": {"status": "carried", "note": "Only your Git name, email, signature key and default branch from .gitconfig.", "evidence": {"run": "windows-gate", "file": "windows/tests/e2e/migration-check.py", "assertion": "\"dev-git\""}},
+      "ssh": {"status": "carried", "note": "Public keys, config and known hosts. Private keys are not carried: they stay on Windows.", "evidence": {"run": "windows-gate", "file": "windows/tests/e2e/migration-check.py", "assertion": "\"dev-ssh\""}}
+    },
+    "windows-replace": {
+      "files": {"status": "carried", "note": "One file in Documents, on yellowfin:gnome with C: not encrypted. Other folders are unproven.", "evidence": {"run": "windows-remove", "file": "windows/tests/e2e/lib/remove-windows.sh", "assertion": "windows-removed-files"}},
+      "account": {"status": "unproven"},
+      "password": {"status": "not-carried", "note": "You set a new password in the app."},
+      "wifi": {"status": "unproven"},
+      "wallpaper": {"status": "unproven"},
+      "browser": {"status": "unproven"},
+      "apps": {"status": "not-carried", "note": "Windows programs are removed with Windows."},
+      "dotfiles": {"status": "unproven"},
+      "ssh": {"status": "unproven", "note": "Private keys are not copied to Linux. Removing Windows deletes them: copy them first."}
+    },
+    "linux-keep": {
+      "files": {"status": "carried", "note": "Files in /home stay in place.", "evidence": {"run": "linux-nightly", "file": "bootc-migrate/tests/run-e2e.sh", "assertion": "HOME_DATA"}},
+      "account": {"status": "carried", "note": "The same accounts, user ids and administrator groups.", "evidence": {"run": "linux-nightly", "file": "bootc-migrate/tests/lived-in.sh", "assertion": "admin_uid"}},
+      "password": {"status": "carried", "note": "The stored password hash does not change.", "evidence": {"run": "linux-nightly", "file": "bootc-migrate/tests/lived-in.sh", "assertion": "admin_hash"}},
+      "wifi": {"status": "carried", "note": "Saved Wi-Fi and VPN profiles stay. No connection was tried.", "evidence": {"run": "linux-nightly", "file": "bootc-migrate/tests/lived-in.sh", "assertion": "nm_profiles"}},
+      "wallpaper": {"status": "unproven", "note": "The fixture checked a picture file and a stand-in settings file, not the wallpaper on the screen."},
+      "browser": {"status": "unproven"},
+      "apps": {"status": "unproven", "note": "A run kept Homebrew and podman containers. Layered rpm-ostree packages are not carried. Flatpak apps were not checked there."},
+      "dotfiles": {"status": "carried", "note": "Files under .config and .local in your home stay.", "evidence": {"run": "linux-nightly", "file": "bootc-migrate/tests/run-e2e.sh", "assertion": "LEGACY_HOME_LINK"}},
+      "ssh": {"status": "unproven", "note": "The run checked the SSH host keys of the computer, not the keys in your home."}
+    },
+    "linux-replace": {
+      "files": {"status": "unproven", "note": "Removing the old system can delete data outside /home, such as /srv. Back it up first."},
+      "account": {"status": "unproven"},
+      "password": {"status": "unproven"},
+      "wifi": {"status": "unproven"},
+      "wallpaper": {"status": "unproven"},
+      "browser": {"status": "unproven"},
+      "apps": {"status": "unproven"},
+      "dotfiles": {"status": "unproven"},
+      "ssh": {"status": "unproven"}
+    },
+    "macos-usb": {
+      "files": {"status": "unproven"},
+      "account": {"status": "unproven"},
+      "password": {"status": "not-carried", "note": "You set a new password. The design never reads the macOS password."},
+      "wifi": {"status": "unproven"},
+      "wallpaper": {"status": "unproven"},
+      "browser": {"status": "unproven"},
+      "apps": {"status": "unproven"},
+      "dotfiles": {"status": "unproven"},
+      "ssh": {"status": "unproven"}
+    },
+    "macos-beside": {
+      "files": {"status": "unproven"},
+      "account": {"status": "unproven"},
+      "password": {"status": "not-carried", "note": "You set a new password. The design never reads the macOS password."},
+      "wifi": {"status": "unproven"},
+      "wallpaper": {"status": "unproven"},
+      "browser": {"status": "unproven"},
+      "apps": {"status": "unproven"},
+      "dotfiles": {"status": "unproven"},
+      "ssh": {"status": "unproven"}
+    }
+  },
+  "firstLogin": {
+    "windows-keep": {
+      "status": "proven",
+      "note": "The password that you set in the app. A wrong one is refused.",
+      "evidence": {"run": "windows-gate", "file": "windows/tests/e2e/migration-check.py", "assertion": "def check_account"}
+    },
+    "windows-replace": {
+      "status": "unproven",
+      "note": "The password that you set in the app. No login was checked after the removal."
+    },
+    "linux-keep": {
+      "status": "unproven",
+      "note": "Your old password. The hash is unchanged, but no login was typed."
+    },
+    "linux-replace": {"status": "unproven", "note": "Your old password."},
+    "macos-usb": {"status": "unproven", "note": "The password that you set in the app."},
+    "macos-beside": {"status": "unproven", "note": "The password that you set in the app."}
+  }
+}
