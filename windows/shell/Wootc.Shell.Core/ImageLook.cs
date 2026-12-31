@@ -70,10 +70,15 @@ public static class ImageLook
         if (highContrast || ColorOf(color) is not { } brand) return null;
         var white = new BrandColor(255, 255, 255);
         var black = new BrandColor(0, 0, 0);
-        var tile = Readable(brand, white, black);
         var link = dark ? Readable(brand, new BrandColor(53, 53, 53), white) : Readable(brand, new BrandColor(240, 240, 240), black);
-        return new(AccentFor(brand, dark), link, tile);
+        return new(AccentFor(brand, dark), link);
     }
+
+    // The disc behind a system's letter, in the list and on its page: its
+    // colour, or grey as in the Mac app (Brand.swift), dark enough for the
+    // white letter. None in high contrast.
+    public static BrandColor? LetterTile(string color, bool highContrast) => highContrast ? null
+        : Readable(ColorOf(color) ?? new BrandColor(142, 142, 147), new BrandColor(255, 255, 255), new BrandColor(0, 0, 0));
 
     // The colour, moved toward black or white until it reads on the ground.
     private static BrandColor Readable(BrandColor color, BrandColor ground, BrandColor toward)
@@ -105,8 +110,8 @@ public static class ImageLook
     }
 }
 
-// The Continue button, the screenshots link and the tile behind the letter.
-public readonly record struct PageColors(ImageAccent Button, BrandColor Link, BrandColor Tile);
+// The Continue button and the screenshots link.
+public readonly record struct PageColors(ImageAccent Button, BrandColor Link);
 
 // Fill for the rest, pointer-over and pressed states, and the label on all three.
 public readonly record struct ImageAccent(BrandColor Fill, BrandColor PointerOver, BrandColor Pressed, BrandColor Label);

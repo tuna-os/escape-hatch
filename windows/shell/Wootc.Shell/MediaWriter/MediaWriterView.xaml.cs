@@ -41,8 +41,7 @@ public sealed partial class MediaWriterView : UserControl
         WriterPickSource.Content = MediaWriterText.PickSource;
         WriterVersionLabel.Text = MediaWriterText.VersionLabel;
         WriterSystemComputer.Text = MediaWriterText.ForOtherComputer;
-        // A logo takes the letter's place, and the tile behind it.
-        WriterSystemLetter.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => ShowTile());
+        FollowLetter(WriterSystemTile, WriterSystemLetter);
         AutomationProperties.SetName(WriterVersionChoice, MediaWriterText.VersionLabel);
         WriterSystemScreenshots.Content = MediaWriterText.SeeScreenshots;
         // The logos are chosen per theme.
@@ -247,7 +246,12 @@ public sealed partial class MediaWriterView : UserControl
     {
         var letter = new TextBlock { Text = Letter(listing), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         var logo = new XamlImage { Visibility = Visibility.Collapsed };
+        var tile = new Microsoft.UI.Xaml.Shapes.Ellipse();
+        AutomationProperties.SetAccessibilityView(tile, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+        FollowLetter(tile, letter);
+        ShowTile(tile, letter, listing);
         var mark = new Grid { Width = 32, Height = 32 };
+        mark.Children.Add(tile);
         mark.Children.Add(letter);
         mark.Children.Add(logo);
         ShowLogo?.Invoke(logo, letter, listing);
@@ -255,7 +259,13 @@ public sealed partial class MediaWriterView : UserControl
         string[] lines = new[] { listing.Summary, listing.Facts }.Concat(MediaWriterText.ListingRowTags(listing)).Where(line => line.Length != 0).ToArray();
         var words = new StackPanel();
         words.Children.Add(new TextBlock { Text = listing.Name, TextWrapping = TextWrapping.Wrap, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
-        foreach (string line in lines) words.Children.Add(new TextBlock { Text = line, TextWrapping = TextWrapping.Wrap });
+        var tags = MediaWriterText.ListingRowTags(listing);
+        foreach (string line in lines)
+        {
+            var text = new TextBlock { Text = line, TextWrapping = TextWrapping.Wrap };
+            if (tags.Contains(line)) text.Style = TagStyle(line);
+            words.Children.Add(text);
+        }
 
         var content = new Grid { ColumnSpacing = 12 };
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -282,6 +292,7 @@ public sealed partial class MediaWriterView : UserControl
         WriterSystemName.Text = listing.Name;
         WriterSystemSummary.Text = listing.Summary;
         WriterSystemTag.Text = MediaWriterText.ListingTag(listing);
+        WriterSystemTag.Style = TagStyle(WriterSystemTag.Text);
         WriterSystemTag.Visibility = WriterSystemTag.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         var versions = SystemList.Versions(listing.Id, listings)
             .Select(version => new CatalogLabel(version.Id, version.Variant.Length == 0 ? MediaWriterText.StandardVersion : version.Variant)).ToArray();
@@ -298,6 +309,7 @@ public sealed partial class MediaWriterView : UserControl
         WriterSystemLogo.Source = null;
         WriterSystemLogo.Visibility = Visibility.Collapsed;
         ApplyPageLook(listing);
+        ShowTile(WriterSystemTile, WriterSystemLetter, listing);
         ShowLogo?.Invoke(WriterSystemLogo, WriterSystemLetter, listing);
     }
 
@@ -313,8 +325,8 @@ public sealed partial class MediaWriterView : UserControl
         return row;
     }
 
-    // The system's own colour on the Continue button, the screenshots link and
-    // the letter's tile. With none, the window's accent stays.
+    // The system's own colour on the Continue button and the screenshots link.
+    // With none, the window's accent stays.
     private void ApplyPageLook(Listing listing)
     {
         var look = ImageLook.PageLook(listing.Color, ActualTheme == ElementTheme.Dark, highContrast);
@@ -341,17 +353,21 @@ public sealed partial class MediaWriterView : UserControl
             control.RequestedTheme = ActualTheme == ElementTheme.Dark ? ElementTheme.Light : ElementTheme.Dark;
             control.RequestedTheme = ElementTheme.Default;
         }
-        WriterSystemTile.Fill = look is { } colors ? Brush(colors.Tile) : null;
-        ShowTile();
     }
 
-    private void ShowTile()
+    private void ShowTile(Microsoft.UI.Xaml.Shapes.Ellipse tile, TextBlock letter, Listing listing)
     {
-        bool tile = WriterSystemTile.Fill is not null && WriterSystemLetter.Visibility == Visibility.Visible;
-        WriterSystemTile.Visibility = tile ? Visibility.Visible : Visibility.Collapsed;
-        if (tile) WriterSystemLetter.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
-        else WriterSystemLetter.ClearValue(TextBlock.ForegroundProperty);
+        var color = ImageLook.LetterTile(listing.Color, highContrast);
+        tile.Fill = color is { } c ? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, c.R, c.G, c.B)) : null;
+        if (color is null) letter.ClearValue(TextBlock.ForegroundProperty);
+        else letter.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
     }
+
+    // A logo takes the letter's place, and the disc behind it.
+    private static void FollowLetter(UIElement tile, TextBlock letter) =>
+        letter.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => tile.Visibility = letter.Visibility);
+
+    private Style TagStyle(string tag) => (Style)Resources[tag == MediaWriterText.GoodFirstDesktop ? "GoodFirstTagStyle" : "PreviewTagStyle"];
 
     private static string Letter(Listing listing) => listing.Name.Length == 0 ? "" : listing.Name[..1].ToUpperInvariant();
 

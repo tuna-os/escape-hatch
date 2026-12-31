@@ -21,6 +21,9 @@
       <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
       <Setter Property="BorderThickness" Value="1" />
     </Style>
+    <Style x:Key="PreviewTagTextStyle" TargetType="TextBlock" BasedOn="{StaticResource CaptionTextBlockStyle}">
+      <Setter Property="Foreground" Value="{ThemeResource SystemFillColorCautionBrush}" />
+    </Style>
     <!-- The square that holds a system's mark in the list of systems. Theme
          brushes only, so the selected state and high contrast stay correct. -->
     <Style x:Key="SystemTileStyle" TargetType="Border">

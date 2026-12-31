@@ -61,9 +61,10 @@ public sealed class MediaWriterFlow
     public event Action? Changed;
     public WriterScreen Screen { get; private set; } = WriterScreen.Loading;
     public WriterStage Stage { get; private set; }
-    // The erase question and the write have their own way back (Back, Cancel).
-    // The window's Back button, which leaves the writer, is not shown then.
-    public bool OffersLeave => Screen is not (WriterScreen.Confirm or WriterScreen.Working);
+    // The erase question, the write and a system's page have their own way
+    // back (Back, Cancel). The window's Back button, which leaves the writer,
+    // is not shown then.
+    public bool OffersLeave => Screen is not (WriterScreen.Confirm or WriterScreen.Working) && !PageShown;
     public IReadOnlyList<WriterImage> Images { get; private set; } = [];
     public WriterImage? SelectedImage { get; private set; }
     // The selected image is one that no test has installed.
