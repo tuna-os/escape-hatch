@@ -71,6 +71,13 @@ class Grade(unittest.TestCase):
         ok, problems, rows, cells, skipped = ev.grade(snap, matrix)
         return ok, problems
 
+    def test_a_backend_cell_is_not_default_path_evidence(self):
+        row = f'smoke\tbase-bootc\tghcr.io/x/y:gnome\t11\tpro\t{KEY}\tbackend=bootc\n'
+        cells, _ = ev.parse_matrix(MATRIX + row)
+        self.assertNotIn('base-bootc', [c['name'] for c in cells])
+        ok, problems = self.grade(green(), MATRIX + row)
+        self.assertTrue(ok, problems)
+
     def test_green_run_set_passes(self):
         ok, problems = self.grade(green())
         self.assertTrue(ok, problems)
@@ -263,8 +270,11 @@ class WorkflowContract(unittest.TestCase):
             'recovery-image-pull-win11pro',
             'recovery-bcd-arming-win11pro',
             'recovery-deploy-failure-win11pro',
+            'el10-gnome-win11pro-bootc-backend',
         }
         self.assertEqual({case['name'] for case in planned}, expected)
+        self.assertEqual({case['name']: case['backend'] for case in planned if case['backend']},
+                         {'el10-gnome-win11pro-bootc-backend': 'bootc'})
         self.assertEqual({case['image'] for case in planned},
                          {'ghcr.io/tuna-os/yellowfin:gnome'})
 
@@ -293,6 +303,8 @@ class WorkflowContract(unittest.TestCase):
                            capture_output=True, text=True, check=True)
         planned = json.loads(r.stdout.split('matrix=', 1)[1])['include']
         cells, _ = ev.parse_matrix((ROOT / 'tests/e2e/matrix.tsv').read_text())
+        # A backend= cell runs, and is no evidence for the default path.
+        planned = [p for p in planned if not p['backend']]
         self.assertEqual([c['name'] for c in planned], [c['name'] for c in cells])
         for p, c in zip(planned, cells):
             self.assertEqual(p['bitlocker'] == 'on', c['bitlocker'])
@@ -302,6 +314,8 @@ class WorkflowContract(unittest.TestCase):
         guard = re.search(r'^\s*gui_install: \$\{\{ (.*) \}\}$', self.wf, re.M).group(1)
         self.assertIn("matrix.bitlocker != 'on'", guard)
         self.assertIn("matrix.filesystem == ''", guard)
+        # The app has no backend switch: that cell is script-driven.
+        self.assertIn("matrix.backend == ''", guard)
         # The offline axis (#217) adds its own exclusion to the guard. When it
         # does, gui_applies must already drop offline cells.
         self.assertFalse(ev.gui_applies({'bitlocker': False, 'filesystem': '', 'offline': True}))

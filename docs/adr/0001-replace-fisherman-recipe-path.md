@@ -177,8 +177,10 @@ It leaves these out on purpose:
 
 The deployer path exists for one case only, behind the kernel argument
 `wootc.backend=bootc` (`windows/payload/deployer/deploy-bootc.sh`). Nothing in
-the product sets it, so the default is still fisherman. The path is
-**UNPROVEN**: no run has installed with it. The unit tests stub every disk,
+the product sets it, so the default is still fisherman. One PR smoke cell of
+`windows-e2e-matrix.yml`, `el10-gnome-win11pro-bootc-backend`, sets it and fails
+if the path does not run. The path is **UNPROVEN**: no passed run has installed
+with it. The unit tests stub every disk,
 container and account tool.
 
 The case is an ostree image with grub2, an xfs or ext4 root and no LUKS. Every
@@ -187,7 +189,6 @@ other case is refused before the target disk is written. Still missing:
 - LUKS (every type).
 - Composefs and systemd-boot.
 - A btrfs root.
-- A CI cell that sets the switch.
 - A passed run.
 
 The path leaves out the other steps that fisherman runs, such as the Wi-Fi

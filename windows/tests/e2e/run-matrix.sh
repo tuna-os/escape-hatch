@@ -253,6 +253,7 @@ systemd-run --user --unit="$unit" --collect \
     --setenv=WOOTC_E2E_RAM_CHECK=N \
     --setenv=WOOTC_E2E_MIN_FREE_GIB="\${WOOTC_E2E_MIN_FREE_GIB:-45}" \
     \$(case "$opts" in *bitlocker=on*) echo '--setenv=WOOTC_E2E_BITLOCKER=on' ;; *) echo '--setenv=WOOTC_E2E_BITLOCKER=off' ;; esac) \
+    \$(case "$opts" in *backend=bootc*) echo '--setenv=WOOTC_E2E_BACKEND=bootc' ;; esac) \
     \$(case "$opts" in *fault=*) echo "--setenv=WOOTC_E2E_FAULT_INJECT=\$(echo "$opts" | grep -o 'fault=[^,]*' | cut -d= -f2)" ;; esac) \
     \$(case "$opts" in *firmware_db=*) echo "--setenv=WOOTC_E2E_FIRMWARE_DB=\$(echo "$opts" | grep -o 'firmware_db=[^,]*' | cut -d= -f2)" ;; esac) \
     \$(case "$opts" in *windows_style=off*) echo '--setenv=WOOTC_E2E_WINDOWS_STYLE=off' ;; esac) \
