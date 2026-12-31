@@ -147,7 +147,11 @@ app_way_back() {
                     env={**os.environ, "E2E_BOOT_TXN_FAULT": fault},
                     check=True, capture_output=True, text=True,
                 ).stdout
-                self.assertEqual("systemctl disable sshd.service" in out, wanted)
+                # A mask, not a disable: the image also wants sshd.service
+                # from /usr/lib, which `systemctl disable` leaves in place.
+                words = out.split()
+                for unit in ("sshd.service", "sshd.socket"):
+                    self.assertEqual("mask" in words and unit in words, wanted)
 
     def test_a_failed_upgrade_check_shows_the_resolver_and_ca_store(self):
         start = HARNESS.index("assert_follows_target_tag() {")

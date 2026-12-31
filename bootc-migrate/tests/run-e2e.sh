@@ -3583,10 +3583,12 @@ REVFIX
     [ -n "$E2E_BOOT_TXN_FAULT" ] \
         && FAULT_ENV="BOOTC_REBASE_FAULT_POINT='$E2E_BOOT_TXN_FAULT'"
     # The wiped-ESP case boots the source again and checks its health. The
-    # harness image enables sshd.service beside its own e2e-sshd.socket, and
-    # only one of them can hold port 22 (#912).
+    # harness image enables sshd.service and sshd.socket beside its own
+    # e2e-sshd.socket, and only one can hold port 22 (#912). Mask them: the
+    # image also wants sshd.service from /usr/lib, which `disable` leaves in
+    # place. A mask also works for a unit that the base does not ship.
     if [ "$E2E_BOOT_TXN_FAULT" = after-esp-wipe ]; then
-        ssh $SSH_OPTS root@localhost "systemctl disable sshd.service"
+        ssh $SSH_OPTS root@localhost "systemctl mask sshd.service sshd.socket"
     fi
     set +e
     ssh $SSH_OPTS root@localhost \

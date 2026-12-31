@@ -896,7 +896,7 @@ ConditionPathExists=!/var/lib/ca-certificates/ca-bundle.pem
 ConditionFileIsExecutable=/usr/sbin/update-ca-certificates
 DefaultDependencies=no
 RequiresMountsFor=/var /tmp
-After=local-fs.target systemd-tmpfiles-setup.service
+After=local-fs.target systemd-tmpfiles-setup.service bootc-migrate-cross-family-firstboot.service
 Before=sysinit.target
 
 [Service]
@@ -1164,6 +1164,56 @@ mod tests {
             let enabled = units.join("sysinit.target.wants/bootc-migrate-ca-store.service");
             assert_eq!(enabled.exists(), wanted, "{link} -> {target}");
         }
+    }
+
+    /// #912: CoreMigration and OstreeInstall merge `/etc` themselves and
+    /// reach the CA store through the post-merge steps.
+    #[test]
+    fn the_post_merge_steps_enable_the_ca_store_unit() {
+        let [etc, report] = [(); 2].map(|_| tempfile::tempdir().unwrap());
+        fs::create_dir_all(etc.path().join("ssl")).unwrap();
+        std::os::unix::fs::symlink(
+            "../../var/lib/ca-certificates/pem",
+            etc.path().join("ssl/certs"),
+        )
+        .unwrap();
+        let outcome = CrossFamilyEtcOutcome {
+            plan: CrossFamilyPlan {
+                host: base("bluefin", Some("fedora")),
+                target: base("opensuse-tumbleweed", Some("suse")),
+            },
+            etc_plan: EtcCrossFamilyPlan::default(),
+            target_passwd: String::new(),
+            target_group: String::new(),
+            target_selinux: None,
+        };
+        apply_post_merge(&PostMergeInputs {
+            etc_outcome: &outcome,
+            report_dir: report.path(),
+            etc_dir: etc.path(),
+            staged_var: StagedVar::PreviouslyStaged,
+            host_selinux: None,
+            source_passwd: "",
+            source_group: "",
+        })
+        .unwrap();
+        let enabled = etc
+            .path()
+            .join("systemd/system/sysinit.target.wants")
+            .join(CA_STORE_UNIT);
+        assert!(enabled.exists(), "{CA_STORE_UNIT} is not enabled");
+    }
+
+    /// The store is written into `/var`, so it waits for the first-boot
+    /// relabel of `/var`.
+    #[test]
+    fn the_ca_store_is_built_after_the_first_boot_relabel() {
+        let after = CA_STORE_UNIT_TEXT
+            .lines()
+            .filter_map(|line| line.strip_prefix("After="))
+            .flat_map(str::split_whitespace)
+            .any(|unit| unit == FIRSTBOOT_UNIT);
+        assert!(after, "{CA_STORE_UNIT_TEXT}");
     }
 
     fn state(
