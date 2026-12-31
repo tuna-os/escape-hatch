@@ -86,6 +86,32 @@ check() { # description expected actual
 	if [ "$2" = "$3" ]; then echo "ok: $1"; else echo "FAIL: $1 (expected '$2', got '$3')"; fail=1; fi
 }
 
+# Boot diagnostics for the job log (a root that GRUB cannot read, #952). They
+# decide nothing: call each with "|| true", so a missing file does not stop the run.
+diag_esp() { # mounted TUNAESP
+	local f
+	while IFS= read -r f; do
+		echo "---- TUNAESP/${f#"$1"/} ----"
+		cat "$f"
+		echo
+	done < <(find "$1" -type f \( -iname grub.cfg -o -iname bootuuid.cfg \) | sort)
+}
+diag_root() { # TUNAROOT device, its mount point, mounted TUNAESP
+	local f says
+	echo "---- TUNAROOT: UUID=$(blkid -p -s UUID -o value "$1") TYPE=$(blkid -p -s TYPE -o value "$1") ----"
+	if [ -z "$(find "$2" -type d \( -name grub -o -name grub2 \) -print -quit)" ]; then
+		echo "no GRUB files seen on TUNAROOT"
+		return
+	fi
+	f=$(find "$2" -name btrfs.mod)
+	echo "btrfs.mod on TUNAROOT: ${f:-none}"
+	while IFS= read -r f; do
+		says=no
+		grep -qa btrfs "$f" && says=yes
+		echo "TUNAESP/${f#"$3"/} mentions btrfs: $says"
+	done < <(find "$3" -type f -iname grubx64.efi | sort)
+}
+
 # ── 1. The disk ─────────────────────────────────────────────────────────────
 echo "==> Building an Intel-Mac-shaped disk"
 rm -f "$DISK"
@@ -310,6 +336,7 @@ for n in 3 1; do
 		if [ "$n" = 3 ]; then
 			cp "$WORK/esp-view/bootsahi/e2e-install.log" "$WORK/install.log" 2>/dev/null || true
 			cp "$WORK/esp-view/bootsahi/e2e-lsblk.txt" "$WORK/lsblk.txt" 2>/dev/null || true
+			diag_esp "$WORK/esp-view" || true
 		fi
 		umount "$WORK/esp-view"
 	fi
@@ -344,6 +371,9 @@ mkdir -p "$WORK/root-view"
 mount -o ro "${LOOP}p5" "$WORK/root-view" 2>/dev/null ||
 	mount -o ro,norecovery "${LOOP}p5" "$WORK/root-view" 2>/dev/null ||
 	mount -o ro,rescue=nologreplay "${LOOP}p5" "$WORK/root-view" 2>/dev/null || true
+mount -o ro "${LOOP}p3" "$WORK/esp-view" 2>/dev/null || true
+diag_root "${LOOP}p5" "$WORK/root-view" "$WORK/esp-view" || true
+umount "$WORK/esp-view" 2>/dev/null || true
 check "no install scratch directory is left on TUNAROOT" "no" \
 	"$([ -e "$WORK/root-view/.bootsahi-scratch" ] && echo yes || echo no)"
 helpers=no catalog=no
