@@ -463,7 +463,7 @@ hold_timed_updaters() {
     ssh $SSH_OPTS root@localhost '
         systemctl mask uupd.timer fwupd-refresh.timer
         systemctl stop uupd.timer uupd.service fwupd-refresh.timer fwupd-refresh.service 2>/dev/null
-        ls -l /etc/systemd/system/uupd.timer /etc/systemd/system/fwupd-refresh.timer' \
+        ls -lZ /etc/systemd/system/uupd.timer /etc/systemd/system/fwupd-refresh.timer' \
         2>&1 | sed 's/^/[updaters] /' || true
     if [ "$IS_PACKAGE_INSTALL" = true ]; then
         # Who owns the user's ~/.config before the migration: on the target
@@ -771,6 +771,17 @@ assert_package_install() {
             ssh $SSH_OPTS root@localhost \
                 "! grep -ril 'previous system' /boot/loader/entries /boot/grub2/custom.cfg /boot/grub/custom.cfg 2>/dev/null | grep -q ." || {
                 soft_fail "$when: a Previous system boot entry is still present"; }
+            # #1048: the old system's firmware entry is gone too. Every shim or
+            # GRUB entry on a disk must now carry the target's os-release NAME.
+            local name nvram entries left
+            name=$(ssh $SSH_OPTS root@localhost '. /etc/os-release && printf %s "$NAME"')
+            nvram=$(ssh $SSH_OPTS root@localhost "efibootmgr -v")
+            echo "  firmware entries $when:"
+            printf '%s\n' "$nvram" | sed 's/^/    [nvram] /'
+            entries=$(printf '%s\n' "$nvram" | grep -i '^Boot[0-9A-F]\{4\}.*HD(.*\\\(shim\|grub\)[^\\]*\.efi' || true)
+            left=$(printf '%s\n' "$entries" | sed 's/^Boot[0-9A-F]\{4\}[* ] //; s/\t.*//' | grep -vxF "$name" || true)
+            [ -n "$entries" ] || soft_fail "$when: no shim or GRUB firmware entry was found"
+            [ -z "$left" ] || soft_fail "$when: firmware entries of the old system are left: $left"
             local marker
             marker=$(ssh $SSH_OPTS root@localhost "cat /var/home/realuser/home-package-marker 2>/dev/null")
             [ "$marker" = "package-home-data" ] || {
@@ -2886,7 +2897,7 @@ STATEROOT=$(echo "$DEPLOY_LINE" | awk '{print $1}')
 CKSUM_SERIAL=$(echo "$DEPLOY_LINE" | awk '{print $2}')
 DEPLOY_ROOT="/ostree/deploy/${STATEROOT}/deploy/${CKSUM_SERIAL}"
 DEPLOY_ETC="${DEPLOY_ROOT}/etc"
-test -f "$DEPLOY_ROOT/bootc-migrate-cross-family-report.json" \
+test -f "/ostree/deploy/${STATEROOT}/var/lib/bootc-rebase/bootc-migrate-cross-family-report.json" \
     || { echo "FAIL: cross-family report missing after finalization"; exit 1; }
 # The target default wins; the source edit is beside it.
 grep -q "e2e cross-family edit" "$DEPLOY_ETC/default/useradd" \
@@ -3624,8 +3635,9 @@ RECOVERYASSERT
             done
             [ "$FAULT_BOOT_OK" = yes ] || { echo "FAIL: recovered composefs boot did not return"; exit 1; }
             assert_boot_id_changed "$PRE_FAULT_RECOVERY_BOOT_ID" "boot transaction recovery reboot"
-            ssh $SSH_OPTS root@localhost "grep -qE '(^| )composefs=' /proc/cmdline" || {
-                echo "FAIL: recovered boot did not return to composefs"; exit 1; }
+            RECOVERY_CMDLINE=$(ssh $SSH_OPTS root@localhost "cat /proc/cmdline")
+            echo "$RECOVERY_CMDLINE" | grep -qE "$CFS_KARG_RE" || {
+                echo "FAIL: recovered boot did not return to composefs (cmdline: $RECOVERY_CMDLINE)"; exit 1; }
             assert_system_healthy "boot transaction recovery"
             step "=== composefs-to-ostree fault recovery PASSED ==="
             exit 0

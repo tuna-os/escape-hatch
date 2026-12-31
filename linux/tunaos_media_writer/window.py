@@ -4,7 +4,6 @@ USB installer) or MigrateFlow (move this computer to a new system)."""
 
 from __future__ import annotations
 
-import json
 
 import gi
 
@@ -17,7 +16,7 @@ from . import APP_ID, logos, strings
 from .catalog import Target, host_platform
 from .controller import Controller, DriveChoice
 from .custom_image import default_signer
-from .flow import DriveDestination, FileDestination, Flow, Notice, Part, Source, Stage, Step, error_text
+from .flow import DriveDestination, FileDestination, Flow, Notice, Part, Source, Stage, Step, error_text, load_request
 from .migrate import RUN_STAGE_COUNT, MigrateFlow, MigrateStep, Offer, Unavailable
 from .migrate_controller import MigrateController
 from .modes import Mode, Modes
@@ -43,7 +42,6 @@ _PART_LABELS = {
 _STAGE_LABELS = {
     Stage.PREPARING: strings.STAGE_PREPARING,
     Stage.DOWNLOADING: strings.STAGE_DOWNLOADING,
-    Stage.BUILDING: strings.STAGE_BUILDING,
     Stage.WAITING_PERMISSION: strings.STAGE_WAITING_PERMISSION,
     Stage.WRITING: strings.STAGE_WRITING,
     Stage.VERIFYING: strings.STAGE_VERIFYING,
@@ -67,6 +65,8 @@ _NOTICES = {
     Notice.LINK_CHECKING: strings.LINK_BOOTABLES_CHECKING,
     Notice.IMAGE_BUSY: strings.IMAGE_BUSY,
     Notice.IMAGE_CHECKING: strings.IMAGE_CHECKING,
+    Notice.TURNED_OFF: strings.TURNED_OFF,
+    Notice.NOT_ALLOWED: strings.IMAGE_NOT_ALLOWED,
 }
 
 
@@ -196,6 +196,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.mode_stack.add_named(self._build_start(), Mode.START.value)
         self.mode_stack.add_named(self.nav, Mode.WRITE.value)
         self.mode_stack.add_named(self.migrate.nav, Mode.MIGRATE.value)
+        self.mode_stack.add_named(self._build_turned_off(), "off")
         self._quit_confirmed = False
         self.connect("close-request", self._on_close_request)
         open_request = Gio.SimpleAction.new("open-request", None)
@@ -211,6 +212,26 @@ class MainWindow(Adw.ApplicationWindow):
         self._render_drives(controller.drives)
         self._render(flow)
         self._render_mode(modes.mode)
+        self._apply_policy()  # until the policy is here, no mode takes a click
+        flow.rules.when_loaded(self._apply_policy)
+
+    # -- the organization's policy -----------------------------------
+    def _apply_policy(self) -> None:
+        rules = self.flow.rules
+        for mode, row in self.mode_rows.items():
+            allowed = self.modes.allows(mode)
+            row.set_sensitive(allowed)
+            if rules.loaded and not allowed:
+                row.set_subtitle(strings.TURNED_OFF)
+        # The rows that lead from one list of systems to the other.
+        for mode, row in ((Mode.MIGRATE, self.move_row), (Mode.WRITE, self.migrate.other_computer_row)):
+            allowed = self.modes.allows(mode)
+            row.set_sensitive(allowed)
+            if rules.loaded and not allowed:
+                row.set_subtitle(strings.TURNED_OFF)
+        self.systems_row.set_visible(not rules.limited)
+        self._own_image.set_enabled(self.flow.step is Step.CHOOSE and self.flow.can_type_image)
+        self._render_mode(self.modes.mode)
 
     # -- page construction -------------------------------------------
     def _build_start(self) -> Gtk.Widget:
@@ -234,6 +255,12 @@ class MainWindow(Adw.ApplicationWindow):
         header.pack_end(_menu_button())
         view = Adw.ToolbarView(content=_scrolled(box))
         view.add_top_bar(header)
+        return view
+
+    def _build_turned_off(self) -> Gtk.Widget:
+        status = Adw.StatusPage(icon_name="dialog-warning-symbolic", title=strings.APP_TURNED_OFF)
+        view = Adw.ToolbarView(content=status)
+        view.add_top_bar(Adw.HeaderBar())
         return view
 
     def _build_choose(self) -> Adw.NavigationPage:
@@ -285,6 +312,8 @@ class MainWindow(Adw.ApplicationWindow):
         self.continue_button.connect("clicked", lambda *_: self._continue())
         buttons.append(self.continue_button)
         self.choose_stack.add_named(_scrolled(box), "content")
+        self.choose_stack.add_named(
+            Adw.StatusPage(icon_name="dialog-warning-symbolic", title=strings.NO_ALLOWED_IMAGES), "none-allowed")
 
         page, header = _page("choose", strings.APP_NAME, self.choose_stack, can_pop=False)
         self.choose_view: Adw.ToolbarView = page.get_child()
@@ -308,7 +337,7 @@ class MainWindow(Adw.ApplicationWindow):
         box.append(self.drives_group)
 
         save_group = Adw.PreferencesGroup(title=strings.SAVE_GROUP)
-        self.save_row = Adw.ActionRow(title=strings.SAVE_ISO, subtitle=strings.SAVE_ISO_SUBTITLE, activatable=True)
+        self.save_row = Adw.ActionRow(subtitle=strings.SAVE_ISO_SUBTITLE, activatable=True)
         self.save_row.add_prefix(Gtk.Image(icon_name="document-save-symbolic"))
         self.save_row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
         self.save_row.connect("activated", lambda *_: self._choose_save_path())
@@ -391,7 +420,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     # -- rendering ---------------------------------------------------
     def _render_mode(self, mode: Mode) -> None:
-        self.mode_stack.set_visible_child_name(mode.value)
+        self.mode_stack.set_visible_child_name("off" if self.flow.rules.app_off else mode.value)
         if mode is Mode.MIGRATE:
             self.migrate.controller.enter()
 
@@ -405,7 +434,7 @@ class MainWindow(Adw.ApplicationWindow):
         if entering and step is Step.LOADING:
             self.controller.load_catalog()
         self.controller.watch_drives(step is Step.DESTINATION)
-        self._own_image.set_enabled(step is Step.CHOOSE)
+        self._own_image.set_enabled(step is Step.CHOOSE and flow.can_type_image)
         if step is not Step.CHOOSE:
             self._close_own_image()
 
@@ -431,6 +460,10 @@ class MainWindow(Adw.ApplicationWindow):
             if flow.source is not None and flow.source.untested:
                 self.drives_group.set_description(GLib.markup_escape_text(
                     f"{strings.ERASE_UNTESTED} {strings.DRIVES_GROUP_DESCRIPTION}"))
+            if flow.source is not None:
+                self.save_row.set_title(flow.source.medium_text.save)
+                if flow.source.may_lack_installer:
+                    self.drives_group.set_description(f"{strings.TRY_ONLY} {self.drives_group.get_description()}")
             if flow.source != self._rendered_source:
                 self._rendered_source = flow.source
                 if self.systems_dialog is not None:
@@ -464,7 +497,7 @@ class MainWindow(Adw.ApplicationWindow):
     def _show_on_choose(self, source: Source | None) -> None:
         """Mirror a linked target on step 1, so Back shows what was picked
         (when step 1 offers it: a host-platform standard/generic target)."""
-        catalog = self.flow.catalog
+        catalog = self.flow.offered
         target = catalog.target(source.target_id) if catalog and source and source.target_id else None
         if target is None or target.desktop not in self._desktop_ids:
             return
@@ -474,7 +507,11 @@ class MainWindow(Adw.ApplicationWindow):
         self.base_row.set_selected(self._base_ids.index(target.base))
 
     def _fill_choose(self) -> None:
-        catalog = self.flow.catalog
+        catalog = self.flow.offered
+        if self.flow.nothing_allowed(self.platform):
+            self.choose_stack.set_visible_child_name("none-allowed")
+            self.choose_view.set_reveal_bottom_bars(False)
+            return
         if self.desktop_flow.get_child_at_index(0) is None and catalog is not None:
             if catalog.tested_on is not None:
                 shown = GLib.DateTime.new_local(*catalog.tested_on.timetuple()[:3], 0, 0, 0).format("%-d %B %Y")
@@ -503,7 +540,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.choose_view.set_reveal_bottom_bars(True)
 
     def selected_target(self) -> Target | None:
-        catalog, desktop, index = self.flow.catalog, self.selected_desktop(), self.base_row.get_selected()
+        catalog, desktop, index = self.flow.offered, self.selected_desktop(), self.base_row.get_selected()
         if catalog is None or desktop is None or index >= len(self._base_ids):
             return None
         return catalog.target_for(self._base_ids[index], desktop, self.platform)
@@ -520,14 +557,14 @@ class MainWindow(Adw.ApplicationWindow):
         self.desktop_flow.select_child(self.desktop_flow.get_child_at_index(self._desktop_ids.index(desktop_id)))
 
     def _on_desktop_selected(self, *_args) -> None:
-        catalog, desktop = self.flow.catalog, self.selected_desktop()
+        catalog, desktop = self.flow.offered, self.selected_desktop()
         if catalog is None or desktop is None:
             return
         index = self.base_row.get_selected()
         previous = self._base_ids[index] if index < len(self._base_ids) else None
         bases = catalog.bases_for(desktop, self.platform)
         self._base_ids = [b.id for b in bases]
-        labels = [strings.BASE_NOT_TESTED.format(base=b.label)
+        labels = [strings.base_not_tested(b.label)
                   if catalog.target_for(b.id, desktop, self.platform).untested else b.label for b in bases]
         self.base_row.set_model(Gtk.StringList.new(labels))
         keep = catalog.default_base_for(desktop, self.platform, keep=previous)
@@ -561,7 +598,8 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _render_progress(self) -> None:
         flow = self.flow
-        stage = _STAGE_LABELS[flow.stage]
+        medium_text = flow.source.medium_text if flow.source is not None else strings.INSTALLER_TEXT
+        stage = medium_text.building if flow.stage is Stage.BUILDING else _STAGE_LABELS[flow.stage]
         if flow.stage is Stage.DOWNLOADING and flow.source is not None:
             stage = strings.STAGE_DOWNLOADING_NAMED.format(name=flow.source.os_name)
         self.stage_label.set_label(stage)
@@ -609,7 +647,8 @@ class MainWindow(Adw.ApplicationWindow):
         step = flow.build_step
         if step is not None:
             number, count, phase = step
-            return strings.PROGRESS_STEP.format(current=number, total=count, name=strings.BUILD_PHASES[phase])
+            name = flow.source.medium_text.packing if phase == "iso" else strings.BUILD_PHASES[phase]
+            return strings.PROGRESS_STEP.format(current=number, total=count, name=name)
         if flow.stage is not Stage.DOWNLOADING or progress is None or progress.total <= 0 or progress.unit != "bytes":
             return ""
         parts = [strings.PROGRESS_BYTES.format(current=format_size(progress.current), total=format_size(progress.total))]
@@ -630,19 +669,19 @@ class MainWindow(Adw.ApplicationWindow):
         return GLib.SOURCE_CONTINUE
 
     def _render_done(self) -> None:
+        source = self.flow.source
+        try_only = strings.TRY_ONLY if source.may_lack_installer else ""
         if isinstance(self.flow.destination, FileDestination):
-            self.done_status.set_title(strings.DONE_FILE_TITLE)
-            self.done_status.set_description(
-                strings.DONE_FILE_BODY.format(path=GLib.markup_escape_text(self.flow.destination.path))
-            )
+            self.done_status.set_title(source.medium_text.done_file)
+            saved = strings.DONE_FILE_BODY.format(path=GLib.markup_escape_text(self.flow.destination.path))
+            self.done_status.set_description("\n\n".join(filter(None, (saved, try_only))))
             self.docs_link.set_visible(False)
             self.show_file_button.set_visible(True)
         else:
             self.done_status.set_title(strings.DONE_DRIVE_TITLE)
-            source = self.flow.source
-            body = strings.DONE_DRIVE_BODY.format(name=source.os_name)
+            body = source.medium_text.done_drive.format(name=source.os_name)
             note = source.system.note if source.system is not None else ""
-            self.done_status.set_description(GLib.markup_escape_text("\n\n".join(filter(None, (body, note)))))
+            self.done_status.set_description(GLib.markup_escape_text("\n\n".join(filter(None, (body, try_only, note)))))
             self.docs_link.set_visible(source.from_tunaos)
             self.show_file_button.set_visible(False)
 
@@ -698,12 +737,12 @@ class MainWindow(Adw.ApplicationWindow):
     def _continue(self) -> None:
         target = self.selected_target()
         if self.flow.catalog is not None and self.selected_desktop() is not None and target is not None:
-            self.flow.choose(Source.from_target(self.flow.catalog, target))
+            self.flow.choose(Source.from_target(self.flow.offered, target))
 
     def make_usb(self, image: str) -> None:
         """The way on for a system that this computer cannot move to."""
-        self.modes.set(Mode.WRITE)
-        self.flow.open_image_target(image, self.platform)
+        if self.modes.set(Mode.WRITE):
+            self.flow.open_image_target(image, self.platform)
 
     def show_systems(self) -> None:
         """The systems that are not bootc images, in a dialog on step 1.
@@ -755,7 +794,7 @@ class MainWindow(Adw.ApplicationWindow):
         """An image that the user types, and the GitHub repository that must
         have signed it. Step 2 comes only after the helper checked that; a
         refusal shows here, so that the user can correct the fields."""
-        if self.flow.step is not Step.CHOOSE or self.image_dialog is not None:
+        if self.flow.step is not Step.CHOOSE or self.image_dialog is not None or not self.flow.can_type_image:
             return
         dialog = Adw.Dialog(title=strings.IMAGE_TITLE, content_width=480, content_height=500)
         fields = Adw.PreferencesGroup(description=strings.IMAGE_INTRO)
@@ -863,8 +902,7 @@ class MainWindow(Adw.ApplicationWindow):
         try:
             if not path:
                 raise ValueError("no local path")
-            with open(path, encoding="utf-8") as fh:
-                source = Source.from_request(path, json.load(fh))
+            source = load_request(path)
         except (OSError, ValueError) as exc:
             self.controller.details.append(f"{path}: {exc}")
             self.toasts.add_toast(Adw.Toast(title=strings.REQUEST_UNREADABLE))
@@ -883,6 +921,8 @@ class MainWindow(Adw.ApplicationWindow):
         if source is not None and source.system is not None:
             origin = strings.ERASE_SYSTEM.format(name=source.label, place=source.system.place)
             body = f"{body} {origin}"
+        if source is not None and source.may_lack_installer:
+            body = f"{body} {strings.TRY_ONLY}"
         dialog = Adw.AlertDialog(
             heading=strings.ERASE_HEADING.format(name=choice.label, size=format_size(choice.size_bytes)),
             body=body,
@@ -904,7 +944,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _choose_save_path(self) -> None:
         source = self.flow.source
-        dialog = Gtk.FileDialog(title=strings.SAVE_DIALOG_TITLE, modal=True,
+        dialog = Gtk.FileDialog(title=(source.medium_text if source else strings.INSTALLER_TEXT).save_dialog, modal=True,
                                 initial_name=source.save_name if source else "tunaos.iso")
         downloads = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)
         if downloads:
@@ -1391,10 +1431,16 @@ class MigratePages:
         self._offer_groups = []
         self._offer_logos = []
         self.no_offers_row.set_visible(not offers)
-        link = linked if linked in offers else None
+        self.no_offers_row.set_title(
+            strings.NO_ALLOWED_IMAGES if self.flow.none_allowed else strings.MIGRATE_NO_OFFERS)
+        # The system on top: the one a link named, else the organization's.
+        link = self.flow.top_offer
+        self.linked_group.set_title(
+            strings.MIGRATE_LINKED_GROUP if linked in offers else strings.MIGRATE_DEFAULT_GROUP)
         self.linked_group.set_visible(link is not None)
         self.offers_group.set_title(strings.MIGRATE_OTHERS_GROUP if link else strings.FOR_THIS_COMPUTER)
-        self.experimental_group.set_visible(any(offer.experimental and offer != link for offer in offers))
+        self.offers_group.set_visible(self.flow.shows_offers_group)
+        self.experimental_group.set_visible(any(self.flow.experimental(offer) and offer != link for offer in offers))
         for offer in offers:
             row = Adw.ActionRow(title=GLib.markup_escape_text(offer.title), activatable=True)
             # The rule's line first, then what the catalog says about it,
@@ -1414,7 +1460,7 @@ class MigratePages:
                 tag = _label(strings.MIGRATE_LINKED, "caption", "tag", wrap=False)
                 tag.set_valign(Gtk.Align.CENTER)
                 row.add_suffix(tag)
-            if offer.experimental:
+            if self.flow.experimental(offer):
                 tag = _label(strings.MIGRATE_UNTESTED, "caption", "tag", wrap=False)
                 tag.set_valign(Gtk.Align.CENTER)
                 row.add_suffix(tag)
@@ -1422,7 +1468,7 @@ class MigratePages:
                 row.add_suffix(Gtk.Image(icon_name="dialog-warning-symbolic"))
             row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
             row.connect("activated", lambda _row, o=offer: self.controller.select(o))
-            group = self.experimental_group if offer.experimental else self.offers_group
+            group = self.experimental_group if self.flow.experimental(offer) else self.offers_group
             if offer == link:
                 group = self.linked_group
             group.add(row)

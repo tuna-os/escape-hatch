@@ -192,6 +192,9 @@ install() {
     chmod 0644 "$initdir/usr/lib/wootc/migration/wootc-boot-hold" || return 1
     inst /usr/lib/wootc/migration/wootc-boot-hold.service || return 1
     inst /usr/lib/wootc/migration/wootc-boot-hold-release.service || return 1
+    inst_simple /usr/lib/wootc/migration/wootc-keep-default || return 1
+    chmod 0644 "$initdir/usr/lib/wootc/migration/wootc-keep-default" || return 1
+    inst /usr/lib/wootc/migration/wootc-keep-default.service || return 1
     inst /usr/lib/wootc/migration/wootc-cfs-boot || return 1
     inst_simple /usr/lib/wootc/migration/wootc-shim-trust || return 1
     chmod 0644 "$initdir/usr/lib/wootc/migration/wootc-shim-trust" || return 1

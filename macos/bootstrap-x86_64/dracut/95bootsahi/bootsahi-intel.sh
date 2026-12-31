@@ -223,9 +223,10 @@ serial_console_for_e2e() { # target-mount
     mark "serial console added to $n boot entries (VM E2E)"
 }
 
-# relabel_installed_files gives the files that fisherman wrote from this
-# initramfs (the account in /etc/passwd, /etc/shadow and /etc/group, the
-# hostname, the home folder) the SELinux labels of the installed image. This
+# relabel_installed_files gives the files that the install (fisherman, or the
+# agent's bootc path) wrote from this initramfs (the account in /etc/passwd,
+# /etc/shadow and /etc/group, the hostname, the home folder) the SELinux labels
+# of the installed image. This
 # initramfs runs with no SELinux policy, so those files had no label, and the
 # installed system (enforcing) refused to read them: dbus-broker stopped with
 # "nss_cache_populate_users: Permission denied", and NetworkManager with it
@@ -342,6 +343,14 @@ main() {
     if [ -f "$ESP_MNT/bootsahi/e2e" ] && [ -e /dev/virtio-ports/org.qemu.guest_agent.0 ]; then
         qemu-ga --daemonize -m virtio-serial -p /dev/virtio-ports/org.qemu.guest_agent.0 2>/dev/null &&
             mark "qemu-ga started in the initramfs"
+    fi
+
+    # bootsahi.backend=bootc selects the install path without fisherman
+    # (docs/adr/0001). The shipped grub.cfg does not set it.
+    local backend
+    if backend=$(cmdline_value bootsahi.backend); then
+        export BOOTSAHI_INSTALL_BACKEND="$backend"
+        mark "install backend from the kernel command line: $backend"
     fi
 
     mark "agent start"

@@ -22,17 +22,22 @@ public static class BrandIdentity
     // What a vendor-neutral header says before a system is picked.
     public const string NeutralSubtitle = "Try Linux beside Windows";
 
+    // What it says on the USB writer's screens. The stick may be for another
+    // computer, and the system picked for a move is not what goes on it.
+    public const string StickSubtitle = "Put a system on a USB stick";
+
     public static bool IsVendorNeutral(Branding brand) => brand.Catalog.Count == 0;
 
     // The line under the product name.
-    public static string Subtitle(Branding brand, ConfigurationImage? picked) =>
+    public static string Subtitle(Branding brand, ConfigurationImage? picked, bool makingStick = false) =>
         !IsVendorNeutral(brand) ? brand.Name
+        : makingStick ? StickSubtitle
         : picked is not null && MigrateFlow.ImageTitle(picked) is { Length: > 0 } title ? title
         : NeutralSubtitle;
 
     // The title bar's subtitle: the picked system, for a vendor-neutral brand.
-    public static string TitleBarSubtitle(Branding brand, ConfigurationImage? picked) =>
-        IsVendorNeutral(brand) && picked is not null ? MigrateFlow.ImageTitle(picked) : "";
+    public static string TitleBarSubtitle(Branding brand, ConfigurationImage? picked, bool makingStick = false) =>
+        IsVendorNeutral(brand) && picked is not null && !makingStick ? MigrateFlow.ImageTitle(picked) : "";
 
     // The system an install or a done page is about: a vendor's own build
     // says its own name; a vendor-neutral one says the picked system, or the

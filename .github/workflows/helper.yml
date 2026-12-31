@@ -17,6 +17,8 @@ name: media-writer-helper
 #          a real ISO of a signed custom image is built, written and verified.
 # arm-listing-smoke (dispatch only, arm_listing_smoke=true) — a stick of a
 #          non-TunaOS Bootables listing for ARM computers is built, written,
+#          verified and booted in an emulated ARM VM (escape-hatch#946). The
+#          arm_listing input chooses the listing.
 #          verified and booted in an emulated ARM VM (escape-hatch#946).
 # install-proof (dispatch only, install_proof=true) — a stick of a Bootables
 #          listing is booted in a VM with no network, its installer installs
@@ -38,6 +40,8 @@ on:
       - linux/tunaos_media_writer/launch.py
       - linux/tunaos_media_writer/migrate.py
       - catalog/catalog.json
+      - catalog/go.mod
+      - catalog/embed.go
   workflow_dispatch:
     inputs:
       engine_smoke:
@@ -49,9 +53,13 @@ on:
         type: boolean
         default: false
       arm_listing_smoke:
-        description: "Also build, write and boot an ARM stick from the razorfinos-org/razorfin-arm listing (hours: the guest is emulated)"
+        description: "Also build, write and boot an ARM stick from the arm_listing listing (hours: the guest is emulated)"
         type: boolean
         default: false
+      arm_listing:
+        description: "Bootables OWNER/ID that arm_listing_smoke builds"
+        type: string
+        default: razorfinos-org/razorfin-arm
       install_proof:
         description: "Also build sticks of four Bootables listings and install each in a VM"
         type: boolean
@@ -484,8 +492,8 @@ jobs:
           go-version-file: helper/go.mod
           cache: false
 
-      # The helper asks for 16 times the compressed image, about 59 GB, when
-      # the work folder and the ISO share a disk (internal/engine/space.go).
+      # The helper asks for about 56 GB for razorfin-arm when the work folder
+      # and the ISO share a disk (internal/engine/space.go).
       - name: free disk and choose the folders
         working-directory: .
         run: |
@@ -695,7 +703,7 @@ jobs:
     # No p95 yet: no hosted run so far.
     timeout-minutes: 180
     env:
-      LISTING: razorfinos-org/razorfin-arm
+      LISTING: ${{ inputs.arm_listing || 'razorfinos-org/razorfin-arm' }}
       # Seconds from power on to the marker.
       BOOT_TIMEOUT: "3600"
     steps:

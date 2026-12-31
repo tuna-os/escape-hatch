@@ -132,7 +132,17 @@
           }
         },
         "linux": {
-          "imageRef": "ghcr.io/tuna-os/bonito:gnome"
+          "imageRef": "ghcr.io/tuna-os/bonito:gnome",
+          "proven": [
+            {
+              "host": "package",
+              "ref": "https://github.com/tuna-os/escape-hatch/actions/runs/52837887212"
+            },
+            {
+              "host": "package",
+              "ref": "https://github.com/tuna-os/escape-hatch/actions/runs/52837909269"
+            }
+          ]
         }
       }
     },
@@ -430,7 +440,13 @@
           }
         },
         "linux": {
-          "imageRef": "ghcr.io/projectbluefin/dakota:stable"
+          "imageRef": "ghcr.io/projectbluefin/dakota:stable",
+          "proven": [
+            {
+              "host": "bootc",
+              "ref": "https://github.com/tuna-os/escape-hatch/actions/runs/52837930881"
+            }
+          ]
         }
       }
     },
@@ -438,7 +454,7 @@
       "id": "dakota-nvidia",
       "listing": "projectbluefin/dakota-nvidia",
       "name": "Bluefin (NVIDIA)",
-      "description": "Bluefin for NVIDIA graphics cards, with the NVIDIA driver. Experimental: not fully tested yet.",
+      "description": "Bluefin for NVIDIA graphics cards, with the NVIDIA driver. Not tested yet.",
       "emoji": "🐬",
       "logo": "https://raw.githubusercontent.com/projectbluefin/common/cc74c4edd754ab269c6be49e6265a42f690e30e7/system_files/bluefin/usr/share/pixmaps/fedora-logo-icon.png",
       "color": "#3550ec",
@@ -487,7 +503,7 @@
       "id": "ohio-nvidia",
       "noListing": "Bootables has no listing for ghcr.io/tuna-os/ohio-nvidia.",
       "name": "Ohio (NVIDIA)",
-      "description": "Ohio for NVIDIA RTX 20-series, GTX 16-series and newer, with the NVIDIA driver. Experimental: not fully tested yet.",
+      "description": "Ohio for NVIDIA RTX 20-series, GTX 16-series and newer, with the NVIDIA driver. Not tested yet.",
       "emoji": "🐟",
       "logo": "https://raw.githubusercontent.com/tuna-os/tunaOS/d12a9bc6b393793ade6caffdf4616086c916cf78/installer-medium/frontends/gnome/app-icon/fish.svg",
       "color": "#2f9e8f",

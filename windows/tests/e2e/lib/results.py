@@ -35,6 +35,8 @@ REQUIRED = {
 # (lib/remove-windows.sh, run-e2e.sh --remove-windows); windows-removal-notice
 # and windows-removal-notice-quiet: its login notice (#231);
 # windows-removal-cancelled: an unconfirmed removal changes nothing (#949).
+# windows-removal-power-loss: a hard reset before the commit point of a
+# confirmed removal leaves Linux and Windows starting (#949).
 # msix-item-4, msix-item-5, msix-item-7 and msix-item-8: items of the MSIX checklist
 # (windows/docs/msix.md) that a run with --msix-package proves (lib/msix.sh);
 # msix-item-8 also needs --msix-update.
@@ -71,6 +73,7 @@ OPTIONAL = {'gui-install', 'native-shell', 'native-shell-unelevated', 'native-en
             'engine-install-installed-picture', 'engine-install-first-linux-start-picture',
             'windows-removed', 'windows-removed-boot', 'windows-removed-files', 'windows-removed-space',
             'windows-removal-notice', 'windows-removal-notice-quiet', 'windows-removal-cancelled',
+            'windows-removal-power-loss',
             'standard-account-install',
             'standard-account-continue',
             'luks-unlock-prompt', 'luks-root',

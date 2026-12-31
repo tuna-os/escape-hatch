@@ -31,8 +31,9 @@ from dataclasses import dataclass
 from typing import Callable
 
 from . import strings
+from .policy import Policy
+from .rules import CATALOG_PATH, Rules
 
-CATALOG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "catalog.json")
 CONFIRM_WORD = "migrate"
 
 
@@ -62,25 +63,13 @@ class InvalidTransition(RuntimeError):
     pass
 
 
-class Status(enum.IntEnum):
-    """How well an entry is proven, best first (the list order)."""
-
-    GREEN = 0  # an end-to-end run on record (windows-x86_64 status "green")
-    VERIFIED = 1  # verified bootable (macos-arm64 "verified")
-    EXPERIMENTAL = 2
-
-
-def entry_status(entry: dict) -> Status:
-    """The catalog keeps proof per platform; the `linux` block has none,
-    so the entry's best proof elsewhere ranks it."""
-    platforms = entry.get("platforms") if isinstance(entry.get("platforms"), dict) else {}
-    windows = platforms.get("windows-x86_64")
-    if isinstance(windows, dict) and windows.get("status") == "green":
-        return Status.GREEN
-    macos = platforms.get("macos-arm64")
-    if isinstance(macos, dict) and macos.get("verified") is True:
-        return Status.VERIFIED
-    return Status.EXPERIMENTAL
+def proven_hosts(linux: dict) -> frozenset[HostKind]:
+    """The kinds of computer that a run from this app proved, from the
+    `proven` list of a `linux` block. Results on Windows and macOS say
+    nothing about a move from Linux."""
+    results = linux.get("proven")
+    hosts = [result.get("host") for result in results if isinstance(result, dict)] if isinstance(results, list) else []
+    return frozenset(kind for kind in HostKind if kind.value in hosts)
 
 
 class Failure(enum.Enum):
@@ -179,7 +168,7 @@ class Offer:
     image_ref: str
     desktop_name: str = ""
     base: str = ""
-    status: Status = Status.EXPERIMENTAL
+    proven: frozenset[HostKind] = frozenset()  # see proven_hosts()
     distinguisher: str = ""  # "Fedora" when another TunaOS image has the same desktop
     backend: str = ""  # "ostree" or "composefs"; a package host can move to ostree only
     logo: str = ""  # a link; logos.py checks and loads it
@@ -227,10 +216,6 @@ class Offer:
         if self.tunaos and self.desktop_name and self.name:
             return strings.OFFER_CODE_NAME.format(name=self.name)
         return ""
-
-    @property
-    def experimental(self) -> bool:
-        return self.status is Status.EXPERIMENTAL
 
 
 @dataclass(frozen=True)
@@ -287,7 +272,7 @@ def load_offers(path: str = CATALOG_PATH) -> list[Offer]:
             image_ref=linux["imageRef"],
             desktop_name=str(entry.get("desktopName", "")),
             base=str(entry.get("base", "")),
-            status=entry_status(entry),
+            proven=proven_hosts(linux),
             backend=str(entry.get("backend", "")),
             distinguisher=str(entry.get("distinguisher", "")),
             logo=str(entry.get("logo", "")),
@@ -509,7 +494,8 @@ def last_line(lines: list[str]) -> str:
 
 # -- the flow --------------------------------------------------------
 class MigrateFlow:
-    def __init__(self) -> None:
+    def __init__(self, rules: Rules | None = None) -> None:
+        self.rules = rules or Rules(Policy())
         self.step = MigrateStep.PROBING
         self.unavailable: Unavailable | None = None
         self.host_kind = HostKind.BOOTC
@@ -571,20 +557,60 @@ class MigrateFlow:
 
     @property
     def visible_offers(self) -> list[Offer]:
-        """The offers, minus the image this computer already runs, best
-        proven first (catalog order within the same status). A package host
-        can move to an ostree image only. When Ohio (NVIDIA) fits the
-        graphics card, it comes before Ohio."""
-        offers = [offer for offer in self.offers if offer.image_ref != self.booted]
+        """The offers, minus the image this computer already runs and the
+        ones that the organization does not allow, the proven ones first
+        (catalog order within each group). A package host can move to
+        an ostree image only. When Ohio (NVIDIA) fits the graphics card, it
+        comes before Ohio. The organization's DefaultImage comes first."""
+        offers = [offer for offer in self.offers if offer.image_ref != self.booted and self._allows(offer)]
         if self.host_kind is HostKind.PACKAGE:
             offers = [offer for offer in offers if offer.backend == "ostree"]
-        offers.sort(key=lambda offer: offer.status)
+        offers.sort(key=self.experimental)
         repos = [offer.repo for offer in offers]
         if self._ohio_nvidia_fits and OHIO_REPO in repos and OHIO_NVIDIA_REPO in repos:
             ohio, nvidia = repos.index(OHIO_REPO), repos.index(OHIO_NVIDIA_REPO)
-            if ohio < nvidia and offers[ohio].status is offers[nvidia].status:
+            if ohio < nvidia and self.experimental(offers[ohio]) == self.experimental(offers[nvidia]):
                 offers.insert(ohio, offers.pop(nvidia))
+        offers.sort(key=lambda offer: not self.rules.preselects(offer.image_ref, offer.id))
         return offers
+
+    def experimental(self, offer: Offer) -> bool:
+        """No run from this app proved a move to offer on this kind of
+        computer."""
+        return self.host_kind not in offer.proven
+
+    @property
+    def none_allowed(self) -> bool:
+        """The organization allows none of the systems: the limit alone
+        leaves the list empty, whatever this computer runs."""
+        return self.rules.limited and bool(self.offers) and not any(map(self._allows, self.offers))
+
+    def _allows(self, offer: Offer) -> bool:
+        return not self.rules.limited or self.rules.allows(offer.image_ref, offer.id)
+
+    @property
+    def default_offer(self) -> Offer | None:
+        """The listed system that DefaultImage names."""
+        return next((o for o in self.visible_offers if self.rules.preselects(o.image_ref, o.id)), None)
+
+    @property
+    def top_offer(self) -> Offer | None:
+        """The system in a group of its own: the one a link named, else the
+        organization's DefaultImage."""
+        return self.linked_offer if self.linked_offer in self.visible_offers else self.default_offer
+
+    @property
+    def shows_offers_group(self) -> bool:
+        """The group for the proven systems has a row: one of them below
+        the top system, or the one that says the list is empty."""
+        offers, top = self.visible_offers, self.top_offer
+        return not offers or any(offer != top and not self.experimental(offer) for offer in offers)
+
+    def _refusal(self, offer: Offer) -> str:
+        """Why the organization does not let this computer move to offer."""
+        if self.rules.migrate_off:
+            return strings.TURNED_OFF
+        return "" if self._allows(offer) else strings.IMAGE_NOT_ALLOWED
 
     @property
     def _ohio_nvidia_fits(self) -> bool:
@@ -766,6 +792,8 @@ class MigrateFlow:
         offer = known[0]
         if offer.image_ref == self.booted:
             return strings.MIGRATE_LINK_RUNNING.format(name=offer.title)
+        if not self._allows(offer):
+            return strings.IMAGE_NOT_ALLOWED
         self.usb_only_offer = offer
         return strings.MIGRATE_LINK_USB_ONLY.format(name=offer.title)
 
@@ -792,8 +820,13 @@ class MigrateFlow:
             return self.linked_ref
         return offer.image_ref
 
-    def select(self, offer: Offer) -> None:
+    def select(self, offer: Offer) -> bool:
+        """False: the organization does not allow it."""
         self._require(MigrateStep.CHOOSE)
+        refused = self._refusal(offer)
+        if refused:
+            self.notify(refused)
+            return False
         if self.linked_offer is None or offer.id != self.linked_offer.id:
             self.clear_link()
         self.usb_only_offer = None
@@ -805,6 +838,7 @@ class MigrateFlow:
         self.reset_desktop = False
         self.step = MigrateStep.CHECKING
         self._changed()
+        return True
 
     def scan_progressed(self, percent: int) -> None:
         """The tool has read this much of the image, in the check or at the
@@ -853,10 +887,15 @@ class MigrateFlow:
                     self.effective_image_ref(self.selected)}
         return typed in {word.casefold() for word in accepted}
 
-    def start(self, confirmation: str) -> None:
+    def start(self, confirmation: str) -> bool:
+        """False: the organization does not allow the move."""
         self._require(MigrateStep.CONFIRM)
         if not self.confirmation_matches(confirmation):
             raise InvalidTransition("confirmation does not match")
+        refused = self._refusal(self.selected)
+        if refused:
+            self.notify(refused)
+            return False
         self.log = []
         self.run_stage = 0
         self.scan_percent = None
@@ -864,6 +903,7 @@ class MigrateFlow:
         self.failure = None
         self.step = MigrateStep.RUNNING
         self._changed()
+        return True
 
     def output(self, line: str) -> None:
         self._require(MigrateStep.RUNNING)

@@ -24,6 +24,13 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 
 ## [Unreleased]
 
+### Fixed
+
+- A move from a package system now starts through a firmware entry with the
+  new system's `NAME`, not the old system's (for example "Fedora" after a move
+  to Bonito, #975). `commit --apply` deletes the old system's entry when it can identify it, and the
+  plan names that entry.
+
 ### Security
 
 - Every move now checks who signed the target image before it downloads the
@@ -53,6 +60,13 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 - A move from a package-based host takes the default target of the new system.
   Before, a move from Fedora Cloud to a desktop image started without the
   desktop (#974).
+- A re-base with `bootc-rebase` from an OSTree system to another OS family no
+  longer fails with `Operation not permitted` when it writes its reports. They
+  are now in `/var/lib/bootc-rebase/` (#912).
+- The same re-base now schedules `/.autorelabel`, when the SELinux policy type
+  changes, before the new deployment becomes read-only. Before, this came too
+  late, so the step could only warn and skip the relabel. This fix is unproven
+  (#912).
 
 ### Fixed (composefs -> ostree boot transaction, #912)
 

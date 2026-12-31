@@ -496,9 +496,26 @@ func TestRequirement(t *testing.T) {
 	if w2, _ := Requirement(0, 0); w2 <= 0 {
 		t.Fatal("unknown size must still require space")
 	}
-	// The website shows the same number: ceil((16 × compressed + 1.25 GiB) / 1e9).
-	w, o = Requirement(1123773934, 0) // flounder:xfce, measured peak 14.52 GB
-	if gb := math.Ceil(float64(w+o) / 1e9); gb != 20 {
-		t.Fatalf("flounder:xfce needs %v GB, want 20", gb)
+	// Each case is a measured build (see space.go): the requirement must stay
+	// above the peak of work dir + ISO. wantGB is what the website shows too.
+	for _, c := range []struct {
+		image      string
+		compressed int64
+		peak       int64
+		wantGB     float64
+	}{
+		{"flounder:xfce", 1123773934, 14520000000, 20},
+		{"flounder:xfce, rebuilt", 1120781148, 15362289664, 20},
+		{"bonito:kde-nvidia", 4020671583, 43208331264, 51},
+		{"kinoite-main-hardened", 4517782217, 31168122880, 55},
+		{"blue95", 5351284262, 39963602944, 62},
+	} {
+		w, o := Requirement(c.compressed, 0)
+		if w+o < c.peak {
+			t.Errorf("%s: asks for %d bytes, the measured peak is %d", c.image, w+o, c.peak)
+		}
+		if gb := math.Ceil(float64(w+o) / 1e9); gb != c.wantGB {
+			t.Errorf("%s needs %v GB, want %v", c.image, gb, c.wantGB)
+		}
 	}
 }

@@ -40,6 +40,12 @@ Each entry has one of these two fields, never both:
 `id` stays the name of the entry. Links (`migrate?image=ID`) and policies use
 it, so never change or remove one.
 
+## The helper
+
+`tunaos-media-helper` embeds `catalog.json` (`go.mod` and `embed.go` here).
+Its `moves` command joins it with the Bootables catalog
+([`../helper/PROTOCOL.md`](../helper/PROTOCOL.md)). No app reads `moves` yet.
+
 ## The offer gate
 
 An image is offered only when its platform block carries evidence:
@@ -51,7 +57,21 @@ An image is offered only when its platform block carries evidence:
 - Refs must carry an explicit tag or digest. An explicit `:latest` is fine, because many
   bootables.org projects publish no other rolling tag; a bare name is not.
 
-Never set `green` or `verified` from tag enumeration or a green build. Link the run.
+- **Linux:** no gate. Every `linux` block is offered. Its optional `proven` list
+  only ranks and labels the system in the Linux app. Without a result for the
+  kind of computer in use, the app shows the system as "Not tested".
+
+Never set `green` or `verified` or add a `proven` item from tag enumeration or a green build. Link the run.
+
+To add a Linux result:
+
+1. Move a computer to the image with the Linux app. A run of the engine alone,
+   a branch run, or a result on Windows or macOS does not count.
+2. Add `{ "host": "...", "ref": "<run URL>" }` to `platforms.linux.proven`.
+   `host` is `bootc` for a computer that ran a bootc system, and `package` for a
+   package-managed one (for example Fedora Cloud). A result counts for that
+   kind only.
+3. Copy `catalog.json` to `linux/tunaos_media_writer/data/catalog.json`.
 
 ## Hold an entry
 
@@ -239,6 +259,8 @@ The apps show entries in catalog order. Put the most proven entries first:
 entries that are `green` on Windows, then entries that are `verified` on macOS,
 then all other entries (experimental). Keep the order inside each group.
 `validate-catalog.py` fails when an entry comes after a less proven one.
+The Linux app then puts the systems that are proven for the kind of computer in
+use first, and keeps the catalog order inside each group.
 
 ## Display names
 
@@ -296,7 +318,8 @@ The command updates `catalog.json` and its generated copies.
 ## Notes
 
 - Linux blocks need no gate field: `bootc-rebase scan` checks the host
-  against the image before anything changes. A system offered on Windows is
+  against the image before anything changes. `proven` (see "The offer gate")
+  is not a gate: it only ranks and labels. A system offered on Windows is
   offered on Linux too. The bootables.org intake adds both blocks for an
   ostree image. For a composefs image it adds only the Windows block: the
   Linux engine refuses one whose signer is not in

@@ -42,7 +42,9 @@ has the newest set from `main`.
 | `tunaos_media_writer/modes.py` | the start page's choice: write or migrate |
 | `tunaos_media_writer/migrate.py` | the migrate flow as a pure state machine, catalog offers, `bootc status`/`scan`/`--plan` parsers |
 | `tunaos_media_writer/host.py` | host command lines: `flatpak-spawn --host`, `pkexec`, the bundled `bootc-rebase` path |
-| `tunaos_media_writer/policy.py` | reads an organization's settings from the root-owned `/etc/tunaos-media-writer/policy.json` on the host; the screens and links do not obey them yet ([#951](https://github.com/tuna-os/escape-hatch/issues/951)) |
+| `tunaos_media_writer/policy.py` | reads an organization's settings from the root-owned `/etc/tunaos-media-writer/policy.json` on the host ([`docs/managed-preferences.md`](docs/managed-preferences.md)) |
+| `tunaos_media_writer/rules.py` | what those settings mean for the app: which modes are off, which images are allowed, which one comes first |
+| `tunaos_media_writer/router.py` | sends links and command-line arguments on, after the policy has loaded |
 | `tunaos_media_writer/logos.py` | each system's official logo and brand colour: checks the link and the file, loads, stores and draws it |
 | `tunaos_media_writer/migrate_controller.py` | runs `bootc status`, `bootc-rebase` and `systemctl reboot` on the host, feeds the migrate flow |
 | `tunaos_media_writer/window.py` | `AdwApplicationWindow`: start page, then one `AdwNavigationView` per mode, one page per step |
@@ -129,9 +131,11 @@ host's polkit agent asks for the administrator password.
 2. **Choose**: every entry of `tunaos_media_writer/data/catalog.json` with a
    `linux` platform block and no `held` field, minus the one whose
    `imageRef` is the booted image.
-   The best-proven entries come first: green on Windows, then verified on
-   macOS, then the rest. The rest are in a separate "Experimental" group at
-   the end, and each one has an "Experimental" tag. A package host sees the
+   The entries that a run from this app proved for this kind of computer
+   (bootc or package, `platforms.linux.proven`) come first. Results on Windows
+   or macOS do not count. The rest are in a separate group at the end, and
+   each one has a "Not tested" tag: no move from this app to it is proven for
+   this kind of computer. A package host sees the
    entries with `"backend": "ostree"` only: the engine has no direct route
    from a package host to composefs. On a computer with an NVIDIA card (read
    from `/sys/bus/pci/devices`), Ohio has a warning, here and on the next
@@ -242,7 +246,7 @@ put `tests/fake_host.py` first on `PATH` as `flatpak-spawn`, `pkexec`,
 
 ## Your own image
 
-"Use Your Own Image…" in the menu of the first USB step makes an installer
+"Use Your Own Image…" in the menu of the first USB step makes a USB stick
 from an image that somebody else built. The user types two things:
 
 - The image: `ghcr.io/owner/name:tag` or `quay.io/owner/name:tag`. Without a
@@ -258,6 +262,11 @@ refusal shows the helper's message and selects nothing. Then the step and the
 "Erase?" prompt say which
 repository built and signed the system. The signature shows only who built the image,
 not that it is safe or that it starts.
+
+The helper adds no installer to such an image or to a Bootables listing. For
+these two, the app says from the USB-stick step to the last page that the stick
+or file starts the system to try it and may have no installer
+(`Source.may_lack_installer`, `strings.TRY_TEXT`).
 
 `build --image REF --signed-by SIGNER` checks the signature again. If the
 signer or the digest is not the one of the first check, the app deletes the

@@ -62,6 +62,107 @@ rw_cancel_check() {
     fi
 }
 
+# The harness's hold on the boot service (#949, power-loss): a drop-in that
+# skips it while the marker exists. It is not part of the product. Without it
+# the service would continue the removal on the first boot after the reset,
+# before anything could be checked.
+RW_HOLD_MARKER=/var/lib/wootc/e2e-hold-removal
+RW_HOLD_DIR=/etc/systemd/system/wootc-remove-windows.service.d
+
+# rw_hold_removal — installed before the confirmation, so that its sync
+# flushes nothing that the engine writes afterwards.
+rw_hold_removal() {
+    rw_linux_sh "mkdir -p $RW_HOLD_DIR /var/lib/wootc \
+&& printf '[Unit]\nConditionPathExists=!$RW_HOLD_MARKER\n' > $RW_HOLD_DIR/e2e-hold.conf \
+&& : > $RW_HOLD_MARKER && systemctl daemon-reload && sync && echo hold=installed" | grep -qx 'hold=installed'
+}
+
+rw_release_removal() {
+    rw_linux_sh "rm -f $RW_HOLD_MARKER $RW_HOLD_DIR/e2e-hold.conf && systemctl daemon-reload && sync && echo hold=released" | grep -qx 'hold=released'
+}
+
+# rw_power_observe <file> — rw_cancel_observe, and which boot and stage this
+# is, after the boot has finished.
+rw_power_observe() {
+    rw_cancel_observe "$1"
+    # shellcheck disable=SC2016  # expanded in the guest
+    rw_linux_sh 'systemctl is-system-running --wait >/dev/null 2>&1
+echo "boot_id=$(cat /proc/sys/kernel/random/boot_id)"
+echo "stage=$(python3 -c '\''import json; print(json.load(open("/var/lib/wootc/remove-windows.json")).get("stage",""))'\'' 2>/dev/null)"
+echo "held=$(systemctl show -p ConditionResult --value wootc-remove-windows.service)"' 600 >> "$1" || true
+}
+
+# rw_power_loss_check <bcd-guid> <storage-root> <reset-command> — the power
+# fails during a confirmed removal (#949, --interrupt-removal power-loss).
+# Starts after the confirmed engine command returned for its first restart,
+# with the boot service held: the VM is hard-reset there, before the commit
+# point (windows-deleted). Then Linux and Windows must both start, with every
+# partition as it was. Ends in the native Linux with the hold removed, so the
+# caller's restart continues the removal. Returns 1 when an operating system
+# could not be brought back, 2 when the stage cannot continue (the failure is
+# recorded).
+rw_power_loss_check() {
+    local guid="$1" root="$2" reset="$3" rc=0 out deadline boot now=""
+    local before="$ARTIFACT_DIR/remove-windows-power-loss-before.txt"
+    local after="$ARTIFACT_DIR/remove-windows-power-loss-after.txt"
+    local returned="$ARTIFACT_DIR/remove-windows-power-loss-returned.txt"
+    local room="$ARTIFACT_DIR/linux-graduation-room.json"
+    step "Remove Windows: a power loss during the removal must leave both systems..."
+    rw_power_observe "$before"
+    boot=$(sed -n 's/^boot_id=//p' "$before")
+    "$reset" || { infra_fail "Interrupted removal: the VM could not be reset"; return 2; }
+    deadline=$(deadline_in 900)
+    while ! past_deadline "$deadline"; do
+        now=$(rw_linux_sh 'cat /proc/sys/kernel/random/boot_id' 10 || true)
+        [ -n "$now" ] && [ "$now" != "$boot" ] && break
+        if qga_windows_probe; then
+            product_fail "Interrupted removal: Windows started after the reset, but Linux is first"
+            return 2
+        fi
+        sleep 10
+    done
+    if [ -z "$now" ] || [ "$now" = "$boot" ]; then
+        product_fail "Interrupted removal: no new Linux boot after the reset"
+        return 1
+    fi
+    rw_power_observe "$after"
+    vm_screendump windows-removal-power-loss-linux
+    info "Interrupted removal: stage before the reset: $(sed -n 's/^stage=//p' "$before"), after: $(sed -n 's/^stage=//p' "$after")"
+    out=$(python3 "$SCRIPT_DIR/remove-windows-check.py" interrupted "$before" "$after" "$room" 2>&1) || rc=$?
+    [ -z "$out" ] || printf '%s\n' "$out" | sed 's/^/    interrupted: /'
+    if [ "$rc" -eq 4 ]; then
+        infra_fail "Interrupted removal: the interruption point was missed"
+    else
+        # Linux is first in BootOrder now: ask the firmware for Windows once.
+        # shellcheck disable=SC2016  # expanded in the guest
+        if ! rw_linux_sh 'n=$(efibootmgr -v | grep -iF '\''\efi\microsoft\boot\bootmgfw.efi'\'' | head -1 | cut -c5-8)
+[ -n "$n" ] && efibootmgr -n "$n" >/dev/null && echo bootnext=ok' | grep -qx 'bootnext=ok'; then
+            product_fail "Interrupted removal: no firmware entry could start Windows"
+            return 2
+        fi
+        graduation_back_to_windows "Interrupted removal" "$reset" || return 1
+        vm_screendump windows-removal-power-loss-windows
+        if ! graduation_restart_into_linux "$guid" "$root"; then
+            infra_fail "Interrupted removal: BCD bootsequence was not set to $guid"
+            return 2
+        fi
+        qga_wait_down "Interrupted removal: back to Linux" 300 || return 1
+        rw_wait_linux "Interrupted removal: back to Linux" 900 || { rc=$?; [ "$rc" -eq 2 ] && return 2; return 1; }
+        rw_power_observe "$returned"
+        out=$(python3 "$SCRIPT_DIR/remove-windows-check.py" interrupted "$before" "$returned" "$room" 2>&1) || rc=$?
+        [ -z "$out" ] || printf '%s\n' "$out" | sed 's/^/    returned: /'
+        if [ "$rc" -eq 0 ]; then
+            product_pass windows-removal-power-loss "Remove Windows: after a power loss before the commit point, Linux and Windows both started with every partition as it was"
+        else
+            product_fail "Remove Windows: a power loss during the removal did not leave the system as it was"
+        fi
+    fi
+    if ! rw_release_removal; then
+        infra_fail "Interrupted removal: the hold on the boot service could not be removed"
+        return 2
+    fi
+}
+
 # rw_linux_sh <script> — run a shell script in the Linux guest as root.
 rw_linux_sh() {
     WOOTC_QGA_CALL_TIMEOUT="${2:-120}" qga_call exec /bin/sh -c "$1" 2>/dev/null | tr -d '\r'
@@ -116,12 +217,20 @@ remove_windows_check() {
     if [ "${INTERRUPT_REMOVAL:-none}" = cancel ]; then
         rw_cancel_check "$guid" "$root" "$reset" || { rc=$?; [ "$rc" -eq 2 ] && return 0; return 1; }
     fi
+    if [ "${INTERRUPT_REMOVAL:-none}" = power-loss ] && ! rw_hold_removal; then
+        infra_fail "Interrupted removal: the boot service could not be held"
+        return 0
+    fi
     out=$(rw_linux_sh "WOOTC_E2E_DRIVE=1 $RW_ENGINE remove-windows status --e2e; WOOTC_E2E_DRIVE=1 $RW_ENGINE remove-windows run --confirm --e2e 2>&1; echo EXIT=\$?" 1800)
     printf '%s\n' "$out" | tail -15 | sed 's/^/    remove-windows: /'
     if ! printf '%s' "$out" | grep -qx 'EXIT=10'; then
         product_fail "Remove Windows: the engine did not reach its first restart (exit 10)"
         rw_linux_sh "cat /var/lib/wootc/remove-windows.json" > "$ARTIFACT_DIR/remove-windows-state.json" || true
         return 0
+    fi
+
+    if [ "${INTERRUPT_REMOVAL:-none}" = power-loss ]; then
+        rw_power_loss_check "$guid" "$root" "$reset" || { rc=$?; [ "$rc" -eq 2 ] && return 0; return 1; }
     fi
 
     # 2. Restart; the service continues on every boot and restarts by itself.

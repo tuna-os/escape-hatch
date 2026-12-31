@@ -14,6 +14,32 @@ final class WriteFlowStateTests: XCTestCase {
     private let usb = Drive(id: "usb-1", path: "/dev/disk4", name: "SanDisk Ultra", sizeBytes: 32_010_928_128, bus: "usb")
     private let sd = Drive(id: "sd-2", path: "/dev/disk5", name: "SD Card", sizeBytes: 15_938_355_200, bus: "sd")
 
+    func testTheBasePickerFollowsTheSharedNotTestedLabel() {
+        XCTAssertEqual(Strings.baseNotTested("Fixture base", label: "Fixture Label"), "Fixture base (fixture label)")
+        XCTAssertEqual(Strings.baseNotTested("Fixture base"),
+                       Strings.baseNotTested("Fixture base", label: SwitchStrings.notTested))
+    }
+
+    /// Only a Bootables listing gets no live overlay, so no installer (#1000).
+    /// Checks which set of texts each source takes, not what they say.
+    func testOnlyAnImageWithoutTheLiveOverlayMayHaveNoInstaller() throws {
+        let target = try XCTUnwrap(try Fixture.catalog.targets.first)
+        let system = OtherSystem(id: "vanilla", name: "Vanilla OS",
+                                 from: "github.com/Vanilla-OS", file: "vanilla.iso")
+        let installs: [BuildSource] = [
+            .target(target), .cell(target: target, ref: "ref", digest: ""),
+            .request(url: URL(fileURLWithPath: "/tmp/r.json"), summary: "r", outputFilename: nil),
+            .system(system),
+        ]
+        for source in installs {
+            XCTAssertFalse(source.mayLackInstaller)
+            XCTAssertEqual(source.mediumText, .installer)
+        }
+        let listing = BuildSource.bootables(listing: "tuna-os/bonito-gnome", displayName: "Bonito", signedBy: "tuna-os/tunaOS")
+        XCTAssertTrue(listing.mayLackInstaller)
+        XCTAssertEqual(listing.mediumText, .tryOnly)
+    }
+
     private func loaded() throws -> FlowState {
         var state = FlowState()
         XCTAssertEqual(state.reduce(.reloadCatalog), .loadCatalog)

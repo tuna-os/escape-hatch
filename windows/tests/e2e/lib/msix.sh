@@ -764,10 +764,12 @@ function Find-In($window, [string]$type, [string]$like) {
     $window.FindAll("Descendants", [System.Windows.Automation.Condition]::TrueCondition) |
         Where-Object { $_.Current.ControlType.ProgrammaticName -like "ControlType.$type" -and $_.Current.Name -like $like } | Select-Object -First 1
 }
-# An entry of a list or of search results, never the box that holds the typed text.
-function Find-Entry($window, [string]$name) {
+# An entry of a list or of search results, never the box that holds the typed
+# text, and nothing inside $box.
+function Find-Entry($window, [string]$name, $box) {
+    $typed = @(if ($box) { $box; $box.FindAll("Descendants", [System.Windows.Automation.Condition]::TrueCondition) })
     $window.FindAll("Descendants", [System.Windows.Automation.Condition]::TrueCondition) |
-        Where-Object { ($_.Current.Name -eq $name -or $_.Current.Name.StartsWith("$name,", [StringComparison]::OrdinalIgnoreCase)) -and $_.Current.ControlType -ne [System.Windows.Automation.ControlType]::Edit } | Select-Object -First 1
+        Where-Object { ($_.Current.Name -eq $name -or $_.Current.Name.StartsWith("$name,", [StringComparison]::OrdinalIgnoreCase)) -and $_.Current.ControlType -ne [System.Windows.Automation.ControlType]::Edit -and $typed -notcontains $_ } | Select-Object -First 1
 }
 function Wait-For([scriptblock]$find) {
     foreach ($i in 1..30) { $found = & $find; if ($found) { return $found }; Start-Sleep -Seconds 1 }
@@ -779,10 +781,11 @@ msix_gui_settings_ps() {
     msix_gui_uia_ps
     cat <<'PS'
 # The box is an Edit named like "Search apps", or the Edit inside a control
-# with that name.
+# with that name. The page can also name it just "Search": then only its
+# AutomationId tells it apart.
 function Find-SearchBox($window) {
     $named = @($window.FindAll("Descendants", [System.Windows.Automation.Condition]::TrueCondition) |
-        Where-Object { $_.Current.Name -like "*Search apps*" })
+        Where-Object { $_.Current.Name -like "*Search apps*" -or $_.Current.AutomationId -eq "SystemSettings_StorageSense_AppSizesListFilter_DisplayStringValue" })
     foreach ($e in $named) { if ($e.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit) { return $e } }
     foreach ($e in $named) { $inner = Find-In $e "Edit" "*"; if ($inner) { return $inner } }
 }
@@ -837,7 +840,7 @@ if ($window) {
             return
         }
         Start-Sleep -Seconds 3
-        if (Wait-Read { Find-Entry $window $product }) { Write-Output "settings-entry: present" }
+        if (Wait-Read { Find-Entry $window $product $box }) { Write-Output "settings-entry: present" }
         elseif ($script:problem) {
             # Not read is not absent.
             Write-Output "settings-failed: read-list"
@@ -855,7 +858,7 @@ if ($window) {
             }
             if ($set) {
                 Start-Sleep -Seconds 3
-                if (Wait-Read { Find-Entry $window "Microsoft Edge" }) { Write-Output "settings-list: readable" }
+                if (Wait-Read { Find-Entry $window "Microsoft Edge" $box }) { Write-Output "settings-list: readable" }
                 else { Write-Diag $window "Descendants" $script:problem -entries }
             }
         }

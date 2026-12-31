@@ -103,6 +103,26 @@ class RemoveWindowsCheckTests(unittest.TestCase):
         gone = cancelled(gpt=json.dumps(GPT))
         self.assertTrue(check.cancelled(gone, cancelled(exit='3', gpt=json.dumps(GPT)), ROOM))
 
+    def test_an_interrupted_removal_leaves_windows_as_it_was(self):
+        def seen(boot, **changes):
+            return cancelled(**dict({'boot_id': boot, 'stage': 'detach-armed', 'held': 'no'}, **changes))
+        before = seen('one')
+        self.assertEqual(check.interrupted(before, seen('two'), ROOM), (0, []))
+        cases = {
+            'no reset': seen('one'),
+            'no boot id': seen(''),
+            'no stage': seen('two', stage=''),
+            'service not held': seen('two', held='yes'),
+            'C: deleted': seen('two', gpt=json.dumps(GPT)),
+            'not native': seen('two', cmdline='root=UUID=r loop=/wootc/disks/root.disk'),
+        }
+        for name, after in cases.items():
+            self.assertEqual(check.interrupted(before, after, ROOM)[0], 3, name)
+        # At or after the commit point the interruption was missed.
+        for stage in ('windows-deleted', 'var-armed', 'var-moved', 'root-grown', 'done'):
+            self.assertEqual(check.interrupted(before, seen('two', stage=stage), ROOM)[0], 4, stage)
+            self.assertEqual(check.interrupted(seen('one', stage=stage), seen('two'), ROOM)[0], 4, stage)
+
     def test_usage(self):
         self.assertEqual(check.main(['x']), 2)
 

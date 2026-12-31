@@ -165,12 +165,17 @@
   const gb = (bytes) => `${(bytes / 1e9).toFixed(1)} GB`;
   // Free disk space a build needs, in whole GB, rounded up. This is the
   // helper's storage check (helper/internal/engine/space.go Requirement) for
-  // the usual case of one disk: the ISO is about IsoRatio × the compressed
-  // image, the work files stay about the ISO size while the ISO is written,
-  // and 1 GiB + 256 MiB is headroom. Change both together.
+  // the usual case of one disk: the ISO is about ISO_RATIO × the compressed
+  // image up to ISO_KNEE_BYTES and ISO_RATIO_ABOVE × the rest, the work files
+  // stay about the ISO size while the ISO is written, and 1 GiB + 256 MiB is
+  // headroom. Change both together.
   const ISO_RATIO = 8;
+  const ISO_RATIO_ABOVE = 4;
+  const ISO_KNEE_BYTES = 2147483648;
   const BUILD_HEADROOM_BYTES = 1342177280;
-  const buildSpaceGB = (compressed) => Math.ceil((2 * compressed * ISO_RATIO + BUILD_HEADROOM_BYTES) / 1e9);
+  const isoBytes = (compressed) => Math.min(compressed, ISO_KNEE_BYTES) * ISO_RATIO +
+    Math.max(compressed - ISO_KNEE_BYTES, 0) * ISO_RATIO_ABOVE;
+  const buildSpaceGB = (compressed) => Math.ceil((2 * isoBytes(compressed) + BUILD_HEADROOM_BYTES) / 1e9);
 
   // Plain, generic, amd64 images only: hardware-specific and driver editions
   // need a choice the full builder explains.

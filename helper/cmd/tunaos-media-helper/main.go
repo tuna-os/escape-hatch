@@ -43,6 +43,7 @@ commands:
   build (--target ID | --request FILE | --image REF [SIGNER] | --bootables OWNER/ID) --out PATH [--platform linux/amd64|linux/arm64] [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]
   medium --cell REF --out PATH [--resume] [--layout-name NAME]
   listings
+  moves
   systems
   system --id ID [--out PATH]
   drives [--exclude PATH]
@@ -208,6 +209,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	case "listings":
 		cmd = listListings
+	case "moves":
+		cmd = listMoves
 	case "systems":
 		cmd = listSystems
 	case "system":

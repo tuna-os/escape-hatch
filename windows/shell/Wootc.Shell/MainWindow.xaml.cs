@@ -168,6 +168,10 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         // Bootables links open systems from outside the catalog; a limited
         // choice of systems, by policy or by brand, refuses them.
         writer = CreateWriter(policy.AllowedImages.Count != 0 || brand.HideCustomImage ? PolicyText.BootablesRefused : "");
+        writer.Changed += () => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!closing && !MigrateShown) Show(ModeBackButton, requestedPage != MigratePage.Mode && writer.OffersLeave);
+        });
         // A tunaos-media-writer:// link (the setup registers the scheme and
         // passes the link as the only argument) or --target/--migrate opens
         // its mode, unless policy turns that mode off. A build link opens the
@@ -228,7 +232,10 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     {
         string cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Escape Hatch");
 #if NATIVE_GALLERY
-        // The gallery has no helper: a recorded catalog, no USB stick, and no job.
+        // The gallery has no helper: a recorded catalog and recorded USB sticks,
+        // and a job only replays progress. Its own cache folder keeps it away
+        // from a staged image of the real app.
+        cache = Path.Combine(Path.GetTempPath(), "Escape Hatch screen gallery");
         var helper = new Wootc.Shell.Gallery.GalleryMediaHelper();
 #else
         var helper = new MediaHelperClient(Path.Combine(AppContext.BaseDirectory, MediaHelperClient.HelperFileName), new SystemHelperProcessLauncher(), Path.Combine(cache, "runs"));
@@ -249,6 +256,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         WriterView.Visibility = writing ? Visibility.Visible : Visibility.Collapsed;
         WriterView.OfferMove(modes.MigrateAvailable);
         if (writing) WriterView.Start(writer);
+        stickIdentity = writing;
+        RenderIdentity();
         // The status reads by itself; the person does not start it.
         // A standard account first reads that an administrator's password is
         // needed, then starts the read with Check this PC.
@@ -405,15 +414,26 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 
     // The header and the title bar follow the picked system for a
     // vendor-neutral brand; a vendor's own build keeps its name.
+    // On the USB writer's screens the header is about the stick, not the
+    // system picked for a move, which comes back when the person leaves.
+    private ConfigurationImage? pickedForMove;
     private ConfigurationImage? identityShown;
-    private bool identityRendered;
+    private bool? identityForStick;
+    private bool stickIdentity;
     private void ShowIdentity(ConfigurationImage? picked)
     {
-        if (identityRendered && Equals(identityShown, picked)) return;
-        identityRendered = true;
+        pickedForMove = picked;
+        RenderIdentity();
+    }
+
+    private void RenderIdentity()
+    {
+        var picked = stickIdentity ? null : pickedForMove;
+        if (identityForStick == stickIdentity && Equals(identityShown, picked)) return;
+        identityForStick = stickIdentity;
         identityShown = picked;
-        DistributionName.Text = BrandIdentity.Subtitle(brand, picked);
-        AppTitleBar.Subtitle = BrandIdentity.TitleBarSubtitle(brand, picked);
+        DistributionName.Text = BrandIdentity.Subtitle(brand, picked, stickIdentity);
+        AppTitleBar.Subtitle = BrandIdentity.TitleBarSubtitle(brand, picked, stickIdentity);
         if (!BrandIdentity.IsVendorNeutral(brand)) return;
         string letter = picked is null ? "" : BrandIdentity.Monogram(picked);
         SystemMarkLetter.Text = letter;
@@ -1640,6 +1660,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     private readonly bool vmOptedIn = VMScreen.OptedIn(Environment.GetEnvironmentVariable(VMScreen.OptInVariable));
     private bool VMShown => VMScreen.Shown(vmOptedIn, controller.Connection, shownPage, controller.Route);
 
+    private void ShowModeBack(MigratePage page) => Show(ModeBackButton, modes.Initial != ShellMode.TurnedOff && page != MigratePage.Mode
+        && (MigrateShown ? page is MigratePage.Status or MigratePage.Manage : writer.OffersLeave));
+
     // One page at a time (MigrateFlow.Page).
     private void RenderPage()
     {
@@ -1648,7 +1671,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         bool turnedOff = modes.Initial == ShellMode.TurnedOff;
         Show(ModePage, !turnedOff && page == MigratePage.Mode);
         // Every other page without a Back of its own; an install has none.
-        Show(ModeBackButton, !turnedOff && page != MigratePage.Mode && (!MigrateShown || page is MigratePage.Status or MigratePage.Manage));
+        ShowModeBack(page);
         Show(StatusPage, page == MigratePage.Status);
         Show(SystemPage, page == MigratePage.System);
         Show(AppsPage, page == MigratePage.Apps);

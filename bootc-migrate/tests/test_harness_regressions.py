@@ -48,6 +48,36 @@ class HarnessRegressions(unittest.TestCase):
                 )
                 self.assertEqual(Path(directory, "e2e-migrate.rc").read_text(), f"MIGRATE_RC={expected}\n")
 
+    def test_the_recovered_boot_check_accepts_both_composefs_kargs(self):
+        # #912: dakota boots with composefs.digest=, and the check after the
+        # ESP wipe recovery looked for composefs= only (run 52799582120).
+        start = HARNESS.index('assert_boot_id_changed "$PRE_FAULT_RECOVERY_BOOT_ID"')
+        end = HARNESS.index('assert_system_healthy "boot transaction recovery"', start)
+        (karg_re,) = [line for line in HARNESS.splitlines() if line.startswith("CFS_KARG_RE=")]
+        stubs = r"""
+set -euo pipefail
+SSH_OPTS=; PRE_FAULT_RECOVERY_BOOT_ID=id
+assert_boot_id_changed() { :; }
+ssh() { local command="${!#}"; eval "${command//\/proc\/cmdline/$CMDLINE_FILE}"; }
+"""
+        for cmdline, passes in (
+            ("rw composefs.digest=v1-sha512-12:abc quiet", True),
+            ("composefs=abc rw", True),
+            ("rw rd.composefs=abc ostree=/ostree/boot.0", False),
+        ):
+            with self.subTest(cmdline), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory, "cmdline")
+                path.write_text(cmdline + "\n")
+                result = subprocess.run(
+                    ["bash", "-c", f"{karg_re}\n{stubs}{HARNESS[start:end]}"],
+                    env={**os.environ, "CMDLINE_FILE": str(path)},
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(result.returncode == 0, passes, result.stdout + result.stderr)
+                if not passes:
+                    self.assertIn(cmdline, result.stdout)
+
     def run_go_back(self, start, end, app_flatpak, **outputs):
         # A piece of the harness's rollback test, with the guest and the app
         # replaced by stubs that record each call.
@@ -950,6 +980,14 @@ E2E_ALLOWED_MISLABELED="{allowed}"
                     [line for line in lines if line.startswith("  label of ")],
                     [f"  label of {self.HASHES}: {expected}"],
                 )
+
+    def test_a_new_etc_path_shows_its_label_and_write_time(self):
+        # #912: the log named the wrong label but not what wrote the file.
+        rc, lines = self.run_selinux_section(["/etc/passwd", "/var/home/user/x"])
+        self.assertEqual(rc, 1, lines)
+        written = [line for line in lines if line.startswith("    written: ")]
+        self.assertEqual(len(written), 1, lines)
+        self.assertIn("/etc/passwd", written[0])
 
     def test_albacore_xfce_to_gnome_allows_no_path_in_etc(self):
         # #531 allowed the hashes file. The relabel fix is on albacore:gnome

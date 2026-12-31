@@ -107,9 +107,9 @@ and precedence for the target vendor's `/etc` files. Then it selects the
 generated `Previous system` entry, verifies the old distribution and data,
 and returns to the target.
 The package route (#373–#379) has landed, and the three cells are still
-non-gating. On `main`, the Fedora Cloud and Ubuntu Cloud cells are green and the
-Fedora Workstation cell is red (run 52616253091, 2026-12-29). Making the Fedora
-Cloud cell a required gate is still to do.
+non-gating. Each has a green `main` run: the Fedora Cloud and Ubuntu Cloud cells
+in 52616253091 (2026-12-29), and the Fedora Workstation cell in 52846261707
+(2026-12-30). Making the Fedora Cloud cell a required gate is still to do.
 
 ### Cross-base OstreeDeploy coverage — active, gating
 
@@ -194,9 +194,15 @@ the flaky rule of [support-matrix.md](support-matrix.md#maintenance).
 | COSMIC → XFCE | **PROVEN** (non-gating) | passed in all 11 runs that ran it, the latest 52616253091 |
 | XFCE → GNOME | **RED** (flaky) | failed in 51069946214, 51136437728, 52567133627 and 52616253091; passed in 7 others, among them 52440730114 |
 
-The annotations of 52616253091 give the same health check for both red cells:
-paths under `/etc` or `/var/home` are mislabeled for the target's policy (2 for
-GNOME → niri, 1 for XFCE → GNOME). The cause is not classified.
+Run 52799582120 on `main` gave the same health check for both red cells. Neither
+cause is classified.
+
+- GNOME → niri: `Would relabel /etc/systemd/system/uupd.timer from system_u:object_r:etc_t:s0 to system_u:object_r:systemd_unit_file_t:s0`,
+  and the same for `fwupd-refresh.timer`. The harness makes both masks.
+- XFCE → GNOME: `Would relabel /etc/foomatic/hashes.d/hashes.new from system_u:object_r:etc_runtime_t:s0 to system_u:object_r:etc_t:s0`.
+
+The harness now prints the label of each mask when it makes it, and the label
+and write time of up to five new mislabeled `/etc` paths.
 
 ### Post-reboot health check (every mode)
 
@@ -447,17 +453,18 @@ have run there.
 | `bluefin -> dakota, then a second run changes nothing (#167 E4)` | 52440730114 | yes | The second run passed. The next SSH command ran out of its 2 s `ConnectTimeout` | harness flake, fixed in #902 |
 | `bluefin on a full disk refuses (#167 B7)` | 52412698486, 52440730114 | no | `the refused migration changed the boot state (diff above)` | 52440730114: harness flake, only the `grubenv` hash differed, fixed in #902. The writer of `grubenv` is unproven. 52412698486: same annotation, cause not read |
 | `bluefin LTS -> dakota (LUKS + systemd-boot + composefs)` | 52368262120 (cancelled, job 161977578169, 19:25:41 to 20:55:58) | yes | In `Run E2E test suite`: `The job has exceeded the maximum execution time of 1h30m0s` | runner/timeout. Why it was slow is unproven |
-| `bluefin -> openSUSE Tumbleweed (cross-family ostree re-base, OstreeDeploy)` | all three | no | `FAIL: bootc-rebase exited nonzero` | not classified |
+| `bluefin -> openSUSE Tumbleweed (cross-family ostree re-base, OstreeDeploy)` | all three, 52799582120 | no | `FAIL: bootc-rebase exited nonzero` | product bug: the cross-family reports were written into the finalized deployment root. Run 52799582120: `Error: failed to write /ostree/deploy/default/deploy/8991efd6...0/bootc-migrate-remap-report.json`, caused by `Operation not permitted (os error 1)`. Fix unproven, see below (#912) |
 | `dakota -> fedora-bootc (composefs -> ostree, OstreeInstall)` | all three | no | `FAIL: bootc-rebase commit (dry run) exited 1` | product bug: the commit refused on a file written after the `/var` copy. Fixed: the cell passed in run 52740080585, see below (#912) |
-| `dakota -> fedora-bootc boot transaction recovery after ESP wipe` | 52412698486, 52440730114 | no | `FAIL: restart did not report an observed rollback` | product bug: the restarted run could not write the journal mirror under a read-only `/sysroot`. Run 52740080585: `Error: creating /sysroot/ostree/deploy/default/var/lib/bootc-rebase`, caused by `Read-only file system (os error 30)`. Fix unproven, see below (#912) |
-| `dakota -> fedora-bootc boot transaction resume before BootNext` | all three | no | `FAIL: prepared transaction did not resume` | product bug: the same read-only mirror write. Run 52740080585: `Error: writing /sysroot/ostree/deploy/default/var/lib/bootc-rebase/boot-transaction.json`, caused by `Read-only file system (os error 30)`. Fix unproven, see below (#912) |
+| `dakota -> fedora-bootc boot transaction recovery after ESP wipe` | 52412698486, 52440730114, 52799582120 | no | `FAIL: recovered boot did not return to composefs` (52799582120) | harness fault: the check looked for `composefs=` only. The base boots with `rw composefs.digest=v1-sha512-12:9d789549...`. The earlier product bug, the journal write under a read-only `/sysroot`, is fixed: run 52799582120 printed `OK: rollback journal, ESP hashes, and fallback BootOrder are observed.` Harness fix unproven (#912) |
+| `dakota -> fedora-bootc boot transaction resume before BootNext` | all three | no | `FAIL: prepared transaction did not resume` | product bug: the same read-only mirror write. Run 52740080585: `Error: writing /sysroot/ostree/deploy/default/var/lib/bootc-rebase/boot-transaction.json`, caused by `Read-only file system (os error 30)`. Fixed: the cell passed in run 52799582120 (#912) |
 | `dakota -> utah (composefs -> ostree, OstreeInstall)` | 52412698486, 52440730114 | no | `FAIL: bootc-rebase commit (dry run) exited 1` | product bug: the commit refused on a file written after the `/var` copy. Fixed: the cell passed in run 52740080585, see below (#912) |
-| `dakota -> utah (composefs -> composefs, ImageSwap)` | all three | no | Health check: 1 mislabeled path under `/etc` or `/var/home`, and `SELinux denied access to unlabeled files (a migrated tree was not labelled)` | not classified |
-| `tunaOS albacore gnome -> niri (OstreeDeploy, --de-migrate)` | all three | no | Health check: `2 path(s) under /etc or /var/home are mislabeled for the target's policy and were not on the base` | not classified |
+| `dakota -> utah (composefs -> composefs, ImageSwap)` | all three, 52799582120 | no | Health check: SELinux denials on unlabeled files, and 1 new mislabeled path under `/etc` | two findings. Product bug: services read `/var` before the first-boot relabel ended. Run 52799582120: `[    5.966189] ... avc:  denied  { getattr } for  pid=710 comm="systemd-modules" path="/var"`, and the unit `bootc-migrate-cross-family-firstboot` reported success at `[   25.047520]`. Not classified: `Would relabel /etc/foomatic/hashes.d/hashes.foomatic-opt-update from system_u:object_r:etc_runtime_t:s0 to system_u:object_r:etc_t:s0`. The log does not show the writer (#912) |
+| `tunaOS albacore gnome -> niri (OstreeDeploy, --de-migrate)` | all three, 52799582120 | no | Health check: `2 path(s) under /etc or /var/home are mislabeled for the target's policy and were not on the base` | not classified. Both paths are timer masks that the harness makes. Run 52799582120: `Would relabel /etc/systemd/system/uupd.timer from system_u:object_r:etc_t:s0 to system_u:object_r:systemd_unit_file_t:s0`, and the same for `fwupd-refresh.timer`. The log does not show if the mask had that label on the source or got it in the move (#912) |
+| `tunaOS albacore xfce -> gnome (OstreeDeploy, --de-migrate)` | 52799582120, and see [tunaOS desktop ring](#tunaos-desktop-ring) | no | Health check: 1 new mislabeled path under `/etc` | not classified. Run 52799582120: `Would relabel /etc/foomatic/hashes.d/hashes.new from system_u:object_r:etc_runtime_t:s0 to system_u:object_r:etc_t:s0`. The log does not show what wrote the file or when (#912) |
 | `tunaOS marlin gnome -> utah (cross-family composefs -> ostree, OstreeInstall)` | all three | no | `FAIL: BootNext=, target=0007` | not classified |
 | `tunaOS marlin gnome -> utah (cross-family composefs, ImageSwap)` | 52412698486, 52440730114 | no | Exit 1. Last phase banner: `image-swap: running bootc-rebase --target-backend composefs --accept-cross-base` | not classified |
-| `utah -> utah (ostree -> composefs, btrfs on LUKS)` | 52412698486, 52440730114 | no | `failed to rebuild the composefs initrd ... dracut failed (exit status: 1): cp: error writing '/run/bootc-migrate/esp-migration/EFI/Linux/bootc_composefs-...` (cut off before the errno) | not classified |
-| `Fedora Workstation -> Bluefin (package install)` | 52368262120, 52440730114. Cancelled in 52412698486 | no | Health check: `first-boot verify probe reported: FINDINGS 20`, and about 6,190 mislabeled paths | image behaviour: `brew-setup.service` unpacks Homebrew after the move and sets no labels. The cell now allows `/var/home/linuxbrew`. Fix unproven, see below (#972). The cancellation is the concurrency effect above |
+| `utah -> utah (ostree -> composefs, btrfs on LUKS)` | 52412698486, 52440730114, 52799582120 | no | `failed to rebuild the composefs initrd ... dracut failed` | product bug: the rebuild writes a second initrd on the ESP, and the 512 MiB ESP has no room for it. Run 52799582120: `initrd.tmp': No space left on device`, then `... 230 MiB; the initrd was 256 MiB before the rebuild.` Not fixed (#912) |
+| `Fedora Workstation -> Bluefin (package install)` | 52368262120, 52440730114. Cancelled in 52412698486 | no | Health check: `first-boot verify probe reported: FINDINGS 20`, and about 6,190 mislabeled paths | image behaviour: `brew-setup.service` unpacks Homebrew after the move and sets no labels. The cell now allows `/var/home/linuxbrew`. The cell passed in run 52846261707, see below (#972). The cancellation is the concurrency effect above |
 | `utah -> ohio (ostree -> composefs, btrfs on LUKS)` | none. Cancelled in 52412698486 | no | Cancelled by the 03:24 dispatch | concurrency |
 
 The two `OstreeInstall` cells from `dakota` share a cause (#912). It was read
@@ -483,16 +490,34 @@ The restart path runs before the install path makes `/sysroot` writable, and
 writable itself.
 
 It is an inference that the #899 runs failed for this reason: they printed the
-same assertions, but their logs were not read. This fix is unproven until both
-cells run green with KVM. The later steps of these cells did not run.
+same assertions, but their logs were not read.
+
+In run 52799582120 on `main`, the resume-before-BootNext cell passed. The ESP
+wipe cell passed the journal checks and the reboot, and then failed in the
+harness. The check for the recovered boot now accepts both composefs kernel
+arguments, as the other checks do. The health check after it has not run yet.
+
+The Tumbleweed re-base failed after finalization, when ostree has made the
+deployment root immutable. `OstreeDeploy` now writes its cross-family reports to
+the stateroot's `/var/lib/bootc-rebase/`, as the `OstreeInstall` route does. A
+unit test covers the location. The later steps of the cell have not run.
+
+On the same path, `/.autorelabel` was also written after finalization, where a
+failure only warns. This was found in the code, not in a run log. The marker is
+now scheduled before finalization. A unit test covers the order in the helper,
+not the call on a real deployment. The fix is unproven and was not run with KVM.
+
+The logs of run 52799582120 were read for six failed cells only. Other cells
+that failed in that run are not recorded here.
 
 Run 52740080585 on `main` showed 6197 paths in `/var/home/linuxbrew` with the
 label `home_root_t` in the `Fedora Workstation -> Bluefin` cell (#972). The
 Fedora source has no Homebrew. The `brew-setup.service` of `ublue-os/brew`
 copies it there on the first boot and runs no `restorecon`. It is an inference
 from that unit that it wrote these paths. The cell now allows
-`/var/home/linuxbrew` only. The allowance is unproven until the cell runs green
-with KVM. Other findings of the cell are not allowed.
+`/var/home/linuxbrew` only. The cell passed in run 52846261707 on `main`
+(dispatch, 2026-12-30). One green run does not promote it, so it stays
+`allow_failure`. Other findings of the cell are not allowed.
 
 A cell that is "not classified" can be
 a product bug. `allow_failure` only keeps it from gating. The B7 and E4 fixes are

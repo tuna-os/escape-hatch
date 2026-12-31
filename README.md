@@ -121,14 +121,15 @@ secrets that sign the apps.
 
 ## Your own image
 
-You can also keep this app as it is and install your own image with it. The
+You can also keep this app as it is and use your own image with it. The
 image must be public on `ghcr.io` or `quay.io`, and a workflow of your GitHub
 repository must sign it, on the `main` branch unless you name another one. The
 image comes from its builder, not from TunaOS. The signature shows only who
 built it, not that it is safe or that it starts.
 
-- The Linux app makes a USB installer from it: "Use Your Own Image…" in the
-  menu of the first USB step ([`linux/README.md`](linux/README.md#your-own-image)).
+- The Linux app makes a USB stick from it that starts the system to try it,
+  and that may have no installer: "Use Your Own Image…" in the menu of the
+  first USB step ([`linux/README.md`](linux/README.md#your-own-image)).
 - The helper builds an ISO from it on the command line
   ([`helper/README.md`](helper/README.md)).
 - The Windows engine moves a PC to it
