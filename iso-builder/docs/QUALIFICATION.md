@@ -181,6 +181,10 @@ Status: **unproven** (not run). The live overlays of the systems on the old
 hold list were rebuilt on 2026-12-26 with a newer installer
 (tuna-os/escape-hatch#1007). No run shows that the disk then unlocks by itself.
 
+Run 52900336533 (`skipjack:gnome`): **not run**. The installer refused the 32 GiB
+target disk (`disk_too_small`, minimum 50 GiB), so the run never reached the TPM
+question. The harness now makes a 64G disk.
+
 This dispatch tests one TunaOS cell:
 
 ```sh

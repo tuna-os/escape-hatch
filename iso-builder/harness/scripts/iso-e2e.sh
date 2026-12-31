@@ -1432,8 +1432,9 @@ boot_live_iso() {
 	fi
 	# Create install disk on first call; reuse if exists (kickstart path).
 	if [[ ! -f "$INSTALL_DISK" ]]; then
-		echo "==> Creating 32G install disk: ${INSTALL_DISK}"
-		if ! qemu-img create -f qcow2 "$INSTALL_DISK" 32G; then
+		# fisherman refuses a target below 50 GiB. The qcow2 is sparse.
+		echo "==> Creating 64G install disk: ${INSTALL_DISK}"
+		if ! qemu-img create -f qcow2 "$INSTALL_DISK" 64G; then
 			echo "ERROR: qemu-img create failed" >&2
 			return 1
 		fi
