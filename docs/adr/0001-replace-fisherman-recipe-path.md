@@ -1,6 +1,6 @@
 # ADR 0001: replace fisherman's recipe path with `bootc install to-filesystem`
 
-- Status: accepted, partly implemented (2026-12-30)
+- Status: accepted, partly implemented (2026-12-31)
 - Issue: [#952](https://github.com/tuna-os/escape-hatch/issues/952), part of #937
 - Ruled on the maintainer's behalf in the discussion of #952
 
@@ -127,9 +127,17 @@ One PR for each call site:
    can then remove fisherman from the deployer image and the installed system.
    It needs its own refusal before the pull in place of `fisherman validate`.
 
-The Mac Apple silicon path is implemented behind
-`BOOTSAHI_INSTALL_BACKEND=bootc`, off by default. It stays unproven until a run
-passes. Intel Macs still use fisherman.
+Both Mac paths are implemented behind `BOOTSAHI_INSTALL_BACKEND=bootc`, off by
+default, so both Macs still use fisherman. An Intel bootstrap takes the switch
+from the `bootsahi.backend=` kernel argument, which the shipped `grub.cfg` does
+not set.
+
+- Apple silicon (composefs): run 52881728922 passed it on the stand-in image,
+  not on `bonito:gnome-asahi` and not on Apple hardware.
+- Intel (ostree): **unproven** until its step in the `build-and-boot` job passes.
+  The bootstrap runs from RAM, so the path formats the root before the pull and
+  keeps the image store and scratch files on it. A network failure thus leaves
+  a formatted root. It takes only a registry image.
 
 fisherman at the Mac pin (`205e07d`) runs some steps whatever the recipe says.
 The bootc path keeps the pull retries (three tries) and the Wi-Fi profile copy.
@@ -145,19 +153,21 @@ It leaves these out on purpose:
 | OEM setup (menu icon, vendor packages) | No menu icon for the architecture. The vendor packages are for ASUS and Framework only. |
 | Print services (`cups-browsed`, `avahi-daemon`, `ipp-usb`) | The image's own defaults apply. |
 | Cache warming | No cache is made during the install. |
-| Scratch on the target disk when `/var` is tmpfs or overlay | The bootc path always uses `/var`. |
+| Scratch on the target disk when `/var` is tmpfs or overlay | The Intel bootc path always uses the target disk. The Apple silicon one always uses `/var`. |
+| Image store redirect and OCI export on a tmpfs root (Intel) | The Intel bootc path binds a directory on the target over `/var/lib/containers` instead, and passes no `--source-imgref`. |
 
-`windows/fisherman` and `macos/bootstrap-image/fisherman.rev` stay unchanged
-until the new path has a passed run. Both bootstraps and the Windows build use
+`windows/fisherman` and `macos/bootstrap-image/fisherman.rev` stay unchanged.
+Windows has no new path yet, and the Mac default is still fisherman. Both bootstraps and the Windows build use
 them until then.
 
 ## Proof for each move
 
-A move counts only with a run id. No passed run of a new path is recorded yet.
+A move counts only with a run id. The one passed run of a new path is
+52881728922 (Apple silicon, stand-in image).
 
 | Move | Run | Does not prove |
 |---|---|---|
-| Mac | `macos-selftest.yml`, job `install-selftest` (Apple silicon branch), and `macos-bootstrap-x86_64.yml`, job `build-and-boot` (Intel branch) | The default target is a stand-in image; a dispatch with `install_target_image=ghcr.io/tuna-os/bonito:gnome-asahi` uses the real one. Apple hardware is not run. |
+| Mac | `macos-selftest.yml`, job `install-selftest` (Apple silicon branch), and `macos-bootstrap-x86_64.yml`, job `build-and-boot`, the bootc backend step (Intel branch) | The default target is a stand-in image; a dispatch with `install_target_image=ghcr.io/tuna-os/bonito:gnome-asahi` uses the real one. Apple hardware is not run. |
 | Deployer | All three: (1) `windows-e2e-matrix.yml`, the composefs, ostree, btrfs, offline and BitLocker cells. (2) LUKS: `windows-e2e-nightly.yml` dispatched with `gui_install=true` and `luks_passphrase=true`. (3) The `oci:` source: the same workflow with `gui_install=true`, `engine_install=true` and `image=ghcr.io/hanthor/bst-template-test:latest` ([custom images](../../windows/docs/custom-images.md)). | No matrix cell installs Linux with LUKS, and no offline cell uses a composefs image. The LUKS dispatch uses an ostree image by default, so LUKS with composefs needs its own `image` input. Run (3) counts only when the deployer log shows an `oci:` source and the first Linux start passes the image digest check; the current path has not proven this yet. TPM2 stays refused. |
 | Graduate | `windows-e2e-nightly.yml` dispatched with `phase3=true`, for an ostree and a composefs image | The hosted matrix skips its `phase3=on` cells. A spare physical disk is not run. |
 

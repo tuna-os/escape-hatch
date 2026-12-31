@@ -71,12 +71,20 @@ these lines on the serial port.
 For the VM E2E only, the file `bootsahi/e2e` on TUNAESP makes the bootstrap
 add a QEMU guest agent to the installed system.
 
+## Install without fisherman
+
+The kernel argument `bootsahi.backend=bootc` makes the agent run
+`bootc install` itself
+([ADR 0001](../../docs/adr/0001-replace-fisherman-recipe-path.md)). The shipped
+`grub.cfg` does not set it. Status: unproven until its CI step passes.
+
 ## Build and test
 
 ```sh
 ./scripts/build-bootstrap-x86_64.sh OUT_DIR
 sudo ./scripts/test-bootstrap-x86_64-boot.sh OUT_DIR WORK_DIR
+sudo BOOTSAHI_INSTALL_BACKEND=bootc ./scripts/test-bootstrap-x86_64-boot.sh OUT_DIR WORK_DIR
 ```
 
-The workflow `macos-bootstrap-x86_64.yml` runs both on a hosted ubuntu runner
-with KVM.
+The workflow `macos-bootstrap-x86_64.yml` builds once and runs both installs
+on a hosted ubuntu runner with KVM.
