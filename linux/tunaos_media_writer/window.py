@@ -770,7 +770,7 @@ class MainWindow(Adw.ApplicationWindow):
         flow = self.flow
         picked = flow.selected_listing
         if flow.step is not Step.CHOOSE and flow.source is not None:
-            picked = flow.source.bootables
+            picked = flow.source.bootables or flow.source.page
         item = next((i for i in flow.platform_listings if i.listing == picked), None)
         brand = ""
         if item is not None and self.modes.mode is Mode.WRITE and not style.get_high_contrast():

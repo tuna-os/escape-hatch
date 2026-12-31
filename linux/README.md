@@ -64,6 +64,13 @@ opens the system's page: version, computer type, desktop, base and
 **Continue**. Continue runs `check-image --bootables`, then comes the
 USB-stick step. Nothing is built before the user picks a stick or a file.
 
+The helper does not build an image of its TunaOS catalog from a listing. So
+a listing of the image of a catalog target is built as that target
+(`build --target`), with its installer and its "Not tested" warning. The app
+refuses a listing after the check when its image is withheld, or is in the
+helper's catalog with no target (`withheld` and `unoffered` of the `catalog`
+event).
+
 The list has only the systems with a build for this computer's architecture.
 On an ARM computer the app passes `--platform linux/arm64` to `check-image`
 and `build`.
@@ -324,8 +331,10 @@ python3 -m tunaos_media_writer 'tunaos-media-writer://build?target=yellowfin%3Ag
 [Bootables](https://github.com/tuna-os/bootables) catalog, on the same page as
 a row of the list. **Continue** runs `check-image --bootables OWNER/ID`. The
 helper verifies the signed catalog and the image signature. Then the app shows
-the USB-stick step, and says who signed the image. A refusal shows the
-helper's message and selects nothing. When the list does not have the listing,
+the USB-stick step, and says who signed the image. A listing of a TunaOS
+catalog image is built as that catalog target instead, as described in
+[The list of systems](#the-list-of-systems). A refusal shows a message and
+selects nothing. When the list does not have the listing,
 or there is no list, the app runs the check at once.
 
 `tunaos-media-writer://build?system=ID` opens a system that is not a bootc

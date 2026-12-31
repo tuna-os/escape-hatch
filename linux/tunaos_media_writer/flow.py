@@ -11,7 +11,7 @@ import math
 import os
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable
 
 from . import launch, protocol, strings
@@ -116,6 +116,7 @@ class Source:
     pinned: bool = False
     installer: bool = False  # the helper puts one on a Bootables or typed image
     untested: str = ""  # why this target counts as not tested; "" when it does not
+    page: str = ""  # the Bootables listing that this catalog target was picked as
 
     @property
     def key(self) -> str:
@@ -485,6 +486,7 @@ class Flow:
         self._require(Step.CHOOSE)
         self.selected_listing = listing if any(i.listing == listing for i in self.platform_listings) else ""
         self.checking_listing = False
+        self.pending_listing = None  # the last request wins
         self._changed()
 
     def open_listing(self, listing: str, unlisted: Callable[[str], None]) -> None:
@@ -514,6 +516,10 @@ class Flow:
         self.checking_listing = True
         self._changed()
 
+    def check_started(self) -> None:
+        """A check of a newer request runs: an older link must not take over."""
+        self.pending_listing = None
+
     def check_cancelled(self) -> None:
         if self.checking_listing:
             self.checking_listing = False
@@ -521,7 +527,7 @@ class Flow:
 
     def _keep_page(self, source: Source | None) -> None:
         """Back from step 2 shows the system's page, only for that system."""
-        if source is None or source.bootables != self.selected_listing:
+        if source is None or (source.bootables or source.page) != self.selected_listing:
             self.selected_listing = ""
         self.checking_listing = False
 
@@ -539,7 +545,8 @@ class Flow:
                         and t.edition == DEFAULT_EDITION and t.hardware == DEFAULT_HARDWARE
                         and self.rules.preselects(t.image, t.id)), None)
         return Catalog(catalog.desktops, catalog.bases, targets, default or catalog.default_target,
-                       catalog.snapshot_digest, catalog.withheld, catalog.tested_on, default is not None)
+                       catalog.snapshot_digest, catalog.withheld, catalog.tested_on, default is not None,
+                       catalog.unoffered)
 
     def nothing_allowed(self, platform: str) -> bool:
         """Step 1 has no system for this platform because of the limit."""
@@ -627,8 +634,7 @@ class Flow:
             self.pending_image = (image, platform)  # applied by catalog_loaded
             self.pending_target = self.pending_bootables = self.pending_listing = None  # the last request wins
             return
-        target = (self.offered.target_for_image(image, platform)
-                  or self.catalog.target_for_image(image, platform))
+        target = self._target_of(image, platform)
         if target is not None:
             self.open_target(target.id)
             return
@@ -637,10 +643,25 @@ class Flow:
         self.error = None
         self.result = None
         self._keep_page(None)
+        self.pending_listing = None
         self.step = Step.CHOOSE
         self._changed()
 
-    def open_target(self, target_id: str, cell: str = "", digest: str = "") -> None:
+    def _target_of(self, image: str, platform: str) -> Target | None:
+        """The target that installs `image`, an allowed one first."""
+        return (self.offered.target_for_image(image, platform)
+                or self.catalog.target_for_image(image, platform))
+
+    def _not_offered(self, image: str) -> str | None:
+        """Why the helper cannot build a listing of this image, which no
+        target installs; None when it can."""
+        platform = self.rules.platform
+        for target_id, note in self.catalog.withheld.items():
+            if target_id.endswith(f":{platform}") and catalog_reference(target_id) == image:
+                return " ".join(filter(None, (strings.LISTING_NOT_OFFERED, note)))
+        return strings.LISTING_NOT_OFFERED if (image, platform) in self.catalog.unoffered else None
+
+    def open_target(self, target_id: str, cell: str = "", digest: str = "", page: str = "") -> None:
         """A link (`--target ID` or tunaos-media-writer://build?target=ID):
         select that catalog target exactly like picking it on step 1 and
         pressing Continue, then wait on step 2 for the user to choose where
@@ -672,6 +693,7 @@ class Flow:
         if cell:
             source = Source(label=source.label, save_name=source.save_name,
                             target_id=source.target_id, cell=cell, digest=digest, ref=target.image)
+        source = replace(source, page=page)
         refused = self.refusal(source)
         if refused is not None:
             self._refuse(source, refused)
@@ -682,7 +704,8 @@ class Flow:
         """A Bootables link whose listing and image signature the helper
         checked (Controller.open_bootables), or a typed image that it
         checked (Controller.open_image): select it like a target link
-        and wait on step 2. Never starts a job."""
+        and wait on step 2. Never starts a job. A listing of a TunaOS image
+        is that catalog target: the helper does not build it any other way."""
         if self.step is Step.PROGRESS:
             self._notify(Notice.IMAGE_BUSY if source.image else Notice.LINK_BUSY)
             return
@@ -690,6 +713,15 @@ class Flow:
             self.pending_bootables = source  # applied by catalog_loaded
             self.pending_target = self.pending_image = self.pending_listing = None  # the last link wins
             return
+        if source.bootables:
+            target = self._target_of(source.ref, self.rules.platform)
+            if target is not None:
+                self.open_target(target.id, page=source.bootables)
+                return
+            why = self._not_offered(source.ref)
+            if why is not None:
+                self.bootables_refused(why)
+                return
         refused = self.refusal(source)
         if refused is not None:
             self._refuse(source, refused)
@@ -720,6 +752,7 @@ class Flow:
         self._notify(Notice.IMAGE_BUSY)
 
     def _open(self, source: Source) -> None:
+        self.pending_listing = None  # the last request wins
         self._keep_page(source)
         self.source = source
         self.destination = None
@@ -746,6 +779,7 @@ class Flow:
         if refused is not None:
             self._refuse(source, refused)
             return
+        self.pending_listing = None
         self._keep_page(source)
         self.source = source
         self.step = Step.DESTINATION

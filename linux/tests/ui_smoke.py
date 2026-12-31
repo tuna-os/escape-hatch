@@ -129,7 +129,8 @@ def scenario(app: Application, out: str):
     # Step 1 lists the systems of Bootables, the suggested ones first.
     yield lambda: flow.step is Step.CHOOSE and flow.listings and win.listing_rows
     pc_only = ["fake/pc-os"] if win.platform == "linux/amd64" else []
-    assert [i for i, _row in win.listing_rows] == ["fake/known-os", *pc_only, "fake/other-os"]
+    tunaos = ["tuna-os/yellowfin-gnome"] if pc_only else []
+    assert [i for i, _row in win.listing_rows] == ["fake/known-os", *pc_only, "fake/other-os", *tunaos]
     assert not win.desktop_flow.get_visible() and not win.choose_view.get_reveal_bottom_bars()
     assert win.this_computer.get_visible() and win.others_group.get_visible()
     shot("1-choose")
@@ -162,6 +163,17 @@ def scenario(app: Application, out: str):
     yield lambda: flow.selected_listing == "fake/known-os-kde" and win.variant_note.get_visible()
     win.nav.pop()
     yield lambda: win.nav.get_visible_page().get_tag() == "choose" and not flow.selected_listing
+    if tunaos:  # a TunaOS image goes on as its catalog target, and Back returns to the page
+        win.listing_rows[-1][1].emit("activated")
+        yield lambda: win.nav.get_visible_page().get_tag() == "system"
+        win.system_continue.emit("clicked")
+        yield lambda: flow.step is Step.DESTINATION and flow.source.page == tunaos[0]
+        assert flow.source.target_id == "yellowfin:gnome:linux/amd64"
+        assert strings.TRY_ONLY not in win.drives_group.get_description()
+        win.nav.pop()
+        yield lambda: win.nav.get_visible_page().get_tag() == "system"
+        win.nav.pop()
+        yield lambda: win.nav.get_visible_page().get_tag() == "choose"
 
     # Without a list (offline, an older helper) step 1 has the desktop cards.
     flow.listings_loaded(())

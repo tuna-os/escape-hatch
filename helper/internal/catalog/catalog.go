@@ -208,6 +208,12 @@ type Withheld struct {
 	Note string `json:"note"`
 }
 
+// Unoffered is an image of the snapshot that no target installs.
+type Unoffered struct {
+	Image    string `json:"image"`
+	Platform string `json:"platform"`
+}
+
 // Event is the protocol `catalog` event.
 type Event struct {
 	Event          string `json:"event"`
@@ -219,6 +225,9 @@ type Event struct {
 	Bases         []Base     `json:"bases"`
 	Targets       []Target   `json:"targets"`
 	Withheld      []Withheld `json:"withheld,omitempty"`
+	// Unoffered lists the images that `build --bootables` and `--image`
+	// refuse as TunaOS images although no target installs them.
+	Unoffered []Unoffered `json:"unoffered,omitempty"`
 }
 
 // Catalog is the parsed, cross-checked document set.
@@ -495,6 +504,18 @@ func (c *Catalog) Model() Event {
 		}
 		return a.ID < b.ID
 	})
+	named := map[Unoffered]bool{}
+	for _, t := range ev.Targets {
+		named[Unoffered{t.Image, t.Platform}] = true
+	}
+	for _, e := range c.Snapshot.Targets {
+		u := Unoffered{e.Publication.Ref, e.Target.Platform}
+		base := e.Target.Flavor == "base" || strings.HasPrefix(e.Target.Flavor, "base-")
+		if u.Image != "" && SupportedPlatforms[u.Platform] && !base && !named[u] {
+			named[u] = true
+			ev.Unoffered = append(ev.Unoffered, u)
+		}
+	}
 	seenD, seenB := map[string]bool{}, map[string]bool{}
 	for _, t := range ev.Targets {
 		seenD[t.Desktop], seenB[t.Base] = true, true

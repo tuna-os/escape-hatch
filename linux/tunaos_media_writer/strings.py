@@ -98,6 +98,7 @@ LINK_BUSY = _("Finish or cancel the current job, then open the link again.")
 # Links from the Bootables site (tunaos-media-writer://build?bootables=OWNER/ID)
 LINK_BOOTABLES_CHECKING = _("Checking the system from Bootables…")
 LINK_BOOTABLES_FAILED = _("The app could not check the system in that link.")
+LISTING_NOT_OFFERED = _("This system is not offered.")
 # Step 2 for a Bootables listing or a typed image: "ublue-os/bazzite" is the repository.
 BOOTABLES_IMAGE = _("{signer} built and signed this system. The signature shows who built it, not that it is safe or that it starts.")
 

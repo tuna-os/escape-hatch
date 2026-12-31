@@ -350,6 +350,7 @@ class Controller:
         proc = self._spawn(args, on_event, on_exit)
         self._bootables_check = proc
         if proc is not None:
+            self.flow.check_started()
             checking()
 
     def load_systems(self, on_done: Callable[[tuple[protocol.System, ...] | None, str], None]) -> None:

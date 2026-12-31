@@ -3,12 +3,13 @@
 
 import sys
 
+import pytest
 from conftest import FAKE_HELPER
 
 from tunaos_media_writer import listing as systems
 from tunaos_media_writer import protocol
 from tunaos_media_writer.controller import Controller
-from tunaos_media_writer.flow import Flow, Notice, Step
+from tunaos_media_writer.flow import FileDestination, Flow, Notice, Source, Step
 from tunaos_media_writer.policy import Policy
 from tunaos_media_writer.rules import Rules
 
@@ -150,3 +151,73 @@ def test_a_refusal_after_the_check_ends_the_wait(fake_env, run_until):
     run_until(lambda: ctl._bootables_check is None)
     assert flow.take_notice() is Notice.NOT_ALLOWED
     assert flow.step is Step.CHOOSE and not flow.checking_listing
+
+
+def test_a_tunaos_system_is_built_as_its_catalog_target(fake_env, run_until):
+    """The helper does not build an image of its catalog with --bootables."""
+    flow, ctl = controller(fake_env)
+    loaded(flow, ctl, run_until)
+    flow.select_listing("tuna-os/yellowfin-gnome")
+    ctl.check_listing("tuna-os/yellowfin-gnome")
+    run_until(lambda: flow.step is Step.DESTINATION)
+    assert flow.source.build_args() == ["--target", "yellowfin:gnome:linux/amd64"]
+    assert flow.source.from_tunaos and not flow.source.may_lack_installer
+    flow.back()
+    assert flow.selected_listing == "tuna-os/yellowfin-gnome"
+    ctl.check_listing("tuna-os/yellowfin-gnome")
+    run_until(lambda: flow.step is Step.DESTINATION)
+    ctl.start(FileDestination(str(fake_env / "out.iso")))
+    run_until(lambda: flow.step in (Step.DONE, Step.ERROR))
+    assert flow.step is Step.DONE, flow.error
+
+
+def test_a_check_that_ends_before_the_catalog_gets_the_target_too(fake_env, run_until):
+    flow, ctl = controller(fake_env)
+    ctl.open_bootables("tuna-os/yellowfin-gnome")
+    run_until(lambda: flow.pending_bootables is not None)
+    ctl.load_catalog()
+    run_until(lambda: flow.step is Step.DESTINATION)
+    assert flow.source.target_id == "yellowfin:gnome:linux/amd64"
+
+
+@pytest.mark.parametrize("listing", ["tuna-os/wahoo-gnome", "tuna-os/wolffish-tuna"])
+def test_a_tunaos_system_that_is_not_offered_is_refused_at_the_check(fake_env, run_until, listing):
+    """Withheld, or in the helper's catalog with no target: no build can work."""
+    flow, ctl = controller(fake_env)
+    loaded(flow, ctl, run_until)
+    ctl.open_listing_link(listing)
+    run_until(lambda: ctl._bootables_check is None)
+    assert flow.take_notice() is Notice.LINK_REFUSED
+    assert flow.step is Step.CHOOSE and flow.source is None and not flow.checking_listing
+    note = flow.catalog.withheld.get("wahoo:gnome:linux/amd64") if "wahoo" in listing else ""
+    assert note in flow.link_message
+
+
+def _typed(flow, ctl):
+    ctl.open_image("ghcr.io/fake/own-os", "fake/own-os")
+
+
+NEWER = {
+    "target": lambda flow, ctl: flow.open_target("yellowfin:gnome:linux/amd64"),
+    "usb": lambda flow, ctl: flow.open_image_target("ghcr.io/tuna-os/yellowfin:gnome", "linux/amd64"),
+    "usb-no-target": lambda flow, ctl: flow.open_image_target("ghcr.io/fake/none", "linux/amd64"),
+    "choose": lambda flow, ctl: flow.choose(Source(label="x", save_name="x.iso", target_id="yellowfin:gnome:linux/amd64")),
+    "page": lambda flow, ctl: flow.select_listing("fake/other-os"),
+    "typed-image": _typed,
+    "system": lambda flow, ctl: ctl.open_system("fake-core"),
+}
+
+
+@pytest.mark.parametrize("newer", NEWER)
+def test_a_newer_request_drops_a_link_that_waits_for_the_list(fake_env, run_until, newer):
+    flow, ctl = controller(fake_env)
+    ctl.open_listing_link("fake/known-os")
+    ctl.load_catalog()
+    run_until(lambda: flow.step is Step.CHOOSE)
+    NEWER[newer](flow, ctl)
+    assert flow.pending_listing is None
+    run_until(lambda: ctl._bootables_check is None)
+    before = (flow.step, flow.source, flow.selected_listing)
+    ctl.load_listings()
+    run_until(lambda: flow.listings is not None)
+    assert (flow.step, flow.source, flow.selected_listing) == before
