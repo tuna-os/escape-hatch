@@ -3227,7 +3227,7 @@ recovery_check() {
     if printf '%s' "$un_out" | grep -q 'RECOVERY-RESULT: PASS'; then
         product_pass recovery-uninstall "Recovery: Stage 4 (uninstall from interrupted state) validated successfully — boot order, ESP and power match the pre-install baseline"
     else
-        product_fail "Recovery: Stage 4 (uninstall from interrupted state) assertion failed"
+        product_fail "Recovery: Stage 4 (uninstall from interrupted state) assertion failed; $(printf '%s\n' "$un_out" | tr -d '\r' | sed -n 's/^\[FAIL\] //p' | paste -sd ';' -)"
     fi
 
     # 5. Post-uninstall reboot
