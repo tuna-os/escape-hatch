@@ -3920,6 +3920,7 @@ else {
     linux_room_record_before || { capture_vm_diagnostics; return 1; }
     if [ "${STANDARD_USER:-false}" = true ]; then standard_user_focus_shell; fi
 
+    gui_guest_boot_baseline
     step "Driving the REAL install through the live form (drive directive)..."
     local drive_directive_id drive_payload drive_ack
     drive_directive_id=$(python3 -c 'import uuid; print(uuid.uuid4().hex)') || return 1
@@ -3974,7 +3975,7 @@ Write-Output 'gui-install-directive-written'" 2>/dev/null); then
     # when reads come back empty, probe QGA liveness and say which one broke.
     local drive_deadline drive_state="" last_report="" driven=false
     local last_good="" last_screen="" last_hint="" last_step="" empty_reads=0 total_empty=0 blocked_reads=0
-    local dead_app_checks=0
+    local dead_app_checks=0 stale_reads=0
     # One reconnect cycle per run, not per stall: the second time the channel
     # goes deaf we already know reopening is on the table, and the answer is a
     # verdict rather than another round of dialling.
@@ -4011,6 +4012,19 @@ Write-Output 'gui-install-directive-written'" 2>/dev/null); then
             [ -n "$drive_state" ] && break
             sleep 2
         done
+
+        # A guest restart ends the app and engine but leaves the last report
+        # on disk. Ask at every third pass without a new one.
+        if [ -n "$drive_state" ] && [ "$drive_state" != "$last_report" ]; then
+            stale_reads=0
+        elif [[ "$drive_state" != *'"screen":"done"'* ]]; then
+            stale_reads=$((stale_reads + 1))
+            if [ $((stale_reads % 3)) -eq 0 ] && gui_guest_restarted; then
+                gui_guest_restart_report "$last_step"
+                capture_vm_diagnostics
+                exit 1
+            fi
+        fi
 
         # The shared engine takes the drive channel with it when its install
         # session ends, so the last report goes stale. Its own
