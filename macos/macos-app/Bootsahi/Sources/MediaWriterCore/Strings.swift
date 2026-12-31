@@ -22,9 +22,7 @@ public enum Strings {
     //
     // One rule on top: no text names TunaOS before the person has picked a
     // TunaOS system. The app offers other systems too, and other projects can
-    // ship it. After the choice, texts take the system's own name. The one
-    // exception is `armSubtitle`: that row leads to TunaOS systems only, and the
-    // person must know it before they pick the row.
+    // ship it. After the choice, texts take the system's own name.
 
     // Start page
     public static let startTitle = SwitchStrings.startTitle
@@ -71,9 +69,9 @@ public enum Strings {
     public static let forThisMac = String(localized: "For This Mac")
     public static let forThisMacBody = String(localized: "These go beside macOS on this Mac.")
     public static let forOtherComputer = String(localized: "For a Different Computer")
-    public static let otherComputerBody = String(localized: "These systems are for an Intel or AMD PC, or an ARM computer under More. None starts on a Mac with Apple silicon. You put one on a USB stick here.")
+    public static let otherComputerBody = String(localized: "These systems are for an Intel or AMD PC, or an ARM PC. None starts on a Mac with Apple silicon. You put one on a USB stick here.")
     /// On an Intel Mac, where nobody has tried these systems.
-    public static let otherComputerBodyIntel = String(localized: "These systems are for an Intel or AMD PC, or an ARM computer under More. They are not tested on Macs. You put one on a USB stick here.")
+    public static let otherComputerBodyIntel = String(localized: "These systems are for an Intel or AMD PC, or an ARM PC. They are not tested on Macs. You put one on a USB stick here.")
     public static let thisMacCannot = String(localized: "This app cannot install a new system on this Mac.")
     public static let otherComputerRow = String(localized: "Make a USB Stick")
     public static let otherComputerRowSubtitle = String(localized: "More systems, for a different computer. They do not start on this Mac.")
@@ -96,8 +94,6 @@ public enum Strings {
     public static let desktopLabel = String(localized: "Desktop")
     public static let seeScreenshots = String(localized: "See Screenshots on Bootables")
     public static let checkingSignature = String(localized: "Checking who signed it…")
-    public static let armLabel = String(localized: "ARM Computers")
-    public static let armSubtitle = String(localized: "Build an installer for a computer with an ARM processor. TunaOS systems only.")
     public static func systemFacts(_ system: Listing) -> String {
         [system.desktopName, system.base].filter { !$0.isEmpty }.joined(separator: " · ")
     }

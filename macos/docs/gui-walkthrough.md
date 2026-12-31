@@ -39,10 +39,9 @@ different computer. Its first page has two parts. **For This Mac** shows the
 systems that go beside macOS, and appears only on a supported Mac. **For a
 Different Computer** lists the desktops of the
 [Bootables](https://bootables.org) catalog. Those are for an Intel or AMD PC
-and do not start on a Mac with Apple silicon. When you pick one, the window
-takes the logo and the color of that system. The **ARM Computers** row at the
-end of the list makes an installer for a computer with an ARM processor. It
-offers TunaOS systems only.
+or an ARM PC, and do not start on a Mac with Apple silicon. When you pick one,
+the window takes the logo and the color of that system. Its page asks which
+kind of computer the stick is for. A system with one build shows that one.
 
 The next page, **What Will Happen**, lists the steps. macOS stays installed.
 The system you choose downloads on first start-up, not now. The final step

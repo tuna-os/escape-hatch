@@ -99,10 +99,14 @@ public final class FlowController: ObservableObject {
     /// the listing's name and signer. Nothing is built or written here, and
     /// a refusal selects nothing. A newer link replaces a check that still
     /// runs. Mirrors the Linux app's `Controller.open_bootables`.
-    public func open(bootables listing: String) {
+    ///
+    /// `platform` is the kind of computer chosen on the system's page. A link
+    /// names none, and the helper then takes its default, linux/amd64.
+    public func open(bootables listing: String, platform: String? = nil) {
         let seenListing = LockedValue<BootablesEvent?>(nil)
         let seenSignature = LockedValue<SignatureEvent?>(nil)
-        checkLink(["check-image", "--bootables", listing]) { event in
+        let arguments = ["check-image", "--bootables", listing] + (platform.map { ["--platform", $0] } ?? [])
+        checkLink(arguments) { event in
             switch event {
             case .bootables(let value): seenListing.set(value)
             case .signature(let value): seenSignature.set(value)
@@ -112,7 +116,8 @@ public final class FlowController: ObservableObject {
             guard let listed = seenListing.get(), let signed = seenSignature.get(),
                   listed.listing == listing, signed.image == listed.image, !signed.signedBy.isEmpty
             else { return nil }
-            return .openBootables(listing: listing, displayName: listed.displayName, signedBy: signed.signedBy)
+            return .openBootables(listing: listing, displayName: listed.displayName, signedBy: signed.signedBy,
+                                  platform: platform)
         }
     }
 
@@ -353,7 +358,7 @@ public final class FlowController: ObservableObject {
     /// catalog changed after the link was checked. Reports it and returns
     /// true; the caller writes nothing.
     private func signerChanged(_ source: BuildSource) -> Bool {
-        guard case .bootables(_, _, let shown) = source, lastSignature?.signedBy != shown else { return false }
+        guard case .bootables(_, _, let shown, _) = source, lastSignature?.signedBy != shown else { return false }
         send(.finished(.failed(message: Strings.bootablesSignerChanged(signer: shown))))
         return true
     }

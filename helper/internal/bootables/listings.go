@@ -31,12 +31,16 @@ type Offer struct {
 	// Logo, LogoDark (for dark backgrounds) and Color (#rrggbb) are the
 	// project's own, or "".
 	Logo, LogoDark, Color string
+	// Architectures are the builds that Find accepts: "amd64", "arm64" or
+	// both, in that order.
+	Architectures []string
 }
 
-// Offers returns every listing that Find accepts, project by
-// project in the site's order, from a catalog that Verify accepted. The others
+// Offers returns every listing that Find accepts for amd64, project by
+// project in the site's order, from a catalog that Verify accepted. With
+// allPlatforms it also returns those with only an arm64 build. The others
 // are left out.
-func Offers(catalog []byte) ([]Offer, error) {
+func Offers(catalog []byte, allPlatforms bool) ([]Offer, error) {
 	c, err := parseCatalog(catalog)
 	if err != nil {
 		return nil, err
@@ -52,13 +56,20 @@ func Offers(catalog []byte) ([]Offer, error) {
 		if err != nil || seen[l] > 1 {
 			continue
 		}
-		// The apps build the Intel and AMD version: they pass no --platform.
-		e, err := r.entry(l, "amd64")
-		if err != nil {
+		var e *Entry
+		var archs []string
+		for _, arch := range []string{"amd64", "arm64"} {
+			if found, err := r.entry(l, arch); err == nil {
+				e, archs = found, append(archs, arch)
+			}
+		}
+		// An app that does not ask for every platform may pass no
+		// --platform to build, which means amd64.
+		if e == nil || (!allPlatforms && archs[0] != "amd64") {
 			continue
 		}
 		o := Offer{
-			Entry: *e, Summary: cleanLine(r.Summary), VariantNote: cleanLine(r.VariantNote),
+			Entry: *e, Architectures: archs, Summary: cleanLine(r.Summary), VariantNote: cleanLine(r.VariantNote),
 			Desktop: cleanText(r.Desktop), DesktopName: cleanText(r.DesktopName), Base: cleanText(r.Base),
 			FamilyID: cleanText(r.Family.ID), FamilyName: cleanText(r.Family.Name), FamilySummary: cleanLine(r.Family.Summary),
 			Experimental: r.Experimental, Recommended: r.Recommended, Logo: safeLogo(r.Logo), LogoDark: safeLogo(r.LogoDark),

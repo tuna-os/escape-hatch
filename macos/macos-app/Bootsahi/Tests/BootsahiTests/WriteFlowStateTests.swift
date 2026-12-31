@@ -331,6 +331,19 @@ final class WriteFlowStateTests: XCTestCase {
                        ["build", "--bootables", "ublue-os/bazzite", "--out", "/c/out.iso"])
     }
 
+    func testBootablesPlatformReachesTheBuildAndTellsSourcesApart() {
+        func source(_ platform: String?) -> BuildSource {
+            .bootables(listing: "a/bb", displayName: "B", signedBy: "a/bb", platform: platform)
+        }
+        for platform in ["linux/amd64", "linux/arm64"] {
+            XCTAssertEqual(Job(source: source(platform), destination: .drive(usb)).buildArguments(output: "/c/out.iso"),
+                           ["build", "--bootables", "a/bb", "--out", "/c/out.iso", "--platform", platform])
+        }
+        // The staged ISO kept for Try Again is matched by its source.
+        XCTAssertNotEqual(source("linux/amd64"), source("linux/arm64"))
+        XCTAssertNotEqual(source(nil), source("linux/arm64"))
+    }
+
     func testBootablesLinkOpensStepTwoAndWaitsThenRefusesDuringAJob() {
         var state = FlowState()
         XCTAssertNil(state.reduce(.openBootables(listing: "ublue-os/bazzite", displayName: "Bazzite", signedBy: "ublue-os/bazzite")))

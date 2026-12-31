@@ -52,9 +52,6 @@ private struct WriteChooseView: View {
     @EnvironmentObject private var app: AppModeModel
     @EnvironmentObject private var writer: FlowController
     @State private var importError: String?
-    /// Opened from the list for a computer that the list has no image for. An
-    /// organization that limits the systems gets it instead of the list.
-    @State private var showingBuilder = false
 
     private var state: FlowState { writer.state }
 
@@ -80,11 +77,10 @@ private struct WriteChooseView: View {
     }
 
     @ViewBuilder private var page: some View {
-        if writer.offersOtherSystems, !showingBuilder {
-            SystemPickerView {
-                writer.send(.selectPlatform("linux/arm64"))
-                showingBuilder = true
-            }
+        // An organization that limits the systems gets the builder instead of
+        // the list.
+        if writer.offersOtherSystems {
+            SystemPickerView()
         } else if state.catalog != nil {
             WizardPage(title: Text(Strings.chooseTitle), subtitle: Text(Strings.chooseSubtitle), back: back) {
                 VStack(spacing: Metrics.groupSpacing) {
@@ -108,9 +104,7 @@ private struct WriteChooseView: View {
         }
     }
 
-    private func back() {
-        if writer.offersOtherSystems { showingBuilder = false } else { app.leaveWrite(writer: writer) }
-    }
+    private func back() { app.leaveWrite(writer: writer) }
 
     private var desktopGrid: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: Metrics.itemSpacing)],
@@ -248,7 +242,7 @@ private extension FlowState {
             return Strings.sourceLabel(
                 desktop: catalog?.desktops.first { $0.id == target.desktop }?.label ?? target.desktop,
                 base: catalog?.bases.first { $0.id == target.base }?.label ?? target.base)
-        case .bootables(_, let displayName, _)?:
+        case .bootables(_, let displayName, _, _)?:
             return displayName
         case .system(let system)?:
             return system.name
@@ -283,7 +277,7 @@ private struct WriteDestinationView: View {
         switch state.source {
         case .cell(_, let ref, let digest)?:
             return Strings.cellImage(digest.isEmpty ? ref : digest)
-        case .bootables(_, _, let signedBy)?:
+        case .bootables(_, _, let signedBy, _)?:
             return Strings.bootablesImage(signer: signedBy)
         case .system(let system)?:
             return [Strings.systemSource(name: system.name, from: system.from), Strings.systemChecksum, system.note]
@@ -300,6 +294,8 @@ private struct WriteDestinationView: View {
         switch state.source {
         case .target(let target)?, .cell(let target, _, _)?:
             return "\(label) · \(Strings.platformLabel(target.platform))"
+        case .bootables(_, _, _, let platform?)? where platform == "linux/arm64":
+            return "\(label) · \(Strings.platformLabel(platform))"
         default:
             return label
         }
@@ -386,7 +382,7 @@ private struct WriteDestinationView: View {
         if state.isUntestedSource { parts.insert(Strings.untestedWarning, at: 0) }
         switch state.source {
         case .system(let system)?: parts.append(Strings.systemSource(name: system.name, from: system.from))
-        case .bootables(_, _, let signer)?: parts.append(Strings.bootablesImage(signer: signer))
+        case .bootables(_, _, let signer, _)?: parts.append(Strings.bootablesImage(signer: signer))
         default: break
         }
         return parts.joined(separator: " ")
@@ -555,7 +551,7 @@ private struct WriteDoneView: View {
     private var isTunaOS: Bool {
         switch state.job?.source {
         case .target?, .cell?: return true
-        case .bootables(let listing, _, _)?: return listing.hasPrefix("tuna-os/")
+        case .bootables(let listing, _, _, _)?: return listing.hasPrefix("tuna-os/")
         default: return false
         }
     }
