@@ -131,11 +131,14 @@ def _installer_pin(obj: Any) -> InstallerPin | None:
 
 class Catalog:
     def __init__(self, desktops, bases, targets, default_target: str = "", snapshot_digest: str = "",
-                 withheld: dict[str, str] | None = None, tested_on: date | None = None):
+                 withheld: dict[str, str] | None = None, tested_on: date | None = None,
+                 default_forced: bool = False):
         self.desktops: tuple[Desktop, ...] = tuple(desktops)
         self.bases: tuple[Base, ...] = tuple(bases)
         self.targets: tuple[Target, ...] = tuple(targets)
         self.default_target = default_target
+        # The organization chose default_target: it wins over a tested one.
+        self.default_forced = default_forced
         self.snapshot_digest = snapshot_digest
         # Targets that failed their test, with the helper's sentence. Never offered.
         self.withheld = withheld or {}
@@ -213,8 +216,11 @@ class Catalog:
             return None
         if any(b.id == keep for b in bases):
             return keep
-        tested = [b for b in bases if not self.target_for(b.id, desktop_id, platform).untested] or bases
         default = self._default()
+        if (self.default_forced and default is not None and default.desktop == desktop_id
+                and any(b.id == default.base for b in bases)):
+            return default.base
+        tested = [b for b in bases if not self.target_for(b.id, desktop_id, platform).untested] or bases
         if default is not None and any(b.id == default.base for b in tested):
             return default.base
         return tested[0].id
@@ -223,9 +229,11 @@ class Catalog:
         desktops = self.desktops_for(platform)
         if not desktops:
             return None
+        default = self._default()
+        if self.default_forced and default is not None and any(d.id == default.desktop for d in desktops):
+            return default.desktop
         tested = [d for d in desktops
                   if any(not t.untested for t in self._default_targets(platform) if t.desktop == d.id)] or desktops
-        default = self._default()
         if default is not None and any(d.id == default.desktop for d in tested):
             return default.desktop
         return tested[0].id

@@ -943,12 +943,14 @@ not_called "intel-mac runs no bootc install" '^(podman|mkfs)'
 echo
 echo "==> the REAL fisherman validates the generated recipe (issue #26)"
 FISHERMAN_BIN="${FISHERMAN_BIN:-$(command -v fisherman 2>/dev/null || true)}"
-if [ -z "$FISHERMAN_BIN" ] || [ ! -x "$FISHERMAN_BIN" ]; then
+if { [ -z "$FISHERMAN_BIN" ] || [ ! -x "$FISHERMAN_BIN" ]; } && [ -n "${CI:-}" ]; then
+	echo "FAIL: no fisherman binary in CI. Set FISHERMAN_BIN=/path/to/fisherman."
+	fail=1
+elif [ -z "$FISHERMAN_BIN" ] || [ ! -x "$FISHERMAN_BIN" ]; then
 	echo "  SKIP no fisherman binary available."
 	echo "       This is the assertion that would have caught the vfat bug (#17), so"
 	echo "       its absence is worth noticing. Set FISHERMAN_BIN=/path/to/fisherman"
-	echo "       to enable. In CI (macos-selftest.yml), the pinned fisherman is built and"
-	echo "       this check runs green against the EXACT revision the bootstrap ships."
+	echo "       to enable."
 elif [ ! -f "$CAPTURED" ]; then
 	echo "FAIL: no recipe was captured by the dump stub — cannot validate"
 	fail=1

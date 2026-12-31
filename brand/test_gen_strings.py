@@ -18,7 +18,12 @@ spec.loader.exec_module(gen)
 # A fixture, not strings.json: these tests must not pin the shipped wording.
 # The quotes and the backslash must survive all three languages.
 CHOICE = {"name": "A name", "help": 'A "quoted" \\(help) text'}
-DATA = {"schemaVersion": 1, "switchModes": {m: dict(CHOICE) for m in gen.MODES}}
+SHARED = {
+    "startPage": {"title": "A title", "migrate": "A move", "write": "A write"},
+    "labels": {"notTested": "A label", "preview": 'Another "label"'},
+}
+TEXTS = [text for group in SHARED.values() for text in group.values()]
+DATA = {"schemaVersion": 1, "switchModes": {m: dict(CHOICE) for m in gen.MODES}, **SHARED}
 
 
 @pytest.fixture
@@ -48,6 +53,18 @@ def test_a_changed_entry_makes_every_app_stale_until_generated(repo):
         assert "Another name" in (repo / rel).read_text()
 
 
+@pytest.mark.parametrize("group, key", [(g, k) for g, entries in SHARED.items() for k in entries])
+def test_a_changed_start_page_string_or_label_reaches_every_app(repo, group, key):
+    run()
+    changed = json.loads(json.dumps(DATA))
+    changed[group][key] = "A new text"
+    (repo / "brand/strings.json").write_text(json.dumps(changed))
+    assert gen.stale() == list(gen.OUTPUTS)
+    assert run() == 0
+    for rel in gen.OUTPUTS:
+        assert "A new text" in (repo / rel).read_text()
+
+
 @pytest.mark.parametrize("rel", list(gen.OUTPUTS))
 def test_check_catches_a_hand_edit_of_one_generated_file(repo, rel):
     run()
@@ -66,14 +83,17 @@ def test_python_output_keeps_each_text_in_gettext(repo, monkeypatch):
     fake = SimpleNamespace(gettext=lambda text: seen.append(text) or text)
     monkeypatch.setattr(gettext, "translation", lambda *args, **kwargs: fake)
     exec((repo / gen.PYTHON).read_text(), {})
-    assert seen == [CHOICE["name"], CHOICE["help"]] * len(gen.MODES)
+    assert sorted(seen) == sorted([CHOICE["name"], CHOICE["help"]] * len(gen.MODES) + TEXTS)
 
 
 @pytest.mark.parametrize("data", [
-    {"schemaVersion": 2, "switchModes": DATA["switchModes"]},
-    {"schemaVersion": 1, "switchModes": {"keep": CHOICE}},
-    {"schemaVersion": 1, "switchModes": dict(DATA["switchModes"], keep={"name": "n"})},
-    {"schemaVersion": 1, "switchModes": dict(DATA["switchModes"], keep={"name": "n", "help": "two\nlines"})},
+    dict(DATA, schemaVersion=2),
+    dict(DATA, switchModes={"keep": CHOICE}),
+    dict(DATA, switchModes=dict(DATA["switchModes"], keep={"name": "n"})),
+    dict(DATA, switchModes=dict(DATA["switchModes"], keep={"name": "n", "help": "two\nlines"})),
+    {k: v for k, v in DATA.items() if k != "labels"},
+    dict(DATA, startPage={"title": "t"}),
+    dict(DATA, labels={"notTested": "n", "preview": ""}),
 ])
 def test_invalid_strings_are_refused(repo, data):
     (repo / "brand/strings.json").write_text(json.dumps(data))

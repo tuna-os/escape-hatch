@@ -33,8 +33,11 @@ diff, then commit it.
 
 ## Shared words
 
-`brand/strings.json` holds the words that all three apps share: for now, the
-name and help text of each switch mode. They name no system. After a change,
+`brand/strings.json` holds the words that all three apps share: the name and
+help text of each switch mode, the start page title and the names of its two
+modes, and the "Not tested" and "Preview" labels (the Windows app has no
+"Preview" label). The shared warnings are not in it yet. The words name no
+system. After a change,
 run `python3 brand/gen_strings.py` and commit the generated files. CI runs it
 with `--check` and fails when a generated file is out of date.
 

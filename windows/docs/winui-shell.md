@@ -508,6 +508,10 @@ The gallery is a separate build of the shell (`-p:NativeGallery=true`).
 It uses recorded fixtures in `shell/Wootc.Shell.Gallery` in place of the engine, and it starts no engine process.
 It cannot install, remove, repair, restart Windows, or run a VM.
 A confirmed install in the gallery only replays a recorded `install:progress` stream: a success, or a failure in the `install-failed` scene.
+The USB sticks in the gallery are recorded, and a USB write only replays progress: it touches no disk.
+The `usb-` screens come from a second gallery build with the released brand
+(`-p:NativeBrandId=tunaos`); the install guide takes its Windows USB writer
+pictures from them.
 The shipped preview never references the gallery project or its fixtures.
 
 The `native-build` job drives the gallery with UI Automation through each screen.
@@ -519,7 +523,8 @@ The screens are `startup` (the mode page), `system`, `apps`, `account`, `review`
 `done-restart-failed` (the gallery refuses the restart),
 `install-failed` (the install stopped with an error, with ✖ at the failed step and Back in place of Cancel),
 `writer` and `writer-untested` (the USB installer, with a tested and an untested
-image; the gallery has no USB stick and writes nothing), `interrupted` (with Details open),
+image), `usb-start`, `usb-choose`, `usb-this-computer`, `usb-confirm`, `usb-building`,
+`usb-writing` and `usb-done` (a whole USB write), `interrupted` (with Details open),
 `manage`, `manage-uninstall-confirm`, `linux-window` (the manage page with
 `WOOTC_EXPERIMENTAL_VM=1`), `recovery` and
 `startup-high-contrast` (the system step).

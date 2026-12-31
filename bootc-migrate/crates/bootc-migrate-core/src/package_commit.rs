@@ -15,11 +15,12 @@
 //!   rollback snapshot, which proves that the package route installed it.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
+use crate::firmware_name::{self, Removal};
 use crate::ostree_install_commit::{format_bytes, remount_command, tree_usage};
 use crate::package_rollback::{self, ROLLBACK_DIR, ROLLBACK_ENTRY, ROLLBACK_ENTRY_ID};
 
@@ -68,11 +69,8 @@ impl Plan {
         self.targets.iter().map(|t| t.bytes).sum()
     }
 
-    pub fn print(&self) {
-        if let Some(why) = &self.refusal {
-            println!("Refused: {why}");
-            return;
-        }
+    /// `firmware` is what the run does to the firmware entries.
+    pub fn print(&self, firmware: &Result<Removal, String>) {
         for target in &self.targets {
             println!("  delete /{} ({})", target.name, format_bytes(target.bytes));
         }
@@ -80,6 +78,9 @@ impl Plan {
             println!("  keep   /{name}: {why}");
         }
         println!("  delete the \"Previous system\" boot entry and its kernel copies");
+        for line in firmware_name::describe(firmware) {
+            println!("  {line}");
+        }
         println!("Total: {}", format_bytes(self.total_bytes()));
     }
 }
@@ -328,6 +329,51 @@ fn run(argv: &[String]) -> Result<bool> {
         .success())
 }
 
+fn output(program: &str, args: &[&str]) -> Option<String> {
+    let out = Command::new(program).args(args).output().ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The partition GUID of the ESP on the disk that holds the physical root.
+/// Not the ESP that happens to be mounted: that can be another disk's.
+fn running_esp(physical_root: &str) -> Option<String> {
+    let source = output(
+        "findmnt",
+        &["-n", "-v", "-o", "SOURCE", "-T", physical_root],
+    )?;
+    let device = crate::migration::boot::esp_source_device(&source)?;
+    let parents = output(
+        "lsblk",
+        &["-n", "-s", "-l", "-p", "-o", "NAME,TYPE", &device],
+    )?;
+    let disk = firmware_name::only_disk(&parents)?;
+    let partitions = output("lsblk", &["-n", "-l", "-o", "PARTTYPE,PARTUUID", &disk])?;
+    firmware_name::only_esp(&partitions)
+}
+
+/// The old system's firmware entries to delete (#975), and the firmware
+/// listing they came from. Read before [`execute`] deletes the snapshot.
+fn firmware_plan(layout: &Layout) -> (Result<Removal, String>, String) {
+    let mut now = String::new();
+    let removal = (|| {
+        let snapshot = package_rollback::read_snapshot(&layout.state_dir)
+            .map_err(|e| format!("the rollback snapshot cannot be read ({e:#})"))?;
+        let before = snapshot
+            .nvram
+            .ok_or("the rollback snapshot has no firmware entries from before the install")?
+            .efibootmgr_v;
+        let name = firmware_name::system_name(Path::new("/"))
+            .ok_or("this system's os-release has no NAME")?;
+        now = crate::boot_audit::read_efibootmgr_verbose()
+            .map_err(|e| format!("the firmware entries cannot be read ({e:#})"))?;
+        let esp = running_esp(&layout.physical_root.to_string_lossy());
+        firmware_name::old_entries(&before, &now, &snapshot.source.id, &name, esp.as_deref())
+    })();
+    (removal, now)
+}
+
 /// `bootc-rebase commit` on a package host that switched. Without `apply`
 /// it only prints the plan. `confirm` gets the total size and says whether
 /// to go ahead.
@@ -338,10 +384,12 @@ pub fn run_host(apply: bool, confirm: &dyn Fn(&str) -> Result<bool>) -> Result<(
     let mountinfo =
         fs::read_to_string("/proc/self/mountinfo").context("reading /proc/self/mountinfo")?;
     let plan = plan(&layout, &cmdline, &mountinfo)?;
-    plan.print();
     if let Some(why) = &plan.refusal {
+        println!("Refused: {why}");
         bail!("commit refused: {why}");
     }
+    let (firmware, now) = firmware_plan(&layout);
+    plan.print(&firmware);
     if !apply {
         println!("Dry run complete: nothing was deleted. Re-run with --apply to delete.");
         return Ok(());
@@ -360,6 +408,11 @@ pub fn run_host(apply: bool, confirm: &dyn Fn(&str) -> Result<bool>) -> Result<(
     let result = execute(&layout, &plan);
     let _ = run(&remount_command(&physical, true));
     let outcome = result?;
+    if let Ok(removal) = &firmware
+        && let Err(e) = firmware_name::remove_entries(removal, &now, &mut run)
+    {
+        eprintln!("Warning: the old system's firmware entry may remain: {e:#}");
+    }
     println!(
         "Commit complete: {} old-system path(s) deleted, {} reclaimed. The previous system \
          is gone, and this system is the only one installed.",
@@ -372,7 +425,6 @@ pub fn run_host(apply: bool, confirm: &dyn Fn(&str) -> Result<bool>) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
     use tempfile::tempdir;
 
     const OSTREE_CMDLINE: &str =

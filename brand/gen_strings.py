@@ -19,6 +19,15 @@ ROOT = Path(__file__).resolve().parent.parent
 # The switch modes of docs/migrators.md, as linux/.../launch.py spells them.
 MODES = ("try", "keep", "replace")
 FIELDS = ("name", "help")
+# The other shared strings: (group, key) in strings.json, then the name in
+# Python, C# and Swift.
+SHARED = (
+    ("startPage", "title", "START_TITLE", "StartTitle", "startTitle"),
+    ("startPage", "migrate", "MODE_MIGRATE", "MigrateMode", "modeMove"),
+    ("startPage", "write", "MODE_WRITE", "WriteMode", "modeWrite"),
+    ("labels", "notTested", "NOT_TESTED", "NotTested", "notTested"),
+    ("labels", "preview", "PREVIEW", "Preview", "preview"),
+)
 
 PYTHON = "linux/tunaos_media_writer/switch_strings.py"
 CSHARP = "windows/shell/Wootc.Shell.Core/SwitchStrings.cs"
@@ -33,30 +42,42 @@ def literal(text: str) -> str:
     return json.dumps(text, ensure_ascii=False)
 
 
-def python(modes: dict, brand: dict) -> str:
+def python(data: dict, brand: dict) -> str:
+    modes = data["switchModes"]
     entries = "".join(
         f"    {literal(m)}: (\n" + "".join(f"        _({literal(modes[m][f])}),\n" for f in FIELDS) + "    ),\n"
         for m in MODES)
+    shared = "".join(f"{name} = _({literal(data[g][k])})\n" for g, k, name, _, _ in SHARED)
     return (f'"""{HEADER}"""\n\nimport gettext\n\n'
             f'_ = gettext.translation({literal(brand["urlScheme"])}, fallback=True).gettext\n\n'
-            f"# Switch mode: (name, help text).\nSWITCH_MODE_TEXT = {{\n{entries}}}\n")
+            f"# Switch mode: (name, help text).\nSWITCH_MODE_TEXT = {{\n{entries}}}\n\n"
+            f"# Start page and labels.\n{shared}")
 
 
-def csharp(modes: dict, brand: dict) -> str:
+def csharp(data: dict, brand: dict) -> str:
+    modes = data["switchModes"]
     entries = "".join(
         f"    public const string {m.title()}{f.title()} = {literal(modes[m][f])};\n"
         for m in MODES for f in FIELDS)
+    entries += "".join(f"    public const string {name} = {literal(data[g][k])};\n" for g, k, _, name, _ in SHARED)
     return f"// {HEADER}\nnamespace Wootc.Shell.Core;\n\npublic static class SwitchStrings\n{{\n{entries}}}\n"
 
 
-def swift(modes: dict, brand: dict) -> str:
+def swift(data: dict, brand: dict) -> str:
+    modes = data["switchModes"]
     entries = "".join(
         f"    public static let {m}{f.title()} = String(localized: {literal(modes[m][f])})\n"
         for m in MODES for f in FIELDS)
+    entries += "".join(
+        f"    public static let {name} = String(localized: {literal(data[g][k])})\n" for g, k, _, _, name in SHARED)
     return f"// {HEADER}\n\nimport Foundation\n\npublic enum SwitchStrings {{\n{entries}}}\n"
 
 
 OUTPUTS = {PYTHON: python, CSHARP: csharp, SWIFT: swift}
+
+
+def one_line(value: object) -> bool:
+    return isinstance(value, str) and bool(value) and value.isprintable()
 
 
 def load() -> dict:
@@ -67,15 +88,20 @@ def load() -> dict:
     if set(modes) != set(MODES):
         raise ValueError(f"switchModes must be {MODES}")
     for mode, entry in modes.items():
-        if set(entry) != set(FIELDS) or not all(isinstance(v, str) and v and v.isprintable() for v in entry.values()):
+        if set(entry) != set(FIELDS) or not all(one_line(v) for v in entry.values()):
             raise ValueError(f"switchModes.{mode} needs {FIELDS}, each one line of text")
-    return modes
+    for group in dict.fromkeys(entry[0] for entry in SHARED):
+        keys = {entry[1] for entry in SHARED if entry[0] == group}
+        values = data.get(group, {})
+        if set(values) != keys or not all(one_line(v) for v in values.values()):
+            raise ValueError(f"{group} needs {sorted(keys)}, each one line of text")
+    return data
 
 
 def render() -> dict[str, str]:
-    modes = load()
+    data = load()
     brand = json.loads((ROOT / "brand/brand.json").read_text(encoding="utf-8"))
-    return {rel: make(modes, brand) for rel, make in OUTPUTS.items()}
+    return {rel: make(data, brand) for rel, make in OUTPUTS.items()}
 
 
 def stale(wanted: dict[str, str] | None = None) -> list[str]:

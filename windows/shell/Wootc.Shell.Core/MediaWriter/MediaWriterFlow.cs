@@ -46,6 +46,9 @@ public sealed class MediaWriterFlow
     public event Action? Changed;
     public WriterScreen Screen { get; private set; } = WriterScreen.Loading;
     public WriterStage Stage { get; private set; }
+    // The erase question and the write have their own way back (Back, Cancel).
+    // The window's Back button, which leaves the writer, is not shown then.
+    public bool OffersLeave => Screen is not (WriterScreen.Confirm or WriterScreen.Working);
     public IReadOnlyList<WriterImage> Images { get; private set; } = [];
     public WriterImage? SelectedImage { get; private set; }
     // The selected image is one that no test has installed.
@@ -523,18 +526,18 @@ public sealed class MediaWriterFlow
 
 public static class MediaWriterText
 {
-    // The two choices of the start page, in the words of the Mac app
-    // (MediaWriterCore/Strings.swift) and the Linux app (strings.py), so a
-    // person sees one app on every computer. Change all three together.
+    // The two choices of the start page. Their names come from
+    // brand/strings.json, which the Mac and Linux apps read too, so a person
+    // sees one app on every computer.
     // No general screen names a system: the app offers systems of several
     // projects, and the name shows once a person picks one.
     //
     // The move installs beside Windows into root.disk, a file on the Windows
     // drive, and changes no partition. Its second line says so, because
     // "move" alone can read as replacing Windows.
-    public const string MigrateMode = "Move This Computer to a New System";
+    public const string MigrateMode = SwitchStrings.MigrateMode;
     public const string MigrateModeDetail = "It goes beside Windows. Your files stay.";
-    public const string WriteMode = "Write a USB Installer";
+    public const string WriteMode = SwitchStrings.WriteMode;
 
     // This computer and a different one: each list of systems says which
     // computer it is for, and leads to the other list.
@@ -570,7 +573,8 @@ public static class MediaWriterText
         return $"{name} — {Size(drive.SizeBytes)} ({drive.Bus}, {drive.Path}{mounted})";
     }
 
-    public const string NotTested = "not tested";
+    // The shared label, in lower case: it shows inside "(not tested)".
+    public static readonly string NotTested = SwitchStrings.NotTested.ToLowerInvariant();
     public const string UntestedWarning = "This system is not tested. It may not install or start.";
 
     public const string BootablesNotChecked = "This link cannot be opened. The app could not check the Bootables listing.";

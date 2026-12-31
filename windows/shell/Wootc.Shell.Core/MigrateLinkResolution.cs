@@ -2,8 +2,8 @@ using Wootc.Shell.Core.MediaWriter;
 
 namespace Wootc.Shell.Core;
 
-// Which offered image a migrate link names. An entry id names the image;
-// an OCI ref names the image whose ref it is, tag included. The install
+// Which offered image a migrate link names. An entry id or its Bootables
+// listing names the image; an OCI ref names the image whose ref it is, tag included. The install
 // always pulls the image's own catalogue ref, so the new system follows
 // that tag for updates. A ref with a digest, or one that names no offered
 // image, is refused: the catalogue, not the link, decides what this PC may
@@ -14,7 +14,7 @@ public static class MigrateLinkResolution
     {
         foreach (var image in images)
         {
-            if (image.Id == link.Image) return (image, image.ImageRef);
+            if (image.IsNamedBy(link.Image)) return (image, image.ImageRef);
             if (OciParts(link.Image) is not { } linkParts || OciParts(image.ImageRef) is not { } imageParts) continue;
             if (linkParts.Digest.Length != 0 || linkParts.Tag.Length == 0) continue;
             if ((linkParts.Host, linkParts.Path, linkParts.Tag) == (imageParts.Host, imageParts.Path, imageParts.Tag))

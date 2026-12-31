@@ -17,7 +17,8 @@ name: media-writer-helper
 #          a real ISO of a signed custom image is built, written and verified.
 # arm-listing-smoke (dispatch only, arm_listing_smoke=true) — a stick of a
 #          non-TunaOS Bootables listing for ARM computers is built, written,
-#          verified and booted in an emulated ARM VM (escape-hatch#946).
+#          verified and booted in an emulated ARM VM (escape-hatch#946). The
+#          arm_listing input chooses the listing.
 
 on:
   # Pull requests reach this workflow through pr.yml.
@@ -45,9 +46,13 @@ on:
         type: boolean
         default: false
       arm_listing_smoke:
-        description: "Also build, write and boot an ARM stick from the razorfinos-org/razorfin-arm listing (hours: the guest is emulated)"
+        description: "Also build, write and boot an ARM stick from the arm_listing listing (hours: the guest is emulated)"
         type: boolean
         default: false
+      arm_listing:
+        description: "Bootables OWNER/ID that arm_listing_smoke builds"
+        type: string
+        default: razorfinos-org/razorfin-arm
 
 permissions:
   contents: read
@@ -590,7 +595,7 @@ jobs:
     # No p95 yet: no hosted run so far.
     timeout-minutes: 180
     env:
-      LISTING: razorfinos-org/razorfin-arm
+      LISTING: ${{ inputs.arm_listing || 'razorfinos-org/razorfin-arm' }}
       # Seconds from power on to the marker.
       BOOT_TIMEOUT: "3600"
     steps:

@@ -31,8 +31,9 @@ from dataclasses import dataclass
 from typing import Callable
 
 from . import strings
+from .policy import Policy
+from .rules import CATALOG_PATH, Rules
 
-CATALOG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "catalog.json")
 CONFIRM_WORD = "migrate"
 
 
@@ -185,6 +186,7 @@ class Offer:
     logo: str = ""  # a link; logos.py checks and loads it
     logo_dark: str = ""  # for a dark background, when the logo is dark itself
     color: str = ""  # the brand colour, "#rrggbb"
+    listing: str = ""  # the Bootables OWNER/ID; works where the id does
 
     @property
     def repo(self) -> str:
@@ -292,6 +294,7 @@ def load_offers(path: str = CATALOG_PATH) -> list[Offer]:
             logo=str(entry.get("logo", "")),
             logo_dark=str(entry.get("logoDark", "")),
             color=str(entry.get("color", "")),
+            listing=str(entry.get("listing", "")),
         ))
     return offers
 
@@ -317,7 +320,8 @@ def _oci_parts(ref: str) -> tuple[str, str, str, str] | None:
 
 def resolve_linked_image(offers: list[Offer], image: str) -> tuple[Offer, str] | None:
     """The offer a migrate link names and the ref the move pulls, or None
-    when no offer matches. An entry id names the offer; an OCI ref names
+    when no offer matches. An entry id or its Bootables listing names the
+    offer; an OCI ref names
     the offer whose image it is, tag included. The move always pulls the
     offer's own catalog ref, so the new system follows that tag for its
     updates. A ref with a digest, or one that names no offered image, is
@@ -325,7 +329,7 @@ def resolve_linked_image(offers: list[Offer], image: str) -> tuple[Offer, str] |
     move to."""
     parts = _oci_parts(image)
     for offer in offers:
-        if offer.id == image:
+        if offer.id == image or (offer.listing and offer.listing == image):
             return offer, offer.image_ref
         if parts is None or parts[3] or not parts[2]:
             continue
@@ -506,7 +510,8 @@ def last_line(lines: list[str]) -> str:
 
 # -- the flow --------------------------------------------------------
 class MigrateFlow:
-    def __init__(self) -> None:
+    def __init__(self, rules: Rules | None = None) -> None:
+        self.rules = rules or Rules(Policy())
         self.step = MigrateStep.PROBING
         self.unavailable: Unavailable | None = None
         self.host_kind = HostKind.BOOTC
@@ -568,11 +573,12 @@ class MigrateFlow:
 
     @property
     def visible_offers(self) -> list[Offer]:
-        """The offers, minus the image this computer already runs, best
-        proven first (catalog order within the same status). A package host
-        can move to an ostree image only. When Ohio (NVIDIA) fits the
-        graphics card, it comes before Ohio."""
-        offers = [offer for offer in self.offers if offer.image_ref != self.booted]
+        """The offers, minus the image this computer already runs and the
+        ones that the organization does not allow, best proven first
+        (catalog order within the same status). A package host can move to
+        an ostree image only. When Ohio (NVIDIA) fits the graphics card, it
+        comes before Ohio. The organization's DefaultImage comes first."""
+        offers = [offer for offer in self.offers if offer.image_ref != self.booted and self._allows(offer)]
         if self.host_kind is HostKind.PACKAGE:
             offers = [offer for offer in offers if offer.backend == "ostree"]
         offers.sort(key=lambda offer: offer.status)
@@ -581,7 +587,28 @@ class MigrateFlow:
             ohio, nvidia = repos.index(OHIO_REPO), repos.index(OHIO_NVIDIA_REPO)
             if ohio < nvidia and offers[ohio].status is offers[nvidia].status:
                 offers.insert(ohio, offers.pop(nvidia))
+        offers.sort(key=lambda offer: not self.rules.preselects(offer.image_ref, offer.id))
         return offers
+
+    @property
+    def none_allowed(self) -> bool:
+        """The organization allows none of the systems: the limit alone
+        leaves the list empty, whatever this computer runs."""
+        return self.rules.limited and bool(self.offers) and not any(map(self._allows, self.offers))
+
+    def _allows(self, offer: Offer) -> bool:
+        return not self.rules.limited or self.rules.allows(offer.image_ref, offer.id)
+
+    @property
+    def default_offer(self) -> Offer | None:
+        """The listed system that DefaultImage names."""
+        return next((o for o in self.visible_offers if self.rules.preselects(o.image_ref, o.id)), None)
+
+    def _refusal(self, offer: Offer) -> str:
+        """Why the organization does not let this computer move to offer."""
+        if self.rules.migrate_off:
+            return strings.TURNED_OFF
+        return "" if self._allows(offer) else strings.IMAGE_NOT_ALLOWED
 
     @property
     def _ohio_nvidia_fits(self) -> bool:
@@ -763,6 +790,8 @@ class MigrateFlow:
         offer = known[0]
         if offer.image_ref == self.booted:
             return strings.MIGRATE_LINK_RUNNING.format(name=offer.title)
+        if not self._allows(offer):
+            return strings.IMAGE_NOT_ALLOWED
         self.usb_only_offer = offer
         return strings.MIGRATE_LINK_USB_ONLY.format(name=offer.title)
 
@@ -789,8 +818,13 @@ class MigrateFlow:
             return self.linked_ref
         return offer.image_ref
 
-    def select(self, offer: Offer) -> None:
+    def select(self, offer: Offer) -> bool:
+        """False: the organization does not allow it."""
         self._require(MigrateStep.CHOOSE)
+        refused = self._refusal(offer)
+        if refused:
+            self.notify(refused)
+            return False
         if self.linked_offer is None or offer.id != self.linked_offer.id:
             self.clear_link()
         self.usb_only_offer = None
@@ -802,6 +836,7 @@ class MigrateFlow:
         self.reset_desktop = False
         self.step = MigrateStep.CHECKING
         self._changed()
+        return True
 
     def scan_progressed(self, percent: int) -> None:
         """The tool has read this much of the image, in the check or at the
@@ -850,10 +885,15 @@ class MigrateFlow:
                     self.effective_image_ref(self.selected)}
         return typed in {word.casefold() for word in accepted}
 
-    def start(self, confirmation: str) -> None:
+    def start(self, confirmation: str) -> bool:
+        """False: the organization does not allow the move."""
         self._require(MigrateStep.CONFIRM)
         if not self.confirmation_matches(confirmation):
             raise InvalidTransition("confirmation does not match")
+        refused = self._refusal(self.selected)
+        if refused:
+            self.notify(refused)
+            return False
         self.log = []
         self.run_stage = 0
         self.scan_percent = None
@@ -861,6 +901,7 @@ class MigrateFlow:
         self.failure = None
         self.step = MigrateStep.RUNNING
         self._changed()
+        return True
 
     def output(self, line: str) -> None:
         self._require(MigrateStep.RUNNING)

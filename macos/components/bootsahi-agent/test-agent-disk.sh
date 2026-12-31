@@ -14,19 +14,33 @@
 # asserts SELECTION, not formatting. Running the real fisherman against this
 # disk is issue #26.
 #
+# A missing prerequisite is a SKIP on a developer's machine. With CI set it
+# fails the run: a skip there is a green step that proved nothing.
+#
 # Needs root (losetup). Usage: sudo ./test-agent-disk.sh
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 AGENT="$HERE/bootsahi-agent.sh"
 
+missing_rc=0 missing="SKIP"
+[ -z "${CI:-}" ] || missing_rc=1 missing="FAIL"
 if [ "$(id -u)" -ne 0 ]; then
-	echo "SKIP: needs root for losetup (run: sudo $0)"
-	exit 0
+	echo "$missing: needs root for losetup (run: sudo $0)"
+	exit "$missing_rc"
 fi
 for t in sgdisk blkid losetup jq; do
-	command -v "$t" >/dev/null || { echo "SKIP: $t not installed"; exit 0; }
+	command -v "$t" >/dev/null || { echo "$missing: $t not installed"; exit "$missing_rc"; }
 done
+# Two parts further down skip without these. CI must run both, so it asks now.
+FISHERMAN_VALIDATE_BIN="${FISHERMAN_VALIDATE_BIN:-$(command -v fisherman 2>/dev/null || true)}"
+if [ -n "${CI:-}" ]; then
+	command -v mkfs.vfat >/dev/null || { echo "FAIL: mkfs.vfat not installed"; exit 1; }
+	if [ -z "$FISHERMAN_VALIDATE_BIN" ] || [ ! -x "$FISHERMAN_VALIDATE_BIN" ]; then
+		echo "FAIL: no fisherman binary. Set FISHERMAN_VALIDATE_BIN=/path/to/fisherman."
+		exit 1
+	fi
+fi
 
 WORK=$(mktemp -d)
 LOOP=""
@@ -200,7 +214,6 @@ fi
 # produced. Non-destructive: validate parses and checks, it does not mutate.
 echo
 echo "==> the REAL fisherman validates the generated recipe"
-FISHERMAN_VALIDATE_BIN="${FISHERMAN_VALIDATE_BIN:-$(command -v fisherman 2>/dev/null || true)}"
 if [ -z "$FISHERMAN_VALIDATE_BIN" ] || [ ! -x "$FISHERMAN_VALIDATE_BIN" ]; then
 	echo "  SKIP no fisherman binary available."
 	echo "       This is the assertion that would have caught the vfat bug, so its"
