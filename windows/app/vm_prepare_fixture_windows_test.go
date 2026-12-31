@@ -17,8 +17,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// The image that docs/experiments/vm-helper-2026-09-26.md records as passing.
-const vmPrepareFixtureImage = "ghcr.io/tuna-os/yellowfin@sha256:ed95623a4943a75b5ea61edb914de5a9b6033c4fb2ddb9de60fa14d88861520d"
+// The amd64 yellowfin:gnome image of 2026-12-19. It must ship the
+// org.gnome.shell schema: without it GNOME Shell aborted and the screen of run
+// 52946361459 stayed black.
+const vmPrepareFixtureImage = "ghcr.io/tuna-os/yellowfin@sha256:c979412420c81f31ceb9bc9737ca875f6d8537b0c321212b1746ea857d55f87f"
 
 // Fixture-only entry point (#953): the app's real helper prepares a persistent
 // disk under WHPX, and after a pass that disk is booted. Both guest outcomes are
