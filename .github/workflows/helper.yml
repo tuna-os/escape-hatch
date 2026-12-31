@@ -19,6 +19,9 @@ name: media-writer-helper
 #          non-TunaOS Bootables listing for ARM computers is built, written,
 #          verified and booted in an emulated ARM VM (escape-hatch#946). The
 #          arm_listing input chooses the listing.
+# kvm_boot_smoke (dispatch only, kvm_boot_smoke=true) — the catalog
+#          bonito:gnome stick is built, written, verified and booted as a USB
+#          stick in an x86_64 KVM VM (escape-hatch#1061).
 
 on:
   # Pull requests reach this workflow through pr.yml.
@@ -55,6 +58,10 @@ on:
         description: "Bootables OWNER/ID that arm_listing_smoke builds"
         type: string
         default: razorfinos-org/razorfin-arm
+      kvm_boot_smoke:
+        description: "Also build, write and boot the catalog bonito:gnome stick in a KVM VM"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -731,5 +738,150 @@ jobs:
         if: always()
         with:
           name: arm-listing-smoke
+          path: ${{ runner.temp }}/evidence/
+          if-no-files-found: ignore
+
+  # A catalog stick booted at the speed of real hardware (escape-hatch#1061).
+  # An emulated CPU (TCG) is slow enough to hide boot races, so this job
+  # fails without /dev/kvm instead of falling back.
+  kvm-boot-smoke:
+    name: USB stick boot (KVM)
+    if: github.event_name == 'workflow_dispatch' && inputs.kvm_boot_smoke
+    runs-on: ubuntu-24.04
+    # No p95 yet: no hosted run so far.
+    timeout-minutes: 90
+    env:
+      TARGET: bonito:gnome:linux/amd64
+      # Seconds from power on to the marker.
+      BOOT_TIMEOUT: "900"
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      # One Go module download cache per OS and arch, shared by every workflow
+      # that builds helper, windows/app or iso-builder/native. Only main saves it.
+      - uses: actions/cache/restore@v6.1.0 # zizmor: ignore[cache-poisoning] Go module download cache only; Go verifies every module against go.sum
+        id: go-mod
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('helper/go.sum', 'windows/app/go.sum', 'iso-builder/native/go.sum') }}
+          restore-keys: go-mod-${{ runner.os }}-${{ runner.arch }}-
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: helper/go.mod
+          cache: false
+
+      - name: install QEMU and firmware, open /dev/kvm
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf ipxe-qemu socat
+          [ -e /dev/kvm ] || { echo "::error::no /dev/kvm on this runner"; exit 1; }
+          sudo chmod 666 /dev/kvm
+
+      - name: free disk and choose the folders
+        working-directory: .
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell /usr/local/share/boost
+          df -h / /mnt || true
+          free() { df --output=avail -B1 "$1" | tail -n 1 | tr -d ' '; }
+          out="$RUNNER_TEMP/out"; work="$RUNNER_TEMP/work"
+          if mountpoint -q /mnt && [ "$(free /mnt)" -gt "$(free "$RUNNER_TEMP")" ]; then
+            work=/mnt/work
+            sudo install -d -o "$(id -u)" -g "$(id -g)" "$work"
+          fi
+          mkdir -p "$out" "$work" "$RUNNER_TEMP/evidence"
+          {
+            echo "OUT=$out"
+            echo "WORK=$work"
+            echo "EVIDENCE=$RUNNER_TEMP/evidence"
+          } >> "$GITHUB_ENV"
+
+      - name: build helper (testdevices) and engine
+        run: |
+          bin="$RUNNER_TEMP/bin"; mkdir -p "$bin"
+          go build -tags testdevices -o "$bin/tunaos-media-helper" ./cmd/tunaos-media-helper
+          go run ./cmd/build-engine -o "$bin/tunaos-media-engine"
+          echo "HELPER=$bin/tunaos-media-helper" >> "$GITHUB_ENV"
+
+      - name: build the catalog stick
+        run: |
+          "$HELPER" build --target "$TARGET" --out "$OUT/stick.iso" \
+            --workdir "$WORK" --events "$EVIDENCE/build.jsonl" 2> "$EVIDENCE/build.log" \
+            || { tail -n 30 "$EVIDENCE/build.log"; tail -n 1 "$EVIDENCE/build.jsonl"; exit 1; }
+          tail -n 1 "$EVIDENCE/build.jsonl" | tee "$EVIDENCE/done.json"
+          jq -e '.event == "done" and .bytes > 100000000' "$EVIDENCE/done.json"
+          rm -rf "${WORK:?}"/*
+
+      - name: write to a file-backed device and verify
+        run: |
+          size=$(jq -r .bytes "$EVIDENCE/done.json")
+          dev="$RUNNER_TEMP/usb.img"
+          # Sparse device = ISO rounded up to 64 MiB.
+          truncate -s $(( (size / 67108864 + 1) * 67108864 )) "$dev"
+          export TUNAOS_MEDIA_HELPER_TEST_DEVICES="$dev"
+          id=$("$HELPER" drives | jq -r '.drives[] | select(.name | startswith("Test device")) | .id' | head -n1)
+          test -n "$id"
+          "$HELPER" write --iso "$OUT/stick.iso" --device "$id" 2> "$EVIDENCE/write.log" \
+            | tail -n 1 | tee "$EVIDENCE/write.json"
+          jq -e '.event == "done" and .verified == true' "$EVIDENCE/write.json"
+          rm "$OUT/stick.iso"
+          echo "STICK=$dev" >> "$GITHUB_ENV"
+
+      # The proof is a readiness marker on the serial port, which only the booted
+      # live system prints. bonito:gnome ships tunaos-live-ready.service
+      # (TUNAOS_LIVE_READY), so the engine adds no tbox-live-ready.service
+      # (TBOX_LIVE_READY) to it. Accept both, as iso-e2e.sh does.
+      - name: boot the stick in a KVM VM
+        run: |
+          cp /usr/share/OVMF/OVMF_VARS_4M.fd "$RUNNER_TEMP/vars.fd"
+          mon="$RUNNER_TEMP/monitor.sock"
+          serial="$EVIDENCE/serial-ttyS0.log"
+          : > "$serial"
+          qemu-system-x86_64 -machine q35 -accel kvm -cpu host -smp "$(nproc)" -m 8192 \
+            -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+            -drive if=pflash,format=raw,file="$RUNNER_TEMP/vars.fd" \
+            -device qemu-xhci -drive if=none,id=stick,format=raw,file="$STICK" \
+            -device usb-storage,drive=stick,removable=on,bootindex=0 \
+            -nic user,model=virtio-net-pci -vga virtio -display none \
+            -serial file:"$serial" \
+            -monitor unix:"$mon",server=on,wait=off 2> "$EVIDENCE/qemu.log" &
+          qemu=$!
+          ready=""
+          end=$((SECONDS + BOOT_TIMEOUT))
+          while [ "$SECONDS" -lt "$end" ] && kill -0 "$qemu" 2>/dev/null; do
+            if grep -aqE '(TUNAOS|TBOX)_LIVE_READY uptime=' "$serial"; then ready=1; break; fi
+            sleep 5
+          done
+          echo "screendump $EVIDENCE/screen.png -f png" | socat -t 30 - "UNIX-CONNECT:$mon" \
+            || echo "::warning::no screenshot from the QEMU monitor"
+          kill "$qemu" 2>/dev/null || true
+          if [ -z "$ready" ]; then
+            tail -n 60 "$EVIDENCE/qemu.log" "$serial"
+            echo "::error::$TARGET: no TUNAOS_LIVE_READY or TBOX_LIVE_READY on the serial port"
+            exit 1
+          fi
+          grep -aE '(TUNAOS|TBOX)_LIVE_READY uptime=' "$serial" | tee "$EVIDENCE/ready.txt"
+
+      - name: summary
+        if: always()
+        run: |
+          evidence="$RUNNER_TEMP/evidence"
+          {
+            echo "### USB stick boot of $TARGET (KVM)"
+            echo '```'
+            for f in done.json write.json ready.txt; do
+              echo "# $f"
+              cat "$evidence/$f" 2>/dev/null || echo "not reached"
+            done
+            grep '"event":"error"' "$evidence/build.jsonl" 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: kvm-boot-smoke
           path: ${{ runner.temp }}/evidence/
           if-no-files-found: ignore
