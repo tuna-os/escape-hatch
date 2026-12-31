@@ -126,10 +126,14 @@ _RUN_STAGE_MARKERS = (
     re.compile(r"^Pulling|=== Pull:|=== Phase [12]\b|\[phase[12]\]|\[pull\]|^phase \d+/\d+: (import|pull)"
                r"|=== Step 2/", re.IGNORECASE),
     re.compile(r"\[deploy\]|=== Phase [34]\b|\[phase[34]\]|/etc: 3-way merge|^phase \d+/\d+: deploy"
-               r"|=== Step [3-7]/", re.IGNORECASE),
-    re.compile(r"\[phase5\]|^Bootloader:|^phase \d+/\d+: bootloader|=== Step 8/", re.IGNORECASE),
+               r"|=== Step [3-7]/|^Staged deployment verified", re.IGNORECASE),
+    re.compile(r"\[phase5\]|^Bootloader:|^phase \d+/\d+: bootloader|=== Step 8/|^Finalizing the staged deployment",
+               re.IGNORECASE),
 )
 RUN_STAGE_COUNT = len(_RUN_STAGE_MARKERS)
+# From this stage on the move changes what the computer starts: the package
+# route empties /boot, and `bootc switch` has staged the new system.
+INSTALL_STAGE = 2
 
 
 def run_stage(line: str) -> int | None:
@@ -724,7 +728,14 @@ class MigrateFlow:
 
     @property
     def failure_text(self) -> tuple[str, str]:
-        """(title, body) of the failed page in plain words."""
+        """(title, body) of the failed page in plain words: what happened,
+        what to do next, and whether the old system still starts."""
+        title, body = self._failure_reason_text()
+        safety = (strings.MIGRATE_OLD_SYSTEM_STARTS if self.run_stage < INSTALL_STAGE
+                  else strings.MIGRATE_OLD_SYSTEM_UNSURE)
+        return title, f"{body}\n\n{safety}"
+
+    def _failure_reason_text(self) -> tuple[str, str]:
         name = self.selected.title if self.selected else ""
         title = strings.MIGRATE_FAILED_TITLE.format(name=name)
         if self.failure is Failure.NO_SPACE:
@@ -737,7 +748,7 @@ class MigrateFlow:
             return title, strings.ERROR_HELPER_MISSING
         if self.failure is Failure.SIGNATURE:
             return title, strings.MIGRATE_SIGNATURE.format(name=name)
-        return title, strings.MIGRATE_FAILED_FALLBACK
+        return title, f"{strings.MIGRATE_FAILED_FALLBACK} {strings.MIGRATE_FAILED_NEXT}"
 
     @property
     def can_retry(self) -> bool:

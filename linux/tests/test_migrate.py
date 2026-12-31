@@ -381,6 +381,45 @@ def test_run_stage_follows_both_routes_markers():
     assert RUN_STAGE_COUNT == len(strings.MIGRATE_STAGES)
 
 
+def failed_flow(failure, *lines):
+    flow = MigrateFlow()
+    flow.probed(BLUEFIN, load_offers())
+    flow.select(flow.visible_offers[0])
+    flow.scanned(ScanResult(True))
+    flow.planned(PlanResult("", True))
+    flow.proceed()
+    flow.start(migrate.CONFIRM_WORD)
+    for line in lines:
+        flow.output(line)
+    flow.finished(False, "Error: x", failure)
+    return flow
+
+
+@pytest.mark.parametrize("failure", list(migrate.Failure))
+def test_a_failure_before_the_install_says_the_old_system_still_starts(failure):
+    body = failed_flow(failure, "Pulling ghcr.io/x/y:z").failure_text[1]
+    assert strings.MIGRATE_OLD_SYSTEM_STARTS in body
+    assert strings.MIGRATE_OLD_SYSTEM_UNSURE not in body
+
+
+@pytest.mark.parametrize("line", [
+    "[deploy] bootc install to-existing-root",
+    "=== Step 3/8 · Boot snapshot: /boot ===",  # the package route empties /boot from here
+    "Staged deployment verified: ghcr.io/x/y:z",  # ostree: the new system starts next
+    "Finalizing the staged deployment now (writing the bootloader entries)...",
+    "[phase5] Rebuilding composefs initrd with systemd-boot support...",  # the boot menu stage
+])
+@pytest.mark.parametrize("failure", [migrate.Failure.NO_SPACE, migrate.Failure.OTHER])
+def test_a_failure_from_the_install_on_promises_nothing(failure, line):
+    body = failed_flow(failure, line).failure_text[1]
+    assert strings.MIGRATE_OLD_SYSTEM_UNSURE in body
+    assert strings.MIGRATE_OLD_SYSTEM_STARTS not in body
+
+
+def test_an_unknown_failure_says_what_to_do_next():
+    assert strings.MIGRATE_FAILED_NEXT in failed_flow(migrate.Failure.OTHER).failure_text[1]
+
+
 def test_flow_confirmation_must_match():
     flow = MigrateFlow()
     flow.probed(BLUEFIN, OFFERS)
@@ -714,7 +753,7 @@ def test_an_unsigned_system_says_so(host, run_until, monkeypatch):
     monkeypatch.setenv("FAKE_HOST_REBASE", "unsigned")
     flow, _ctl, _lines = start_migration(host, run_until)
     assert flow.failure is Failure.SIGNATURE
-    assert flow.failure_text[1] == strings.MIGRATE_SIGNATURE.format(name=flow.selected.title)
+    assert flow.failure_text[1].startswith(strings.MIGRATE_SIGNATURE.format(name=flow.selected.title))
 
 
 def test_changed_backend_offers_the_way_back(host, run_until, monkeypatch):
@@ -792,7 +831,8 @@ def test_failed_migration_says_what_to_do_and_can_retry(host, run_until, monkeyp
     assert flow.step is MigrateStep.FAILED
     assert flow.error.splitlines()[-1] == "No space left on device (os error 28)"
     name = flow.selected.title
-    assert flow.failure_text == (strings.MIGRATE_NO_SPACE_TITLE, strings.MIGRATE_NO_SPACE.format(name=name))
+    assert flow.failure_text[0] == strings.MIGRATE_NO_SPACE_TITLE
+    assert flow.failure_text[1].startswith(strings.MIGRATE_NO_SPACE.format(name=name))
     assert flow.failure is Failure.NO_SPACE and flow.can_retry
     assert "Error: deploy failed" in lines
     ctl.retry()  # checks the same system again
@@ -810,7 +850,7 @@ def test_dismissed_password_for_migration(host, run_until, monkeypatch):
     ctl.start("Bluefin")
     run_until(lambda: flow.step is not MigrateStep.RUNNING)
     assert (flow.step, flow.failure) == (MigrateStep.FAILED, Failure.PERMISSION)
-    assert flow.failure_text[1] == strings.MIGRATE_PERMISSION
+    assert flow.failure_text[1].startswith(strings.MIGRATE_PERMISSION)
 
 
 # -- a package host: the direct switch ("Switch now, keep") -------------

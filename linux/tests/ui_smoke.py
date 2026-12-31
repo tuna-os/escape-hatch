@@ -627,6 +627,16 @@ def scenario(app: Application, out: str):
     migrate.controller.back()
     yield lambda: migrate.flow.step is MigrateStep.CHOOSE
 
+    # A failure before anything is installed: the old system still starts.
+    yield from to_confirm()
+    os.environ["FAKE_HOST_REBASE"] = "unsigned"
+    migrate.start_button.emit("clicked")
+    yield lambda: migrate.flow.step is MigrateStep.FAILED
+    shot("7-migrate-failed-unchanged")
+    del os.environ["FAKE_HOST_REBASE"]
+    migrate.controller.back()
+    yield lambda: migrate.flow.step is MigrateStep.CHOOSE
+
     yield from to_confirm()
     os.environ["FAKE_HOST_DELAY"] = "0.5"
     migrate.start_button.emit("clicked")
@@ -724,6 +734,7 @@ def main() -> int:
                 "7-migrate-nvidia",
                 "7-migrate-incompatible",
                 "7-migrate-review", "7-migrate-review-details", "7-migrate-confirm", "7-migrate-failed",
+                "7-migrate-failed-unchanged",
                 "7-migrate-running", "7-migrate-running-details", "7-migrate-quit-confirm", "7-migrate-done",
                 "8-migrate-usb-only", "8-usb-preselected"}
     missing = expected - {os.path.splitext(f)[0] for f in os.listdir(out)}
