@@ -4,6 +4,8 @@
 # and check that it runs the listed image (tuna-os/escape-hatch#1000).
 #
 # Usage: install-proof.sh HELPER LISTING WORKDIR OUTDIR EVIDENCE
+# LISTING is a Bootables listing, or catalog:VARIANT:FLAVOR for a plain TunaOS
+# stick, whose installed image is not checked against a request.
 # Needs KVM, /dev/vhost-vsock, qemu, OVMF, socat, jq and ssh. It touches only
 # files under the three folders.
 set -euo pipefail
@@ -15,10 +17,16 @@ mon="$ev/monitor.sock"
 qemu=""
 trap '[ -z "$qemu" ] || kill "$qemu" 2>/dev/null || true' EXIT
 
-"$helper" build --bootables "$listing" --out "$out/stick.iso" --workdir "$work" \
+catalog=""
+case $listing in
+  catalog:*) catalog=1 what=(--target "${listing#catalog:}:linux/amd64") ;;
+  *) what=(--bootables "$listing") ;;
+esac
+"$helper" build "${what[@]}" --out "$out/stick.iso" --workdir "$work" \
   --events "$ev/build.jsonl" 2> "$ev/build.log" ||
   { tail -n 30 "$ev/build.log"; tail -n 1 "$ev/build.jsonl"; exit 1; }
 rm -rf "${work:?}"/*
+if [ -z "$catalog" ]; then
 # What the helper checked and put on the stick: the image the stick starts,
 # or the payload of a stick that starts the TunaOS installer.
 sed -n '/^request:$/,/^}/p' "$ev/build.log" | grep -v '^request:$' |
@@ -27,6 +35,7 @@ jq -e '.image and .platformManifestDigest' "$ev/payload.json"
 image=$(jq -r .image "$ev/payload.json")
 digest=$(jq -r .platformManifestDigest "$ev/payload.json")
 index=$(jq -r '.indexDigest // ""' "$ev/payload.json")
+fi
 
 ssh-keygen -q -t ed25519 -N '' -f "$ev/key"
 pubkey=$(cat "$ev/key.pub")
@@ -127,8 +136,8 @@ until as_user --wait true 2>/dev/null; do
 done
 sleep 60
 shot live-desktop
-guest cat /etc/bootc-installer/recipe.json > "$ev/live-recipe.json"
-guest cat /etc/bootc-installer/images.json > "$ev/live-images.json"
+guest cat /etc/bootc-installer/recipe.json > "$ev/live-recipe.json" || true
+guest cat /etc/bootc-installer/images.json > "$ev/live-images.json" || true
 
 app=org.bootcinstaller.Installer
 # The sandbox does not see every host path, so the scripts go in on stdin and
@@ -200,9 +209,13 @@ guest "getent shadow proof | grep -q '^proof:[$]'" ||
 jq '.status.booted.image' "$ev/bootc-status.json"
 got=$(jq -r .status.booted.image.imageDigest "$ev/bootc-status.json")
 tracks=$(jq -r .status.booted.image.image.image "$ev/bootc-status.json")
-[ "$tracks" = "$image" ] || { echo "::error::installed system tracks $tracks, not $image"; exit 1; }
-[ "$got" = "$digest" ] || [ "$got" = "$index" ] ||
-  { echo "::error::installed system is $got, not $digest"; exit 1; }
+if [ -n "$catalog" ]; then
+  image=$tracks
+else
+  [ "$tracks" = "$image" ] || { echo "::error::installed system tracks $tracks, not $image"; exit 1; }
+  [ "$got" = "$digest" ] || [ "$got" = "$index" ] ||
+    { echo "::error::installed system is $got, not $digest"; exit 1; }
+fi
 guest systemctl poweroff || true
 echo "$listing: installed $image at $got, offline" | tee "$ev/result.txt"
 rm -f "$ev/key" "$ev/key.pub" "$ev/vars.fd" "$mon"

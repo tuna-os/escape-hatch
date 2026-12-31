@@ -603,6 +603,8 @@ jobs:
           - ublue-os/kinoite-main
           - almalinux/atomic-desktop-gnome
           - bootcrew/debian-bootc
+          # The plain TunaOS stick, with no Bootables system on it.
+          - catalog:bonito:gnome
     runs-on: ubuntu-24.04
     # No p95 yet: no hosted run so far.
     timeout-minutes: 180
@@ -675,7 +677,7 @@ jobs:
         env:
           LISTING: ${{ matrix.listing }}
         run: |
-          echo "ARTIFACT=install-proof-${LISTING//\//-}" >> "$GITHUB_ENV"
+          echo "ARTIFACT=install-proof-${LISTING//[\/:]/-}" >> "$GITHUB_ENV"
           rm -f "$EVIDENCE/key" "$EVIDENCE/key.pub" "$EVIDENCE/monitor.sock" "$EVIDENCE/vars.fd"
 
       - uses: actions/upload-artifact@v7.0.2
