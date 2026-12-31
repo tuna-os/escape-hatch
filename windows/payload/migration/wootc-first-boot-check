@@ -1,0 +1,344 @@
+#!/usr/bin/env python3
+# /usr/local/bin/wootc-first-boot-check — "Check Your New System" (#1133).
+# Reports network, the bridged Windows folders, the Windows boot entry and
+# updates as ok, problem or unknown, with plain recovery steps. It runs as the
+# normal user, works offline, changes nothing on the system, saves its result
+# in the user's home and sends nothing.
+#
+# A check is ok only from what it observed. A probe that cannot be read, or
+# that does not cover the whole claim, is unknown.
+#
+#   wootc-first-boot-check          the window
+#   wootc-first-boot-check --json   the same result as JSON
+import gettext
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+_ = gettext.translation("wootc", fallback=True).gettext
+
+FOLDERS = ("Documents", "Pictures", "Downloads", "Music", "Videos", "Desktop")
+UPDATERS = ("uupd", "bootc-fetch-apply-updates", "rpm-ostreed-automatic")
+# Shown whatever the results are: a check cannot run when Linux does not start,
+# and only the person can tell that their password works.
+ALWAYS = ("login", "go-back", "linux-does-not-start")
+
+
+def recovery_steps():
+    """{id: {"title", "steps"}}. No step before the last resort needs a terminal."""
+    def entry(title, *steps):
+        return {"title": title, "steps": list(steps)}
+
+    return {
+        "network-offline": entry(
+            _("Get online"),
+            _("Open the menu in the corner of the screen and turn Wi-Fi on."),
+            _("Choose your network and type the Wi-Fi password. It is often printed on the router."),
+            _("A hotel or café network can need you to open a web page and sign in first."),
+            _("If no network is listed, connect a network cable or share the internet of your phone "
+              "by USB, then check again.")),
+        "network-wifi-untested": entry(
+            _("Test Wi-Fi"),
+            _("You are online, but not over Wi-Fi."),
+            _("Unplug the network cable, choose your Wi-Fi network in the menu in the corner of the "
+              "screen, then check again.")),
+        "network-unknown": entry(
+            _("Test the internet yourself"),
+            _("Open the web browser and visit a site that you know."),
+            _("If it does not load, open the menu in the corner of the screen and choose your Wi-Fi "
+              "network.")),
+        "files-missing": entry(
+            _("Find your files"),
+            _("This check removes nothing. Do not copy, delete or reinstall anything yet."),
+            _("Restart the computer once, then check again."),
+            _("Open the file manager and choose “Windows drive” at the side. Look in the folder "
+              "“Users”, then in the folder with your Windows name."),
+            _("If they are not there, start Windows and look for them. In Windows, choose Shut down "
+              "before you start Linux again.")),
+        "files-partial": entry(
+            _("Find the folders that are not connected"),
+            _("A folder that you turned off in “Bring Over From Windows” is not connected, and that "
+              "is expected. With BitLocker, Documents can be a copy and not connected."),
+            _("For any other folder, restart the computer once, then check again."),
+            _("The files are also under “Windows drive” in the file manager, in the folder “Users”.")),
+        "files-unknown": entry(
+            _("Look at your files yourself"),
+            _("Open the file manager, then open Documents and Pictures. Open a file that you know."),
+            _("If it is not there, choose “Windows drive” at the side and look in the folder "
+              "“Users”.")),
+        "windows-entry-missing": entry(
+            _("Windows is not on the startup list"),
+            _("Do not remove or erase any drive."),
+            _("Restart. A Linux menu shows for a few seconds: if it has “Windows”, choose it."),
+            _("If it does not, press your computer's boot menu key while it starts (often F12, F11, "
+              "F9 or Esc) and look for “Windows Boot Manager”."),
+            _("If Windows is in neither place, ask for help before you change anything.")),
+        "windows-entry-unknown": entry(
+            _("Test that Windows still starts"),
+            _("Save your work and restart. In the menu that shows for a few seconds, choose "
+              "“Windows”."),
+            _("Restart again to come back to Linux.")),
+        "updates-failed": entry(
+            _("The last update did not finish"),
+            _("Connect to the internet, leave the computer on for a while, then restart it and "
+              "check again."),
+            _("If it fails again, you can keep using Linux. Ask for help and say that updates "
+              "fail.")),
+        "updates-unknown": entry(
+            _("Look for updates yourself"),
+            _("Connect to the internet and open the app that installs software (Software or "
+              "Discover). Look at its Updates page."),
+            _("Or restart the computer later today and check again.")),
+        "login": entry(
+            _("Test your password"),
+            _("Save your work, lock the screen, then unlock it with your password."),
+            _("If the password is refused, check Caps Lock and the keyboard language on the sign-in "
+              "screen. Your Windows files are not affected: you can go back to Windows.")),
+        "go-back": entry(
+            _("Go back to Windows"),
+            _("Save your work and restart the computer."),
+            _("In the menu that shows for a few seconds, choose “Windows”.")),
+        "linux-does-not-start": entry(
+            _("If Linux does not start"),
+            _("Hold the power button until the computer is off, then turn it on."),
+            _("Press your computer's boot menu key while it starts (often F12, F11, F9 or Esc) and "
+              "choose “Windows Boot Manager”."),
+            _("In Windows, open wootc and choose “Read installation details”, then “Keep Windows "
+              "only”. It keeps the Linux files, so you can try again later.")),
+    }
+
+
+def run(variable, name, *arguments):
+    """stdout of a probe, or None when it did not run or reported failure."""
+    path = os.environ.get("PATH", os.defpath) + os.pathsep + "/usr/sbin" + os.pathsep + "/sbin"
+    program = os.environ.get(variable) or shutil.which(name, path=path)
+    if not program:
+        return None
+    try:
+        done = subprocess.run([program, *arguments], capture_output=True, encoding="utf-8",
+                              errors="replace", timeout=20, env={**os.environ, "LC_ALL": "C.UTF-8"})
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def check(identifier, title, status, detail, recovery=None):
+    return {"id": identifier, "title": title, "status": status, "detail": detail,
+            "recovery": recovery}
+
+
+def network():
+    def result(status, detail, recovery=None):
+        return check("network", _("Internet and Wi-Fi"), status, detail, recovery)
+
+    state = (run("WOOTC_NMCLI_BIN", "nmcli", "networking", "connectivity") or "").strip()
+    if state in ("none", "limited", "portal"):
+        return result("problem", _("This computer cannot reach the internet."), "network-offline")
+    devices = run("WOOTC_NMCLI_BIN", "nmcli", "-t", "-f", "TYPE,STATE", "device")
+    if state != "full" or devices is None:
+        return result("unknown", _("The connection could not be checked."), "network-unknown")
+    wifi = [line.split(":", 1)[1] for line in devices.splitlines() if line.startswith("wifi:")]
+    if wifi and not any(value.startswith("connected") for value in wifi):
+        return result("unknown", _("Online, but Wi-Fi is not connected, so it is not tested."),
+                      "network-wifi-untested")
+    return result("ok", _("This computer is online."))
+
+
+def mount_points():
+    """The mount points of this system, or None when the table cannot be read."""
+    try:
+        with open(os.environ.get("WOOTC_MOUNTINFO", "/proc/self/mountinfo"),
+                  encoding="utf-8", errors="surrogateescape") as stream:
+            lines = stream.read().splitlines()
+    except OSError:
+        return None
+    # The table writes a space in a path as \040.
+    return {fields[4].replace("\\040", " ") for fields in map(str.split, lines) if len(fields) > 4}
+
+
+def has_files(folder):
+    try:
+        return any(name.lower() != "desktop.ini" for name in os.listdir(folder))
+    except OSError:
+        return False
+
+
+def files():
+    def result(status, detail, recovery=None):
+        return check("files", _("Your Windows files"), status, detail, recovery)
+
+    mounts = mount_points()
+    if mounts is None:
+        return result("unknown", _("Your folders could not be checked."), "files-unknown")
+    home = os.path.realpath(os.path.expanduser("~"))
+    # wootc-convert-dir leaves this marker for a folder that now lives on Linux.
+    connected = [name for name in FOLDERS
+                 if os.path.join(home, name) in mounts
+                 or os.path.exists(os.path.join(home, ".config", "wootc", f"converted-{name}"))]
+    if not connected:
+        return result("problem", _("None of your Windows folders is connected."), "files-missing")
+    if len(connected) < len(FOLDERS):
+        missing = ", ".join(name for name in FOLDERS if name not in connected)
+        return result("unknown", _("Not connected: {folders}").format(folders=missing),
+                      "files-partial")
+    if not any(has_files(os.path.join(home, name)) for name in FOLDERS):
+        return result("unknown", _("Your folders are connected, but they are empty."),
+                      "files-unknown")
+    return result("ok", _("Your folders are connected. Open a file that you know to be sure."))
+
+
+def windows_entry():
+    """The firmware's startup list. The Linux menu is on a partition that only
+    an administrator can read, so it is not checked."""
+    def result(status, detail, recovery=None):
+        return check("windows-entry", _("Windows is still there to start"), status, detail, recovery)
+
+    listing = run("EFIBOOTMGR", "efibootmgr", "-v") or ""
+    entries = [line for line in listing.splitlines()
+               if line.startswith("Boot") and line[4:8].isalnum() and line[8:9] in ("*", " ")]
+    if not entries:
+        return result("unknown", _("The startup list could not be read."), "windows-entry-unknown")
+    # "*" marks an entry that the firmware may start.
+    if any(line[8] == "*" and "\\efi\\microsoft\\boot\\bootmgfw.efi" in line.lower()
+           for line in entries):
+        return result("ok", _("Windows is on this computer's startup list."))
+    return result("problem", _("Windows is not on this computer's startup list."),
+                  "windows-entry-missing")
+
+
+def show(unit, *properties):
+    """{property: value} of one systemd unit, or None."""
+    out = run("WOOTC_SYSTEMCTL_BIN", "systemctl", "show",
+              *(f"--property={name}" for name in properties), unit)
+    if out is None:
+        return None
+    return dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+
+
+def updates():
+    def result(status, detail, recovery=None):
+        return check("updates", _("Updates"), status, detail, recovery)
+
+    succeeded = False
+    for name in UPDATERS:
+        timer = show(f"{name}.timer", "ActiveState")
+        service = show(f"{name}.service", "LoadState", "ActiveState", "Result",
+                       "ExecMainStartTimestamp")
+        if timer is None or service is None:
+            return result("unknown", _("Updates could not be checked."), "updates-unknown")
+        if service.get("LoadState") != "loaded":
+            continue
+        if service.get("ActiveState") == "failed":
+            return result("problem", _("The last automatic update failed."), "updates-failed")
+        # "success" is also the value of a service that never ran.
+        if (timer.get("ActiveState") == "active" and service.get("Result") == "success"
+                and service.get("ActiveState") == "inactive"
+                and service.get("ExecMainStartTimestamp")):
+            succeeded = True
+    if succeeded:
+        return result("ok", _("An automatic update run finished since this computer started."))
+    return result("unknown", _("No update run has finished since this computer started."),
+                  "updates-unknown")
+
+
+def report():
+    return {"version": 1, "checks": [network(), files(), windows_entry(), updates()],
+            "always": list(ALWAYS), "recovery": recovery_steps()}
+
+
+def save(result):
+    """Keep the outcome on this computer. Failing to is not an error."""
+    state = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    path = os.path.join(state, "wootc", "first-boot-check.json")
+    record = {"version": result["version"], "time": int(time.time()),
+              "checks": [{key: item[key] for key in ("id", "status", "recovery")}
+                         for item in result["checks"]]}
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".new", "w", encoding="utf-8") as stream:
+            json.dump(record, stream)
+        os.replace(path + ".new", path)
+    except OSError as error:
+        print(f"wootc-first-boot-check: the result was not saved: {error}", file=sys.stderr)
+
+
+def build_gui():
+    import threading
+    import gi
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Adw", "1")
+    from gi.repository import Adw, GLib, Gtk  # noqa: E402
+    GLib.set_prgname("wootc-first-boot-check")
+    words = {"ok": _("OK"), "problem": _("Problem"), "unknown": _("Not sure")}
+
+    class Win(Adw.ApplicationWindow):
+        def __init__(self, app):
+            super().__init__(application=app, title=_("Check Your New System"),
+                             default_width=560, default_height=640,
+                             width_request=360, height_request=294)
+            view = Adw.ToolbarView()
+            header = Adw.HeaderBar()
+            self.again = Gtk.Button(label=_("Check again"))
+            self.again.connect("clicked", lambda _button: self.start())
+            header.pack_start(self.again)
+            view.add_top_bar(header)
+            self.scroll = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+            view.set_content(self.scroll)
+            self.set_content(view)
+            self.start()
+
+        def start(self):
+            self.again.set_sensitive(False)
+            self.scroll.set_child(Gtk.Label(label=_("Checking…"), wrap=True))
+
+            def work():
+                result = report()
+                save(result)
+                GLib.idle_add(self.render, result)
+            threading.Thread(target=work, daemon=True).start()
+
+        def render(self, result):
+            body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
+                           margin_top=18, margin_bottom=18, margin_start=12, margin_end=12)
+
+            def group(title, description, keys):
+                box = Adw.PreferencesGroup(title=GLib.markup_escape_text(title),
+                                           description=GLib.markup_escape_text(description))
+                for key in keys:
+                    steps = result["recovery"][key]
+                    row = Adw.ExpanderRow(title=GLib.markup_escape_text(steps["title"]),
+                                          expanded=key not in ALWAYS)
+                    for number, step in enumerate(steps["steps"], 1):
+                        row.add_row(Adw.ActionRow(
+                            title=GLib.markup_escape_text(f"{number}. {step}")))
+                    box.add(row)
+                body.append(box)
+
+            for item in result["checks"]:
+                group(f"{item['title']}: {words[item['status']]}", item["detail"],
+                      [item["recovery"]] if item["recovery"] else [])
+            group(_("Good to know"), _("You can open this page again from your apps. It works "
+                                       "without the internet."), result["always"])
+            self.scroll.set_child(Adw.Clamp(maximum_size=600, child=body))
+            self.again.set_sensitive(True)
+
+    app = Adw.Application(application_id="org.tunaos.wootc.firstbootcheck")
+    app.connect("activate", lambda a: (a.props.active_window or Win(a)).present())
+    return app
+
+
+def main(argv):
+    if "--json" in argv:
+        result = report()
+        save(result)
+        json.dump(result, sys.stdout, ensure_ascii=False)
+        print()
+        return 0
+    return build_gui().run(argv[:1])
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
