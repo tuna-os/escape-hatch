@@ -94,8 +94,11 @@ public sealed partial class MediaWriterView : UserControl
                 : model.SelectedImage.System is { } system
                 ? MediaWriterText.SystemAbout(system)
                 : model.SelectedImage.Bootables is { } listed
-                ? $"{MediaWriterText.BootablesSigner(listed)} The app makes the installer on this PC, then writes it to the USB stick."
+                ? MediaWriterText.SourceAbout(listed)
                 : "The app makes the installer on this PC, then writes it to the USB stick.";
+            WriterImageChoice.Header = MediaWriterText.ImageListName(model.SelectedImage);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(WriterImageChoice, MediaWriterText.ImageListName(model.SelectedImage));
+            WriterDriveHelp.Text = MediaWriterText.DriveHelp(model.SelectedImage);
             string source = model.SelectedImage is null ? "" : model.SourceCell.Length != 0
                 ? $"{model.SourceCell}{(model.SourceDigest.Length != 0 ? $" ({model.SourceDigest})" : "")}"
                 : model.SelectedImage.Bootables is { } pinned ? $"{pinned.Image} ({pinned.Digest})"
@@ -134,9 +137,9 @@ public sealed partial class MediaWriterView : UserControl
             {
                 (WriterResultTitle.Text, WriterResultBody.Text) = screen switch
                 {
-                    WriterScreen.Done => ("The USB installer is ready", MediaWriterText.DoneBody(model.SelectedImage, model.Written!)),
+                    WriterScreen.Done => (MediaWriterText.DoneTitle(model.SelectedImage), MediaWriterText.DoneBody(model.SelectedImage, model.Written!)),
                     WriterScreen.Cancelled => ("Writing cancelled", "You cancelled the write. If the app had started to write the USB stick, write it again before you use it."),
-                    _ => (MediaWriterText.FailureTitle(outcome), outcome.Message),
+                    _ => (MediaWriterText.FailureTitle(outcome, model.SelectedImage), outcome.Message),
                 };
             }
             WriterDetails.Text = string.Join(Environment.NewLine, model.Details);

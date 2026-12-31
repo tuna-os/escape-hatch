@@ -50,7 +50,7 @@ INSTALLER_TEXT = MediumText(
     done_file=_("The installer file is saved"),
     failed=_("Could not make the installer"),
 )
-# A Bootables listing or the user's own image: the helper adds no installer.
+# A Bootables listing or the user's own image, when the helper adds no installer.
 TRY_TEXT = MediumText(
     save=_("Save the System as a File…"),
     save_dialog=_("Save the system file"),

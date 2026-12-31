@@ -6,7 +6,12 @@ namespace Wootc.Shell.Core.MediaWriter;
 public enum WriterScreen { Loading, CatalogFailed, Choose, Confirm, Working, Done, Failed, Cancelled }
 public enum WriterStage { None, Staging, Writing, Cancelling }
 
-public sealed record WriterImage(string TargetId, string Label, CatalogTarget Target, WriterBootables? Bootables = null, HelperSystem? System = null);
+public sealed record WriterImage(string TargetId, string Label, CatalogTarget Target, WriterBootables? Bootables = null, HelperSystem? System = null)
+{
+    // The helper adds no live overlay, so no installer, to an image that is
+    // not in the catalog (helper/PROTOCOL.md, `build`).
+    public bool MayLackInstaller => Bootables is not null;
+}
 // A Bootables listing that check-image --bootables accepted: the image the
 // signed Bootables catalog names, and the repository that signed it.
 public sealed record WriterBootables(string Listing, string Image, string Digest, string SignedBy);
@@ -229,7 +234,7 @@ public sealed class MediaWriterFlow
     // person is told, so no other system is written in its place.
     public void Preselect(string imageRef)
     {
-        if (Screen == WriterScreen.Working) { Refuse(MediaWriterText.NoStickWhileWriting); return; }
+        if (Screen == WriterScreen.Working) { Refuse(SelectedImage?.MayLackInstaller == true ? MediaWriterText.NoStickWhileWritingToTry : MediaWriterText.NoStickWhileWriting); return; }
         if (catalog is null)
         {
             // This choice is newer than a link still waiting for the catalog.
@@ -417,10 +422,21 @@ public sealed class MediaWriterFlow
             Problem = $"The USB drives could not be listed: {outcome.Message}";
             Drives = [];
         }
-        else Drives = received.Drives.Where(drive => !drive.SystemDisk).Select(drive => new WriterDrive(drive.Id, MediaWriterText.DriveLabel(drive), drive)).ToArray();
+        else Drives = ListDrives(received.Drives);
         // A drive that is no longer listed is no longer selected.
         SelectedDrive = Drives.FirstOrDefault(drive => drive.Id == SelectedDrive?.Id);
         Raise();
+    }
+
+    // Two sticks can share a name and a size and have no drive letter. They
+    // are numbered, so the erase question says which one it means.
+    private static WriterDrive[] ListDrives(IReadOnlyList<HelperDrive> found)
+    {
+        var drives = found.Where(drive => !drive.SystemDisk).Select(drive => new WriterDrive(drive.Id, MediaWriterText.DriveLabel(drive), drive)).ToArray();
+        var shared = drives.GroupBy(drive => drive.Label).Where(group => group.Count() > 1)
+            .SelectMany(group => group.Select((drive, index) => (drive.Id, Label: $"{drive.Label}, number {index + 1}")))
+            .ToDictionary(entry => entry.Id, entry => entry.Label);
+        return drives.Select(drive => shared.TryGetValue(drive.Id, out var label) ? drive with { Label = label } : drive).ToArray();
     }
 
     public void Continue()
@@ -468,7 +484,7 @@ public sealed class MediaWriterFlow
         {
             Directory.CreateDirectory(cacheDirectory);
             Stage = WriterStage.Staging;
-            Show(cell.Length != 0 || image.System is not null ? MediaWriterText.Downloading : MediaWriterText.Building, "", null);
+            Show(cell.Length != 0 || image.System is not null ? MediaWriterText.Downloading : MediaWriterText.BuildingTitle(image), "", null);
             // A Bootables image: the helper reads the signed catalog again,
             // builds the digest the catalog names, and checks its signature.
             string[] staging = cell.Length != 0 ? ["medium", "--cell", cell, "--out", staged]
@@ -514,7 +530,7 @@ public sealed class MediaWriterFlow
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            Finish(Failure("storage", $"The installer image could not be stored in {cacheDirectory}: {error.Message}"));
+            Finish(Failure("storage", $"The {(image.MayLackInstaller ? "system" : "installer")} image could not be stored in {cacheDirectory}: {error.Message}"));
         }
         finally { job = null; }
     }
@@ -534,7 +550,7 @@ public sealed class MediaWriterFlow
         {
             case HelperProgress progress:
                 if (Stage == WriterStage.Cancelling) return;
-                ProgressTitle = MediaWriterText.Phase(progress.Phase, ProgressTitle);
+                ProgressTitle = MediaWriterText.Phase(progress.Phase, ProgressTitle, SelectedImage);
                 ProgressMessage = progress.Message;
                 ProgressFraction = progress.Fraction;
                 break;
@@ -624,10 +640,24 @@ public static class MediaWriterText
     public const string Writing = "Writing to the USB stick";
     public const string Verifying = "Checking the USB stick";
 
-    public static string Phase(string phase, string current) => phase switch
+    // The stick from an image that may have no installer is only said to start
+    // the system (#1000).
+    public const string TryOnly = "The stick starts the system so that you can try it. It may have no installer.";
+
+    public static string BuildingTitle(WriterImage? image) => image?.MayLackInstaller == true ? "Making the system to try" : Building;
+
+    public static string ImageListName(WriterImage? image) => image?.MayLackInstaller == true ? "System image" : "Installer image";
+
+    public static string DriveHelp(WriterImage? image) =>
+        $"Choose the USB stick to erase. Disks that hold Windows or the {ImageListName(image).ToLowerInvariant()} are never listed.";
+
+    public static string SourceAbout(WriterBootables listed) =>
+        $"{BootablesSigner(listed)} The app makes the system image on this PC, then writes it to the USB stick. {TryOnly}";
+
+    public static string Phase(string phase, string current, WriterImage? image = null) => phase switch
     {
         "download" => Downloading,
-        "unpack" or "overlay" or "erofs" or "esp" or "iso" => Building,
+        "unpack" or "overlay" or "erofs" or "esp" or "iso" => BuildingTitle(image),
         "write" => Writing,
         "verify" => Verifying,
         _ => current,
@@ -638,8 +668,9 @@ public static class MediaWriterText
     public static string DriveLabel(HelperDrive drive)
     {
         string name = drive.Name.Length != 0 ? drive.Name : "Unnamed drive";
-        string mounted = drive.Mounted.Count == 0 ? "" : $", in use as {string.Join(", ", drive.Mounted)}";
-        return $"{name} — {Size(drive.SizeBytes)} ({drive.Bus}, {drive.Path}{mounted})";
+        // Drive letters as Windows shows them: "E:", not "E:\".
+        string letters = drive.Mounted.Count == 0 ? "" : $" ({string.Join(", ", drive.Mounted.Select(path => path.TrimEnd('\\')))})";
+        return $"{name} — {Size(drive.SizeBytes)}{letters}";
     }
 
     // The shared label, in lower case: it shows inside "(not tested)".
@@ -654,6 +685,8 @@ public static class MediaWriterText
     public const string NoStickForSystem = "The system you chose is not available as a USB installer here.";
 
     public const string NoStickWhileWriting = "The system you chose was not selected, because a USB installer was already being written.";
+
+    public const string NoStickWhileWritingToTry = "The system you chose was not selected, because a USB stick was already being written.";
 
     public const string ListingNotChecked = "The app could not check this system.";
 
@@ -694,20 +727,22 @@ public static class MediaWriterText
     public static string DriveTooSmall(HelperSystem system) => $"This USB stick is too small. {system.Name} needs {Size(system.Bytes)}.";
 
     public static string EraseWarning(WriterImage image, WriterDrive drive, bool untested = false) =>
-        (untested ? UntestedWarning + " " : "") + $"Everything on {drive.Label} will be erased and replaced with the {image.Label} installer. This cannot be undone."
-        + (image.Bootables is { } listed ? " " + BootablesSigner(listed) : image.System is { } system ? " " + SystemSource(system) : "");
+        (untested ? UntestedWarning + " " : "") + $"Everything on {drive.Label} will be erased and replaced with {(image.MayLackInstaller ? image.Label : $"the {image.Label} installer")}. This cannot be undone."
+        + (image.Bootables is { } listed ? $" {TryOnly} {BootablesSigner(listed)}" : image.System is { } system ? " " + SystemSource(system) : "");
+
+    public static string DoneTitle(WriterImage? image) => image?.MayLackInstaller == true ? "The USB stick is ready" : "The USB installer is ready";
 
     public static string DoneBody(WriterImage? image, HelperDone written) =>
-        $"The {image?.Label ?? "system"} installer is on the USB stick, and reading it back matched what was written ({Size(written.Bytes)}). You can remove the stick."
-        + (image?.System is { Note.Length: > 0 } system ? " " + system.Note : "");
+        $"{(image?.MayLackInstaller == true ? image.Label : $"The {image?.Label ?? "system"} installer")} is on the USB stick, and reading it back matched what was written ({Size(written.Bytes)}). You can remove the stick."
+        + (image?.MayLackInstaller == true ? " " + TryOnly : image?.System is { Note.Length: > 0 } system ? " " + system.Note : "");
 
-    public static string FailureTitle(HelperOutcome outcome) => outcome.Kind == HelperOutcomeKind.ElevationDeclined ? "Permission was not given" : outcome.ErrorKind switch
+    public static string FailureTitle(HelperOutcome outcome, WriterImage? image = null) => outcome.Kind == HelperOutcomeKind.ElevationDeclined ? "Permission was not given" : outcome.ErrorKind switch
     {
         "device-changed" => "The USB stick changed",
         "verify-mismatch" => "The check failed",
         "network" => "The download failed",
         "storage" => "Not enough space",
         "permission" => "Permission was refused",
-        _ => "The USB installer was not written",
+        _ => image?.MayLackInstaller == true ? "The USB stick was not written" : "The USB installer was not written",
     };
 }

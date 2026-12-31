@@ -51,5 +51,14 @@ if os.environ.get("STRICT_ROUNDTRIP_TEST") == "true" and os.environ.get("STRICT_
     # stays native; upstream reference cells are never qualified.
     if len(eds) != 1 or eds[0].get("qualify") is not True or eds[0].get("platform") != "linux/amd64" or "/" in eds[0]["ref"]:
         raise SystemExit("strict_install_mode=both requires exactly one only=<slug> naming a qualify:true linux/amd64 TunaOS edition")
+if os.environ.get("TPM_AUTOUNLOCK") == "true":
+    # One TunaOS medium, so the installer under test is its own.
+    if (os.environ.get("RUN_FULL") != "true" or os.environ.get("PAIR") == "true"
+            or os.environ.get("STRICT_ROUNDTRIP_TEST") == "true"
+            or len(eds) != 1 or eds[0].get("qualify") is not True):
+        raise SystemExit("tpm_autounlock=true requires run_full=true, pair=false, strict_roundtrip_test=false and exactly one only=<slug> naming a TunaOS edition")
+    # qualify=false sends the cell to the --luks install, in the guest step and
+    # in the report.
+    eds = [{**eds[0], "qualify": False}]
 print("editions=" + json.dumps(eds))
 print("count=" + str(len(eds)))

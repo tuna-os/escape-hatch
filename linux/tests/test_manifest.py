@@ -77,3 +77,22 @@ def test_the_app_ships_the_helper_and_both_engines():
     assert built == {"tunaos-media-helper", "tunaos-media-engine", "tunaos-media-write-medium"}
     # Nothing may be built after the module cache is gone.
     assert "go clean -modcache" in commands[-1]
+
+
+def test_the_helper_build_stages_every_module_it_replaces():
+    # helper/go.mod replaces modules with directories of this repository. The
+    # Flatpak build sees only the sources that the manifest stages.
+    helper = MANIFEST.read_text().split("- name: tunaos-media-helper\n")[1].split("\n  - name:")[0]
+    gomod = (MANIFEST.parents[1] / "helper" / "go.mod").read_text()
+    replaced = re.findall(r"^replace \S+ => (\.\./\S+)$", gomod, re.M)
+    assert "../catalog" in replaced
+    for path in replaced:
+        dest = path.removeprefix("../")
+        if re.search(rf"- type: dir\n\s+path: {re.escape(path)}\n\s+dest: {dest}\n", helper):
+            continue
+        # Or file by file: every file that the module builds from.
+        files = [MANIFEST.parents[1] / dest / "go.mod", *(MANIFEST.parents[1] / dest).glob("*.go")]
+        files += [MANIFEST.parents[1] / dest / "catalog.json"] if dest == "catalog" else []
+        for file in files:
+            entry = rf"- type: file\n\s+path: {re.escape(f'{path}/{file.name}')}\n\s+dest: {dest}\n"
+            assert re.search(entry, helper), f"{path}/{file.name} is not staged"

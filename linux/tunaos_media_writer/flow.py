@@ -113,6 +113,7 @@ class Source:
     # A request file says where to take the image, or which bytes, in a way
     # that this app cannot tie to `ref`. A limit on images refuses it.
     pinned: bool = False
+    installer: bool = False  # the helper puts one on a Bootables or typed image
     untested: str = ""  # why this target counts as not tested; "" when it does not
 
     @property
@@ -135,9 +136,9 @@ class Source:
 
     @property
     def may_lack_installer(self) -> bool:
-        """The helper adds no live overlay, so no installer, to an image
-        that is not in the catalog (helper/PROTOCOL.md, `build`)."""
-        return bool(self.bootables or self.image)
+        """An image that is not in the catalog has an installer only when
+        the helper says it adds one (`installer`, helper/PROTOCOL.md)."""
+        return bool(self.bootables or self.image) and not self.installer
 
     @property
     def medium_text(self) -> strings.MediumText:
@@ -145,7 +146,7 @@ class Source:
 
     @property
     def from_tunaos(self) -> bool:
-        return not self.may_lack_installer and self.system is None
+        return not (self.bootables or self.image or self.system is not None)
 
     @property
     def os_name(self) -> str:
@@ -205,7 +206,8 @@ class Source:
         """A Bootables listing after `check-image --bootables` passed."""
         name = listing.listing.rsplit("/", 1)[-1]
         return cls(label=listing.display_name or listing.listing, save_name=f"{name}.iso",
-                   bootables=listing.listing, signed_by=signature.signed_by, ref=listing.image)
+                   bootables=listing.listing, signed_by=signature.signed_by, ref=listing.image,
+                   installer=listing.installer)
 
     @classmethod
     def from_image(cls, signature: protocol.Signature, signer: str) -> "Source":
@@ -213,7 +215,7 @@ class Source:
         name = signature.image.rsplit("/", 1)[-1]
         return cls(label=name, save_name=f"{name.partition(':')[0][:100]}.iso", image=signature.image,
                    signer=signer, signed_by=signature.signed_by, platform_digest=signature.platform_digest,
-                   ref=signature.image)
+                   ref=signature.image, installer=signature.installer)
 
     @classmethod
     def from_system(cls, system: protocol.System) -> "Source":

@@ -6,13 +6,15 @@ go 1.27.5
 // (TestTackleboxPinMatchesNative). The engine shipped beside the helper is
 // built from this exact pin by `go run ./cmd/build-engine` (see README.md).
 // safedrives lives in ../iso-builder/safedrives, shared with the native/ app.
+// catalog is ../catalog, the Move catalog that the helper embeds.
 require (
 	github.com/secure-systems-lab/go-securesystemslib v0.11.1
 	github.com/sigstore/protobuf-specs v0.5.3-0.20261223205345-fd8255b00789
 	github.com/sigstore/sigstore v1.11.4
 	github.com/sigstore/sigstore-go v1.4.2
-	github.com/tuna-os/iso-builder/safedrives v0.0.0-20261124153751-ac498c3fe74a
-	github.com/tuna-os/tacklebox v0.2.1-0.20261230222958-723e2abf1818
+	github.com/tuna-os/iso-builder/safedrives v0.0.0-20261230213653-7852c0756666
+	github.com/tuna-os/media-writer/catalog v0.0.0
+	github.com/tuna-os/tacklebox v0.2.1-0.20261231053014-6a22d825a430
 	golang.org/x/sys v0.51.0
 	google.golang.org/protobuf v1.36.12
 	howett.net/plist v1.0.1
@@ -90,3 +92,5 @@ require (
 )
 
 replace github.com/tuna-os/iso-builder/safedrives => ../iso-builder/safedrives
+
+replace github.com/tuna-os/media-writer/catalog => ../catalog

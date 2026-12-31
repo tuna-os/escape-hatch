@@ -101,14 +101,15 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   `image-mismatch` when the registry no longer has it. Without this, the
   engine refused the overlay only after the whole download.
 - **Free space.** Checked before anything is downloaded. Model (see
-  `internal/engine/space.go`): ISO ≈ 8 × compressed size; the work folder
-  needs ISO + 1 GiB, the ISO folder ISO + 256 MiB, both together when they
-  share a disk (16 × compressed + 1.25 GiB). Measured on 2026-11-29 with
-  `flounder:xfce:linux/amd64` (compressed 1.124 GB): live root 5.94 GB,
-  ISO 7.234 GB, peak work folder + ISO 14.52 GB, while the ISO was written
-  (the work folder then holds the live root and the layers, about the ISO
-  size). The model asks for 19.3 GB (shown as 20 GB). A UX test saw an
-  XFCE image of 1.12 GB make an 8.8 GB ISO, which the 8 × ratio also covers.
+  `internal/engine/space.go`): ISO ≈ 8 × compressed size for the first 2 GiB
+  and 4 × for the rest; the work folder needs ISO + 1 GiB, the ISO folder
+  ISO + 256 MiB, both together when they share a disk. Measured 2026-12-31
+  (peak of work folder + ISO, while the ISO is written; asked in brackets):
+  `flounder:xfce` (compressed 1.12 GB) 15.4 GB (20), `bonito:kde-nvidia`
+  (4.02 GB) 43.2 GB (51), `secureblue/kinoite-main-hardened` (4.52 GB) 31.2 GB
+  (55), `winblues/blue95` (5.35 GB) 40.0 GB (62). `space.go` has the live root
+  and ISO sizes. A UX test saw an XFCE image of 1.12 GB make an 8.8 GB ISO,
+  which the 8 × ratio also covers.
 - **Work folder and download cache.** `<workdir>/build-<key>`, one per
   target, under the OS user cache dir unless `--workdir` is given. The
   engine fetches through `internal/regcache`, a registry front on
@@ -147,8 +148,10 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   ARM stick of a Bootables listing, writes it and boots it in an emulated ARM
   VM until the live system prints `TBOX_LIVE_READY`. The `arm_listing` input
   chooses the listing. The default is `razorfinos-org/razorfin-arm`.
-  The ARM boot is unproven: the one run failed in the build
-  (tuna-os/tacklebox#650).
+  The ARM boot is proven in that VM: run 52869109083 on main built the stick
+  of `razorfinos-org/razorfin-arm`, wrote it with verification and booted it
+  to its desktop (`TBOX_LIVE_READY` after 268 seconds). A start on physical
+  ARM hardware and an install are unproven.
 
 - **Bootables listings.** `check-image --bootables OWNER/ID` and
   `build --bootables OWNER/ID` take the image and its signer from the
@@ -157,8 +160,9 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   on main signed it. Then it checks the image signature as for `--image`
   (`internal/bootables`, `PROTOCOL.md` item 8, tuna-os/escape-hatch#226).
   `--platform linux/arm64` builds the ARM version of a listing or of a
-  `--image` image (`PROTOCOL.md` item 7, tuna-os/escape-hatch#946). No app
-  passes it yet, and an ARM boot of such a stick is unproven.
+  `--image` image (`PROTOCOL.md` item 7, tuna-os/escape-hatch#946). The macOS
+  app passes it for a listing. The Linux and Windows apps do not yet. The
+  ARM boot evidence is under `arm-listing-smoke` above.
 
 - **Other image-based systems.** `systems` and `system --id ID` read the
   systems of the Bootables catalog that are not bootc images, from the same

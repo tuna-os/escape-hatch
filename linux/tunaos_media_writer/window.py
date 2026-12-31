@@ -1404,7 +1404,7 @@ class MigratePages:
             self.done_status.set_description(GLib.markup_escape_text(body))
         elif step is MigrateStep.FAILED:
             title, body = flow.failure_text
-            self.failed_status.set_title(GLib.markup_escape_text(title))
+            self.failed_status.set_title(title)
             self.failed_status.set_description(GLib.markup_escape_text(body))
             self.failed_retry.set_visible(flow.can_retry)
             self.failed_reason.set_label(flow.error)
@@ -1413,7 +1413,8 @@ class MigratePages:
         _navigate(self.nav, self.pages, _MIGRATE_PAGES[step])
         notice = flow.take_notice()
         if notice is not None:
-            self.window.toasts.add_toast(Adw.Toast(title=notice))
+            # Plain text: a notice can name a system as its listing does.
+            self.window.toasts.add_toast(Adw.Toast(title=notice, use_markup=False))
 
     def _fill_offers(self, offers: list[Offer]) -> None:
         """The system a link named on top, tagged. Then the proven systems;
@@ -1458,6 +1459,10 @@ class MigratePages:
             self._offer_logos.append(logo)
             if linked is not None and offer.id == linked.id:
                 tag = _label(strings.MIGRATE_LINKED, "caption", "tag", wrap=False)
+                tag.set_valign(Gtk.Align.CENTER)
+                row.add_suffix(tag)
+            if offer.preview:
+                tag = _label(strings.PREVIEW, "caption", "tag", wrap=False)
                 tag.set_valign(Gtk.Align.CENTER)
                 row.add_suffix(tag)
             if self.flow.experimental(offer):

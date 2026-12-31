@@ -114,6 +114,10 @@ public sealed class BrandAndPlatformTests
             Assert.NotEqual(brand.Name, BrandIdentity.Subtitle(brand, null));
             Assert.Equal(MigrateFlow.ImageTitle(bluefin), BrandIdentity.Subtitle(brand, bluefin));
             Assert.Equal(MigrateFlow.ImageTitle(bluefin), BrandIdentity.TitleBarSubtitle(brand, bluefin));
+            // The USB writer's header is about the stick, whatever was picked
+            // for a move.
+            Assert.Equal(BrandIdentity.StickSubtitle, BrandIdentity.Subtitle(brand, bluefin, makingStick: true));
+            Assert.Equal("", BrandIdentity.TitleBarSubtitle(brand, bluefin, makingStick: true));
             // The install and done pages name the system being installed.
             Assert.Equal(MigrateFlow.ImageTitle(bluefin), BrandIdentity.SystemName(brand, bluefin));
         }
@@ -123,6 +127,7 @@ public sealed class BrandAndPlatformTests
             Assert.Equal(brand.Name, BrandIdentity.Subtitle(brand, null));
             Assert.Equal(brand.Name, BrandIdentity.Subtitle(brand, bluefin));
             Assert.Equal("", BrandIdentity.TitleBarSubtitle(brand, bluefin));
+            Assert.Equal(brand.Name, BrandIdentity.Subtitle(brand, bluefin, makingStick: true));
             Assert.Equal(brand.Name, BrandIdentity.SystemName(brand, bluefin));
         }
         Assert.Equal(brand.Name, BrandIdentity.SystemName(brand, null));

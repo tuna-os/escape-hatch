@@ -21,10 +21,12 @@ both together. The start page asks what to do:
   [Bootables](https://bootables.org) catalog (`listings`). Its first page has
   two parts. **For This Mac** shows the tested Mac systems, on a listed model
   only, and leads to the check of this Mac. **For a Different Computer** shows
-  the catalog, whose systems are for an Intel or AMD PC. The window starts
+  the catalog, whose systems are for an Intel or AMD PC or an ARM PC. A
+  system's page asks which one the stick is for (`listings --all-platforms`,
+  then `--platform` on `check-image` and `build`). A link names none, so it
+  gets the Intel or AMD build. The window starts
   neutral and takes the logo and color of the system that the user picks
-  (`Views/Brand.swift`, `BrandLook.swift`). The **ARM Computers** row opens the
-  builder for TunaOS images, and its text says so. When `AllowedImages` is set, the
+  (`Views/Brand.swift`, `BrandLook.swift`). When `AllowedImages` is set, the
   app offers only the builder for TunaOS images. Choose → USB stick
   → Create → Done. A catalog target is built with `build --target`; a link
   that names a prepared installer cell is staged with

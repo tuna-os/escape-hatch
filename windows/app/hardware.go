@@ -124,6 +124,22 @@ func (k TargetKernel) aliasDrivers(modalias string) []string {
 	return drivers
 }
 
+// builtinSupportUnlisted reports whether the image has built-in drivers but no
+// alias of theirs for the modalias's bus. Some kernels (el10) omit those
+// records, so an unclaimed device there is unchecked, not unsupported.
+func (k TargetKernel) builtinSupportUnlisted(modalias string) bool {
+	bus, _, ok := strings.Cut(modalias, ":")
+	if !ok || len(k.Builtin) == 0 {
+		return false
+	}
+	for _, alias := range k.Aliases {
+		if _, builtin := k.Builtin[alias.Module]; builtin && strings.HasPrefix(alias.Pattern, bus+":") {
+			return false
+		}
+	}
+	return true
+}
+
 func (k TargetKernel) hasFirmware(name string) bool {
 	name = normalizeFirmware(name)
 	if strings.ContainsAny(name, "*?[") {
@@ -404,6 +420,7 @@ func assessHardware(host HostHardware, target TargetKernel) HardwareReport {
 		Module   string
 		Fallback string
 		FBOnly   bool
+		Unlisted bool
 		Severity HardwareSeverity
 	}
 	type lostValue struct {
@@ -454,13 +471,14 @@ func assessHardware(host HostHardware, target TargetKernel) HardwareReport {
 		if info, ok := host.Modules[module]; ok {
 			outOfTree = outOfTree || info.OutOfTree
 		}
-		fbOnly := len(fallback) == 0 && display && len(framebuffer) > 0
+		unlisted := module == "" && len(fallback) == 0 && target.builtinSupportUnlisted(device.Modalias)
+		fbOnly := !unlisted && len(fallback) == 0 && display && len(framebuffer) > 0
 		if fbOnly {
 			fallback = append([]string(nil), framebuffer...)
 		}
 		severity := HardwareNote
 		switch {
-		case fbOnly:
+		case fbOnly, unlisted:
 			severity = HardwareWarning
 		case len(fallback) == 0 && (severe || outOfTree):
 			severity = HardwareBlocking
@@ -473,7 +491,7 @@ func assessHardware(host HostHardware, target TargetKernel) HardwareReport {
 		if keyModule == "" {
 			keyModule = "no matching target driver"
 		}
-		key := lostKey{Module: keyModule, Fallback: strings.Join(fallback, ","), FBOnly: fbOnly, Severity: severity}
+		key := lostKey{Module: keyModule, Fallback: strings.Join(fallback, ","), FBOnly: fbOnly, Unlisted: unlisted, Severity: severity}
 		value := lost[key]
 		value.Devices = append(value.Devices, fmt.Sprintf("%s %s (%s)", strings.ToUpper(device.Bus), device.ID, kind))
 		lost[key] = value
@@ -486,6 +504,8 @@ func assessHardware(host HostHardware, target TargetKernel) HardwareReport {
 		}
 		var detail string
 		switch {
+		case key.Unlisted:
+			detail = fmt.Sprintf("target kernel %s does not list which hardware its built-in drivers support, so support for this hardware could not be checked.", target.KVersion)
 		case key.FBOnly:
 			detail = fmt.Sprintf("no target driver supports this display controller. After restart it can use the firmware framebuffer (%s), without graphics acceleration and usually with one display at the firmware's resolution.", strings.Join(fallback, "/"))
 		case key.Module == "no matching target driver":

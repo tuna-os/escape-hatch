@@ -19,6 +19,11 @@
 #   5. the wootc migration helpers and the app catalog are in the installed
 #      system's /var/usrlocal.
 #
+# With BOOTSAHI_INSTALL_BACKEND=bootc, the agent's bootc path (docs/adr/0001)
+# takes the place of fisherman in check 2, and the install log must show it.
+# The test disk then gets a GRUB built from a copy of grub.cfg that adds
+# bootsahi.backend=bootc.
+#
 # Needs root (losetup, mkfs), KVM, qemu-system-x86_64, OVMF, grub-efi-amd64-bin,
 # dosfstools, exfatprogs, gdisk, python3.
 #
@@ -28,6 +33,8 @@
 #   INSTALL_TIMEOUT seconds for the install (default 3600)
 #   BOOT_TIMEOUT    seconds for the installed system's guest agent (default 900)
 #   ACCEL           kvm (default) or tcg, for a host with no /dev/kvm (slow)
+#   BOOTSAHI_INSTALL_BACKEND  fisherman (default) or bootc (needs
+#                   grub-mkstandalone)
 set -euo pipefail
 
 BOOTSTRAP="${1:?usage: $0 BOOTSTRAP_DIR WORK_DIR}"
@@ -38,6 +45,7 @@ QGA="$REPO/windows/tests/e2e/qga.py"
 IMAGE="${IMAGE:-ghcr.io/tuna-os/yellowfin:gnome}"
 INSTALL_TIMEOUT="${INSTALL_TIMEOUT:-3600}"
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-900}"
+BACKEND="${BOOTSAHI_INSTALL_BACKEND:-fisherman}"
 DISK="$WORK/mac-disk.img"
 SERIAL="$WORK/serial.log"
 QGA_SOCK="$WORK/qga.sock"
@@ -50,6 +58,10 @@ LINUX_TYPE="0FC63DAF-8483-4772-8E79-3D69D8477DE4"
 for f in EFI/BOOT/BOOTX64.EFI bootsahi/vmlinuz bootsahi/initramfs.img; do
 	[ -s "$BOOTSTRAP/$f" ] || { echo "missing $BOOTSTRAP/$f" >&2; exit 1; }
 done
+case "$BACKEND" in
+fisherman | bootc) ;;
+*) echo "unknown BOOTSAHI_INSTALL_BACKEND '$BACKEND' (use fisherman or bootc)" >&2; exit 1 ;;
+esac
 mkdir -p "$WORK"
 LOOP=""
 QEMU_PID=""
@@ -107,6 +119,17 @@ identity=$(jq -r '.signers[0].cosignIdentity' "$HERE/components/bootsahi-agent/t
 issuer=$(jq -r '.signers[0].cosignIssuer' "$HERE/components/bootsahi-agent/trusted-signers.json")
 mount "${LOOP}p3" "$WORK/mnt"
 cp -r "$BOOTSTRAP/." "$WORK/mnt/"
+if [ "$BACKEND" = bootc ]; then
+	# grub.cfg is inside BOOTX64.EFI, so build the test disk's own loader from
+	# a changed copy. The modules are those of bootstrap-x86_64/Containerfile.
+	sed '/^ *linux (/s/$/ bootsahi.backend=bootc/' "$HERE/bootstrap-x86_64/grub.cfg" >"$WORK/grub.cfg"
+	grep -q '^ *linux .* bootsahi.backend=bootc$' "$WORK/grub.cfg" ||
+		{ echo "no linux line in grub.cfg to add the backend to" >&2; exit 1; }
+	grub-mkstandalone --format=x86_64-efi --output="$WORK/mnt/EFI/BOOT/BOOTX64.EFI" \
+		--modules="part_gpt part_msdos fat probe regexp test echo linux normal search search_fs_file configfile chain efi_gop efi_uga all_video serial terminal sleep reboot" \
+		--locales="" --fonts="" \
+		"boot/grub/grub.cfg=$WORK/grub.cfg"
+fi
 jq -n --arg img "$IMAGE" --arg id "$identity" --arg iss "$issuer" \
 	--arg pw "$(openssl passwd -6 escape-hatch-e2e)" '{
 	targetImgref: $img, filesystem: "ext4", hostname: "intel-mac-e2e",
@@ -282,6 +305,11 @@ for n in 3 1; do
 		umount "$WORK/esp-view"
 	fi
 done
+ran=fisherman
+grep -q 'bootsahi-agent: running bootc install against' "$WORK/install.log" 2>/dev/null && ran=bootc
+grep -q 'bootsahi-agent: running fisherman against' "$WORK/install.log" 2>/dev/null && ran=fisherman
+[ -s "$WORK/install.log" ] || ran=unknown
+check "the install log shows the $BACKEND backend" "$BACKEND" "$ran"
 echo "---- install log: boot loader lines ----"
 grep -iE 'bootupd|bootupctl|efi|esp|grub|shim' "$WORK/install.log" 2>/dev/null | tail -40 || true
 check "the APFS stand-in is byte-for-byte the same" "$APFS_BEFORE" "$(hash_of "${LOOP}p2")"
@@ -304,6 +332,8 @@ umount "$WORK/esp-view" 2>/dev/null
 mkdir -p "$WORK/root-view"
 mount -o ro "${LOOP}p5" "$WORK/root-view" 2>/dev/null ||
 	mount -o ro,norecovery "${LOOP}p5" "$WORK/root-view" 2>/dev/null || true
+check "no install scratch directory is left on TUNAROOT" "no" \
+	"$([ -e "$WORK/root-view/.bootsahi-scratch" ] && echo yes || echo no)"
 helpers=no catalog=no
 for v in "$WORK"/root-view/ostree/deploy/*/var; do
 	[ -x "$v/usrlocal/bin/wootc-detect-apps" ] && [ -x "$v/usrlocal/bin/wootc-mount-user-dirs" ] &&

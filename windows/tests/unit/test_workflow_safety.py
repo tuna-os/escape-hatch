@@ -102,6 +102,46 @@ class WorkflowSafety(unittest.TestCase):
         filters = block(block((WORKFLOWS / 'pr.yml').read_text(), 'filters: |'), 'windows-vm-runtime:')
         self.assertIn("- 'windows/app/vm_probe*.go'", filters)
 
+    def test_the_vm_runtime_lane_prepares_a_disk_with_the_real_helper(self):
+        # #953: the guest outcome is report-only, but a skipped test fails.
+        source = (WORKFLOWS / 'windows-vm-runtime.yml').read_text()
+        job = block(block(source, 'jobs:'), 'windows-prepare:')
+        self.assertIn('needs: build', job)
+        self.assertIn('runs-on: windows-latest', job)
+        self.assertRegex(job, r'timeout-minutes: \d+')
+        self.assertEqual(block(job, 'permissions:').strip(), 'contents: read')
+        self.assertIn('persist-credentials: false', job)
+        self.assertIn("-run '^TestVMPrepareRealHelperWHPX$'", job)
+        for test in ('TestRealArchive', 'TestVMPrepareRealHelperWHPX'):
+            self.assertIn(f"'--- PASS: {test} '", job)
+        self.assertNotIn('continue-on-error', job)
+        self.assertNotIn('Enable-WindowsOptionalFeature', job)
+        upload = job.split('actions/upload-artifact@')[1]
+        self.assertIn('retention-days: 14', upload)
+        # Logs, the boot pictures and the receipt only: never a disk or the account input.
+        paths = block(upload, 'path: |').splitlines()
+        self.assertTrue(paths)
+        for path in paths:
+            self.assertTrue(path.endswith(('.log', '-boot-*.png', 'vm-prepare-receipt.json')), path)
+            # upload-artifact fails when the paths do not share a root.
+            self.assertTrue(path.strip().startswith('${{ runner.temp }}/'), path)
+        # The boot of the prepared disk: its pictures and QEMU stderr are kept,
+        # and the test timeout leaves time for it inside the job timeout.
+        for suffix in ('-boot-*.png', '-boot-error.log', '-serial.log'):
+            self.assertTrue(any(path.endswith(suffix) for path in paths), suffix)
+        test_minutes = int(re.search(r'-timeout (\d+)m', job).group(1))
+        self.assertGreaterEqual(test_minutes, 60 + 10 + 5)
+        self.assertGreater(int(re.search(r'timeout-minutes: (\d+)', job).group(1)), test_minutes + 15)
+        filters = block(block((WORKFLOWS / 'pr.yml').read_text(), 'filters: |'), 'windows-vm-runtime:')
+        for path in ('vm_prepare*_test.go', 'vm_windows.go', 'vm_builder_result.go',
+                     'vm_account.go', 'vm_image_windows.go', 'vm_storage_profile.go',
+                     'vm_job_windows.go', 'vm_environment_windows.go', 'vm_contract.go',
+                     'vm_lifecycle.go', 'vm_space.go', 'vm_runtime.go', 'vm_resources.go',
+                     'vm_managed_windows.go', 'vm_process.go', 'vm_qmp.go', 'vm_lock_windows.go',
+                     'vault_windows.go', 'winexec_windows.go',
+                     'artifact_manifest.go', 'internal/artifactauth/**', 'go.mod', 'go.sum'):
+            self.assertIn(f"- 'windows/app/{path}'", filters)
+
     def test_write_permissions_are_scoped_to_publishing_and_retry(self):
         allowed = {'windows-release.yml': {'publish:'},
                    'windows-e2e-gui.yml': {'publish:'},
