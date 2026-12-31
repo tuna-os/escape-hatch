@@ -2356,6 +2356,8 @@ assert_follows_target_tag() {
         ssh $SSH_OPTS root@localhost '
             echo "--- resolver"; ls -l /etc/resolv.conf /run/systemd/resolve 2>&1; cat /etc/resolv.conf 2>&1
             systemctl status --no-pager --lines 20 systemd-resolved.service NetworkManager.service systemd-networkd.service 2>&1
+            echo "--- resolv.conf origin"; ls -l /usr/etc/resolv.conf /sysroot/ostree/deploy/*/deploy/*/etc/resolv.conf /sysroot/ostree/deploy/*/deploy/*/usr/etc/resolv.conf 2>&1
+            grep -r resolv.conf /usr/lib/tmpfiles.d 2>&1
             echo "--- CA store"; ls -ld /etc/ssl /etc/ssl/certs /etc/ssl/ca-bundle.pem /var/lib/ca-certificates /var/lib/ca-certificates/* 2>&1
             systemctl status --no-pager --lines 20 bootc-migrate-ca-store.service ca-certificates-setup.service 2>&1' \
             2>&1 | sed 's/^/[upgrade-check] /' || true
@@ -3693,9 +3695,18 @@ test "$(jq -r .phase "$J")" = committed || { echo "FAIL: boot transaction is not
 TARGET=$(jq -r .target_entry "$J")
 ROLLBACK=$(jq -r .rollback_entry "$J")
 # This runs on the source, which may ship no efibootmgr (marlin, #912), so
-# read the firmware variables: 4 attribute bytes, then 16-bit entry numbers.
+# read the firmware variables: 4 attribute bytes, then 16-bit little-endian
+# entry numbers. Read the whole variable: `od -j` returned nothing here (#912).
 efi_first_entry() {
-    od -An -j4 -N2 -tx2 "/sys/firmware/efi/efivars/$1-8be4df61-93ca-11d2-aa0d-00e098032b8c" 2>/dev/null | tr -d ' '
+    local file="/sys/firmware/efi/efivars/$1-8be4df61-93ca-11d2-aa0d-00e098032b8c" entry
+    entry=$(od -An -v -t u1 "$file" |
+        awk '{ for (i = 1; i <= NF; i++) b[++n] = $i } END { if (n >= 6) printf "%04X", b[6] * 256 + b[5] }')
+    if [ -z "$entry" ]; then
+        echo "FAIL: cannot read $1" >&2
+        ls -l "$file" >&2 || true
+        return 1
+    fi
+    echo "$entry"
 }
 NEXT=$(efi_first_entry BootNext)
 FIRST=$(efi_first_entry BootOrder)
@@ -4036,11 +4047,13 @@ SWAPFIX
     # Streamed, not buffered: the target pull inside `bootc switch` is the
     # long step of this mode, and a job that times out inside it must leave
     # the progress in the log.
+    set +e
     ssh $SSH_OPTS root@localhost \
         "${SIGNATURE_ENV}/var/tmp/bootc-rebase --target-image '$VM_TARGET_IMAGE' --target-backend composefs $SWAP_FLAGS" 2>&1 \
         | tee /tmp/rebase-out.log \
         | awk '{ print "[rebase] " $0; fflush() }'
     REBASE_RC=${PIPESTATUS[0]}
+    set -e
     if [ "$REBASE_RC" != "0" ]; then
         # A pull can end early (#912): show the space left and the guest's log.
         ssh $SSH_OPTS root@localhost 'df -h /sysroot /var /var/tmp; journalctl -b --no-pager -n 60' 2>&1 \
