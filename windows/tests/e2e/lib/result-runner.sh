@@ -262,6 +262,18 @@ print(value if isinstance(value, str) else json.dumps(value), end=".")' "$2" 2>/
     wootc_annotation_field "$value"
 }
 
+# The error of the GUI drive report $1 as one line of at most 500 characters,
+# for a failure message: guest text, so no control characters and no password.
+wootc_drive_error_line() {
+    local text
+    text=$(printf '%s' "$1" | python3 -c 'import json,sys
+value = str(json.load(sys.stdin)["error"])
+print(" ".join("".join(c if c.isprintable() else " " for c in value).split()))' 2>/dev/null \
+        | python3 "$WOOTC_SAFE_LOG" 2>/dev/null) || { printf '(error text unreadable)'; return 0; }
+    text=$(wootc_redact_fixture_password "$text")
+    printf '%s' "${text:0:500}"
+}
+
 # The GUI drive loop reached its deadline: one ::warning:: line that says where
 # it stopped (run 51002955863 did not). It gives no verdict.
 # $1 last screen, $2 install clicked, $3 last readable report, $4 last hint
