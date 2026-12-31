@@ -1031,6 +1031,71 @@ function Find-Entry($window, [string]$name) {
                 seen, out = self.settings_run(fault)
                 self.assertEqual(seen.split()[0], verdict, out)
 
+    # The Installed apps page as run 52806910813 listed it. The search box is an
+    # Edit named only "Search", and the text typed into it shows inside it.
+    INSTALLED_APPS_FAKES = r'''
+Add-Type -TypeDefinition @"
+namespace System.Windows.Automation {
+    public class ControlType {
+        public string ProgrammaticName;
+        ControlType(string name) { ProgrammaticName = "ControlType." + name; }
+        public static readonly ControlType Edit = new ControlType("Edit");
+        public static readonly ControlType Text = new ControlType("Text");
+        public static readonly ControlType ComboBox = new ControlType("ComboBox");
+        public static readonly ControlType ListItem = new ControlType("ListItem");
+    }
+}
+"@
+function El([string]$type, [string]$name, [string]$id = "", $children = @()) {
+    $e = [pscustomobject]@{ Current = [pscustomobject]@{ ControlType = [System.Windows.Automation.ControlType]::$type; Name = $name; AutomationId = $id }; Children = @($children) }
+    $e | Add-Member ScriptMethod FindAll { foreach ($c in $this.Children) { $c; $c.FindAll($null, $null) } } -PassThru
+}
+$typed = El "Text" ""
+$find = El "Edit" "Search box, Find a setting" "CommandSearchTextBox"
+$other = El "Edit" "Search" "SomeOtherBox"
+$apps = El "Edit" "Search" "SystemSettings_StorageSense_AppSizesListFilter_DisplayStringValue" @($typed)
+$entry = @(if ($env:FAULT -eq "installed") { El "ListItem" "Escape Hatch, TunaOS" })
+$children = @($find; $other; if ($env:FAULT -ne "no-box") { $apps }; El "ComboBox" "Sort options"; $entry)
+$tree = El "Text" "Settings" "" $children
+function Start-Sleep { }
+function Start-Process { }
+function Find-Window { $tree }
+function Set-Search($box, [string]$text) {
+    Write-Output ("fake-set: id=" + $box.Current.AutomationId)
+    $typed.Current.Name = $text
+}
+'''
+
+    def installed_apps_run(self, fault):
+        script = msix_shell('msix_gui_settings_ps').stdout
+        script = re.sub(r'(?m)^(Add-Type|\$Automation =).*\n', '', script)
+        script = script.replace('[System.Windows.Automation.Condition]::TrueCondition', '$null')
+        head, start, flow = script.partition('Start-Process "ms-settings:appsfeatures"')
+        self.assertTrue(start)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'settings.ps1'
+            path.write_text(head + self.INSTALLED_APPS_FAKES + start + flow)
+            result = subprocess.run(['pwsh', '-NoProfile', '-File', str(path)], text=True, capture_output=True,
+                                    env=dict(os.environ, FAULT=fault), timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    @unittest.skipUnless(shutil.which('pwsh'), 'pwsh not installed')
+    def test_the_search_box_of_installed_apps_is_found_by_its_automation_id(self):
+        out = self.installed_apps_run('installed')
+        self.assertIn('fake-set: id=SystemSettings_StorageSense_AppSizesListFilter_DisplayStringValue\n', out)
+        self.assertIn('settings-entry: present\n', out)
+        # A box that is only named "Search" is not the one.
+        out = self.installed_apps_run('no-box')
+        self.assertNotIn('fake-set:', out)
+        self.assertNotIn('settings-search: done', out)
+
+    @unittest.skipUnless(shutil.which('pwsh'), 'pwsh not installed')
+    def test_the_text_typed_into_the_search_box_is_not_an_entry(self):
+        out = self.installed_apps_run('')
+        self.assertIn('settings-entry: absent\n', out)
+        self.assertNotIn('settings-list: readable', out)
+
     def test_the_settings_diagnostics_are_kept_and_bounded(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = ''.join(f'settings-diag: type=Edit name=n{i} id=i\r\n' for i in range(100))
