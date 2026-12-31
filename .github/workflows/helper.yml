@@ -481,8 +481,8 @@ jobs:
           go-version-file: helper/go.mod
           cache: false
 
-      # The helper asks for 16 times the compressed image, about 59 GB, when
-      # the work folder and the ISO share a disk (internal/engine/space.go).
+      # The helper asks for about 56 GB for razorfin-arm when the work folder
+      # and the ISO share a disk (internal/engine/space.go).
       - name: free disk and choose the folders
         working-directory: .
         run: |
