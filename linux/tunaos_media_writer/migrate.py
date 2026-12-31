@@ -406,16 +406,31 @@ def booted_image(status_json: str) -> str | None:
     return ref if isinstance(ref, str) else ""
 
 
+def booted_composefs(status_json: str) -> bool:
+    """The `bootc status --json` host booted a composefs deployment."""
+    try:
+        return isinstance(json.loads(status_json)["status"]["booted"]["composefs"], dict)
+    except (ValueError, KeyError, TypeError):
+        return False
+
+
 def stages_another_system(status_json: str) -> bool:
-    """The `bootc status --json` host has a staged deployment of another image
-    than the booted one: the next restart starts another system. A staged
-    update of the same image is not one."""
+    """The next restart of the `bootc status --json` host can start another
+    system: a rollback is queued, or a deployment of another image than the
+    booted one is staged. A staged update of the same image is not one.
+
+    A re-base that was finalized shows as a queued rollback, not as staged,
+    and so does `bootc rollback`."""
     try:
         data = json.loads(status_json)
     except ValueError:
         return False
     status = data.get("status") if isinstance(data, dict) else None
-    staged = status.get("staged") if isinstance(status, dict) else None
+    if not isinstance(status, dict):
+        return False
+    if status.get("rollbackQueued") is True:
+        return True
+    staged = status.get("staged")
     if not isinstance(staged, dict):
         return False
     image = staged.get("image")
@@ -521,16 +536,33 @@ class WayBack:
     removable: bool = True
 
 
+def _status_fields(stdout: str) -> dict[str, str]:
+    """The "Name: value" lines of `bootc-rebase status`."""
+    fields: dict[str, str] = {}
+    for line in stdout.splitlines():
+        key, sep, value = line.strip().partition(":")
+        if sep:
+            fields.setdefault(key.strip(), value.strip())
+    return fields
+
+
+def reports_move_not_started(stdout: str, composefs: bool, package_host: bool) -> bool:
+    """`bootc-rebase status` shows a move whose new system does not run: the
+    next restart can start it. composefs and package_host say what runs now.
+    bootc does not know of these moves."""
+    fields = _status_fields(stdout)
+    route = fields.get("Route", "")
+    return ("State" in fields  # "staged, not booted yet"
+            or (composefs and route.endswith("via OstreeInstall"))
+            or (package_host and route.endswith("via PackageInstall")))
+
+
 def parse_way_back(stdout: str) -> WayBack | None:
     """`bootc-rebase status`: a package host that switched reports a
     `Rollback entry:`, and `Migrated from:` names the old system. After a
     change from ostree to composefs, the old system is there until the
     `Commit:` step removed it."""
-    fields = {}
-    for line in stdout.splitlines():
-        key, sep, value = line.strip().partition(":")
-        if sep:
-            fields.setdefault(key.strip(), value.strip())
+    fields = _status_fields(stdout)
     name = fields.get("Migrated from", "")
     if fields.get("Route", "").endswith("composefs via CoreMigration"):
         # Not booted yet, or the old system runs: `Commit: not applicable`.
@@ -581,13 +613,17 @@ class MigrateFlow:
                  boot_id: str | None = None) -> None:
         """state_path: a file that exists while another system than the running
         one may start next, so that the app still knows it when it is opened
-        again. It is empty when a move or a change did not finish. After a
-        finished move it holds the boot_id of then, and counts until the
-        computer has restarted."""
+        again. It is written when a move or a change starts, because the tool
+        goes on when the app closes. It is empty while that runs and when it
+        did not finish. After a finished move or "Go back" it holds the
+        boot_id of then, and counts until the computer has restarted."""
         self._state_path = state_path
         self._boot_id = read_boot_id() if boot_id is None else boot_id
         self.unfinished = False  # no page may promise that the old system starts
         self._lasting = False  # and a restart does not change that
+        # What to restore when the move or change that runs had no effect.
+        self._before: tuple[bool, bool, str | None] = (False, False, None)
+        self._installing = False  # the move that runs reached a risky point
         self._load_state()
         self.rules = rules or Rules(Policy())
         self.step = MigrateStep.PROBING
@@ -1035,6 +1071,8 @@ class MigrateFlow:
         self.error = ""
         self.failure = None
         self.step = MigrateStep.RUNNING
+        self._installing = False
+        self._begin_change()
         self._changed()
         return True
 
@@ -1050,7 +1088,7 @@ class MigrateFlow:
         stage = run_stage(line)
         if ((stage is not None and stage >= INSTALL_STAGE) or _SWITCH_STARTED.match(line)
                 or reports_unfinished_work(line, self.host_kind)):
-            self._mark_unfinished()  # at once: the app may close during the move
+            self._installing = True
         if stage is not None and stage > self.run_stage:
             self.run_stage = stage
             self._changed()
@@ -1063,20 +1101,31 @@ class MigrateFlow:
             self._mark_waiting_for_restart()
             self.step = MigrateStep.DONE
         else:
+            if not self._installing:
+                self._undo_change()
             self.error = error
             self.failure = failure or classify_failure(error)
             self.step = MigrateStep.FAILED
         self._changed()
 
     def another_system_staged(self) -> None:
-        """See stages_another_system(). Nothing is saved: bootc reports it
-        again for as long as it is there."""
+        """See stages_another_system() and reports_move_not_started(). Nothing
+        is saved: the tools report it again for as long as it is there."""
         self.unfinished = True
 
-    def _mark_unfinished(self) -> None:
-        if not self._lasting:
-            self.unfinished = self._lasting = True
-            self._save_state("")
+    def _begin_change(self) -> None:
+        """A move or a change of the previous system starts."""
+        self._before = (self.unfinished, self._lasting, self._read_state())
+        self.unfinished = self._lasting = True
+        self._save_state("")
+
+    def _undo_change(self) -> None:
+        """It had no effect: keep what was known before it started."""
+        self.unfinished, self._lasting, saved = self._before
+        if saved is not None:
+            self._save_state(saved)
+        else:
+            self._remove_state()
 
     def _mark_waiting_for_restart(self) -> None:
         """A move finished. This replaces what earlier moves left."""
@@ -1084,21 +1133,32 @@ class MigrateFlow:
         self._lasting = not self._boot_id  # an unknown boot never ends
         self._save_state(self._boot_id)
 
-    def _load_state(self) -> None:
+    def _read_state(self) -> str | None:
+        """The saved boot id or "", or None when there is no record."""
+        if self._state_path is None:
+            return None
+        try:
+            with open(self._state_path, encoding="ascii", errors="replace") as fh:
+                return fh.read().strip()
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+        except OSError:
+            return ""
+
+    def _remove_state(self) -> None:
         if self._state_path is None:
             return
         try:
-            with open(self._state_path, encoding="ascii", errors="replace") as fh:
-                boot_id = fh.read().strip()
-        except FileNotFoundError:
-            return
+            os.remove(self._state_path)
         except OSError:
-            boot_id = ""
+            pass
+
+    def _load_state(self) -> None:
+        boot_id = self._read_state()
+        if boot_id is None:
+            return
         if boot_id and self._boot_id and boot_id != self._boot_id:
-            try:
-                os.remove(self._state_path)  # the computer has restarted
-            except OSError:
-                pass
+            self._remove_state()  # the computer has restarted
             return
         self.unfinished = True
         self._lasting = not boot_id
@@ -1121,12 +1181,17 @@ class MigrateFlow:
         if self.way_back_to is None or self.removing:
             raise InvalidTransition("there is no previous system to go back to")
         self.going_back = True
+        self._begin_change()
         self._changed()
+
+    def go_back_finished(self) -> None:
+        """The previous system is the default; the computer restarts."""
+        self._mark_waiting_for_restart()
 
     def go_back_failed(self, message: str, changed: bool = True) -> None:
         """changed: the tool ran, so it may have changed what starts next."""
-        if changed:
-            self._mark_unfinished()
+        if not changed:
+            self._undo_change()
         self.going_back = False
         self.notify(message)
 
@@ -1137,6 +1202,7 @@ class MigrateFlow:
         if self.way_back_to is None or self.going_back:
             raise InvalidTransition("there is no previous system to remove")
         self.removing = True
+        self._begin_change()
         self._changed()
 
     def remove_finished(self, ok: bool, message: str, changed: bool = True) -> None:
@@ -1144,8 +1210,8 @@ class MigrateFlow:
         self.removing = False
         if ok:
             self.way_back_to = None
-        elif changed:
-            self._mark_unfinished()
+        if ok or not changed:
+            self._undo_change()
         self.notify(message)
 
     def back(self) -> None:

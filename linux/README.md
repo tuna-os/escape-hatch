@@ -225,12 +225,16 @@ host's polkit agent asks for the administrator password.
    important files before a restart. That is the case after any of these: a move
    reached the install stage (`INSTALL_STAGE` in `migrate.py`); `bootc switch`
    started; the tool reports a pending OSTree transaction or an earlier boot
-   transaction; "Go back" or "Remove" ran and failed; a move finished and the
-   computer has not restarted; or `bootc status` shows a staged system with
-   another image. The app keeps all but the last of these in
-   `move-unfinished` in its state directory. After a finished move it holds until the computer restarts. After
-   a move or a change that did not finish, it holds until a later move finishes
-   and the computer restarts. The report of the tool,
+   transaction; "Go back" or "Remove" ran and failed; the app closed while a
+   move or one of these ran; a move or "Go back" finished and the computer has
+   not restarted; `bootc status` shows a queued rollback or a staged system
+   with another image; or `bootc-rebase status` shows a move whose new system
+   does not run (its report stays, so this also holds after you went back from
+   such a move). The app reads the last two from the tools when it starts. It
+   keeps the others in `move-unfinished` in its state directory. After a
+   finished move or "Go back" the record holds until the computer restarts.
+   After a move or a change that did not finish, it holds until a later move
+   finishes and the computer restarts. The report of the tool,
    from its last `Error:` line on, is under "Technical Details". When the user quits during the move, the app asks first.
 6. **Go back**: after a package host switched, the app on the new system
    offers the old system again. The probe runs `bootc-rebase status`,

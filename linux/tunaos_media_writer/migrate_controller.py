@@ -26,6 +26,8 @@ results into MigrateFlow. The window only calls the public methods here.
   --reboot`, which makes that entry the default and restarts. Removing it
   runs `pkexec bootc-rebase commit --apply --yes`. After a change from
   ostree to composefs, going back runs `rollback --reboot` instead.
+  `bootc-rebase status` also shows a move that has not started yet, on a
+  bootc host and on a package host.
 """
 
 from __future__ import annotations
@@ -47,6 +49,7 @@ from .migrate import (
     Offer,
     PlanResult,
     ScanResult,
+    booted_composefs,
     booted_image,
     failure_reason,
     last_line,
@@ -58,6 +61,7 @@ from .migrate import (
     parse_way_back,
     plan_implemented,
     plan_route,
+    reports_move_not_started,
     scan_progress,
     stages_another_system,
 )
@@ -187,7 +191,7 @@ class MigrateController:
                 if booted is None:
                     self._probe_package()
                 else:
-                    self._probe_way_back(booted)
+                    self._probe_way_back(booted, booted_composefs("\n".join(out)))
             elif not privileged:
                 self._status(privileged=True)
             elif _denied(code, err):
@@ -221,7 +225,7 @@ class MigrateController:
 
         def on_exit(code: int, out: list[str], _err: list[str]) -> None:
             if code == 0 and package_source("\n".join(out)):
-                self.flow.probed(None, offers, package_host=True, nvidia_gpus=self._nvidia_gpus())
+                self._probe_package_status(offers)
             else:
                 self._finish_probe(None)
 
@@ -229,12 +233,29 @@ class MigrateController:
                      on_exit) is None:
             self._finish_probe(None)
 
-    def _probe_way_back(self, booted: str) -> None:
+    def _probe_package_status(self, offers: list[Offer]) -> None:
+        """A package host: did a move install a system that does not run yet?"""
+
+        def finish() -> None:
+            self.flow.probed(None, offers, package_host=True, nvidia_gpus=self._nvidia_gpus())
+
+        def on_exit(code: int, out: list[str], _err: list[str]) -> None:
+            if code == 0 and reports_move_not_started("\n".join(out), composefs=False, package_host=True):
+                self.flow.another_system_staged()
+            finish()
+
+        if self._run(self.host.argv(self._rebase("status")), on_exit) is None:
+            finish()
+
+    def _probe_way_back(self, booted: str, composefs: bool) -> None:
         """A booted bootc system: did a move keep the old system beside it?
         Any failure means no way back is offered."""
 
         def on_exit(code: int, out: list[str], _err: list[str]) -> None:
-            self._finish_probe(booted, way_back=parse_way_back("\n".join(out)) if code == 0 else None)
+            status = "\n".join(out) if code == 0 else ""
+            if reports_move_not_started(status, composefs=composefs, package_host=False):
+                self.flow.another_system_staged()
+            self._finish_probe(booted, way_back=parse_way_back(status))
 
         if self._run(self.host.argv(self._rebase("status")), on_exit) is None:
             self._finish_probe(booted)
@@ -363,7 +384,8 @@ class MigrateController:
 
         def on_exit(code: int, _out: list[str], err: list[str]) -> None:
             if code == 0:
-                return  # the computer is restarting
+                self.flow.go_back_finished()  # the computer is restarting
+                return
             if _denied(code, err):
                 self.flow.go_back_failed(strings.MIGRATE_GO_BACK_PERMISSION, changed=False)
             else:

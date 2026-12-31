@@ -554,6 +554,129 @@ def test_a_staged_system_found_at_the_start_promises_nothing(tmp_path):
     assert not state.exists()  # bootc reports it again while it is there
 
 
+def queued_status(rollback, queued=True):
+    def entry(ref):
+        return {"image": {"image": {"image": ref}}}
+
+    return json.dumps({"status": {"booted": entry(BLUEFIN), "staged": None,
+                                  "rollback": rollback and entry(rollback), "rollbackQueued": queued}})
+
+
+@pytest.mark.parametrize("rollback", [
+    "ghcr.io/x/other:stable",  # a finalized re-base
+    BLUEFIN,  # `bootc rollback` to an earlier version of the same image
+    None,  # composefs: the first boot entry is not the booted one
+])
+def test_a_queued_rollback_starts_another_system(rollback):
+    assert migrate.stages_another_system(queued_status(rollback)) is True
+    assert migrate.stages_another_system(queued_status(rollback, queued=False)) is False
+
+
+def report(route, *lines):
+    return "\n".join(["Migration status", f"  Route: {route}", *lines])
+
+
+@pytest.mark.parametrize("output, composefs, package_host, pending", [
+    (report("ostree -> composefs via CoreMigration",
+            "  State: staged, not booted yet. Reboot to start the new system."), False, False, True),
+    (report("ostree -> composefs via CoreMigration", "  Commit: available"), True, False, False),
+    (report("composefs -> ostree via OstreeInstall"), True, False, True),
+    (report("composefs -> ostree via OstreeInstall"), False, False, False),
+    (report("package -> ostree via PackageInstall"), False, True, True),
+    (report("package -> ostree via PackageInstall"), False, False, False),
+    ("Migration status\n  Route: no migration has been staged here", False, True, False),
+])
+def test_a_report_of_a_move_that_has_not_started(output, composefs, package_host, pending):
+    assert migrate.reports_move_not_started(output, composefs=composefs, package_host=package_host) is pending
+
+
+@pytest.mark.parametrize("booted, composefs", [
+    ({"composefs": {"verity": "0"}}, True), ({"composefs": None}, False), (None, False),
+])
+def test_the_booted_backend(booted, composefs):
+    assert migrate.booted_composefs(json.dumps({"status": {"booted": booted}})) is composefs
+
+
+def way_back_flow(state):
+    flow = MigrateFlow(state_path=str(state), boot_id="boot-1")
+    flow.probed(BLUEFIN, load_offers(), way_back=WayBack("Ubuntu"))
+    return flow
+
+
+def after_restart(state):
+    return failed_flow(None, flow=MigrateFlow(state_path=str(state), boot_id="boot-2"))
+
+
+@pytest.mark.parametrize("start", ["go_back_started", "remove_started"])
+def test_quitting_during_a_change_of_the_previous_system_is_remembered(tmp_path, start):
+    state = tmp_path / "unfinished"
+    getattr(way_back_flow(state), start)()
+    assert_unsure(after_restart(state))
+
+
+def test_quitting_before_the_install_stage_is_remembered(tmp_path):
+    # pkexec goes on without the app, so the move can still install.
+    state = tmp_path / "unfinished"
+    running_flow(MigrateFlow(state_path=str(state), boot_id="boot-1"))
+    assert_unsure(after_restart(state))
+
+
+def end_change(flow, how):
+    if how == "go back, tool never ran":
+        flow.go_back_started()
+        flow.go_back_failed("x", changed=False)
+    elif how == "remove, tool never ran":
+        flow.remove_started()
+        flow.remove_finished(False, "x", changed=False)
+    elif how == "removed":
+        flow.remove_started()
+        flow.remove_finished(True, "x")
+    else:  # a move that failed before the install stage
+        running_flow(flow).output("Pulling ghcr.io/x/y:z")
+        flow.finished(False, "Error: x")
+
+
+HARMLESS = ["go back, tool never ran", "remove, tool never ran", "removed", "early move failure"]
+
+
+def harmless_flow(state, how):
+    if how == "early move failure":
+        return MigrateFlow(state_path=str(state), boot_id="boot-1")
+    return way_back_flow(state)
+
+
+@pytest.mark.parametrize("how", HARMLESS)
+def test_a_change_without_effect_leaves_no_record(tmp_path, how):
+    state = tmp_path / "unfinished"
+    end_change(harmless_flow(state, how), how)
+    assert not state.exists()
+
+
+@pytest.mark.parametrize("earlier", ["failed", "finished"])
+@pytest.mark.parametrize("how", HARMLESS)
+def test_a_change_without_effect_keeps_an_earlier_record(tmp_path, how, earlier):
+    state = tmp_path / "unfinished"
+    if earlier == "failed":
+        failed_flow(None, LATE, flow=MigrateFlow(state_path=str(state), boot_id="boot-1"))
+    else:
+        finished_flow(state, "boot-1")
+    record = state.read_text()
+    flow = harmless_flow(state, how)
+    end_change(flow, how)
+    assert flow.unfinished
+    assert state.read_text() == record
+
+
+def test_after_going_back_and_the_restart_the_page_may_promise_again(tmp_path):
+    state = tmp_path / "unfinished"
+    flow = way_back_flow(state)
+    flow.go_back_started()
+    flow.go_back_finished()
+    assert_unsure(failed_flow(None, flow=MigrateFlow(state_path=str(state), boot_id="boot-1")))
+    finished_flow(state, "boot-1")
+    assert_starts(after_restart(state))
+
+
 @pytest.mark.parametrize("changed", [True, False])
 @pytest.mark.parametrize("action", ["go back", "remove"])
 def test_a_failed_change_of_the_previous_system_promises_nothing(action, changed):
@@ -1298,3 +1421,31 @@ def test_a_failed_go_back_counts_only_when_the_tool_ran(host, run_until, monkeyp
     ctl.go_back()
     run_until(lambda: not flow.going_back)
     assert flow.unfinished is unsure
+
+
+@pytest.mark.parametrize("way_back, unsure", [("composefs-staged", True), ("composefs", False), ("named", False)])
+def test_the_probe_reads_a_move_that_has_not_started(host, run_until, monkeypatch, way_back, unsure):
+    monkeypatch.setenv("FAKE_HOST_WAY_BACK", way_back)
+    flow, _ctl = probed(host, run_until)
+    assert flow.unfinished is unsure
+
+
+@pytest.mark.parametrize("way_back, unsure", [("named", True), ("none", False)])
+def test_a_package_host_reports_a_move_that_has_not_started(host, run_until, monkeypatch, way_back, unsure):
+    monkeypatch.setenv("FAKE_HOST_BOOTC", "missing")
+    monkeypatch.setenv("FAKE_HOST_SOURCE", "package")
+    monkeypatch.setenv("FAKE_HOST_WAY_BACK", way_back)
+    flow, _ctl = probed(host, run_until)
+    assert flow.host_kind is migrate.HostKind.PACKAGE
+    assert flow.unfinished is unsure
+
+
+def test_a_successful_go_back_is_recorded_until_the_restart(host, run_until, monkeypatch, tmp_path):
+    monkeypatch.setenv("FAKE_HOST_WAY_BACK", "named")
+    state = tmp_path / "unfinished"
+    flow = MigrateFlow(state_path=str(state), boot_id="boot-1")
+    ctl = MigrateController(flow, host)
+    ctl.enter()
+    run_until(lambda: flow.step is not MigrateStep.PROBING)
+    ctl.go_back()
+    run_until(lambda: state.read_text() == "boot-1")
