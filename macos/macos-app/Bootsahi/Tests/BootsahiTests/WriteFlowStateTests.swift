@@ -14,6 +14,12 @@ final class WriteFlowStateTests: XCTestCase {
     private let usb = Drive(id: "usb-1", path: "/dev/disk4", name: "SanDisk Ultra", sizeBytes: 32_010_928_128, bus: "usb")
     private let sd = Drive(id: "sd-2", path: "/dev/disk5", name: "SD Card", sizeBytes: 15_938_355_200, bus: "sd")
 
+    func testTheBasePickerFollowsTheSharedNotTestedLabel() {
+        XCTAssertEqual(Strings.baseNotTested("Fixture base", label: "Fixture Label"), "Fixture base (fixture label)")
+        XCTAssertEqual(Strings.baseNotTested("Fixture base"),
+                       Strings.baseNotTested("Fixture base", label: SwitchStrings.notTested))
+    }
+
     private func loaded() throws -> FlowState {
         var state = FlowState()
         XCTAssertEqual(state.reduce(.reloadCatalog), .loadCatalog)

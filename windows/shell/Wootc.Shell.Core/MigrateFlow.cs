@@ -29,7 +29,7 @@ public static class MigrateFlow
     public const string Back = "Back";
     public const string CheckAgain = "Check again";
     public const string Stable = "Stable";
-    public const string NotTested = "Not tested";
+    public const string NotTested = SwitchStrings.NotTested;
     // "Show untested systems" (#313): the switch above the list, and what it says
     // once it is on, and under each untested system.
     public const string ShowExperimental = "Show untested systems";
@@ -97,7 +97,7 @@ public static class MigrateFlow
 
     public static string Title(MigratePage page) => page switch
     {
-        MigratePage.Mode => "What would you like to do?",
+        MigratePage.Mode => SwitchStrings.StartTitle,
         MigratePage.System => "Choose a system",
         MigratePage.Apps => "Apps and appearance",
         MigratePage.Account => "Your account and disk",

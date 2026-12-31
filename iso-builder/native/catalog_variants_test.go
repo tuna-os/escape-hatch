@@ -65,7 +65,7 @@ func TestWebAndNativeCatalogLoadersPreserveVariantFlavorPlatformCoverage(t *test
 	}
 
 	var configPrefix []byte
-	for _, file := range []string{"builder-config.js", "builder-config-data.js", "flatpak-defaults.js", "setup-safety.js"} {
+	for _, file := range []string{"builder-config.js", "builder-config-data.js", "flatpak-defaults.js", "setup-safety.js", "siblings.js"} {
 		configJS, err := os.ReadFile("../app/public/" + file)
 		if err != nil {
 			t.Fatalf("read builder configuration: %v", err)
@@ -110,6 +110,7 @@ const sandbox = {
   URLSearchParams,
   Headers,
   Blob,
+  structuredClone,
   setTimeout: () => 0,
   clearTimeout: () => {},
   setInterval: () => 0,
@@ -161,7 +162,8 @@ vm.runInContext(code + "\n;globalThis.__variants = VARIANTS; globalThis.__findCa
   process.stdout.write(JSON.stringify({
     snapshotDigest: loadedSnap.snapshotDigest,
     coverageDigest: loadedSnap.coverageDigest,
-    targetCount: loadedSnap.targets.length,
+    // Siblings are installer-only images the web adds; the native builder cannot make them.
+    targetCount: loadedSnap.targets.filter((t) => !t.sibling).length,
     variants,
   }));
 })();

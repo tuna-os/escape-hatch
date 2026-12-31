@@ -439,7 +439,7 @@ graph TD
   M1 --> M5A["M5 #68 DE stash/restore — detection+wiring landed, cross-DE E2E cell deferred"]
   M1 --> M5B["M5 #15 etc-drift report + TUI + Phase 4 wiring — done, TUI unit-tested + tui-migrate E2E cell gating"]
   M1 --> M5C["M5 #31 boot-entry audit + cleanup/branding — planner tested, NVRAM path needs a UEFI VM"]
-  M1 --> M6["M6 #370 package hosts — engine, reports, rollback and commit landed; TUI live run, red Workstation cell, undo and commit E2E open"]
+  M1 --> M6["M6 #370 package hosts — engine, reports, rollback and commit landed; TUI live run, undo and commit E2E open"]
 ```
 
 ## Risks & standing mitigations

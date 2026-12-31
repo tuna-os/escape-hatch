@@ -19,3 +19,10 @@ SWITCH_MODE_TEXT = {
         _("The new system is the default. The old system is removed after the files move over."),
     ),
 }
+
+# Start page and labels.
+START_TITLE = _("What would you like to do?")
+MODE_MIGRATE = _("Move This Computer to a New System")
+MODE_WRITE = _("Write a USB Installer")
+NOT_TESTED = _("Not tested")
+PREVIEW = _("Preview")

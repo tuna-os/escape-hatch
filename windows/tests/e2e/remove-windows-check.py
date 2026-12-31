@@ -3,12 +3,20 @@
 
 usage: remove-windows-check.py <observed.txt> <remove-windows.json> <linux-room.json> <run-id>
        remove-windows-check.py cancelled <before.txt> <after.txt> <linux-room.json>
+       remove-windows-check.py interrupted <before.txt> <after.txt> <linux-room.json>
 
 "cancelled": the removal was never confirmed (#949). before.txt and
 after.txt are what rw_cancel_check printed in the Linux guest, before the
 engine was started without a confirmation and after a restart through
 Windows. The claims: the engine refused (exit=3) and wrote no state record;
 every partition, C: included, is as it was; Linux still starts natively.
+
+"interrupted": the VM was hard-reset during a confirmed removal (#949).
+before.txt is what the guest said before the reset, after.txt what it said on
+a later boot, with the boot service still held. The claims: the machine did
+restart (another boot id); the hold worked (held=no); every partition is as
+it was; Linux starts natively. Exit 4: the stage record is at or after
+windows-deleted, the commit point, so the interruption point was missed.
 
 observed.txt is what lib/remove-windows.sh rw_observe printed in the Linux
 guest (key=value lines; efi= lines are `efibootmgr -v`; gpt= is `sfdisk -J`).
@@ -33,6 +41,9 @@ import sys
 GIB = 1 << 30
 MSR = 'e3c9e316-0b5c-4db8-817d-f92df00215ae'
 WINRE = 'de94bba4-06d1-4d40-a16a-bfd50179d6ac'
+# The stages of payload/graduate/removewin.go around its commit point.
+BEFORE_COMMIT = ('confirmed', 'converted', 'detach-armed', 'detached')
+COMMITTED = ('windows-deleted', 'var-armed', 'var-moved', 'root-grown', 'done')
 
 
 def parse(text):
@@ -134,22 +145,49 @@ def cancelled(before_text, after_text, room):
     return problems
 
 
-def cancelled_main(paths):
+def interrupted(before_text, after_text, room):
+    before, after = parse(before_text)[0], parse(after_text)[0]
+    stages = (before.get('stage', ''), after.get('stage', ''))
+    if any(s in COMMITTED for s in stages):
+        return 4, ['the interruption point was missed: stage %r before the reset, %r after' % stages]
+    problems = []
+    if any(s not in BEFORE_COMMIT for s in stages):
+        problems.append('the stage record was not readable: %r before the reset, %r after' % stages)
+    if not before.get('boot_id') or not after.get('boot_id') or before['boot_id'] == after['boot_id']:
+        problems.append('no new boot was seen, so the reset is not proven')
+    if after.get('held') != 'no':
+        problems.append('the boot service was not held on this boot')
+    c_guid = str(room.get('sourceCPartitionGuid', '')).lower()
+    if c_guid not in [p[0] for p in partitions(before)]:
+        problems.append('C: was not on the disk before the reset')
+    if partitions(after) != partitions(before):
+        problems.append('the partitions changed across the interruption')
+    cmdline = after.get('cmdline', '').split()
+    if not cmdline or any(a.startswith('loop=') for a in cmdline):
+        problems.append('Linux did not start from its own partitions after the reset')
+    return (3 if problems else 0), problems
+
+
+def evidence_main(mode, paths):
     try:
         before, after = (open(p, encoding='utf-8', errors='replace').read() for p in paths[:2])
         room = json.load(open(paths[2], encoding='utf-8-sig'))
     except (OSError, ValueError) as error:
         print('cannot read the evidence: %s' % error)
         return 3
-    problems = cancelled(before, after, room)
+    if mode == 'interrupted':
+        code, problems = interrupted(before, after, room)
+    else:
+        problems = cancelled(before, after, room)
+        code = 3 if problems else 0
     for p in problems:
         print(p)
-    return 3 if problems else 0
+    return code
 
 
 def main(argv):
-    if len(argv) == 5 and argv[1] == 'cancelled':
-        return cancelled_main(argv[2:])
+    if len(argv) == 5 and argv[1] in ('cancelled', 'interrupted'):
+        return evidence_main(argv[1], argv[2:])
     if len(argv) != 5:
         print(__doc__, file=sys.stderr)
         return 2

@@ -272,7 +272,9 @@ def scenario(app: Application, out: str):
     yield lambda: second.poll() is not None and flow.step is Step.DESTINATION and flow.source.bootables
     assert flow.source.bootables == "fake/known-os" and flow.destination is None, flow.source
     assert strings.LINK_BOOTABLES_CHECKING in toasts
-    assert win.drives_group.get_description() == strings.BOOTABLES_IMAGE.format(signer="fake/known-os")
+    about = win.drives_group.get_description()
+    assert strings.BOOTABLES_IMAGE.format(signer="fake/known-os") in about and strings.TRY_ONLY in about, about
+    assert win.save_row.get_title() == strings.TRY_TEXT.save
     shot("6-bootables-link")
     # A listing that the helper refuses: a visible notice, nothing selected.
     third = launch_again("tunaos-media-writer://build?bootables=fake%2Funknown-os")
@@ -314,11 +316,14 @@ def scenario(app: Application, out: str):
     win.image_check_button.emit("clicked")
     yield lambda: flow.step is Step.DESTINATION and win._drive_rows
     assert win.image_dialog is None and flow.source.image == "ghcr.io/fake/own-os:latest", flow.source
-    assert win.drives_group.get_description() == strings.BOOTABLES_IMAGE.format(signer="fake/own-os")
+    about = win.drives_group.get_description()
+    assert strings.BOOTABLES_IMAGE.format(signer="fake/own-os") in about and strings.TRY_ONLY in about, about
+    assert win.save_row.get_title() == strings.TRY_TEXT.save
     yield None
     shot("6-own-image-destination")
     win.confirm_erase(win.controller.drives[0])
     assert strings.ERASE_BOOTABLES.format(signer="fake/own-os") in win.confirm_dialog.get_body()
+    assert strings.TRY_ONLY in win.confirm_dialog.get_body()
     yield None
     shot("6-own-image-erase")
     win.confirm_dialog.force_close()
@@ -331,6 +336,20 @@ def scenario(app: Application, out: str):
     assert win.choose_another_button.get_visible() and not win.retry_button.get_visible()
     shot("6-own-image-changed")
     win.choose_another_button.emit("clicked")
+    # The same image to a file: no page of the job calls it an installer.
+    yield lambda: flow.step is Step.CHOOSE
+    win.show_own_image()
+    win.image_row.set_text("ghcr.io/fake/own-os")
+    win.image_check_button.emit("clicked")
+    yield lambda: flow.step is Step.DESTINATION
+    win.save_to(iso + ".own")
+    yield lambda: flow.stage is Stage.BUILDING
+    assert win.stage_label.get_label() == strings.TRY_TEXT.building
+    yield lambda: flow.step is Step.DONE
+    assert win.done_status.get_title() == strings.TRY_TEXT.done_file
+    assert strings.TRY_ONLY in win.done_status.get_description() and not win.docs_link.get_visible()
+    shot("6-own-image-done")
+    flow.start_over()
 
     # A system that is not a bootc image: picked from the list on step 1.
     yield lambda: flow.step is Step.CHOOSE
@@ -402,6 +421,7 @@ def scenario(app: Application, out: str):
     # Desktop first for TunaOS images, the product name for any other.
     titles = [row.get_title() for row in migrate.offer_rows]
     assert titles == [GLib.markup_escape_text(o.title) for o in migrate.flow.visible_offers], titles
+    assert migrate.offers_group.get_visible()
     assert any(title.startswith("TunaOS GNOME") for title in titles) and "Bluefin" in titles, titles
     # Letters while no logo loads, then the logos.
     assert len(migrate._offer_logos) == len(titles)
@@ -504,6 +524,13 @@ def scenario(app: Application, out: str):
     migrate.flow.clear_link()
     migrate.flow._changed()
     assert not migrate.linked_group.get_visible()
+    # A link puts the one proven system of a bootc host on top: no empty
+    # heading stays below it.
+    migrate.controller.open_link("dakota", "keep")
+    assert migrate.linked_group.get_visible() and not migrate.offers_group.get_visible()
+    migrate.flow.clear_link()
+    migrate.flow._changed()
+    assert migrate.offers_group.get_visible()
 
     def to_confirm():
         migrate.offer_rows[dakota].emit("activated")
@@ -628,7 +655,7 @@ def main() -> int:
                 "4-done-usb", "5-error-storage", "5-error-image-mismatch", "5-error", "5-error-details",
                 "4-done-file", "6-link-forwarded", "6-link-rejected",
                 "6-own-image", "6-own-image-refused", "6-own-image-destination", "6-own-image-erase",
-                "6-own-image-changed",
+                "6-own-image-changed", "6-own-image-done",
                 "7-start", "7-migrate-unavailable", "7-migrate-choose", "7-migrate-choose-end",
                 "7-migrate-nvidia",
                 "7-migrate-incompatible",

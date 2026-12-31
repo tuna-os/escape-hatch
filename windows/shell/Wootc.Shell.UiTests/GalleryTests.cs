@@ -301,6 +301,7 @@ public sealed class GalleryTests
                 await usb.TabTo("MigrateMode");
                 Keyboard.Type(VirtualKeyShort.DOWN);
                 await usb.WaitFor("WriteMode", element => element.AsRadioButton().IsChecked);
+                await Capture(usb, "usb-start", "ModeNext", await usb.Reach("ModeNext"));
                 await usb.Press("ModeNext");
                 await usb.WaitFor("WriterImageChoice");
                 await usb.WaitFor("WriterDriveChoice", element => element.FindAllChildren(cf => cf.ByControlType(ControlType.ListItem)).Length == 2);
@@ -386,7 +387,7 @@ public sealed class GalleryTests
             Directory.CreateDirectory(Output);
             File.WriteAllText(Path.Combine(Output, "gallery.json"), JsonSerializer.Serialize(new { source = "recorded fixtures (shell/Wootc.Shell.Gallery)", shots }, new JsonSerializerOptions { WriteIndented = true }));
         }
-        string[] screens = ["startup", "system", "apps", "account", "review", "install-confirm", "progress", "done-mok-guide", "done", "done-restart-failed", "install-failed", "writer", "writer-untested", "usb-choose", "usb-this-computer", "usb-confirm", "usb-building", "usb-writing", "usb-done", "interrupted", "manage", "manage-uninstall-confirm", "linux-window", "recovery", "startup-high-contrast"];
+        string[] screens = ["startup", "system", "apps", "account", "review", "install-confirm", "progress", "done-mok-guide", "done", "done-restart-failed", "install-failed", "writer", "writer-untested", "usb-start", "usb-choose", "usb-this-computer", "usb-confirm", "usb-building", "usb-writing", "usb-done", "interrupted", "manage", "manage-uninstall-confirm", "linux-window", "recovery", "startup-high-contrast"];
         Assert.Equal(screens, shots.Select(shot => shot.Screen));
         foreach (var shot in shots) Assert.True(new FileInfo(Path.Combine(Output, shot.File)).Length > 0);
     }

@@ -9,4 +9,9 @@ public static class SwitchStrings
     public const string KeepHelp = "The new system is the default. The old system stays, with a “Previous system” start entry.";
     public const string ReplaceName = "Switch now, replace the old system";
     public const string ReplaceHelp = "The new system is the default. The old system is removed after the files move over.";
+    public const string StartTitle = "What would you like to do?";
+    public const string MigrateMode = "Move This Computer to a New System";
+    public const string WriteMode = "Write a USB Installer";
+    public const string NotTested = "Not tested";
+    public const string Preview = "Preview";
 }

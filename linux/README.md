@@ -131,9 +131,11 @@ host's polkit agent asks for the administrator password.
 2. **Choose**: every entry of `tunaos_media_writer/data/catalog.json` with a
    `linux` platform block and no `held` field, minus the one whose
    `imageRef` is the booted image.
-   The best-proven entries come first: green on Windows, then verified on
-   macOS, then the rest. The rest are in a separate "Experimental" group at
-   the end, and each one has an "Experimental" tag. A package host sees the
+   The entries that a run from this app proved for this kind of computer
+   (bootc or package, `platforms.linux.proven`) come first. Results on Windows
+   or macOS do not count. The rest are in a separate group at the end, and
+   each one has a "Not tested" tag: no move from this app to it is proven for
+   this kind of computer. A package host sees the
    entries with `"backend": "ostree"` only: the engine has no direct route
    from a package host to composefs. On a computer with an NVIDIA card (read
    from `/sys/bus/pci/devices`), Ohio has a warning, here and on the next
@@ -244,7 +246,7 @@ put `tests/fake_host.py` first on `PATH` as `flatpak-spawn`, `pkexec`,
 
 ## Your own image
 
-"Use Your Own Image…" in the menu of the first USB step makes an installer
+"Use Your Own Image…" in the menu of the first USB step makes a USB stick
 from an image that somebody else built. The user types two things:
 
 - The image: `ghcr.io/owner/name:tag` or `quay.io/owner/name:tag`. Without a
@@ -260,6 +262,11 @@ refusal shows the helper's message and selects nothing. Then the step and the
 "Erase?" prompt say which
 repository built and signed the system. The signature shows only who built the image,
 not that it is safe or that it starts.
+
+The helper adds no installer to such an image or to a Bootables listing. For
+these two, the app says from the USB-stick step to the last page that the stick
+or file starts the system to try it and may have no installer
+(`Source.may_lack_installer`, `strings.TRY_TEXT`).
 
 `build --image REF --signed-by SIGNER` checks the signature again. If the
 signer or the digest is not the one of the first check, the app deletes the
