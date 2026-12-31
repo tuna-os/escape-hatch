@@ -28,10 +28,10 @@ COPY fisherman /usr/bin/fisherman
 # util-linux/gdisk provide blkid and partition handling; NetworkManager provides
 # nmcli for the Wi-Fi handoff. Missing any of these turns into a first-boot
 # failure on hardware, which is the most expensive place to discover a missing
-# package. podman, e2fsprogs and shadow-utils serve the bootc install backend
+# package. podman, e2fsprogs, btrfs-progs and shadow-utils serve the bootc install backend
 # (docs/adr/0001), which is off by default.
 RUN dnf install -y jq util-linux gdisk NetworkManager curl skopeo \
-        podman e2fsprogs shadow-utils && \
+        podman e2fsprogs btrfs-progs shadow-utils && \
     dnf clean all
 
 # cosign is NOT in Fedora's repositories (checked), so it is fetched as a

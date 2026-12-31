@@ -3,11 +3,11 @@ module github.com/tuna-os/iso-builder/native
 go 1.27.5
 
 require (
-	fyne.io/fyne/v2 v2.8.3
+	fyne.io/fyne/v2 v2.8.5
 	github.com/tuna-os/iso-builder/safedrives v0.0.0
-	github.com/tuna-os/tacklebox v0.2.1-0.20261230222958-723e2abf1818
-	golang.org/x/crypto v0.61.0
-	golang.org/x/net v0.64.0
+	github.com/tuna-os/tacklebox v0.2.1-0.20261231074446-f4e59cbce0c2
+	golang.org/x/crypto v0.62.0
+	golang.org/x/net v0.65.0
 )
 
 replace github.com/tuna-os/iso-builder/safedrives => ../safedrives
@@ -20,7 +20,7 @@ require (
 	github.com/clipperhouse/uax29/v2 v2.2.0 // indirect
 	github.com/davecgh/go-spew v1.1.1 // indirect
 	github.com/fsnotify/fsnotify v1.9.0 // indirect
-	github.com/fyne-io/gl-js v0.2.1-0.20260315212741-029c47fd27e8 // indirect
+	github.com/fyne-io/gl-js v0.2.1-0.20261121122654-840fe93a293a // indirect
 	github.com/fyne-io/glfw-js v0.4.0 // indirect
 	github.com/fyne-io/image v0.1.1 // indirect
 	github.com/fyne-io/oksvg v0.2.1-0.20260918172519-a9af55fa95d9 // indirect

@@ -117,7 +117,7 @@ public final class FlowController: ObservableObject {
                   listed.listing == listing, signed.image == listed.image, !signed.signedBy.isEmpty
             else { return nil }
             return .openBootables(listing: listing, displayName: listed.displayName, signedBy: signed.signedBy,
-                                  platform: platform)
+                                  platform: platform, installer: listed.installer == true)
         }
     }
 
@@ -358,7 +358,7 @@ public final class FlowController: ObservableObject {
     /// catalog changed after the link was checked. Reports it and returns
     /// true; the caller writes nothing.
     private func signerChanged(_ source: BuildSource) -> Bool {
-        guard case .bootables(_, _, let shown, _) = source, lastSignature?.signedBy != shown else { return false }
+        guard case .bootables(_, _, let shown, _, _) = source, lastSignature?.signedBy != shown else { return false }
         send(.finished(.failed(message: Strings.bootablesSignerChanged(signer: shown))))
         return true
     }

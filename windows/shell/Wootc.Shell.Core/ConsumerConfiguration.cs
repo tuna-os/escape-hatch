@@ -17,7 +17,10 @@ public sealed record ConfigurationImage(string Id, string Name, string ImageRef,
     // The boot stack: "Replace Windows" depends on it (OffersReplaceWindows).
     bool ComposeFs = false, string Bootloader = "",
     // The Bootables OWNER/ID: links and policy take it where they take Id.
-    string Listing = "")
+    string Listing = "",
+    // From the helper's `moves` (MoveListings): the Bootables name of a system
+    // that is not TunaOS, and whether its project calls it a preview. Display only.
+    string ListedName = "", bool Preview = false)
 {
     // An image without a listing is never named by an empty value.
     public bool IsNamedBy(string name) => name.Length != 0 && (name == Id || name == Listing);
@@ -220,6 +223,20 @@ public sealed class ConsumerConfiguration
         ResolveLink();
     }
 
+    // The Bootables listings arrived, possibly after the list was shown. Only
+    // how systems look changes: the selected and linked ones stay. False when
+    // nothing changed.
+    public bool ApplyMoves(IReadOnlyList<HelperMove> moves)
+    {
+        if (catalogue is null) return false;
+        var images = MoveListings.Overlay(catalogue.Images, moves);
+        if (images.SequenceEqual(catalogue.Images)) return false;
+        catalogue = catalogue with { Images = images };
+        selected = images.FirstOrDefault(image => image.Id == selected?.Id);
+        LinkedImage = images.FirstOrDefault(image => image.Id == LinkedImage?.Id);
+        return true;
+    }
+
     // A migrate link: remember the image, and resolve it to an offered image
     // once the catalogue is known. Never starts anything: the user still
     // picks, checks and confirms, and can pick another system instead.
@@ -404,7 +421,7 @@ public sealed class ConsumerConfiguration
             if (Hostname.Length != 0 && !Regex.IsMatch(Hostname, "^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$")) return "Choose a computer name with letters, digits, or hyphens.";
             if (DiskSizeGb < 20 || DiskSizeGb > 2048) return "Choose between 20 GB and 2048 GB for Linux.";
             if (DiskSizeGb < MinimumDiskSizeGb)
-                return $"{selected.Name} needs a Linux disk of at least {MinimumDiskSizeGb} GB. Choose {MinimumDiskSizeGb} GB or more.";
+                return $"{MigrateFlow.ImageTitle(selected)} needs a Linux disk of at least {MinimumDiskSizeGb} GB. Choose {MinimumDiskSizeGb} GB or more.";
             if (Encryption is not ("none" or "tpm2-luks" or "luks-passphrase")) return "Choose a supported encryption option.";
             if (Encryption == "luks-passphrase" && LuksPassphrase.Length == 0) return "Set a LUKS passphrase, or switch to TPM or no encryption.";
             if (Encryption == "luks-passphrase" && LuksPassphrase.Any(char.IsControl)) return "The LUKS passphrase must not contain control characters, such as a line break or a tab. They cannot be typed when the PC starts.";
@@ -415,13 +432,13 @@ public sealed class ConsumerConfiguration
             // run 50040009733: Bazzite's 40 GB on a C: with 23 GB free).
             bool atImageMinimum = MinimumDiskSizeGb > 20 && DiskSizeGb == MinimumDiskSizeGb;
             if (DiskSizeGb > storage.MaximumRootDiskSizeGb && !atImageMinimum) return "The selected volume does not have enough available space.";
-            if (MaximumDiskSizeGb is not int largest) return $"Checking how much working space {selected.Name} needs while it installs.";
+            if (MaximumDiskSizeGb is not int largest) return $"Checking how much working space {MigrateFlow.ImageTitle(selected)} needs while it installs.";
             long freeGb = storage.FreeBytes / (1L << 30);
             if (largest < MinimumDiskSizeGb || (FixedDiskSizeGb is int fixedSize && fixedSize > largest))
                 return FixedDiskSizeGb is int fixedGb
                     ? PolicyText.FixedDiskSizeTooLarge(storage.DriveLetter, freeGb, KeptFreeReason(), fixedGb)
                     : MinimumDiskSizeGb > 20
-                        ? $"{storage.DriveLetter}: has {freeGb} GB free. {selected.Name} needs a Linux disk of at least {MinimumDiskSizeGb} GB, and {KeptFreeReason()} has to stay free beside it. Free up at least {MinimumDiskSizeGb - largest} GB on {storage.DriveLetter}:, then try again."
+                        ? $"{storage.DriveLetter}: has {freeGb} GB free. {MigrateFlow.ImageTitle(selected)} needs a Linux disk of at least {MinimumDiskSizeGb} GB, and {KeptFreeReason()} has to stay free beside it. Free up at least {MinimumDiskSizeGb - largest} GB on {storage.DriveLetter}:, then try again."
                         : $"{storage.DriveLetter}: has {freeGb} GB free, and {KeptFreeReason()} has to stay free beside the Linux disk. Free up space first.";
             if (DiskSizeGb > largest)
                 return $"{storage.DriveLetter}: has {freeGb} GB free, and {KeptFreeReason()} has to stay free beside the Linux disk. Choose {largest} GB or less, or free up space first.";
@@ -433,7 +450,7 @@ public sealed class ConsumerConfiguration
     {
         int reserve = InstallSpaceFor(selected!, storage!)!.ReserveGb;
         return reserve > WindowsHeadroomGb
-            ? $"about {reserve} GB of working space to unpack {selected!.Name} during the install (given back when it finishes)"
+            ? $"about {reserve} GB of working space to unpack {MigrateFlow.ImageTitle(selected!)} during the install (given back when it finishes)"
             : $"the {WindowsHeadroomGb} GB Windows needs to keep working";
     }
 

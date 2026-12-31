@@ -24,12 +24,15 @@
 # The test disk then gets a GRUB built from a copy of grub.cfg that adds
 # bootsahi.backend=bootc.
 #
+# FILESYSTEM is the one that the config asks for on TUNAROOT.
+#
 # Needs root (losetup, mkfs), KVM, qemu-system-x86_64, OVMF, grub-efi-amd64-bin,
 # dosfstools, exfatprogs, gdisk, python3.
 #
 # Usage: sudo ./scripts/test-bootstrap-x86_64-boot.sh BOOTSTRAP_DIR WORK_DIR
 # Env:
 #   IMAGE           target image (default ghcr.io/tuna-os/yellowfin:gnome)
+#   FILESYSTEM      root filesystem: ext4 (default) or btrfs
 #   INSTALL_TIMEOUT seconds for the install (default 3600)
 #   BOOT_TIMEOUT    seconds for the installed system's guest agent (default 900)
 #   ACCEL           kvm (default) or tcg, for a host with no /dev/kvm (slow)
@@ -46,6 +49,7 @@ IMAGE="${IMAGE:-ghcr.io/tuna-os/yellowfin:gnome}"
 INSTALL_TIMEOUT="${INSTALL_TIMEOUT:-3600}"
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-900}"
 BACKEND="${BOOTSAHI_INSTALL_BACKEND:-fisherman}"
+FILESYSTEM="${FILESYSTEM:-ext4}"
 DISK="$WORK/mac-disk.img"
 SERIAL="$WORK/serial.log"
 QGA_SOCK="$WORK/qga.sock"
@@ -62,6 +66,10 @@ case "$BACKEND" in
 fisherman | bootc) ;;
 *) echo "unknown BOOTSAHI_INSTALL_BACKEND '$BACKEND' (use fisherman or bootc)" >&2; exit 1 ;;
 esac
+case "$FILESYSTEM" in
+ext4 | btrfs) ;;
+*) echo "unknown FILESYSTEM '$FILESYSTEM' (use ext4 or btrfs)" >&2; exit 1 ;;
+esac
 mkdir -p "$WORK"
 LOOP=""
 QEMU_PID=""
@@ -76,6 +84,48 @@ trap cleanup EXIT
 fail=0
 check() { # description expected actual
 	if [ "$2" = "$3" ]; then echo "ok: $1"; else echo "FAIL: $1 (expected '$2', got '$3')"; fail=1; fi
+}
+
+# Boot diagnostics for the job log (a root that GRUB cannot read, #952). They
+# decide nothing: call each with "|| true", so a missing file does not stop the run.
+diag_esp() { # mounted TUNAESP
+	local f seen=no
+	while IFS= read -r f; do
+		seen=yes
+		echo "---- TUNAESP/${f#"$1"/} ----"
+		cat "$f"
+		echo
+	done < <(find "$1" -type f \( -iname grub.cfg -o -iname bootuuid.cfg \) | sort)
+	[ "$seen" = yes ] || echo "no grub.cfg or bootuuid.cfg seen on TUNAESP"
+}
+# Only boot/grub and boot/grub2 count on TUNAROOT: the GRUB files of a
+# deployment (ostree/deploy/.../usr) are OS packages that GRUB does not read.
+diag_root() { # TUNAROOT device, its mount point, mounted TUNAESP
+	local d f uuid type mods says seen=no dirs=()
+	uuid=$(blkid -p -s UUID -o value "$1" || true)
+	type=$(blkid -p -s TYPE -o value "$1" || true)
+	echo "---- TUNAROOT: UUID=${uuid:-unknown} TYPE=${type:-unknown} ----"
+	if ! mountpoint -q "$2"; then
+		echo "TUNAROOT is not mounted: its GRUB files were not checked"
+		return
+	fi
+	for d in "$2/boot/grub" "$2/boot/grub2"; do
+		# A link could lead out of the mounted disk, to files of this host.
+		if [ -d "$d" ] && [ ! -L "$d" ]; then dirs+=("$d"); fi
+	done
+	if [ "${#dirs[@]}" -eq 0 ] || [ -z "$(find "${dirs[@]}" ! -type d -print -quit)" ]; then
+		echo "no GRUB files seen in boot/grub or boot/grub2 on TUNAROOT"
+		return
+	fi
+	mods=$(find "${dirs[@]}" -name btrfs.mod | while IFS= read -r f; do echo "${f#"$2"/}"; done)
+	echo "btrfs.mod in the boot GRUB directories of TUNAROOT: ${mods:-none}"
+	while IFS= read -r f; do
+		seen=yes
+		says=no
+		grep -qa btrfs "$f" && says=yes
+		echo "TUNAESP/${f#"$3"/} mentions btrfs: $says"
+	done < <(find "$3" -type f -iname grubx64.efi | sort)
+	[ "$seen" = yes ] || echo "no grubx64.efi seen on TUNAESP"
 }
 
 # ── 1. The disk ─────────────────────────────────────────────────────────────
@@ -131,8 +181,9 @@ if [ "$BACKEND" = bootc ]; then
 		"boot/grub/grub.cfg=$WORK/grub.cfg"
 fi
 jq -n --arg img "$IMAGE" --arg id "$identity" --arg iss "$issuer" \
+	--arg fs "$FILESYSTEM" \
 	--arg pw "$(openssl passwd -6 escape-hatch-e2e)" '{
-	targetImgref: $img, filesystem: "ext4", hostname: "intel-mac-e2e",
+	targetImgref: $img, filesystem: $fs, hostname: "intel-mac-e2e",
 	encryption: {type: "none"},
 	user: {username: "tuna", fullname: "Tuna E2E", password: $pw, groups: ["wheel"]},
 	cosignIdentity: $id, cosignIssuer: $iss}' >"$WORK/mnt/bootsahi/install-config.json"
@@ -301,6 +352,7 @@ for n in 3 1; do
 		if [ "$n" = 3 ]; then
 			cp "$WORK/esp-view/bootsahi/e2e-install.log" "$WORK/install.log" 2>/dev/null || true
 			cp "$WORK/esp-view/bootsahi/e2e-lsblk.txt" "$WORK/lsblk.txt" 2>/dev/null || true
+			diag_esp "$WORK/esp-view" || true
 		fi
 		umount "$WORK/esp-view"
 	fi
@@ -328,10 +380,16 @@ check "the installed loader is on TUNAESP" "yes" \
 umount "$WORK/esp-view" 2>/dev/null
 # The wootc migration helpers and the app catalog in the installed system's
 # /var (D16 and D13 on #141). Read from the disk: the confined guest agent may
-# not read /var/usrlocal. QEMU was killed, so an XFS root needs norecovery.
+# not read /var/usrlocal. QEMU was killed, so an XFS or btrfs root may need no log replay.
+check "TUNAROOT is $FILESYSTEM" "$FILESYSTEM" "$(blkid -p -s TYPE -o value "${LOOP}p5")"
 mkdir -p "$WORK/root-view"
+# btrfs calls the no-replay option rescue=nologreplay.
 mount -o ro "${LOOP}p5" "$WORK/root-view" 2>/dev/null ||
-	mount -o ro,norecovery "${LOOP}p5" "$WORK/root-view" 2>/dev/null || true
+	mount -o ro,norecovery "${LOOP}p5" "$WORK/root-view" 2>/dev/null ||
+	mount -o ro,rescue=nologreplay "${LOOP}p5" "$WORK/root-view" 2>/dev/null || true
+mount -o ro "${LOOP}p3" "$WORK/esp-view" 2>/dev/null || true
+diag_root "${LOOP}p5" "$WORK/root-view" "$WORK/esp-view" || true
+umount "$WORK/esp-view" 2>/dev/null || true
 check "no install scratch directory is left on TUNAROOT" "no" \
 	"$([ -e "$WORK/root-view/.bootsahi-scratch" ] && echo yes || echo no)"
 helpers=no catalog=no

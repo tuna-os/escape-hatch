@@ -101,6 +101,18 @@ check "bootc step runs after an earlier failure" "1" \
 check "no real-install failure is ignored" "" \
 	"$(grep -nE '^ *continue-on-error:' "$WORKFLOW" || true)"
 
+# The bootstrap image build runs copies of these two from /tmp, so it must
+# rewrite every agent file that they take from their own directory. That build
+# runs only after a merge.
+echo "==> macos-build-bootstrap-image.yml rewrites each agent path"
+image_workflow="$HERE/../../../.github/workflows/macos-build-bootstrap-image.yml"
+check "no agent path is left next to the copies" "" "$(
+	grep -ohE '\$HERE/bootsahi-agent[a-z-]*\.sh' "$HERE/test-agent.sh" "$HERE/test-agent-device.sh" |
+		sort -u | while read -r ref; do
+		grep -qF "s#\\$ref#" "$image_workflow" || echo "$ref"
+	done
+)"
+
 if [ "$fail" -ne 0 ]; then
 	echo "SKIP-GUARD TEST FAILED"
 	exit 1

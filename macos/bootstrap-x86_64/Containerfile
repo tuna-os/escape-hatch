@@ -96,7 +96,7 @@ RUN mkdir -p /out/bootsahi /out/EFI/BOOT && \
 # dracut's inst_multiple drops a missing entry with no error (the deployer
 # lost podman that way once), so assert the pieces the install needs.
 RUN for bin in bootsahi-agent fisherman podman skopeo conmon crun cosign jq sgdisk blkid \
-        partx mkfs.ext4 mkfs.xfs mkfs.vfat sfdisk wipefs chpasswd useradd chroot fstrim qemu-ga shred \
+        partx mkfs.ext4 mkfs.xfs mkfs.btrfs mkfs.vfat sfdisk wipefs chpasswd useradd chroot fstrim qemu-ga shred \
         nmcli mount umount; do \
         lsinitrd /out/bootsahi/initramfs.img | grep -qE "(bin|libexec)/${bin}( -> .*)?$" || \
             { echo "FATAL: ${bin} missing from initramfs"; exit 1; }; \

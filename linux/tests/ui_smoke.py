@@ -416,6 +416,9 @@ def scenario(app: Application, out: str):
     win.modes.set(Mode.MIGRATE)
     migrate.controller.probe()
     yield lambda: migrate.flow.step is MigrateStep.CHOOSE
+    # The helper's listings come on their own time; the fake one has a preview.
+    yield lambda: not migrate.controller.fetching_listings
+    assert [o.id for o in migrate.flow.visible_offers if o.preview] == ["aurora"]
     images = [o.image_ref for o in migrate.flow.visible_offers]
     assert fake_host.DEFAULT_BOOTED not in images and images, images
     # Desktop first for TunaOS images, the product name for any other.

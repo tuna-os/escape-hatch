@@ -25,6 +25,14 @@ installer change. But a ref **must** pass the Asahi golden-manifest harness
 before the app offers it. "Appears with no installer change" does not mean
 "appears with no verification."
 
+An install path without fisherman, the `bootc` backend
+([ADR 0001](../docs/adr/0001-replace-fisherman-recipe-path.md)), is off by
+default. It does not support xfs. On Apple silicon it takes an ext4 or btrfs
+root; run 52907753695 passed btrfs on a stand-in image, not on Apple hardware.
+On an Intel Mac it takes ext4 only: run 52895085723 (commit ea42ab9e) passed the
+install and boot with `yellowfin:gnome` in QEMU, not on Apple hardware. With
+btrfs, the installed system did not start (run 52907753695).
+
 The catalog verifies only `bonito` and `grouper`: they passed 36/36 on
 2026-07-30 and 37/37 on 2026-11-20 ([verify-asahi runs](docs/harness-results.json)). On 2026-07-30 the
 other six promoted `*-asahi` tags would have left a Mac unbootable
@@ -94,7 +102,7 @@ The project keeps two claims apart. They are easy to conflate (see #27):
 |---|---|---|
 | **"A payload boots"** | `test-payload.sh` + `test-boot-payload.sh` | The kernel, DTBs, modules, and U-Boot EFI chain work. Any asahi-capable image passes this — it proves the *packaging*, not the *product*. |
 | **"The bootstrap handoff is green"** | `test-agent.sh` + `test-agent-disk.sh` + `test-agent-install.sh` | The agent generates a valid recipe, the recipe passes real fisherman `validate`, and a real `bootc install` succeeds end-to-end (canaries on ESP / neighbour / bootstrap / target). |
-| **"The bootstrap image contains everything it needs"** | `test-bootstrap-contents.sh` | Static verification: bootsahi-agent, enabled unit, fisherman, cosign, skopeo, jq, nmcli, blkid and a non-empty `trusted-signers.json` — all present and accounted for. Also gates a negative fixture (agent removed → must fail). |
+| **"The bootstrap image contains everything it needs"** | `test-bootstrap-contents.sh` | Static verification: bootsahi-agent, enabled unit, fisherman, cosign, skopeo, jq, nmcli, blkid, mkfs.ext4, mkfs.btrfs and a non-empty `trusted-signers.json` — all present and accounted for. Also gates a negative fixture (agent removed → must fail). |
 | **"The actual bootstrap image boots"** | `test-bootstrap-boot.sh` (opt-in) | Build, package, and boot the repo's own bootstrap under qemu+U-Boot. The deepest fidelity achievable without Apple hardware. Needs aarch64 + qemu + u-boot-qemu. |
 
 Payload layout & `installer_data.json` schema modeled on

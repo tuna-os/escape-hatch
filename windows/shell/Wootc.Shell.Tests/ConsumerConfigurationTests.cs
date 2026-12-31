@@ -206,7 +206,8 @@ public sealed class ConsumerConfigurationTests
         var model = OnDrive(128, 100);
         Assert.Equal((Reference, "F"), model.PendingInstallSpace);
         Assert.Null(model.MaximumDiskSizeGb);
-        Assert.Equal("Checking how much working space Yellowfin GNOME needs while it installs.", model.FormProblem);
+        Assert.Contains("Checking how much working space", model.FormProblem);
+        Assert.Contains(MigrateFlow.ImageTitle(model.SelectedImage!), model.FormProblem);
         Assert.Throws<InvalidOperationException>(() => model.CreateDraft());
         model.ApplyInstallSpace(new(Reference, "F", 22, "registry"));
         Assert.Null(model.PendingInstallSpace);
@@ -312,7 +313,10 @@ public sealed class ConsumerConfigurationTests
         model.ApplyInstallSpace(new(Reference, "F", 29, "registry"));
         Assert.Equal(25, model.DiskSizeGb);
         model.DiskSizeGb = 30;
-        Assert.Equal("F: has 58 GB free, and about 29 GB of working space to unpack Yellowfin GNOME during the install (given back when it finishes) has to stay free beside the Linux disk. Choose 29 GB or less, or free up space first.", model.FormProblem);
+        Assert.StartsWith("F: has 58 GB free", model.FormProblem);
+        Assert.Contains("about 29 GB of working space", model.FormProblem);
+        Assert.Contains(MigrateFlow.ImageTitle(model.SelectedImage!), model.FormProblem);
+        Assert.Contains("Choose 29 GB or less", model.FormProblem);
         var small = OnDrive(40, 40);
         small.ApplyInstallSpace(new(Reference, "F", 22, "registry"));
         Assert.Equal(40, small.DiskSizeGb);
