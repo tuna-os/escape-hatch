@@ -146,6 +146,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 				if err != nil {
 					return err
 				}
+				own, err := catalogTarget(ctx, em, entry.Image, entry.DisplayName(), *platform, *baseURL)
+				if err != nil {
+					return err
+				}
+				if own != "" {
+					return build(ctx, em, stderr, own, "", *out, *workdir, *flatpaks, *baseURL, *clean)
+				}
 				return buildCustom(ctx, em, stderr, entry.Image, entry.Digest, *platform, entry.Signer, *out, *workdir, *flatpaks, *baseURL, *clean)
 			}
 			if *image == "" {
@@ -707,6 +714,30 @@ func signatureEvent(r *imagesig.Resolved) any {
 	ev := signerFields(r.Signer)
 	ev["event"], ev["image"], ev["signedDigest"], ev["platformDigest"] = "signature", r.Image, r.SignedDigest, r.PlatformDigest
 	return ev
+}
+
+// catalogTarget is the target of the TunaOS catalog that image is, or "" when
+// it is no image of that catalog. A Bootables listing of a TunaOS image is
+// built as that target: the target brings the live session and the installer.
+// It refuses an image that the catalog knows but does not offer; name is what
+// the message calls it.
+func catalogTarget(ctx context.Context, em *protocol.Emitter, image, name, platform, baseURL string) (string, error) {
+	c, err := catalog.Load(ctx, baseURL, em.Warn)
+	if err != nil {
+		return "", protocol.Wrap(protocol.KindNetwork, err, "Could not load the list of images.")
+	}
+	req := buildreq.FromForm(c, buildreq.Form{Image: image, Platform: cmp.Or(platform, imagesig.Platform)})
+	if req.CustomImage || req.Target == nil {
+		return "", nil
+	}
+	id := req.Target.Variant + ":" + req.Target.Flavor + ":" + req.Target.Platform
+	if _, held := c.WithheldNote(id); held {
+		return id, nil // build says why
+	}
+	if _, ok := c.Lookup(id); !ok {
+		return "", protocol.Errorf(protocol.KindUsage, "%s cannot be put on a USB stick yet. Choose a different system.", name)
+	}
+	return id, nil
 }
 
 // buildCustom builds an ISO from a custom image after checkImage, pinned to
