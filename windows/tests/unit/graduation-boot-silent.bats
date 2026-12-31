@@ -24,6 +24,7 @@ setup() {
     qga_linux_probe() { return 1; }
     qga_windows_probe() { return 1; }
     snapshot_serial() { :; }
+    demo_sendkeys() { :; }
     host_status_report() { echo 'VM status: running'; }
     SCREEN=same
     vm_screendump() {
@@ -51,7 +52,7 @@ wait_status() {
     # Distinct names, 5 to 10 minutes apart, and one at the timeout.
     [ "$(wc -l < "$SHOTS")" -ge 5 ]
     [ "$(cut -d' ' -f1 "$SHOTS" | sort -u | wc -l)" -eq "$(wc -l < "$SHOTS")" ]
-    awk 'NR==1{p=1000} {d=$2-p; if (d>600 || (d<300 && !/-timeout /)) exit 1; p=$2}' "$SHOTS"
+    awk 'NR==1{p=1000} {d=$2-p; if (d>600 || (d<300 && !/-(timeout|shell) /)) exit 1; p=$2}' "$SHOTS"
     grep -q '^graduation-boot-timeout ' "$SHOTS"
     grep -qx 'screen_changed=no' "$SILENT"
     grep -qx 'serial_snapshot=ok' "$SILENT"
@@ -89,4 +90,52 @@ wait_status() {
     qga_linux_probe() { :; }
     [ "$(wait_status 'Graduation boot' 2700)" = 0 ]
     [ ! -e "$SILENT" ]
+}
+
+# Run 52968101581: the initramfs refused to mount the Windows drive and threw
+# away ntfs-3g's error, so the record must ask the stuck guest for it.
+@test "a silent Graduation boot retries the mount in the debug shell and records it" {
+    demo_sendkeys() {
+        printf '%s\n' "$@" >> "$T/keys"
+        printf '$ echo wootc-probe-begin\nwootc-probe-begin\nntfs-3g says why\n' > "$PTY"
+    }
+    [ "$(wait_status 'Graduation boot' 2700)" = 1 ]
+    grep -qx 'ctrl-alt-f9' "$T/keys"
+    grep -qx 'ntfs-3g says why' "$SILENT"
+    grep -qx 'ntfs-3g says why' "$ARTIFACT_DIR/graduation-boot-probe.txt"
+    grep -q '^graduation-boot-shell ' "$SHOTS"
+    grep -qx 'screen_changed=no' "$SILENT"
+}
+
+@test "a debug shell that does not answer is named in the record" {
+    demo_sendkeys() { :; }
+    [ "$(wait_status 'Graduation boot' 2700)" = 1 ]
+    grep -q 'no output from the debug shell' "$SILENT"
+}
+
+@test "shell text becomes QEMU key names" {
+    [ "$(graduation_keys 'aB1 >/&;-.$()=|,_' | tr '\n' ' ')" = \
+        'a shift-b 1 spc shift-dot slash shift-7 semicolon minus dot shift-4 shift-9 shift-0 equal shift-backslash comma shift-minus ret ' ]
+    run graduation_keys '~'
+    [ "$status" -ne 0 ]
+}
+
+@test "after a silent Graduation boot Windows is asked what it saw" {
+    reset_vm() { echo reset >> "$T/calls"; }
+    qga_wait_windows() { echo "wait $1 ${WOOTC_WINDOWS_WAIT_REPORT:-}" >> "$T/calls"; }
+    qga_powershell() { printf '%s' "$1" > "$T/script"; printf 'Volume - C: is Dirty\r\n'; }
+    echo 'screen_changed=no' > "$SILENT"
+    graduation_windows_record reset_vm C:
+    [ "$(tr '\n' ' ' < "$T/calls")" = 'reset wait 600 info ' ]
+    grep -qF 'C:\wootc\install\linux-graduation.' "$T/script"
+    grep -qx 'Volume - C: is Dirty' "$ARTIFACT_DIR/graduation-boot-windows.txt"
+    grep -qx 'Volume - C: is Dirty' "$SILENT"
+}
+
+@test "the Graduation boot gets a debug shell in the wootc menus" {
+    qga_powershell() { printf '%s' "$1" > "$T/script"; printf 'DEBUGSHELL=fedora\r\n'; }
+    [ "$(graduation_arm_debug_shell)" = DEBUGSHELL=fedora ]
+    grep -qF 'EFI/$dir/grub.cfg' "$T/script"
+    grep -qF 'systemd.debug_shell' "$T/script"
+    grep -qF 'mountvol.exe' "$T/script"
 }

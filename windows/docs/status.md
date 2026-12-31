@@ -472,6 +472,13 @@ goes for good.
   Run 52908160158 (main, 4e4e162a) stopped before both, at the stage 3
   Graduation boot: no agent identified itself within 45 minutes. The cause is
   unknown, and both removal checks remain unproven.
+  Run 52968101581 (main) stopped at the same boot. Its six opened pictures
+  show the same screen from 7 to 45 minutes: `wootc-attach` could not mount
+  the Windows drive read-write (`ntfs3=0 ntfs-3g=yes`), and systemd then
+  waited for the root device without a limit. Why ntfs-3g refused is unknown,
+  because the initramfs discards its error. The E2E harness now asks for it
+  in a debug shell and records what Windows sees after a reset; no run has
+  tried that yet. The cancelled removal and the power loss remain unproven.
 - The app offers "Replace Windows" on every channel since that run. Before
   it takes space, it refuses the cases that no E2E has run:
   - BitLocker on C: (only the E2E cell can run it, see below);
