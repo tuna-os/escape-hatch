@@ -55,7 +55,11 @@ esac
 HARNESS = r'''
 step() { :; }
 info() { :; }
-vm_screendump() { :; }
+vm_screendump() { : > "$ARTIFACT_DIR/$1.png"; }
+capture_vm_diagnostics() {
+    { head -c 3000000 /dev/zero; echo serial-end; } > "$ARTIFACT_DIR/qemu.pty"
+    echo 'VM status: running' > "$ARTIFACT_DIR/qemu-status.txt"
+}
 product_pass() { echo "PASS $1"; }
 product_fail() { echo "FAIL $*"; }
 infra_fail() { echo "INFRA $*"; }
@@ -129,6 +133,24 @@ class SwitchKeepCheck(unittest.TestCase):
         out = self.check()
         self.assertEqual(self.passes(out), ['switch-keep-default'])
         self.assert_only_infra(out)
+
+    def assert_restart_evidence(self):
+        self.assertTrue((self.root / 'switch-keep-restart-failed.png').exists())
+        serial = (self.root / 'switch-keep-serial-tail.txt').read_bytes()
+        self.assertTrue(serial.endswith(b'serial-end\n'))
+        self.assertLessEqual(len(serial), 2 * 1024 * 1024)
+        self.assertIn('VM status', (self.root / 'switch-keep-qemu-status.txt').read_text())
+
+    def test_a_restart_with_no_new_boot_keeps_the_screen_serial_and_status(self):
+        self.put('lost-at-reboot', '')
+        self.check()
+        self.assert_restart_evidence()
+
+    def test_a_restart_into_windows_keeps_the_screen_serial_and_status(self):
+        self.put('systemctl', FAKE_SYSTEMCTL.replace('echo "$n" > "$FAKE/current"', 'echo 0000 > "$FAKE/current"'))
+        out = self.check()
+        self.assertTrue(self.records(out, 'FAIL'), out)
+        self.assert_restart_evidence()
 
     def test_a_guest_that_cannot_list_the_entries_to_arm_windows_is_not_a_product_failure(self):
         self.put('efibootmgr', '#!/bin/sh\nexit 1\n')
@@ -302,7 +324,11 @@ class SwitchKeepWiring(unittest.TestCase):
                                  '/tmp/evidence/*/switch-keep-before-restart.txt',
                                  '/tmp/evidence/*/switch-keep-after-restart.txt',
                                  '/tmp/evidence/*/switch-keep-restarted.png',
-                                 '/tmp/evidence/*/switch-keep-restarted.ppm'])
+                                 '/tmp/evidence/*/switch-keep-restarted.ppm',
+                                 '/tmp/evidence/*/switch-keep-restart-failed.png',
+                                 '/tmp/evidence/*/switch-keep-restart-failed.ppm',
+                                 '/tmp/evidence/*/switch-keep-serial-tail.txt',
+                                 '/tmp/evidence/*/switch-keep-qemu-status.txt'])
 
 
 if __name__ == '__main__':

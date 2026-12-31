@@ -19,7 +19,8 @@
 # proves nothing: the firmware's list is the evidence.
 #
 # Callers provide qga_call, qga_windows_probe, the result API, step, info,
-# vm_screendump, deadline_in, past_deadline and ARTIFACT_DIR.
+# vm_screendump, capture_vm_diagnostics, deadline_in, past_deadline and
+# ARTIFACT_DIR.
 
 # switch_keep_options_valid — no stage that needs Windows to stay the default
 # start, and no install that this check cannot restart or that installs nothing.
@@ -124,6 +125,16 @@ swk_restart() {
     return 1
 }
 
+# swk_restart_evidence — what the VM showed when the restart went wrong, before
+# anything else touches it. Small copies for the run's own artifact; the
+# workflow sanitizes them before it publishes them.
+swk_restart_evidence() {
+    vm_screendump switch-keep-restart-failed
+    capture_vm_diagnostics || true
+    tail -c 2097152 "$ARTIFACT_DIR/qemu.pty" > "$ARTIFACT_DIR/switch-keep-serial-tail.txt" 2>/dev/null || true
+    cp "$ARTIFACT_DIR/qemu-status.txt" "$ARTIFACT_DIR/switch-keep-qemu-status.txt" 2>/dev/null || true
+}
+
 # swk_default_check <reset-command> — steps 1 to 3.
 swk_default_check() {
     local reset="$1" why rc=0
@@ -155,6 +166,7 @@ swk_default_check() {
         return 0
     fi
     swk_restart "$reset" || rc=$?
+    [ "$rc" -eq 0 ] || swk_restart_evidence
     case "$rc" in
         0) ;;
         2) product_fail "Switch and keep: a restart with no BootNext started Windows"; return 0 ;;

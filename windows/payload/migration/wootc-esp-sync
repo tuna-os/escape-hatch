@@ -133,9 +133,10 @@ HAVE_KERNEL_PAIR=0
 [[ ! -f "$KERNEL" || ! -f "$INITRD" ]] || HAVE_KERNEL_PAIR=1
 
 # The loop-attach arguments must survive: without wootc.host_uuid= and
-# loop= the initramfs cannot find the root disk. Carry them from the
-# running cmdline when the source options lost them.
-for arg in $(tr ' ' '\n' < "$CMDLINE_FILE" | grep -E '^(wootc\.host_uuid=|loop=)' || true); do
+# loop= the initramfs cannot find the root disk. So must the deployer's agent
+# request and serial console, which the OS's own entry never had. Carry them
+# from the running cmdline when the source options lost them.
+for arg in $(tr ' ' '\n' < "$CMDLINE_FILE" | grep -E '^(wootc\.host_uuid=|loop=|systemd\.wants=qemu-guest-agent\.service$|console=ttyS0,)' || true); do
     case " $OPTIONS " in
         *" $arg "*) ;;
         *) OPTIONS="$OPTIONS $arg" ;;

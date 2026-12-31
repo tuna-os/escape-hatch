@@ -1389,6 +1389,10 @@ jobs:
             /tmp/evidence/*/switch-keep-after-restart.txt
             /tmp/evidence/*/switch-keep-restarted.png
             /tmp/evidence/*/switch-keep-restarted.ppm
+            /tmp/evidence/*/switch-keep-restart-failed.png
+            /tmp/evidence/*/switch-keep-restart-failed.ppm
+            /tmp/evidence/*/switch-keep-serial-tail.txt
+            /tmp/evidence/*/switch-keep-qemu-status.txt
           retention-days: 90
           if-no-files-found: warn
           # A rerun of the failed job keeps the run id.

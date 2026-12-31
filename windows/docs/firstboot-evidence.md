@@ -76,6 +76,7 @@ One exception is unproven (unit tests only, no VM run): for an install made with
 At shutdown, `wootc-esp-sync-shutdown.service` copies the new boot entry to the Windows ESP.
 It runs after ostree or bootc writes a staged deployment.
 A kernel argument change moves the ostree boot path, so the old entry on the ESP cannot boot.
+The new menu keeps two arguments that only the deployer set: the guest agent request and the serial console (unit test only, no VM run).
 The record of the ESP contents is in `/var/lib/wootc/esp-chain.json`, because all deployments share `/var`.
 Each deployment has its own `/etc`, so a record there does not show a change made at shutdown.
 
