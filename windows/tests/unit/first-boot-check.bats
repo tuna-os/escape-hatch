@@ -25,6 +25,9 @@ setup() {
     mkdir -p "$T/bin" "$HOME"
     export WOOTC_NMCLI_BIN="$T/bin/nmcli" EFIBOOTMGR="$T/bin/efibootmgr"
     export WOOTC_SYSTEMCTL_BIN="$T/bin/systemctl" WOOTC_MOUNTINFO="$T/mountinfo"
+    export WOOTC_BUSCTL_BIN="$T/bin/busctl" WOOTC_HOST="$T/host"
+    mkdir -p "$WOOTC_HOST/Users"
+    fake busctl 'printf "b true\nb true\n"'
     fake nmcli 'case "$*" in
 *connectivity*) echo full ;;
 *device*) echo wifi:connected ;;
@@ -82,6 +85,66 @@ for key in wanted:
     fake nmcli 'case "$*" in *connectivity*) echo full ;; *device*) printf "ethernet:connected\nwifi:disconnected\n" ;; esac'
     run_check
     [ "$(result network)" = "unknown network-wifi-untested" ]
+}
+
+@test "full from a disabled or unconfigured connectivity check is only a guess" {
+    for answer in 'b true\nb false\n' 'b false\nb true\n'; do
+        fake busctl "printf '$answer'"
+        run_check
+        [ "$(result network)" = "unknown network-unknown" ]
+    done
+    fake busctl 'exit 1'
+    run_check
+    [ "$(result network)" = "unknown network-unknown" ]
+}
+
+@test "a problem from a cached state does not outlive a fresh probe" {
+    fake nmcli 'case "$*" in
+"networking connectivity check") echo full ;;
+*connectivity*) echo portal ;;
+*device*) echo wifi:connected ;;
+esac'
+    run_check
+    [ "$(result network)" = "ok -" ]
+}
+
+@test "no Wi-Fi adapter is not reported as working Wi-Fi" {
+    fake nmcli 'case "$*" in *connectivity*) echo full ;; *device*) echo ethernet:connected ;; esac'
+    run_check
+    [ "$(result network)" = "unknown network-no-wifi" ]
+}
+
+@test "Wi-Fi with only a local connection is not tested by the cable" {
+    fake nmcli 'case "$*" in *connectivity*) echo full ;; *device*) printf "ethernet:connected\nwifi:connected (local only)\n" ;; esac'
+    run_check
+    [ "$(result network)" = "unknown network-wifi-untested" ]
+}
+
+# A plain restart starts Windows on a default install, so every step that
+# restarts to come back to Linux must also give the way back.
+@test "every recovery that restarts Linux gives the same way back from Windows" {
+    run_check
+    python3 -c 'import json,sys
+recovery = json.loads(sys.argv[1])["recovery"]
+ids = ("files-missing", "files-partial", "updates-failed", "updates-unknown",
+       "windows-entry-unknown")
+shared = set.intersection(*(set(recovery[key]["steps"]) for key in ids))
+assert shared, "no common way back"' "$output"
+}
+
+# With BitLocker, the drive behind "Windows drive" holds no profiles.
+@test "file steps name the Users folder only when the Windows drive has one" {
+    named() {
+        python3 -c 'import json,sys
+recovery = json.loads(sys.argv[1])["recovery"]
+print(sum(any("Users" in step for step in recovery[key]["steps"])
+          for key in ("files-missing", "files-partial", "files-unknown")))' "$output"
+    }
+    run_check
+    [ "$(named)" = 3 ]
+    rmdir "$WOOTC_HOST/Users"
+    run_check
+    [ "$(named)" = 0 ]
 }
 
 @test "a missing Windows boot entry selects its recovery step" {

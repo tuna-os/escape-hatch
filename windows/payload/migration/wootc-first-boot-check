@@ -27,10 +27,31 @@ UPDATERS = ("uupd", "bootc-fetch-apply-updates", "rpm-ostreed-automatic")
 ALWAYS = ("login", "go-back", "linux-does-not-start")
 
 
-def recovery_steps():
-    """{id: {"title", "steps"}}. No step before the last resort needs a terminal."""
+def recovery_steps(users_visible):
+    """{id: {"title", "steps"}}. No step before the last resort needs a terminal.
+
+    users_visible: the drive that "Windows drive" opens has the Users folder.
+    """
     def entry(title, *steps):
         return {"title": title, "steps": list(steps)}
+
+    # Windows stays the firmware default after the one-time boot into Linux,
+    # unless the install asked to keep Linux first. So a restart can end in
+    # either system, and the way back must be read before the restart.
+    way_back = _("A restart can start Windows instead of Linux. That is normal. To come back, "
+                 "open wootc in Windows and, on the Manage screen, choose the button that starts "
+                 "with “Restart into” (or “Continue”).")
+    to_windows = _("Save your work and restart. If a menu shows, choose “Windows”. If no menu "
+                   "shows, Windows starts by itself.")
+    if users_visible:
+        find_files = _("Open the file manager and choose “Windows drive” at the side. Look in the "
+                       "folder “Users”, then in the folder with your Windows name.")
+        also_there = _("The files are also under “Windows drive” in the file manager, in the "
+                       "folder “Users”.")
+    else:
+        find_files = also_there = _(
+            "This system cannot show your Windows folder under “Windows drive”, for example when "
+            "BitLocker encrypts the Windows drive. Start Windows to see your files there.")
 
     return {
         "network-offline": entry(
@@ -40,11 +61,18 @@ def recovery_steps():
             _("A hotel or café network can need you to open a web page and sign in first."),
             _("If no network is listed, connect a network cable or share the internet of your phone "
               "by USB, then check again.")),
+        "network-no-wifi": entry(
+            _("No Wi-Fi adapter was found"),
+            _("If this computer has no Wi-Fi, this is expected and you do not need to do "
+              "anything."),
+            _("If it has Wi-Fi, keep using the cable, or share the internet of your phone by USB, "
+              "and ask for help.")),
         "network-wifi-untested": entry(
             _("Test Wi-Fi"),
             _("You are online, but not over Wi-Fi."),
             _("Unplug the network cable, choose your Wi-Fi network in the menu in the corner of the "
-              "screen, then check again.")),
+              "screen, then check again."),
+            _("If no network is listed, plug the cable in again and ask for help.")),
         "network-unknown": entry(
             _("Test the internet yourself"),
             _("Open the web browser and visit a site that you know."),
@@ -53,44 +81,45 @@ def recovery_steps():
         "files-missing": entry(
             _("Find your files"),
             _("This check removes nothing. Do not copy, delete or reinstall anything yet."),
+            way_back,
             _("Restart the computer once, then check again."),
-            _("Open the file manager and choose “Windows drive” at the side. Look in the folder "
-              "“Users”, then in the folder with your Windows name."),
-            _("If they are not there, start Windows and look for them. In Windows, choose Shut down "
-              "before you start Linux again.")),
+            find_files,
+            _("If you do not find them, start Windows and look for them there.")),
         "files-partial": entry(
             _("Find the folders that are not connected"),
             _("A folder that you turned off in “Bring Over From Windows” is not connected, and that "
               "is expected. With BitLocker, Documents can be a copy and not connected."),
+            way_back,
             _("For any other folder, restart the computer once, then check again."),
-            _("The files are also under “Windows drive” in the file manager, in the folder “Users”.")),
+            also_there),
         "files-unknown": entry(
             _("Look at your files yourself"),
             _("Open the file manager, then open Documents and Pictures. Open a file that you know."),
-            _("If it is not there, choose “Windows drive” at the side and look in the folder "
-              "“Users”.")),
+            find_files),
         "windows-entry-missing": entry(
             _("Windows is not on the startup list"),
             _("Do not remove or erase any drive."),
-            _("Restart. A Linux menu shows for a few seconds: if it has “Windows”, choose it."),
-            _("If it does not, press your computer's boot menu key while it starts (often F12, F11, "
+            way_back,
+            to_windows,
+            _("If Windows does not start, press your computer's boot menu key while it starts (often F12, F11, "
               "F9 or Esc) and look for “Windows Boot Manager”."),
             _("If Windows is in neither place, ask for help before you change anything.")),
         "windows-entry-unknown": entry(
             _("Test that Windows still starts"),
-            _("Save your work and restart. In the menu that shows for a few seconds, choose "
-              "“Windows”."),
-            _("Restart again to come back to Linux.")),
+            way_back,
+            to_windows),
         "updates-failed": entry(
             _("The last update did not finish"),
-            _("Connect to the internet, leave the computer on for a while, then restart it and "
-              "check again."),
+            _("Connect to the internet and leave the computer on for a while."),
+            way_back,
+            _("Then restart the computer and check again."),
             _("If it fails again, you can keep using Linux. Ask for help and say that updates "
               "fail.")),
         "updates-unknown": entry(
             _("Look for updates yourself"),
             _("Connect to the internet and open the app that installs software (Software or "
               "Discover). Look at its Updates page."),
+            way_back,
             _("Or restart the computer later today and check again.")),
         "login": entry(
             _("Test your password"),
@@ -99,8 +128,7 @@ def recovery_steps():
               "screen. Your Windows files are not affected: you can go back to Windows.")),
         "go-back": entry(
             _("Go back to Windows"),
-            _("Save your work and restart the computer."),
-            _("In the menu that shows for a few seconds, choose “Windows”.")),
+            to_windows),
         "linux-does-not-start": entry(
             _("If Linux does not start"),
             _("Hold the power button until the computer is off, then turn it on."),
@@ -130,18 +158,31 @@ def check(identifier, title, status, detail, recovery=None):
             "recovery": recovery}
 
 
+def connectivity_is_probed():
+    """Without a connectivity check, NetworkManager only guesses "full" from a
+    default route."""
+    out = run("WOOTC_BUSCTL_BIN", "busctl", "get-property", "org.freedesktop.NetworkManager",
+              "/org/freedesktop/NetworkManager", "org.freedesktop.NetworkManager",
+              "ConnectivityCheckAvailable", "ConnectivityCheckEnabled")
+    return out is not None and out.split() == ["b", "true", "b", "true"]
+
+
 def network():
     def result(status, detail, recovery=None):
         return check("network", _("Internet and Wi-Fi"), status, detail, recovery)
 
-    state = (run("WOOTC_NMCLI_BIN", "nmcli", "networking", "connectivity") or "").strip()
+    # "check" asks for a new probe; without it the answer is a cached one.
+    state = (run("WOOTC_NMCLI_BIN", "nmcli", "networking", "connectivity", "check") or "").strip()
     if state in ("none", "limited", "portal"):
         return result("problem", _("This computer cannot reach the internet."), "network-offline")
     devices = run("WOOTC_NMCLI_BIN", "nmcli", "-t", "-f", "TYPE,STATE", "device")
-    if state != "full" or devices is None:
+    if state != "full" or devices is None or not connectivity_is_probed():
         return result("unknown", _("The connection could not be checked."), "network-unknown")
     wifi = [line.split(":", 1)[1] for line in devices.splitlines() if line.startswith("wifi:")]
-    if wifi and not any(value.startswith("connected") for value in wifi):
+    if not wifi:
+        return result("unknown", _("Online, but no Wi-Fi adapter was found."), "network-no-wifi")
+    # "connected (local only)" and the like do not reach the internet by Wi-Fi.
+    if "connected" not in wifi:
         return result("unknown", _("Online, but Wi-Fi is not connected, so it is not tested."),
                       "network-wifi-untested")
     return result("ok", _("This computer is online."))
@@ -245,8 +286,9 @@ def updates():
 
 
 def report():
+    host = os.environ.get("WOOTC_HOST", "/run/wootc/host")
     return {"version": 1, "checks": [network(), files(), windows_entry(), updates()],
-            "always": list(ALWAYS), "recovery": recovery_steps()}
+            "always": list(ALWAYS), "recovery": recovery_steps(os.path.isdir(os.path.join(host, "Users")))}
 
 
 def save(result):

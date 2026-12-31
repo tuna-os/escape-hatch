@@ -189,16 +189,21 @@ It works without the internet, keeps its result on your PC and sends nothing.
 - **Linux does not start:** hold the power button until the PC is off, then turn it on.
   Press your PC's boot menu key while it starts (often F12, F11, F9 or Esc) and choose **Windows Boot Manager**.
   In Windows, open wootc, choose **Read installation details**, then **Keep Windows only**.
-- **Go back to Windows:** restart. In the menu that shows for a few seconds, choose **Windows**.
+- **Go back to Windows:** restart. If a menu shows, choose **Windows**. If no menu shows, Windows starts by itself.
+- **Come back to Linux:** Windows stays the default, unless you chose to keep Linux first.
+  So each restart below can start Windows. Open wootc there and, on the Manage screen,
+  choose **Restart into &lt;distro&gt; →** (or **Continue**).
 - **No internet or Wi-Fi:** open the menu in the corner of the screen, turn Wi-Fi on and choose your network.
   A network cable, or your phone's internet shared by USB, also works.
 - **Files are missing:** do not delete or reinstall anything. Restart once.
   Then open the file manager, choose **Windows drive** and look in **Users**.
+  If there is no **Users** folder there, for example with BitLocker, start Windows to see your files.
   A folder that you turned off in **Bring Over From Windows** does not show in your home folder.
 - **Password refused:** check Caps Lock and the keyboard language on the sign-in screen.
   Your Windows files are not affected, and you can go back to Windows.
 - **Windows is not on the startup list:** do not erase any drive.
-  Try **Windows** in the Linux menu, then **Windows Boot Manager** in the boot menu of the PC.
+  Restart: Windows may start by itself, or a menu may show **Windows**.
+  If not, try **Windows Boot Manager** in the boot menu of the PC.
   If neither is there, ask for help before you change anything.
 - **Updates fail:** connect to the internet, leave the PC on for a while, restart and check again.
 
