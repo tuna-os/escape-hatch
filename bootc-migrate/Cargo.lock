@@ -211,6 +211,7 @@ dependencies = [
  "anyhow",
  "base64",
  "composefs",
+ "composefs-boot",
  "composefs-oci",
  "openssl",
  "rayon",
@@ -469,6 +470,22 @@ dependencies = [
  "zerocopy",
  "zlink-core",
  "zstd 0.14.6",
+]
+
+[[package]]
+name = "composefs-boot"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cb349c4dcc91908fc12e551a3bc30f2c34abb74b31f9e8ad1836f0406d0f6ec8"
+dependencies = [
+ "anyhow",
+ "composefs",
+ "fn-error-context",
+ "pcre2",
+ "regex-automata",
+ "rustix",
+ "thiserror",
+ "zerocopy",
 ]
 
 [[package]]
@@ -1775,6 +1792,28 @@ dependencies = [
  "redox_syscall",
  "smallvec",
  "windows-link 0.2.1",
+]
+
+[[package]]
+name = "pcre2"
+version = "0.2.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9e970b0fcce0c7ee6ef662744ff711f21ccd6f11b7cf03cd187a80e89797fc67"
+dependencies = [
+ "libc",
+ "log",
+ "pcre2-sys",
+]
+
+[[package]]
+name = "pcre2-sys"
+version = "0.2.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "18b9073c1a2549bd409bf4a32c94d903bb1a09bf845bc306ae148897fa0760a4"
+dependencies = [
+ "cc",
+ "libc",
+ "pkg-config",
 ]
 
 [[package]]

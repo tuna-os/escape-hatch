@@ -134,7 +134,7 @@ promote a row.
 | CoreMigration, LVM-on-LUKS + separate `/var` | **RED** (`main`); green on a PR branch | red on main 33891928677, green on PR 36215098705 — flaky, unproven |
 | CoreMigration, encrypted `/boot` | **UNPROVEN** | E2E layout assumes unencrypted `/boot`; no code, no cell |
 | CoreMigration, btrfs-on-LUKS, Bluefin → Dakota | **PROVEN** | gating `anaconda-btrfs+crypt` cell (#167 B3) green on nightly 51034481926 |
-| CoreMigration, btrfs-on-LUKS, Utah source | **UNPROVEN** | `utah -> utah` cell (`btrfs+crypt`) added, no `main` run yet; see "Utah OSTree → Utah composefs" below |
+| CoreMigration, btrfs-on-LUKS, Utah source | **UNPROVEN** | `utah -> utah` cell (`btrfs+crypt`) added, no green `main` run yet; see "Utah OSTree → Utah composefs" below |
 | CoreMigration, detached LUKS headers | **UNPROVEN** | no code path, no cell |
 | CoreMigration, passphrase (non-TPM2) unlock | **PROVEN** | the same B3 cell has no TPM2 key slot; the harness types the passphrase over serial. Green on nightly 51034481926 |
 | LUKS of any kind on ImageSwap / OstreeDeploy | **UNPROVEN** | no cells; both rely on `bootc switch` native behavior, which no cell exercises under encryption |
@@ -224,7 +224,8 @@ a supported migration. What would promote it, in order:
 
 The same image, converted in place by CoreMigration. The TUI offers it first
 on an OSTree Utah host. Status: **UNPROVEN** — the `utah -> utah` cell has no
-`main` run.
+green `main` run. In run 53013169552 the migrated system did not boot
+([testing.md](testing.md#e2e-run-53013169552-of-utah---utah-1115)).
 
 A local run of that cell stopped after Phase 3. It staged no deployment.
 The object-store integrity check read one composefs object with `EIO`. The
