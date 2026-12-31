@@ -233,6 +233,9 @@ for unit in $failed_units; do
         bad "unit failed: $unit"
         systemctl status --no-pager --lines 15 "$unit" 2>&1 | sed 's/^/    /'
         describe_failed_unit "$unit"
+        # Where the host name came from: a branding check reads it (#912).
+        echo "    hostname: $(hostname 2>&1); /etc/hostname: $(cat /etc/hostname 2>&1)"
+        journalctl -b --no-pager -o short-monotonic 2>/dev/null | grep -iE 'host ?name' | head -20 | sed 's/^/      /' || true
     fi
 done
 [ "$unexpected" = 0 ] && ok "no unexpected failed units"
@@ -421,6 +424,11 @@ if command -v getenforce >/dev/null 2>&1 && [ "$(getenforce 2>/dev/null)" = Enfo
         echo "$new_mislabeled" | grep '^/etc/' | head -5 | while IFS= read -r path; do
             ls -ldZ --time-style=full-iso "$path" 2>&1 | sed 's/^/    written: /'
         done || true
+        # Which unit writes the foomatic hashes (#912).
+        if echo "$new_mislabeled" | grep -q '^/etc/foomatic/'; then
+            grep -rl foomatic /usr/lib/systemd/system /etc/systemd/system 2>/dev/null | sed 's/^/    foomatic unit: /'
+            journalctl -b --no-pager -o short-precise 2>/dev/null | grep -i foomatic | head -20 | sed 's/^/    foomatic journal: /' || true
+        fi
         # A home directory the policy maps to default_t means the policy's
         # /var/home -> /home equivalence (file_contexts.subs*) or its home
         # contexts (file_contexts.homedirs) did not survive the /etc merge.

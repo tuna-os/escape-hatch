@@ -430,6 +430,34 @@ The floor prevents unintended drops in test coverage. Run `just coverage` locall
 E2E workflows write failure summaries to `$GITHUB_STEP_SUMMARY`.
 The summary contains the last phase banner, failed assertions, and log tails.
 
+### E2E run of 2026-12-31 (#912)
+
+Run 52891277110 on `main` (head 06a61fb2, dispatch) passed, and 12 non-gating
+cells failed. The causes below come from the logs of those 12 cells. "Inference"
+marks what the log does not show directly. **Each fix is unproven until the cell
+runs with KVM on `main`.** Each cell stays `allow_failure`.
+
+| Cell | Kind | Cause | Log line | State |
+|---|---|---|---|---|
+| `bluefin -> openSUSE Tumbleweed (ostree re-base)` | product bug (inference) | The target's `/etc/ssl` links into `/var/lib/ca-certificates`. The move carries the source's `/var`, so the CA store is missing. That `ca-certificates-setup.service` of openSUSE did not run is also an inference | `pinging container registry ghcr.io: Get "https://ghcr.io/v2/": tls: failed to verify certificate: x509: certificate signed by unknown authority` | fix, unproven: `bootc-migrate-ca-store.service` builds the store |
+| `bluefin -> openSUSE Tumbleweed (composefs)` | product bug (inference) | As above | The same `x509` line. Also `skipped 3 path(s) under ssl/certs: a symlink in the target's /etc, not a directory` | fix, unproven |
+| `bluefin -> Debian (composefs)` | not classified | The health check and the upgrade check passed. The log stops in the dry run on the composefs host. The harness lost its output and its `FAIL` line inside `$( )`, which is a harness fault, but the reason the dry run failed is missing | `=== Verifying composefs is accepted as a migration source ===`, then `Terminating QEMU (PID: 30817)...` | output fix, unproven: the next run prints the dry run. Cause not fixed |
+| `bluefin -> Ubuntu (composefs)` | not classified | The new system has no working resolver. The log does not show `/etc/resolv.conf` or the state of `systemd-resolved` on the target | `dial tcp: lookup ghcr.io on [::1]:53: read udp [::1]:50785->[::1]:53: read: connection refused` | not fixed. A failed upgrade check now prints the resolver and the CA store |
+| `dakota -> fedora-bootc boot transaction recovery after ESP wipe` | harness fault | The harness enables `sshd.service` on the base, beside its own `e2e-sshd.socket` on port 22. The recovered source boots both | `sshd[910]: error: Bind to port 22 on 0.0.0.0 failed: Address already in use.` | fix, unproven: the cell disables `sshd.service` on the source |
+| `tunaOS albacore gnome -> niri` | harness fault | The timer masks that the harness makes had `etc_t` on the source, before the move | `lrwxrwxrwx. 1 root root system_u:object_r:etc_t:s0 9 Dec 31 06:46 /etc/systemd/system/uupd.timer -> /dev/null` | fix, unproven: the harness runs `restorecon` on the masks |
+| `tunaOS albacore xfce -> gnome` | image fault (inference) | A target process wrote the file 8 s after the boot, with a label that the policy does not give it. The writer is not in the log | `booted at: 2026-12-31 07:03:30`, `written: ... etc_runtime_t:s0 0 2026-12-31 07:03:38 ... /etc/foomatic/hashes.d/hashes.new` | not fixed, not allowed. The health check now prints the foomatic units and journal |
+| `tunaOS marlin gnome -> utah (ImageSwap)` | not classified | The pull of the image config ended early. A network or registry fault is an inference | `Failed to pull config Descriptor ...: unexpected EOF reading tar entry` | not fixed. A failed swap now prints disk space and the journal |
+| `tunaOS marlin gnome -> utah (OstreeInstall)` | harness fault | The check ran `efibootmgr` on the Arch source, which has none. The tool armed the entry | `bash: line 7: efibootmgr: command not found`, `[boot-txn] committed: BootNext=Boot0007` | fix, unproven: the check reads the EFI variables |
+| `utah -> utah (btrfs on LUKS)` | product bug | The initrd rebuild writes a second initrd, and the 512 MiB ESP has no room for it | `initrd.tmp': No space left on device`, `... 230 MiB; the initrd was 256 MiB before the rebuild` | not fixed: it needs a design change |
+| `dakota -> utah (ImageSwap)`, SELinux denials | product bug | Services read `/var` before the first-boot relabel ended | `avc:  denied  { getattr } for  pid=713 comm="systemd-modules" path="/var" ... tcontext=system_u:object_r:unlabeled_t:s0` | not fixed |
+| `dakota -> utah (ImageSwap)`, `/etc` label | image fault (inference) | A file written after the boot, as in `xfce -> gnome`. The writer is not in the log | `written: ... etc_runtime_t:s0 0 2026-12-31 07:09:22 ... /etc/foomatic/hashes.d/hashes.foomatic-opt-update` | not fixed, not allowed. New diagnostics as above |
+| `utah -> ohio (btrfs on LUKS)` | harness fault (inference) | The guest took a host name from the network of the runner, and the branding check of the target wants `ohio`. The log does not show where the name came from | `FAIL: [hostname] hostname 'ip-10-0-2-15.ec2.internal', want 'ohio'` | not fixed. A failed unit now prints the host name sources |
+
+These formerly failing cells did not fail in this run: `dakota -> fedora-bootc
+(OstreeInstall)`, `dakota -> utah (OstreeInstall)` and `dakota -> fedora-bootc
+boot transaction resume before BootNext`. One or two green runs do not promote a
+cell.
+
 ### E2E runs of 2026-12-28 and 2026-12-29 (#899)
 
 All three runs were on `main`. The symptoms below come from the job annotations,
@@ -447,6 +475,9 @@ GitHub API reports.
 The scheduled run takes only an alternate-night half of the matrix: 23 jobs with
 `plan`, against 46 in a dispatch. A cell that is absent from 52368262120 may not
 have run there.
+
+The [run of 2026-12-31](#e2e-run-of-2026-12-31-912) replaces the causes and fix
+states below for the cells that it lists.
 
 | Cell | Failed in | Gating | Symptom | Kind and cause |
 |---|---|---|---|---|

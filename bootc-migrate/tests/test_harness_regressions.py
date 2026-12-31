@@ -102,6 +102,87 @@ app_way_back() {
             )
             return result.returncode, calls.read_text()
 
+    def test_the_updater_masks_get_the_label_the_policy_gives_them(self):
+        # #912: albacore:gnome's systemctl left the masks etc_t, and the move
+        # carried that label into the health check (run 52891277110).
+        start = HARNESS.index("hold_timed_updaters() {")
+        function = HARNESS[start : HARNESS.index("\n}\n", start) + 3]
+        stubs = 'ssh() { printf "%s\\n" "${@: -1}"; }\nSSH_OPTS=; IS_PACKAGE_INSTALL=false\n'
+        out = subprocess.run(
+            ["bash", "-c", stubs + function + "hold_timed_updaters"],
+            check=True, capture_output=True, text=True,
+        ).stdout
+        self.assertIn("restorecon", out)
+        self.assertLess(out.index("systemctl mask"), out.index("restorecon"))
+
+    def test_the_boot_transaction_is_checked_without_efibootmgr(self):
+        # #912: the check runs on the source, and marlin ships no efibootmgr.
+        start = HARNESS.index("<<'BOOTTXNASSERT'\n") + len("<<'BOOTTXNASSERT'\n")
+        script = HARNESS[start : HARNESS.index("\nBOOTTXNASSERT\n", start)]
+        guid = "8be4df61-93ca-11d2-aa0d-00e098032b8c"
+        for next_entry, code in ((7, 0), (8, 1)):
+            with self.subTest(next_entry), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "journal").write_text("{}")
+                (root / f"BootNext-{guid}").write_bytes(bytes([7, 0, 0, 0, next_entry, 0]))
+                (root / f"BootOrder-{guid}").write_bytes(bytes([7, 0, 0, 0, 8, 0, 7, 0]))
+                body = script.replace("/var/lib/bootc-rebase/boot-transaction.json", str(root / "journal"))
+                body = body.replace("/sys/firmware/efi/efivars", directory)
+                stubs = (
+                    "efibootmgr() { echo 'efibootmgr: command not found' >&2; return 127; }\n"
+                    'jq() { case "$2" in .phase) echo committed;; .target_entry) echo 0007;; *) echo 0008;; esac; }\n'
+                )
+                run = subprocess.run(["bash", "-c", stubs + body], capture_output=True, text=True)
+                self.assertEqual(run.returncode, code, run.stdout + run.stderr)
+
+    def test_the_wiped_esp_cell_leaves_port_22_to_the_harness_socket(self):
+        # #912: the recovered source booted sshd.service beside e2e-sshd.socket.
+        start = HARNESS.index('    FAULT_ENV=""\n')
+        block = HARNESS[start : HARNESS.index("    set +e\n", start)]
+        stubs = 'ssh() { printf "%s\\n" "${@: -1}"; }\nSSH_OPTS=\n'
+        for fault, wanted in (("after-esp-wipe", True), ("before-arm", False), ("", False)):
+            with self.subTest(fault):
+                out = subprocess.run(
+                    ["bash", "-c", stubs + block + ":"],
+                    env={**os.environ, "E2E_BOOT_TXN_FAULT": fault},
+                    check=True, capture_output=True, text=True,
+                ).stdout
+                self.assertEqual("systemctl disable sshd.service" in out, wanted)
+
+    def test_a_failed_upgrade_check_shows_the_resolver_and_ca_store(self):
+        start = HARNESS.index("assert_follows_target_tag() {")
+        function = HARNESS[start : HARNESS.index("\n}\n", start) + 3]
+        stubs = r"""
+set -euo pipefail
+SSH_OPTS=; VM_TARGET_IMAGE=img
+ssh() {
+    case "${@: -1}" in
+        "bootc status --json") echo '{}' ;;
+        "bootc upgrade --check") return 1 ;;
+        *) printf '%s\n' "${@: -1}" ;;
+    esac
+}
+jq() { echo img; }
+"""
+        run = subprocess.run(
+            ["bash", "-c", stubs + function + "assert_follows_target_tag"],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(run.returncode, 1)
+        for wanted in ("/etc/resolv.conf", "systemd-resolved", "/var/lib/ca-certificates"):
+            self.assertIn(wanted, run.stdout)
+
+    def test_a_failed_dry_run_on_a_composefs_host_shows_its_output(self):
+        # #912: the output and the FAIL line stayed inside $( ), so the Debian
+        # cell ended with no message at all (run 52891277110).
+        start = HARNESS.index("CFS_SRC=$(ssh")
+        block = HARNESS[start : HARNESS.index('echo "$CFS_SRC" | sed \'s/^/  /\'\n\n', start)]
+        stubs = "set -euo pipefail\nSSH_OPTS=; SIGNATURE_ENV=; TARGET_IMAGE=x\nssh() { echo 'Error: boom'; return 1; }\n"
+        run = subprocess.run(["bash", "-c", stubs + block], capture_output=True, text=True)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("Error: boom", run.stdout)
+        self.assertIn("FAIL:", run.stdout)
+
     def test_a_composefs_move_goes_back_through_the_app(self):
         start = HARNESS.index("\ndone\n", HARNESS.index('ROLLBACK_BOOTORDER="$FEDORA')) + 6
         end = HARNESS.index("\nsleep 3\n", start)
@@ -1066,7 +1147,7 @@ journalctl() {{ cat "$STUB/journal"; }}
                 Path(directory, "run/lsm/ipc").chmod(0o750)
             Path(directory, "journal").write_text(journal)
             result = subprocess.run(
-                ["bash", "-c", stubs + block],
+                ["bash", "-c", stubs + block + ":"],
                 env={**os.environ, "STUB": directory},
                 capture_output=True,
                 text=True,
