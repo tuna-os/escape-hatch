@@ -242,7 +242,7 @@ private extension FlowState {
             return Strings.sourceLabel(
                 desktop: catalog?.desktops.first { $0.id == target.desktop }?.label ?? target.desktop,
                 base: catalog?.bases.first { $0.id == target.base }?.label ?? target.base)
-        case .bootables(_, let displayName, _, _)?:
+        case .bootables(_, let displayName, _, _, _)?:
             return displayName
         case .system(let system)?:
             return system.name
@@ -279,7 +279,7 @@ private struct WriteDestinationView: View {
         switch state.source {
         case .cell(_, let ref, let digest)?:
             return Strings.cellImage(digest.isEmpty ? ref : digest)
-        case .bootables(_, _, let signedBy, _)?:
+        case .bootables(_, _, let signedBy, _, _)?:
             return Strings.bootablesImage(signer: signedBy)
         case .system(let system)?:
             return [Strings.systemSource(name: system.name, from: system.from), Strings.systemChecksum, system.note]
@@ -296,7 +296,7 @@ private struct WriteDestinationView: View {
         switch state.source {
         case .target(let target)?, .cell(let target, _, _)?:
             return "\(label) · \(Strings.platformLabel(target.platform))"
-        case .bootables(_, _, _, let platform?)? where platform == "linux/arm64":
+        case .bootables(_, _, _, let platform?, _)? where platform == "linux/arm64":
             return "\(label) · \(Strings.platformLabel(platform))"
         default:
             return label
@@ -384,7 +384,7 @@ private struct WriteDestinationView: View {
         if state.isUntestedSource { parts.insert(Strings.untestedWarning, at: 0) }
         switch state.source {
         case .system(let system)?: parts.append(Strings.systemSource(name: system.name, from: system.from))
-        case .bootables(_, _, let signer, _)?: parts.append(Strings.bootablesImage(signer: signer))
+        case .bootables(_, _, let signer, _, _)?: parts.append(Strings.bootablesImage(signer: signer))
         default: break
         }
         if !medium.note.isEmpty { parts.append(medium.note) }
