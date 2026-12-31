@@ -107,6 +107,17 @@ bootc_run_install() {  # <target>
     timeout "${WOOTC_BOOTC_INSTALL_TIMEOUT:-3600}" podman "${run[@]}" "$IMAGE" bootc "${args[@]}"
 }
 
+# The reference that the installed system boots, for the first-boot evidence.
+# This path gives bootc SOURCE_IMAGE as the target reference, also when it
+# installs a derived local IMAGE. fisherman keeps the name of IMAGE.
+installed_image_ref() {
+    if [[ "$INSTALL_BACKEND" == bootc ]]; then
+        printf '%s\n' "$SOURCE_IMAGE"
+    else
+        printf '%s\n' "$IMAGE"
+    fi
+}
+
 # The wheel account, with the image's own useradd and chpasswd in a chroot.
 bootc_create_user() {  # <deployment> <stateroot var>
     local deploy="$1" var="$2" ids home

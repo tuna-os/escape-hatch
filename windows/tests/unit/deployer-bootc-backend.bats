@@ -320,6 +320,28 @@ type=linux, name="root"' ]
     [[ "$output" == *"Mars/Olympus"* ]]
 }
 
+# recorded_ref <backend> — what deploy.sh writes to installed-image-ref, which
+# first boot compares with the reference that the system boots.
+recorded_ref() {
+    mkdir -p "$T/root/etc/wootc"
+    INSTALL_BACKEND="$1" DEPLOY_ROOT="$T/root" bash -c '
+        set -Eeuo pipefail
+        source "$LIB"
+        eval "$(grep "etc/wootc/installed-image-ref\"\$" "$1")"
+    ' _ "$DEPLOY"
+    cat "$T/root/etc/wootc/installed-image-ref"
+}
+
+@test "first boot expects the reference that bootc made the system boot" {
+    export IMAGE=localhost/wootc-ntfs-injected:latest
+    install_bootc
+    [ "$status" -eq 0 ]
+    grep -qF -- "--target-imgref $SOURCE_IMAGE " "$CALLS"
+    [ "$(recorded_ref bootc)" = "$SOURCE_IMAGE" ]
+    # fisherman makes the system boot the image it was given.
+    [ "$(recorded_ref fisherman)" = "$IMAGE" ]
+}
+
 @test "the password hash is in no argv and no log" {
     install_bootc
     [ "$status" -eq 0 ]

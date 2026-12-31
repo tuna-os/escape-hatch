@@ -3242,11 +3242,11 @@ QGAEOF
     install -m755 /usr/bin/wootc-ntfs-state-write \
         "$DEPLOY_ROOT/var/usrlocal/bin/wootc-ntfs-state-write"
 
-    # Bind boot evidence to the reference the installed system boots. This can be
-    # a local NTFS-injected derivative; the selected registry source remains
+    # Bind boot evidence to the reference the installed system boots. With
+    # fisherman this can be a local NTFS-injected derivative; the selected registry source remains
     # separate in host-esp.conf for Windows's installation-plan cross-check.
     mkdir -p "$DEPLOY_ROOT/etc/wootc"
-    printf '%s\n' "$IMAGE" > "$DEPLOY_ROOT/etc/wootc/installed-image-ref"
+    installed_image_ref > "$DEPLOY_ROOT/etc/wootc/installed-image-ref"
     # Only a verified offline bundle has a digest to carry over.
     if [[ "$WOOTC_OFFLINE" == 1 ]]; then
         wootc_record_installed_digest /mnt/verify "$DEPLOY_ROOT" \
