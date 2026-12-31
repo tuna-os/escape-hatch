@@ -413,7 +413,7 @@ pub fn parse_booted_deployment_root(admin_status_stdout: &str) -> Result<PathBuf
 /// Physical `/var` shared by every deployment in `deployment_root`'s
 /// stateroot. An OSTree deployment root does not contain its own `/var`;
 /// prepare-root bind-mounts `<stateroot>/var` there at boot.
-fn shared_var_dir(deployment_root: &Path) -> Result<PathBuf> {
+pub(crate) fn shared_var_dir(deployment_root: &Path) -> Result<PathBuf> {
     let deploy_dir = deployment_root
         .parent()
         .context("deployment root has no parent deploy directory")?;

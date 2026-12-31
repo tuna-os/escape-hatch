@@ -463,7 +463,7 @@ hold_timed_updaters() {
     ssh $SSH_OPTS root@localhost '
         systemctl mask uupd.timer fwupd-refresh.timer
         systemctl stop uupd.timer uupd.service fwupd-refresh.timer fwupd-refresh.service 2>/dev/null
-        ls -l /etc/systemd/system/uupd.timer /etc/systemd/system/fwupd-refresh.timer' \
+        ls -lZ /etc/systemd/system/uupd.timer /etc/systemd/system/fwupd-refresh.timer' \
         2>&1 | sed 's/^/[updaters] /' || true
     if [ "$IS_PACKAGE_INSTALL" = true ]; then
         # Who owns the user's ~/.config before the migration: on the target
@@ -2886,7 +2886,7 @@ STATEROOT=$(echo "$DEPLOY_LINE" | awk '{print $1}')
 CKSUM_SERIAL=$(echo "$DEPLOY_LINE" | awk '{print $2}')
 DEPLOY_ROOT="/ostree/deploy/${STATEROOT}/deploy/${CKSUM_SERIAL}"
 DEPLOY_ETC="${DEPLOY_ROOT}/etc"
-test -f "$DEPLOY_ROOT/bootc-migrate-cross-family-report.json" \
+test -f "/ostree/deploy/${STATEROOT}/var/lib/bootc-rebase/bootc-migrate-cross-family-report.json" \
     || { echo "FAIL: cross-family report missing after finalization"; exit 1; }
 # The target default wins; the source edit is beside it.
 grep -q "e2e cross-family edit" "$DEPLOY_ETC/default/useradd" \
@@ -3624,8 +3624,9 @@ RECOVERYASSERT
             done
             [ "$FAULT_BOOT_OK" = yes ] || { echo "FAIL: recovered composefs boot did not return"; exit 1; }
             assert_boot_id_changed "$PRE_FAULT_RECOVERY_BOOT_ID" "boot transaction recovery reboot"
-            ssh $SSH_OPTS root@localhost "grep -qE '(^| )composefs=' /proc/cmdline" || {
-                echo "FAIL: recovered boot did not return to composefs"; exit 1; }
+            RECOVERY_CMDLINE=$(ssh $SSH_OPTS root@localhost "cat /proc/cmdline")
+            echo "$RECOVERY_CMDLINE" | grep -qE "$CFS_KARG_RE" || {
+                echo "FAIL: recovered boot did not return to composefs (cmdline: $RECOVERY_CMDLINE)"; exit 1; }
             assert_system_healthy "boot transaction recovery"
             step "=== composefs-to-ostree fault recovery PASSED ==="
             exit 0

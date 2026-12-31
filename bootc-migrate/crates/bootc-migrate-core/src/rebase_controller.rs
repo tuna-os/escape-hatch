@@ -59,13 +59,13 @@ fn cross_family_remap_plan(staged_root: &Path, target_vendor_etc: &Path) -> rema
 }
 
 fn write_cross_family_report(
-    staged_root: &Path,
+    report_dir: &Path,
     report: cross_family::CrossFamilyReport,
 ) -> Result<()> {
-    let remap_report = staged_root.join("bootc-migrate-remap-report.json");
+    let remap_report = report_dir.join("bootc-migrate-remap-report.json");
     std::fs::write(&remap_report, report.remap.to_json())
         .with_context(|| format!("failed to write {}", remap_report.display()))?;
-    let report_path = staged_root.join(cross_family::REPORT_FILE);
+    let report_path = report_dir.join(cross_family::REPORT_FILE);
     std::fs::write(
         &report_path,
         serde_json::to_string_pretty(&report).expect("CrossFamilyReport serialization cannot fail"),
@@ -73,6 +73,19 @@ fn write_cross_family_report(
     .with_context(|| format!("failed to write {}", report_path.display()))?;
     println!("Cross-family report written to {}", report_path.display());
     Ok(())
+}
+
+/// The OstreeDeploy route writes its reports after finalization, when ostree
+/// has made the deployment root immutable. They go to the stateroot's `/var`,
+/// as on the OstreeInstall route.
+fn write_ostree_cross_family_report(
+    staged_root: &Path,
+    report: cross_family::CrossFamilyReport,
+) -> Result<()> {
+    let report_dir = cross_base::shared_var_dir(staged_root)?.join("lib/bootc-rebase");
+    std::fs::create_dir_all(&report_dir)
+        .with_context(|| format!("failed to create {}", report_dir.display()))?;
+    write_cross_family_report(&report_dir, report)
 }
 
 /// Best-effort SELinux labels for first-boot units, their wants links,
@@ -771,6 +784,31 @@ fn apply_cross_family_image_swap_policy(
     )
 }
 
+/// Schedule the cross-family `/.autorelabel`, then finalize, and return whether
+/// the marker was scheduled. Finalization leaves the deployment root immutable,
+/// so the marker cannot be written after it (#912).
+fn relabel_then_finalize(
+    schedule: impl FnOnce() -> Result<bool>,
+    finalize: impl FnOnce() -> Result<()>,
+) -> Result<bool> {
+    let relabel_scheduled = match schedule() {
+        Ok(true) => {
+            println!(
+                "SELinux policy type changed for the cross-family target; \
+                 scheduled /.autorelabel in the staged deployment."
+            );
+            true
+        }
+        Ok(false) => false,
+        Err(e) => {
+            eprintln!("Warning: failed to check SELinux policy compatibility: {e:#}");
+            false
+        }
+    };
+    finalize()?;
+    Ok(relabel_scheduled)
+}
+
 /// Apply the cross-family policy after OSTree finalization has completed the
 /// native merge. Re-running the policy before finalization is unsafe: the
 /// finalization service can recreate `/etc` from the live tree afterwards.
@@ -778,6 +816,7 @@ fn apply_cross_family_ostree_policy(
     staged_root: &Path,
     booted_root: &Path,
     plan: &cross_family::CrossFamilyPlan,
+    relabel_scheduled: bool,
 ) -> Result<()> {
     let source_defaults = source_vendor_etc_dir(booted_root);
     let target_defaults = target_vendor_etc_dir(staged_root);
@@ -799,21 +838,7 @@ fn apply_cross_family_ostree_policy(
         );
     }
 
-    let relabel_scheduled = match selinux::check_and_schedule_autorelabel(staged_root) {
-        Ok(true) => {
-            println!(
-                "SELinux policy type changed for the cross-family target; \
-                 scheduled /.autorelabel in the staged deployment."
-            );
-            true
-        }
-        Ok(false) => false,
-        Err(e) => {
-            eprintln!("Warning: failed to check SELinux policy compatibility: {e:#}");
-            false
-        }
-    };
-    write_cross_family_report(
+    write_ostree_cross_family_report(
         staged_root,
         cross_family::CrossFamilyReport {
             host: plan.host.clone(),
@@ -1360,8 +1385,13 @@ impl OstreeDeployConfig<'_> {
         if let Some(plan) = &cross_family_plan {
             // libostree performs its native /etc merge while finalizing. The
             // cross-family policy must see that result and run afterwards.
-            finalize_staged_now()?;
-            apply_cross_family_ostree_policy(&staged_root, &booted_root, plan)?;
+            // The relabel marker goes into the deployment root, so it has to
+            // be written before that.
+            let relabel_scheduled = relabel_then_finalize(
+                || selinux::check_and_schedule_autorelabel(&staged_root),
+                finalize_staged_now,
+            )?;
+            apply_cross_family_ostree_policy(&staged_root, &booted_root, plan, relabel_scheduled)?;
         } else {
             if let Some(plan) = cross_base_verdict.plan() {
                 cross_base::apply_cross_base_remap(&staged_root, plan)?;
@@ -1437,6 +1467,60 @@ fn is_same_lineage(cross_base: &CrossBaseVerdict, cross_family: Option<&CrossFam
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cross_family_autorelabel_is_scheduled_before_finalization() {
+        // The finalized root refuses the marker, as on a real system (#912).
+        let finalized = std::cell::Cell::new(false);
+        let scheduled = relabel_then_finalize(
+            || {
+                anyhow::ensure!(!finalized.get(), "Operation not permitted");
+                Ok(true)
+            },
+            || {
+                finalized.set(true);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(scheduled);
+        assert!(finalized.get());
+    }
+
+    /// #912: ostree marks a finalized deployment root immutable, and the
+    /// OstreeDeploy reports are written after finalization. They must go to
+    /// the stateroot's /var.
+    #[test]
+    fn ostree_cross_family_reports_stay_out_of_the_deployment_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let stateroot = tmp.path().join("ostree/deploy/default");
+        let staged_root = stateroot.join("deploy/abc.0");
+        std::fs::create_dir_all(&staged_root).unwrap();
+        let base = || scan::BaseInfo {
+            id: "os".to_string(),
+            id_like: None,
+            version_id: None,
+            pkg_family: None,
+        };
+        let report = cross_family::CrossFamilyReport {
+            host: base(),
+            target: base(),
+            etc: Default::default(),
+            remap: Default::default(),
+            rechowned_now: 0,
+            var_remap_deferred: false,
+            relabel_scheduled: false,
+            firstboot_unit_installed: false,
+            flatpak_preinstalls_kept: Vec::new(),
+        };
+
+        write_ostree_cross_family_report(&staged_root, report).unwrap();
+
+        assert_eq!(std::fs::read_dir(&staged_root).unwrap().count(), 0);
+        let state = stateroot.join("var/lib/bootc-rebase");
+        assert!(state.join(cross_family::REPORT_FILE).is_file());
+        assert!(state.join("bootc-migrate-remap-report.json").is_file());
+    }
+
     /// #531: only a checked, shared lineage gets the target's missing
     /// accounts. The files show that the step ran, not only the decision.
     #[test]
