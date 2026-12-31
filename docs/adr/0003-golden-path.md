@@ -1,0 +1,90 @@
+# ADR 0003: one golden path gates what we tell newcomers
+
+- Status: accepted, gate not passed (2026-12-31)
+- Issue: [#1127](https://github.com/tuna-os/escape-hatch/issues/1127), epic
+  [#1138](https://github.com/tuna-os/escape-hatch/issues/1138)
+- Results: [support matrix](../support-matrix.md)
+
+## Context
+
+The apps offer many systems and paths. No path has a full record on real
+hardware. A newcomer cannot tell which one is safe.
+
+## Decision
+
+### Featured desktop
+
+The featured desktop is `bonito-gnome` (TunaOS GNOME, Fedora base). The image is
+`ghcr.io/tuna-os/bonito:gnome`. It has these results, and none is proof on real
+hardware:
+
+- Windows: `green` in the catalog
+  ([run](https://github.com/tuna-os/wootc/actions/runs/44678870578)).
+- Linux, package host: moves from the app
+  ([52837887212](https://github.com/tuna-os/escape-hatch/actions/runs/52837887212),
+  [52837909269](https://github.com/tuna-os/escape-hatch/actions/runs/52837909269)).
+- macOS arm64: the `gnome-asahi` image is `verified`
+  ([run](https://github.com/tuna-os/tunaOS/actions/runs/44667755150)). This is
+  not an install from a USB stick.
+
+[#975](https://github.com/tuna-os/escape-hatch/issues/975): after a move, the
+firmware entry was still named Fedora. The
+[changelog](../../bootc-migrate/CHANGELOG.md) lists a fix for package hosts. No
+run on real hardware checked it.
+
+### Paths
+
+| Path | What it is | Go-back |
+|---|---|---|
+| Windows, switch and keep | Move with the Windows app and keep Windows. The app offers "Try first"; it does not yet offer "Switch now, keep" ([migrators](../migrators.md)). | Windows starts again. |
+| Linux, switch and keep: package host | Move a package-managed system with the Linux app and keep it. | "Go back" in the app. |
+| Linux, switch and keep: bootc host | Move a bootc system with the Linux app and keep it. | The previous entry in the boot menu. For a move from ostree to ostree, as to `bonito-gnome`, the app shows no "Go back". |
+| macOS, USB stick | Make a stick with the macOS app, then install from it. | The system that the computer had before starts again. |
+
+A pass on one kind of Linux host does not count for the other.
+
+A stick made on macOS holds the x86_64 build for an Intel or AMD PC, or the
+arm64 build for an ARM PC. It does not start a Mac with Apple silicon. It is not
+tested on Intel Macs.
+
+Every other desktop, system and path is not recommended to newcomers until it
+passes the same gate.
+
+### Gate
+
+A path passes when one run on a real computer, with the newest release, has
+evidence for every step. A VM or CI result does not count.
+
+| Step | What the evidence shows |
+|---|---|
+| Preflight | The computer is checked before anything changes, and a refusal says why. |
+| Backup confirmation | The person confirms that a copy of their files exists. |
+| Try, keep or replace | Each choice that the path offers works as the screen says. |
+| First boot | The new system starts, and the person signs in. |
+| Go-back | The old system starts again, and a known file opens. |
+| Diagnostics | The person can get a report of a failure, with no secrets in it. |
+
+A step that an app does not have is a failed step. The evidence is one public
+record, such as an issue comment, that names the app release and the image
+digest and covers each step. Link it in the support matrix.
+
+The [five-person newcomer test](../newcomer-test.md) is a separate check. Its
+hold on Mac hardware still applies.
+
+### What this changes in the apps
+
+Nothing yet. No catalog entry is "recommended"
+([display names](../../catalog/README.md#display-names)), and the picker stays
+neutral until a person picks a system
+([#937](https://github.com/tuna-os/escape-hatch/issues/937)). The golden path
+limits what we may claim to newcomers. The apps list all systems in the same
+way.
+
+## Consequences
+
+- No new system is marketed to newcomers until the golden path passes.
+- `just check` in `catalog/` refuses a pass in the matrix with an incomplete
+  record. It does not read the evidence: a reviewer must open it.
+- Not done: the "Not tested" labels in the apps and on the website, the picker
+  data ([tuna-os/bootables#148](https://github.com/tuna-os/bootables/issues/148))
+  and the hardware runs.
