@@ -42,9 +42,15 @@ graduation_screen_changed() {
 # limit. The functions below get that error out of the stuck guest. They only
 # collect evidence.
 
-# graduation_arm_debug_shell — from Windows, before the Graduation boot: give
-# each Phase 2 line of the wootc menus a root shell on tty9. An initrd honors
-# only rd.systemd.debug_shell, which the booted system ignores.
+# graduation_arm_debug_shell — from Windows, after `wootc.exe graduate`: give
+# the Graduation boot a root shell on tty9. An initrd honors only
+# rd.systemd.debug_shell, which the booted system ignores.
+#
+# Change only EFI/wootc/grubenv. wootc-esp-control keeps a hash of the menus
+# and refuses to write the native entry if one of them changed. The menus put
+# ${wootc_graduate_args}, built from wootc_graduate, on the Phase 2 line
+# unquoted, so GRUB splits it into arguments; it clears the variable first, so
+# the shell lasts for this boot only.
 graduation_arm_debug_shell() {
     local script
     # shellcheck source=tests/e2e/lib/engine-install.sh
@@ -53,16 +59,18 @@ graduation_arm_debug_shell() {
     # shellcheck disable=SC2016  # PowerShell variables
     script='$ErrorActionPreference = "Stop"
 '"$(engine_install_esp_ps)"'
-    foreach ($dir in "fedora", "redhat", "wootc") {
-        $path = $espRoot + "EFI/$dir/grub.cfg"
-        if (-not [IO.File]::Exists($path)) { continue }
-        $old = [IO.File]::ReadAllText($path)
-        $new = $old -replace "(?m)^([ \t]*linux(efi)? [^\r\n]*wootc\.host_uuid=[^\r\n]*)", "`$1 rd.systemd.debug_shell vconsole.keymap=us"
-        if ($new -cne $old) { [IO.File]::WriteAllText($path, $new); Write-Output "DEBUGSHELL=$dir" }
+    $path = $espRoot + "EFI/wootc/grubenv"
+    $old = [IO.File]::ReadAllText($path)
+    $new = $old -replace "(?m)^(wootc_graduate=[^\n]+)", "`$1 rd.systemd.debug_shell vconsole.keymap=us"
+    # The block keeps its size: drop as much of the padding as was added.
+    $added = $new.Length - $old.Length
+    if ($added -gt 0 -and $old.Length -eq 1024 -and $new.EndsWith("#" * $added)) {
+        [IO.File]::WriteAllText($path, $new.Substring(0, 1024))
+        Write-Output "DEBUGSHELL=grubenv"
     }
 '"$(engine_install_esp_release_ps)"
     qga_powershell "$script" 2>/dev/null | tr -d '\r' | grep '^DEBUGSHELL=' \
-        || info "Graduation boot: no menu got a debug shell; a silent boot will not name its mount error"
+        || info "Graduation boot: no debug shell was armed; a silent boot will not name its mount error"
 }
 
 # graduation_keys <text> — the QEMU key names that type <text> and Enter, on a

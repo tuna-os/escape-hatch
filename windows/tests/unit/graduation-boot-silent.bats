@@ -212,13 +212,59 @@ graduation_check_calls() {
     grep -qx 'Volume - C: is Dirty' "$SILENT"
 }
 
-@test "the Graduation boot gets a debug shell in the wootc menus" {
-    qga_powershell() { printf '%s' "$1" > "$T/script"; printf 'DEBUGSHELL=fedora\r\n'; }
-    [ "$(graduation_arm_debug_shell)" = DEBUGSHELL=fedora ]
-    grep -qF 'EFI/$dir/grub.cfg' "$T/script"
-    # An initrd honors only the rd. form.
-    grep -qF ' rd.systemd.debug_shell ' "$T/script"
-    grep -qF 'mountvol.exe' "$T/script"
+# A fixture ESP as `wootc.exe graduate` leaves it, and a qga_powershell that
+# runs the real script against it. CI's Ubuntu runners have pwsh.
+esp_fixture() {
+    command -v pwsh >/dev/null || skip "pwsh is not installed"
+    ESP="$T/esp"
+    local f
+    mkdir -p "$ESP"/EFI/{fedora,redhat,wootc}
+    for f in fedora redhat wootc; do
+        printf '# wootc\n    linux /EFI/wootc/phase2-vmlinuz loop=/wootc/disks/root.disk wootc.host_uuid=AB ${wootc_graduate_args}\n' \
+            > "$ESP/EFI/$f/grub.cfg"
+    done
+    for f in fedora/shimx64.efi fedora/grubx64.efi fedora/mmx64.efi wootc/phase2-vmlinuz wootc/phase2-initramfs.img; do
+        echo "$f" > "$ESP/EFI/$f"
+    done
+    grubenv_block 'wootc_graduate=1111-aaaa,2222-bbbb' > "$ESP/EFI/wootc/grubenv"
+    cp -a "$ESP" "$T/esp-before"
+    engine_install_esp_ps() { printf '$espRoot = "%s/"\n' "$ESP"; }
+    engine_install_esp_release_ps() { :; }
+    qga_powershell() { pwsh -NoProfile -NonInteractive -Command "$1"; }
+}
+
+# grubenv_block <line> — a 1024-byte GRUB environment block with one variable.
+grubenv_block() {
+    local block
+    block="# GRUB Environment Block"$'\n'"$1"$'\n'
+    while ((${#block} < 1024)); do block+='#'; done
+    printf '%s' "$block"
+}
+
+# wootc-esp-control refuses the graduation boot, and writes no native entry,
+# if a file of its receipt (the menus, the signed chain, the Phase 2 pair)
+# changed outside its transaction. The environment block is not one of them.
+@test "arming the debug shell changes only the GRUB environment block" {
+    esp_fixture
+    [ "$(graduation_arm_debug_shell)" = DEBUGSHELL=grubenv ]
+    run diff -rq "$T/esp-before" "$ESP"
+    [ "$output" = "Files $T/esp-before/EFI/wootc/grubenv and $ESP/EFI/wootc/grubenv differ" ]
+    # GRUB's save_env needs the size kept. The move's own value stays first;
+    # an initrd honors only the rd. form of the shell argument.
+    [ "$(wc -c < "$ESP/EFI/wootc/grubenv")" -eq 1024 ]
+    grubenv_block 'wootc_graduate=1111-aaaa,2222-bbbb rd.systemd.debug_shell vconsole.keymap=us' \
+        | cmp - "$ESP/EFI/wootc/grubenv"
+}
+
+@test "an environment block without an armed move is left alone" {
+    esp_fixture
+    local block
+    for block in "$(grubenv_block 'wootc_graduate=')" 'wootc_graduate=1,2'; do
+        printf '%s' "$block" > "$ESP/EFI/wootc/grubenv"
+        run graduation_arm_debug_shell
+        [[ "$output" != *DEBUGSHELL=* ]]
+        printf '%s' "$block" | cmp - "$ESP/EFI/wootc/grubenv"
+    done
 }
 
 @test "the record says why Windows could not be asked" {
