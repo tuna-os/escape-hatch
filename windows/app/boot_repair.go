@@ -2,13 +2,15 @@ package main
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	"wootc/internal/privatefile"
 )
 
 // ── Boot repair (#290) ───────────────────────────────────────────────────────
@@ -521,61 +523,94 @@ var repairBundleSources = []string{
 
 // writeRepairBundle collects the evidence behind a report into a fresh
 // timestamped folder under install\repair, so a user can attach one folder
-// to a bug report. It returns the folder path.
+// to a bug report. Every file is scrubbed (bundle_scrub.go). It returns the
+// folder path.
 func writeRepairBundle(root string, obs BootObservation, report BootRepairReport) (string, error) {
 	stamp := time.Now().UTC().Format("20060102T150405Z")
 	dir := filepath.Join(root, "install", "repair", stamp)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("creating repair bundle folder: %w", err)
 	}
+	// Read everything first: a name found in one file is removed from all.
+	files := map[string]string{}
 	var index []string
 	for _, rel := range repairBundleSources {
-		src := filepath.Join(root, rel)
-		dst := filepath.Join(dir, strings.ReplaceAll(filepath.ToSlash(rel), "/", "__"))
-		if err := copyRegularFile(src, dst); err != nil {
+		data, err := readRegularFile(filepath.Join(root, rel))
+		if err != nil {
 			index = append(index, "missing  "+filepath.ToSlash(rel))
 			continue
 		}
+		files[strings.ReplaceAll(filepath.ToSlash(rel), "/", "__")] = plainText(data)
 		index = append(index, "copied   "+filepath.ToSlash(rel))
 	}
-	if err := os.WriteFile(filepath.Join(dir, "bcdedit-enum-firmware.txt"), []byte(obs.FirmwareEnum+obs.FirmwareEnumErr), 0o644); err != nil {
-		return "", err
-	}
-	if err := marshalJSONToFile(filepath.Join(dir, "observation.json"), obs); err != nil {
-		return "", err
-	}
+	files["bcdedit-enum-firmware.txt"] = obs.FirmwareEnum + obs.FirmwareEnumErr
 	report.BundlePath = dir
-	if err := marshalJSONToFile(filepath.Join(dir, "report.json"), report); err != nil {
-		return "", err
+	preflight := preflightForBundle()
+	for name, v := range map[string]any{
+		"observation.json": obs,
+		"report.json":      report,
+		"diagnostics.json": bundleDiagnostics{
+			Version: buildVersion(), State: obs.Lifecycle.State, Phase: obs.Lifecycle.Phase,
+			PhaseID: obs.Lifecycle.PhaseID, Error: obs.Lifecycle.Error, Preflight: preflight,
+		},
+	} {
+		data, err := marshalJSON(v)
+		if err != nil {
+			return "", err
+		}
+		files[name] = string(data)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "index.txt"), []byte(strings.Join(index, "\n")+"\n"), 0o644); err != nil {
-		return "", err
+	files["index.txt"] = strings.Join(index, "\n") + "\n"
+
+	texts := make([]string, 0, len(files))
+	for _, content := range files {
+		texts = append(texts, content)
+	}
+	scrubber := newBundleScrubber(root, texts)
+	for name, content := range files {
+		// The files this app writes about the PC stay private, as before.
+		write := func(path string, data []byte) error { return os.WriteFile(path, data, 0o644) }
+		if name == "observation.json" || name == "report.json" || name == "diagnostics.json" {
+			write = privatefile.WriteFile
+		}
+		if err := write(filepath.Join(dir, name), scrubber.file(name, content)); err != nil {
+			return "", err
+		}
 	}
 	return dir, nil
 }
 
-func copyRegularFile(src, dst string) error {
-	fi, err := os.Lstat(src)
+// The boot check has a deadline in the native shell (60 s), so a slow
+// preflight probe is left out of the bundle instead.
+const bundlePreflightWait = 20 * time.Second
+
+// preflightForBundle returns the preflight results, or nil when they take
+// longer than bundlePreflightWait.
+func preflightForBundle() *SystemInfo {
+	done := make(chan SystemInfo, 1)
+	go func() { done <- getSystemInfo() }()
+	select {
+	case info := <-done:
+		// A volume label is free text that a person wrote.
+		info.DataPartitions = slices.Clone(info.DataPartitions)
+		for i := range info.DataPartitions {
+			info.DataPartitions[i].Label = ""
+		}
+		return &info
+	case <-time.After(bundlePreflightWait):
+		return nil
+	}
+}
+
+func readRegularFile(path string) ([]byte, error) {
+	fi, err := os.Lstat(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !fi.Mode().IsRegular() {
-		return fmt.Errorf("%s is not a regular file", src)
+		return nil, fmt.Errorf("%s is not a regular file", path)
 	}
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.Create(dst)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		return err
-	}
-	return out.Close()
+	return os.ReadFile(path)
 }
 
 // InspectBoot observes the boot chain, writes an evidence bundle, and
