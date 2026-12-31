@@ -3,8 +3,10 @@
 //! Also home to the standalone `migrate-bootloader` subcommand (issue #65).
 
 use super::boot_deployments::{BootDeployment, enumerate_deployments, find_kver_in_modules};
+use super::esp_boot_files::StagedBootFiles;
 use super::*;
 use crate::preflight::SystemInfo;
+use crate::preflight::system_info::get_free_space;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct WirelessDevice {
@@ -105,6 +107,26 @@ fn bootc_bls_entry_targets_verity(entry_path: &Path, verity: &str) -> Result<boo
     }))
 }
 
+/// Remove the BLS entries of an earlier run, before new ones are written.
+fn remove_stale_entries(entries: &[PathBuf], verity: &VerityDigest, force: bool) -> Result<()> {
+    if entries.is_empty() {
+        return Ok(());
+    }
+    if force {
+        println!("[phase5] --force: re-running Phase 5 over existing BLS entries.");
+    } else {
+        println!(
+            "[phase5] replacing stale ComposeFS BLS entry/entries for {}.",
+            verity.as_hex()
+        );
+    }
+    for entry in entries {
+        fs::remove_file(entry)
+            .with_context(|| format!("removing stale BLS entry {}", entry.display()))?;
+    }
+    Ok(())
+}
+
 // ---- Phase 5 ----
 
 pub fn phase5_setup_bootloader(
@@ -192,19 +214,10 @@ fn phase5_setup_bootloader_with_mounts(
         return Ok(());
     }
 
-    if !existing_entries.is_empty() {
-        if force {
-            println!("[phase5] --force: re-running Phase 5 over existing BLS entries.");
-        } else {
-            println!(
-                "[phase5] replacing stale ComposeFS BLS entry/entries for {}.",
-                verity.as_hex()
-            );
-        }
-        for entry in existing_entries {
-            fs::remove_file(&entry)
-                .with_context(|| format!("removing stale BLS entry {}", entry.display()))?;
-        }
+    // On the systemd-boot path the old entries stay until the new boot files
+    // are built and known to fit on the ESP.
+    if !use_systemd_boot {
+        remove_stale_entries(&existing_entries, verity, force)?;
     }
 
     let temp_mount =
@@ -325,6 +338,66 @@ fn phase5_setup_bootloader_with_mounts(
     if use_systemd_boot {
         let esp = esp.as_ref().unwrap();
         let esp_path = Path::new(esp);
+        let boot_dir_name = format!("bootc_composefs-{}", verity.as_hex());
+        let esp_boot_dir = esp_path.join("EFI/Linux").join(&boot_dir_name);
+
+        // Translate the discovered host-mount paths back to in-container paths.
+        let rel_vmlinuz = vmlinuz_src
+            .strip_prefix(&mount_path)
+            .with_context(|| format!("vmlinuz {:?} not under mount", vmlinuz_src))?;
+        let in_container_vmlinuz = Path::new("/").join(rel_vmlinuz);
+        // When the composefs mount is empty (bootc mounted in a private
+        // namespace), initrd_src won't exist on disk — but we still know its
+        // canonical in-container path and extract it via the registry.
+        let in_container_initrd = if initrd_src.exists() || !mount_ok {
+            let rel_initrd = initrd_src
+                .strip_prefix(&mount_path)
+                .with_context(|| format!("initrd {:?} not under mount", initrd_src))?;
+            Some(Path::new("/").join(rel_initrd))
+        } else {
+            None
+        };
+        let have_initrd = in_container_initrd.is_some();
+
+        // A target without systemd-boot takes the GRUB2 path below, which
+        // needs no room on the ESP.
+        let ships_systemd_boot = mount_path
+            .join("usr/lib/systemd/boot/efi/systemd-bootx64.efi")
+            .exists();
+        let staged = if ships_systemd_boot {
+            // Built in /var/tmp: a rebuild needs room for two initrds, and the
+            // ESP may hold only one (#1115).
+            let staged = StagedBootFiles::build(Path::new("/var/tmp"), |vmlinuz, initrd| {
+                let mut extract = vec![(in_container_vmlinuz.as_path(), vmlinuz)];
+                if let Some(ref src) = in_container_initrd {
+                    extract.push((src.as_path(), initrd));
+                }
+                extract_files_preferring_mount(&mount_path, target_image, &extract)
+                    .context("failed to copy kernel/initrd from target image")?;
+
+                // Rebuild initrd with LVM support if the source system uses
+                // LVM. An error here means the composefs entry cannot boot;
+                // stop before the ESP and the boot entries change.
+                if have_initrd {
+                    super::initrd::rebuild_initrd_with_lvm_if_needed(
+                        &kver,
+                        &mount_path,
+                        target_image,
+                        initrd,
+                    )?;
+                }
+                Ok(())
+            })?;
+            staged.check_room(
+                &esp_boot_dir,
+                get_free_space(esp_path).context("reading the free space of the ESP")?,
+            )?;
+            Some(staged)
+        } else {
+            None
+        };
+
+        remove_stale_entries(&existing_entries, verity, force)?;
 
         match install_systemd_boot_from_target(
             esp_path,
@@ -334,55 +407,11 @@ fn phase5_setup_bootloader_with_mounts(
             report.secure_boot.enabled == Some(true),
         ) {
             Ok(shim_layout) => {
-                // Copy composefs kernel+initrd to ESP via registry stream (raw EROFS reads
-                // return zero-filled content past the inline threshold).
-                let boot_dir_name = format!("bootc_composefs-{}", verity.as_hex());
-                let esp_boot_dir = esp_path.join("EFI/Linux").join(&boot_dir_name);
-                fs::create_dir_all(&esp_boot_dir).with_context(|| {
-                    format!("creating ESP boot dir: {}", esp_boot_dir.display())
-                })?;
-
-                // Translate the discovered host-mount paths back to in-container paths.
-                let rel_vmlinuz = vmlinuz_src
-                    .strip_prefix(&mount_path)
-                    .with_context(|| format!("vmlinuz {:?} not under mount", vmlinuz_src))?;
-                let in_container_vmlinuz = Path::new("/").join(rel_vmlinuz);
+                staged
+                    .context("systemd-boot was installed, but there are no boot files")?
+                    .install(&esp_boot_dir)?;
                 let esp_vmlinuz = esp_boot_dir.join("vmlinuz");
-
-                let mut extract = vec![(in_container_vmlinuz.as_path(), esp_vmlinuz.as_path())];
-                let in_container_initrd;
-                let esp_initrd;
-                let mut have_initrd = false;
-                // When the composefs mount is empty (bootc mounted in a private
-                // namespace), initrd_src won't exist on disk — but we still know its
-                // canonical in-container path and extract it via the registry.
-                if initrd_src.exists() || !mount_ok {
-                    let rel_initrd = initrd_src
-                        .strip_prefix(&mount_path)
-                        .with_context(|| format!("initrd {:?} not under mount", initrd_src))?;
-                    in_container_initrd = Path::new("/").join(rel_initrd);
-                    esp_initrd = esp_boot_dir.join("initrd");
-                    extract.push((in_container_initrd.as_path(), esp_initrd.as_path()));
-                    have_initrd = true;
-                } else {
-                    esp_initrd = PathBuf::new();
-                }
-                extract_files_preferring_mount(&mount_path, target_image, &extract)
-                    .context("failed to copy kernel/initrd from target image")?;
-
-                // Rebuild initrd with LVM support if the source system uses LVM.
-                // Must happen before patch_origin_boot_digest so the hash covers
-                // the LVM-enabled initrd bytes, not the original Dakota initrd.
-                // An error here means the composefs entry cannot boot; stop
-                // before the entry and loader.conf below make it the default.
-                if have_initrd {
-                    super::initrd::rebuild_initrd_with_lvm_if_needed(
-                        &kver,
-                        &mount_path,
-                        target_image,
-                        &esp_initrd,
-                    )?;
-                }
+                let esp_initrd = esp_boot_dir.join("initrd");
 
                 // Now that vmlinuz + initrd are on the ESP, compute their
                 // boot_digest (sha256(vmlinuz || initrd)) and patch the .origin

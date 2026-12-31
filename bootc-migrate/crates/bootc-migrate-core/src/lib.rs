@@ -77,6 +77,7 @@ pub mod rebase_controller;
 pub mod rebase_plan;
 pub mod reflink;
 pub mod registry;
+mod registry_http;
 pub mod remap;
 pub mod rpmdb_sqlite;
 pub mod scan;

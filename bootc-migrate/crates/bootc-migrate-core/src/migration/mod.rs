@@ -3,6 +3,7 @@ mod boot_deployments;
 pub mod bootloader;
 pub mod deploy;
 pub mod deploy_layout;
+mod esp_boot_files;
 pub mod etc_transition;
 pub mod host_storage;
 pub mod image_access;

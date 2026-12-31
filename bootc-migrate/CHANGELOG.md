@@ -26,6 +26,11 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 
 ### Fixed
 
+- The tool needs no `curl` to reach the registry, so it runs on a migrated
+  system that has none, such as Debian (#1114).
+- The initrd rebuild no longer needs room for two initrds on the ESP. It
+  builds in `/var/tmp`. If the finished files do not fit on the ESP, the
+  migration stops before it changes the ESP (#1115).
 - A move from a package system now starts through a firmware entry with the
   new system's `NAME`, not the old system's (for example "Fedora" after a move
   to Bonito, #975). `commit --apply` deletes the old system's entry when it can identify it, and the
