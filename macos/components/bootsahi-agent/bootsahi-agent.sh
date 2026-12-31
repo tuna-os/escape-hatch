@@ -165,7 +165,7 @@ main() {
     if ! backend=$(bootsahi_install_backend "$(bootsahi_platform)"); then
         exit 1
     fi
-    if [ "$backend" = "bootc" ] && ! bootc_preflight "$cfg"; then
+    if [ "$backend" = "bootc" ] && ! bootc_preflight "$cfg" "$(bootsahi_platform)"; then
         exit 1
     fi
 

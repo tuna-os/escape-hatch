@@ -757,7 +757,7 @@ check "no recipe generated without a resolvable target" "" \
 BB="$STUBS/bin-bootc"
 CALLS="$WORK/calls.log"
 mkdir -p "$BB"
-for t in mkfs.ext4 mkfs.vfat mount umount fstrim chown; do
+for t in mkfs.ext4 mkfs.btrfs mkfs.xfs mkfs.vfat mount umount fstrim chown; do
 	printf '#!/bin/sh\necho "%s $*" >>"%s"\n' "$t" "$CALLS" >"$BB/$t"
 done
 cp "$STUBS/bin-ok/cosign" "$BB/cosign"
@@ -941,9 +941,16 @@ for knob in STUB_PODMAN_FAIL STUB_USERADD_FAIL; do
 done
 
 echo "==> install backend: refusals happen before any disk change"
-r=$(run_bootc "$WORK/good.json")
-check_exit "exit code (bootc backend, btrfs)" 1 "$r"
-not_called "btrfs: nothing formatted or mounted" '^(mkfs|mount|podman)'
+for fs in xfs zfs; do
+	jq --arg fs "$fs" '.filesystem = $fs' "$WORK/bootc.json" >"$WORK/bootc-$fs.json"
+	r=$(run_bootc "$WORK/bootc-$fs.json")
+	check_exit "exit code (bootc backend, $fs)" 1 "$r"
+	not_called "$fs: nothing formatted or mounted" '^(mkfs|mount|podman)'
+done
+r=$(run_bootc "$WORK/bootc-xfs.json" BOOTSAHI_PLATFORM=intel-mac \
+	STUB_INDEX="$STUBS/index-intel.json")
+check_exit "exit code (intel bootc, xfs)" 1 "$r"
+not_called "intel xfs: nothing formatted or mounted" '^(mkfs|mount|podman)'
 jq '.encryption = {"type": "luks-passphrase"}' "$WORK/bootc.json" >"$WORK/bootc-luks.json"
 r=$(run_bootc "$WORK/bootc-luks.json")
 check_exit "exit code (bootc backend, encryption)" 1 "$r"
@@ -1031,6 +1038,44 @@ done
 r=$(run_intel_bootc "$WORK/bootc-local.json" BOOTSAHI_ALLOW_UNVERIFIED=1)
 check_exit "exit code (intel bootc, containers-storage: image)" 1 "$r"
 not_called "intel local image: nothing formatted or mounted" '^(mkfs|mount|podman)'
+
+echo "==> install backend: bootc with a btrfs root"
+jq '.filesystem = "btrfs"' "$WORK/bootc.json" >"$WORK/bootc-btrfs.json"
+r=$(run_bootc "$WORK/bootc-btrfs.json")
+check_exit "exit code (bootc, btrfs)" 0 "$r"
+# As fisherman does for a btrfs root in customMounts: no subvolume, no
+# mount option.
+in_order "btrfs root is formatted, then mounted" \
+	"mkfs.btrfs -f /dev/null" \
+	"mount -t btrfs /dev/null $r/target" \
+	"mount -t vfat /dev/zero $r/target/boot/efi" \
+	"podman run" \
+	"umount -R $r/target"
+not_called "btrfs: no other mkfs" '^mkfs\.(ext4|xfs|vfat)'
+# On an Intel Mac GRUB reads /boot from the root, and a btrfs root installed by
+# bootc did not start there (run 52907753695).
+r=$(run_intel_bootc "$WORK/bootc-btrfs.json")
+check_exit "exit code (intel bootc, btrfs)" 1 "$r"
+not_called "intel btrfs: nothing formatted or mounted" '^(mkfs|mount|podman)'
+
+# The preflight asks for the mkfs tool of the chosen filesystem. Its PATH holds
+# only jq and stubs, so the host's tools do not count.
+for fs in ext4 btrfs; do
+	PF="$WORK/preflight-$fs"
+	mkdir -p "$PF"
+	ln -sf "$(command -v jq)" "$PF/jq"
+	for t in podman skopeo mkfs.ext4 mkfs.btrfs mount umount useradd chpasswd chroot; do
+		[ "$t" = "mkfs.$fs" ] || ln -sf "$BB/mount" "$PF/$t"
+	done
+	jq --arg fs "$fs" '.filesystem = $fs' "$WORK/bootc.json" >"$PF.json"
+	out=$(
+		log() { echo "$*"; }
+		source "$(dirname "$AGENT")/bootsahi-agent-bootc.sh"
+		if PATH="$PF" bootc_preflight "$PF.json"; then echo accepted; fi
+	)
+	check "preflight requires mkfs.$fs" \
+		"the bootc install backend needs mkfs.$fs, which is missing; refusing" "$out"
+done
 
 echo "==> install backend: fisherman stays the default on an Intel Mac"
 : >"$CALLS"
