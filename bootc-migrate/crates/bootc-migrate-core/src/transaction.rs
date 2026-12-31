@@ -17,6 +17,7 @@
 //! checks; these functions assume root.
 
 use crate::migration;
+use crate::migration::phase5_mark;
 use crate::motd;
 use anyhow::{Context, Result};
 use std::path::{Component, Path, PathBuf};
@@ -782,6 +783,17 @@ fn mount_sysroot_for_cleanup() -> Result<SysrootCleanupMount> {
     Ok(cleanup_mount)
 }
 
+/// Remove the mark that Phase 5 finished from each of `dirs` that has one.
+fn clear_phase5_marks(dirs: &[PathBuf], dry_run: bool) -> Result<()> {
+    for dir in dirs.iter().filter(|dir| phase5_mark::exists(dir)) {
+        println!("Removing the Phase 5 completion mark in {}", dir.display());
+        if !dry_run {
+            phase5_mark::clear(dir)?;
+        }
+    }
+    Ok(())
+}
+
 /// Undo a partial or failed migration. Removes all composefs artifacts
 /// (staged deployments, boot artifacts, BLS entries, loopback images,
 /// composefs object store) while leaving the OSTree deployment intact.
@@ -810,6 +822,24 @@ pub fn undo(dry_run: bool, full: bool) -> Result<()> {
             .args(["-o", "remount,rw", "/sysroot"])
             .status();
     }
+
+    // Before the boot files go: an interrupted undo must not leave a mark
+    // that says Phase 5 is complete.
+    let mut mark_dirs = vec![PathBuf::from("/boot")];
+    mark_dirs.extend(
+        migration::boot::STANDARD_ESP_MOUNTS
+            .iter()
+            .map(PathBuf::from),
+    );
+    // Phase 5 can have used an ESP mounted elsewhere, or not mounted now. A
+    // dry run mounts nothing.
+    if !dry_run {
+        match migration::find_esp_or_mount() {
+            Ok(esp) => mark_dirs.push(esp.into()),
+            Err(e) => eprintln!("Warning: could not look for the ESP: {e:#}"),
+        }
+    }
+    clear_phase5_marks(&mark_dirs, dry_run)?;
 
     let mut removed = 0usize;
     let mut skipped = 0usize;
@@ -996,6 +1026,19 @@ pub fn undo(dry_run: bool, full: bool) -> Result<()> {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn undo_removes_the_phase5_marks_unless_it_is_a_dry_run() {
+        let (boot, esp) = (tempdir().unwrap(), tempdir().unwrap());
+        let dirs = [boot.path().to_path_buf(), esp.path().to_path_buf()];
+        for dir in &dirs {
+            std::fs::write(dir.join("bootc-migrate-phase5-complete"), "abc\n").unwrap();
+        }
+        clear_phase5_marks(&dirs, true).unwrap();
+        assert!(dirs.iter().all(|dir| phase5_mark::exists(dir)));
+        clear_phase5_marks(&dirs, false).unwrap();
+        assert!(!dirs.iter().any(|dir| phase5_mark::exists(dir)));
+    }
 
     #[test]
     fn test_format_bytes() {
