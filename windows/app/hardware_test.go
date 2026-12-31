@@ -198,6 +198,61 @@ func TestHardwareMessagesFitNativeProtocolLimits(t *testing.T) {
 	}
 }
 
+// The el10 kernel lists virtio_pci and xhci_pci as built in, but its built-in
+// metadata has no PCI alias, so their support cannot be checked.
+func TestUnlistedBuiltinBusSupportWarnsInsteadOfBlocking(t *testing.T) {
+	storage, network, usb, display := uint32(0x010000), uint32(0x020000), uint32(0x0c0330), uint32(0x030000)
+	host := HostHardware{Complete: true, Devices: []HostDevice{
+		{Bus: "pci", ID: "VirtIO SCSI", Modalias: "pci:v00001AF4d00001004sv00001AF4sd00000008bc01sc00i00", PCIClass: &storage},
+		{Bus: "pci", ID: "VirtIO network", Modalias: "pci:v00001AF4d00001000sv00001AF4sd00000001bc02sc00i00", PCIClass: &network},
+		{Bus: "pci", ID: "USB 3", Modalias: "pci:v00001B36d0000000Dsv00001AF4sd00001100bc0Csc03i30", PCIClass: &usb},
+		{Bus: "pci", ID: "display", Modalias: "pci:v00001234d00001111sv00000000sd00000000bc03sc00i00", PCIClass: &display},
+	}}
+	target := TargetKernel{
+		KVersion: "6.12.0-281.el10", Modules: stringSet([]string{"e1000e"}),
+		Builtin: stringSet([]string{"virtio_pci", "xhci_pci", "simpledrm", "sha256_generic"}),
+		Aliases: []moduleAlias{
+			{Pattern: "crypto-sha256", Module: "sha256_generic"},
+			{Pattern: "pci:v00008086d000015B8sv*sd*bc*sc*i*", Module: "e1000e"},
+		},
+		Firmware: map[string]struct{}{},
+	}
+	report := assessHardware(host, target)
+	if report.hasBlocking() {
+		t.Fatalf("unchecked built-in support blocked: %+v", report.Findings)
+	}
+	if len(report.Findings) != 1 || report.Findings[0].Severity != HardwareWarning {
+		t.Fatalf("findings = %+v, want one warning", report.Findings)
+	}
+}
+
+func TestListedBuiltinBusSupportStillBlocks(t *testing.T) {
+	storage := uint32(0x010400)
+	host := HostHardware{Complete: true, Devices: []HostDevice{
+		{Bus: "pci", ID: "storage", Modalias: "pci:v00001000d00000001sv00000000sd00000000bc01sc04i00", PCIClass: &storage},
+	}}
+	target := TargetKernel{
+		KVersion: "6.17.1", Modules: map[string]struct{}{}, Builtin: stringSet([]string{"vmd"}),
+		Aliases:  []moduleAlias{{Pattern: "pci:v00008086d00009A0Bsv*sd*bc01sc04i*", Module: "vmd"}},
+		Firmware: map[string]struct{}{},
+	}
+	if report := assessHardware(host, target); !report.hasBlocking() {
+		t.Fatalf("unclaimed storage controller did not block: %+v", report.Findings)
+	}
+}
+
+// A driver that Windows names and the target does not ship is a known loss.
+func TestUnlistedBuiltinBusSupportStillBlocksKnownMissingModule(t *testing.T) {
+	storage := uint32(0x010400)
+	host := HostHardware{Complete: true, Devices: []HostDevice{
+		{Bus: "pci", ID: "storage", Modalias: "pci:storage", Module: "missing", PCIClass: &storage},
+	}}
+	target := TargetKernel{KVersion: "6.12.0", Modules: map[string]struct{}{}, Builtin: stringSet([]string{"virtio_pci"}), Firmware: map[string]struct{}{}}
+	if report := assessHardware(host, target); !report.hasBlocking() {
+		t.Fatalf("known missing module did not block: %+v", report.Findings)
+	}
+}
+
 func stringSet(values []string) map[string]struct{} {
 	set := make(map[string]struct{}, len(values))
 	for _, value := range values {
