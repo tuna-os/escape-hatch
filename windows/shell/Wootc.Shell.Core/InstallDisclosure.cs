@@ -6,6 +6,12 @@ namespace Wootc.Shell.Core;
 // (the removed Wails screens, #346), with its HTML emphasis removed.
 public sealed record InstallDisclosure(string Heading, IReadOnlyList<string> Lines, string Action, string Cancel)
 {
+    // The box the person ticks before the confirm button works. Null when
+    // the grant gives no recovery key warning.
+    public string? RecoveryKeyConfirmation { get; init; }
+
+    public bool CanConfirm(bool recoveryKeySaved) => RecoveryKeyConfirmation is null || recoveryKeySaved;
+
     public static string InstallVerb(Branding brand) => string.IsNullOrWhiteSpace(brand.InstallVerb) ? "Install" : brand.InstallVerb;
 
     // The confirm button of the dialog and of the review page.
@@ -34,7 +40,8 @@ public sealed record InstallDisclosure(string Heading, IReadOnlyList<string> Lin
     {
         var lines = new List<string> { DataSafety(brand) };
         if (grant.SecureBootChainWarning.Length != 0) lines.Add(SecureBootChainPrefix + grant.SecureBootChainWarning);
-        if (grant.BitLockerOn && grant.BitLockerRecoveryKeyWarning) lines.Add(BitLockerRecoveryKey);
+        bool keyWarning = grant.BitLockerOn && grant.BitLockerRecoveryKeyWarning;
+        if (keyWarning) lines.Add(BitLockerRecoveryKey);
         // A standard-account install on a BitLocker C: gives Linux no key;
         // the sentence is the engine's, from its own record of the account.
         if (!string.IsNullOrEmpty(grant.WindowsDriveClosed)) lines.Add(grant.WindowsDriveClosed);
@@ -42,6 +49,9 @@ public sealed record InstallDisclosure(string Heading, IReadOnlyList<string> Lin
         lines.AddRange(grant.ProfileWarnings);
         foreach (var account in grant.ProfileAccounts)
             lines.Add($"Windows profile {account.WindowsDir} → Linux account {account.LinuxUser}.");
-        return new($"{InstallVerb(brand)} {brand.Name}", lines, ActionLabel(brand), "Cancel");
+        return new($"{InstallVerb(brand)} {brand.Name}", lines, ActionLabel(brand), "Cancel")
+        {
+            RecoveryKeyConfirmation = keyWarning ? "I have saved my BitLocker recovery key" : null,
+        };
     }
 }

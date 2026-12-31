@@ -263,6 +263,10 @@
       <TextBlock x:Name="DoneSafety" TextWrapping="Wrap" AutomationProperties.AutomationId="DoneSafety" />
       <StackPanel x:Name="DoneHardwareWarnings" Spacing="8" AutomationProperties.AutomationId="DoneHardwareWarnings" />
       <TextBlock x:Name="DoneWayBack" TextWrapping="Wrap" AutomationProperties.AutomationId="DoneWayBack" />
+      <StackPanel Spacing="8">
+        <TextBlock x:Name="RestartGuideTitle" Style="{StaticResource SubtitleTextBlockStyle}" TextWrapping="Wrap" AutomationProperties.HeadingLevel="Level3" AutomationProperties.AutomationId="RestartGuideTitle" />
+        <StackPanel x:Name="RestartGuideSections" Spacing="8" />
+      </StackPanel>
       <TextBlock x:Name="DoneSaveWork" TextWrapping="Wrap" AutomationProperties.AutomationId="DoneSaveWork" />
       <CheckBox x:Name="MokReady" Visibility="Collapsed" Checked="MokReady_Changed" Unchecked="MokReady_Changed" AutomationProperties.AutomationId="MokReady" />
       <InfoBar x:Name="RebootFailure" Severity="Error" IsOpen="False" IsClosable="False" AutomationProperties.AutomationId="RebootFailure" />

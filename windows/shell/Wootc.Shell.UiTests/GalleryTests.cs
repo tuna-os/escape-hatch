@@ -224,6 +224,8 @@ public sealed class GalleryTests
                 await Capture(fresh, "progress", "CancelInstall", Array.Empty<string>());
                 await fresh.WaitFor("DoneTitle", element => element.Name.Length != 0, 45);
                 Assert.NotEmpty(fresh.Find("DoneWayBack").Name);
+                foreach (string id in new[] { "RestartGuideTitle", "RestartSee", "RestartWindows", "RestartMissing" })
+                    Assert.NotEmpty(fresh.Find(id).Name);
                 // The gallery installs its first system, bluefin, whose
                 // catalog entry has mokEnroll: the done screen shows the MOK
                 // guide, and Restart now waits for "I'm ready", which the
