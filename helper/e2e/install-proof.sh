@@ -46,7 +46,8 @@ qemu-img create -q -f qcow2 "$out/disk.qcow2" 64G
 
 # boot NAME [stick]: start the VM with the empty or installed disk.
 boot() {
-  local name=$1 stick=()
+  local name=$1 stick=() extra_args=()
+  [ $# -le 2 ] || extra_args=("${@:3}")
   if [ "${2:-}" = stick ]; then
     stick=(-drive "if=none,id=stick,format=raw,snapshot=on,file=$out/stick.iso"
       -device "usb-storage,drive=stick,removable=on,bootindex=0")
@@ -63,7 +64,7 @@ boot() {
     -smbios "type=11,value=io.systemd.credential.binary:ssh.ephemeral-authorized_keys-all=$cred" \
     -smbios "type=11,value=io.systemd.credential.binary:tmpfiles.extra=$extra" \
     -serial "file:$ev/serial-$name.log" \
-    -monitor "unix:$mon,server=on,wait=off" 2> "$ev/qemu-$name.log" &
+    -monitor "unix:$mon,server=on,wait=off" "${extra_args[@]}" 2> "$ev/qemu-$name.log" &
   qemu=$!
 }
 
@@ -91,8 +92,27 @@ wait_guest() {
   done
 }
 
+# why_no_live: boot the stick once more with the kernel log on the serial port,
+# to show what the initramfs saw of the USB stick.
+why_no_live() {
+  command -v xorriso > /dev/null || return 0
+  local kernel initrd args
+  xorriso -osirrox on -indev "$out/stick.iso" -extract /EFI/BOOT/grub.cfg "$ev/grub.cfg" 2>/dev/null || return 0
+  kernel=$(awk '$1 == "linux" { print $2; exit }' "$ev/grub.cfg")
+  args=$(awk '$1 == "linux" { $1 = $2 = ""; print; exit }' "$ev/grub.cfg")
+  initrd=${kernel%/*}/initrd.img
+  [ -n "$kernel" ] || return 0
+  xorriso -osirrox on -indev "$out/stick.iso" -extract "$kernel" "$ev/vmlinuz" -extract "$initrd" "$ev/initrd.img" 2>/dev/null || return 0
+  kill "$qemu" 2>/dev/null || true
+  wait "$qemu" 2>/dev/null || true
+  boot debug stick -kernel "$ev/vmlinuz" -initrd "$ev/initrd.img" -append "${args//quiet/} ignore_loglevel"
+  sleep 100
+  grep -a -i -e usb -e scsi -e xhci -e ' sd[a-z]' -e TUNAOS "$ev/serial-debug.log" | tail -n 80 || true
+  rm -f "$ev/vmlinuz" "$ev/initrd.img"
+}
+
 boot live stick
-wait_guest 900 live || { echo "::error::$listing: the stick gave no live system"; exit 1; }
+wait_guest 900 live || { why_no_live; echo "::error::$listing: the stick gave no live system"; exit 1; }
 as_user() { guest systemd-run --user -M liveuser@ --quiet "$@"; }
 end=$((SECONDS + 600))
 until as_user --wait true 2>/dev/null; do

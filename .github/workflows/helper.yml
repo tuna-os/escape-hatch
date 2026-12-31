@@ -627,7 +627,7 @@ jobs:
       - name: install the emulator and allow KVM and vsock
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf socat
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf socat xorriso
           sudo modprobe vhost_vsock
           sudo chmod 666 /dev/kvm /dev/vhost-vsock
 
