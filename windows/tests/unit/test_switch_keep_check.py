@@ -33,6 +33,8 @@ elif args == ['-N']:
     os.remove(path('next'))
 elif len(args) == 2 and args[0] == '-n':
     open(path('next'), 'w').write(args[1])
+elif len(args) == 2 and args[0] == '-o':
+    open(path('order'), 'w').write(args[1])
 else:
     sys.exit(2)
 '''
@@ -150,6 +152,44 @@ class SwitchKeepCheck(unittest.TestCase):
         self.assertNotIn('FAIL', out)
         self.assertIn('rc=0', out)
         self.assertEqual(self.next_boot(), '0000')
+
+    def later_restart(self):
+        """A restart the run makes after the return used up BootNext."""
+        (self.root / 'next').unlink(missing_ok=True)
+        subprocess.run([str(self.root / 'systemctl'), 'reboot'], check=True,
+                       env=dict(os.environ, FAKE=str(self.root)))
+        return (self.root / 'current').read_text().strip()
+
+    def order(self):
+        return (self.root / 'order').read_text().strip()
+
+    def test_a_later_restart_starts_windows_and_keeps_every_entry(self):
+        self.put('order', '0004,0007,0000,0009')
+        out = self.check()
+        self.assertEqual(self.passes(out), ['switch-keep-default', 'switch-keep-restart'])
+        self.assertEqual(self.records(out, 'FAIL'), [])
+        self.assertIn('rc=0', out)
+        self.assertEqual(self.order(), '0000,0004,0007,0009')
+        self.assertEqual(self.later_restart(), '0000')
+
+    def test_a_later_restart_starts_windows_after_a_failed_assertion_too(self):
+        self.put('unit', DONE.replace('=inactive', '=failed'))
+        out = self.check()
+        self.assertTrue(self.records(out, 'FAIL'), out)
+        self.assertIn('rc=0', out)
+        self.assertEqual(self.later_restart(), '0000')
+
+    def test_a_refused_boot_order_is_a_product_failure(self):
+        self.put('efibootmgr', FAKE_EFIBOOTMGR.replace("args[0] == '-o':\n", "args[0] == '-o':\n    sys.exit(1)\n"))
+        out = self.check()
+        self.assertTrue(self.records(out, 'FAIL'), out)
+        self.assertIn('rc=1', out)
+
+    def test_a_boot_order_that_does_not_read_back_is_a_product_failure(self):
+        self.put('efibootmgr', FAKE_EFIBOOTMGR.replace("open(path('order'), 'w').write(args[1])", 'pass'))
+        out = self.check()
+        self.assertTrue(self.records(out, 'FAIL'), out)
+        self.assertIn('rc=1', out)
 
     def test_the_restart_has_no_bootnext(self):
         self.put('next', '0004')

@@ -35,3 +35,25 @@ setup() {
     [ "$_state_exit" -eq 0 ]
     [ "$_state_raw" = '{"budget":"300"}' ]
 }
+
+@test "a status failure names the exit code and a bounded tail of stderr" {
+    eval "$(sed -n '/^lifecycle_status_detail() {/,/^}/p' "$REPO_ROOT/tests/e2e/run-e2e.sh")"
+    source "$REPO_ROOT/tests/e2e/lib/result-runner.sh"
+    qga_powershell() {
+        { echo oldest-line; printf 'x%.0s' {1..2000}; echo; echo last-line; } >&2
+        return 124
+    }
+    capture_lifecycle_status healthy
+    detail=$(lifecycle_status_detail healthy)
+    [[ "$detail" == "exit 124; stderr: "*last-line ]]
+    [[ "$detail" != *oldest-line* ]]
+    [ "${#detail}" -le 330 ]
+}
+
+@test "a status failure with empty stderr says so" {
+    eval "$(sed -n '/^lifecycle_status_detail() {/,/^}/p' "$REPO_ROOT/tests/e2e/run-e2e.sh")"
+    source "$REPO_ROOT/tests/e2e/lib/result-runner.sh"
+    qga_powershell() { return 0; }
+    capture_lifecycle_status healthy
+    [ "$(lifecycle_status_detail healthy)" = 'exit 0; stderr: (empty)' ]
+}

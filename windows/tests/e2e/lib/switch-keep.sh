@@ -8,8 +8,11 @@
 #      Windows Boot Manager is still listed (switch-keep-default);
 #   3. restarts with no BootNext and sees Linux start again
 #      (switch-keep-restart);
-#   4. sets BootNext to Windows Boot Manager, so that the run's return to
-#      Windows goes on as usual.
+#   4. puts Windows Boot Manager first in BootOrder, keeping every other entry,
+#      and sets BootNext to it. The run's return to Windows goes on as usual,
+#      and so do its later Windows restarts, which have no BootNext (the OEM
+#      summary check restarts Windows to repair the fixture account). The unit
+#      does not write again after its first success.
 # The unit exits 0 also when it leaves the boot order alone, so its own result
 # proves nothing: the firmware's list is the evidence.
 #
@@ -165,8 +168,8 @@ swk_default_check() {
 }
 
 # switch_keep_check <reset-command> — starts in the installed Linux. Whatever
-# the checks found, leaves BootNext on Windows for the run's return. Returns 1
-# only when that could not be done.
+# the checks found, leaves Windows first in BootOrder and in BootNext for the
+# rest of the run. Returns 1 only when that could not be done.
 switch_keep_check() {
     step "Switch and keep: Linux must be the default start, with Windows kept..."
     swk_default_check "$1"
@@ -178,11 +181,18 @@ switch_keep_check() {
     # shellcheck disable=SC2016  # expanded in the guest
     answer=$(swk_sh 'list=$(efibootmgr -v) || exit 1
 n=$(printf "%s\n" "$list" | grep -iF '\''\efi\microsoft\boot\bootmgfw.efi'\'' | head -1 | cut -c5-8)
-if [ -n "$n" ] && efibootmgr -n "$n" >/dev/null; then echo bootnext=ok; else echo bootnext=none; fi' || true)
+order=$(printf "%s\n" "$list" | sed -n "s/^BootOrder: //p")
+[ -n "$order" ] || exit 1
+if [ -z "$n" ]; then echo windows=none; exit 0; fi
+rest=$(printf "%s\n" "$order" | tr , "\n" | grep -vixF "$n" | paste -sd, -)
+wanted=$n${rest:+,$rest}
+if ! efibootmgr -o "$wanted" >/dev/null; then echo windows=none; exit 0; fi
+list=$(efibootmgr -v) || exit 1
+if [ "$(printf "%s\n" "$list" | sed -n "s/^BootOrder: //p")" = "$wanted" ] && efibootmgr -n "$n" >/dev/null; then echo windows=ok; else echo windows=none; fi' || true)
     case "$answer" in
-        bootnext=ok) return 0 ;;
-        bootnext=none) product_fail "Switch and keep: no firmware entry could start Windows" ;;
-        *) infra_fail "Switch and keep: no answer to the request to start Windows next" ;;
+        windows=ok) return 0 ;;
+        windows=none) product_fail "Switch and keep: the firmware could not be set to start Windows" ;;
+        *) infra_fail "Switch and keep: no answer to the request to start Windows again" ;;
     esac
     return 1
 }
