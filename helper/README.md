@@ -101,14 +101,15 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   `image-mismatch` when the registry no longer has it. Without this, the
   engine refused the overlay only after the whole download.
 - **Free space.** Checked before anything is downloaded. Model (see
-  `internal/engine/space.go`): ISO ≈ 8 × compressed size; the work folder
-  needs ISO + 1 GiB, the ISO folder ISO + 256 MiB, both together when they
-  share a disk (16 × compressed + 1.25 GiB). Measured on 2026-11-29 with
-  `flounder:xfce:linux/amd64` (compressed 1.124 GB): live root 5.94 GB,
-  ISO 7.234 GB, peak work folder + ISO 14.52 GB, while the ISO was written
-  (the work folder then holds the live root and the layers, about the ISO
-  size). The model asks for 19.3 GB (shown as 20 GB). A UX test saw an
-  XFCE image of 1.12 GB make an 8.8 GB ISO, which the 8 × ratio also covers.
+  `internal/engine/space.go`): ISO ≈ 8 × compressed size for the first 2 GiB
+  and 4 × for the rest; the work folder needs ISO + 1 GiB, the ISO folder
+  ISO + 256 MiB, both together when they share a disk. Measured 2026-12-31
+  (peak of work folder + ISO, while the ISO is written; asked in brackets):
+  `flounder:xfce` (compressed 1.12 GB) 15.4 GB (20), `bonito:kde-nvidia`
+  (4.02 GB) 43.2 GB (51), `secureblue/kinoite-main-hardened` (4.52 GB) 31.2 GB
+  (55), `winblues/blue95` (5.35 GB) 40.0 GB (62). `space.go` has the live root
+  and ISO sizes. A UX test saw an XFCE image of 1.12 GB make an 8.8 GB ISO,
+  which the 8 × ratio also covers.
 - **Work folder and download cache.** `<workdir>/build-<key>`, one per
   target, under the OS user cache dir unless `--workdir` is given. The
   engine fetches through `internal/regcache`, a registry front on
