@@ -17,13 +17,14 @@ const vmMarkerPath = "/var/lib/wootc-fixture-marker"
 // vmMarkerScript is the fixture unit's shell script. The first boot (write)
 // also turns on automatic login, so that a picture can show the desktop. It
 // takes the user name only, never the password or its hash. systemd passes it
-// to sh unchanged only without $, %, backslashes and single quotes.
+// to sh unchanged only without $, %, backslashes and single quotes. An empty
+// line comes before each report, which must start a line of the serial log.
 func vmMarkerScript(nonce, user string, write bool) string {
 	if !write {
-		return "if grep -qxF " + nonce + " " + vmMarkerPath + "; then echo WOOTC_MARKER=present; else echo WOOTC_MARKER=absent; fi"
+		return "if grep -qxF " + nonce + " " + vmMarkerPath + "; then echo; echo WOOTC_MARKER=present; else echo; echo WOOTC_MARKER=absent; fi"
 	}
 	return `mkdir -p /etc/gdm; { echo "[daemon]"; echo AutomaticLoginEnable=True; echo AutomaticLogin=` + user + `; } > /etc/gdm/custom.conf; ` +
-		"if echo " + nonce + " > " + vmMarkerPath + " && sync; then echo WOOTC_MARKER=written; else echo WOOTC_MARKER=write-failed; fi"
+		"if echo " + nonce + " > " + vmMarkerPath + " && sync; then echo; echo WOOTC_MARKER=written; else echo; echo WOOTC_MARKER=write-failed; fi"
 }
 
 // vmMarkerArgs passes the unit as SMBIOS credentials, as the diagnostics unit.
@@ -91,11 +92,23 @@ func TestVMMarkerScripts(t *testing.T) {
 		t.Skip("no shell")
 	}
 	dir := filepath.ToSlash(t.TempDir())
+	// The serial log also holds firmware, GRUB and install-check output, so a
+	// report can follow an escape sequence or a line that is not ended.
 	run := func(write bool, nonce string) string {
 		script := strings.NewReplacer(vmMarkerPath, dir+"/marker", "/etc/gdm", dir).Replace(vmMarkerScript(nonce, "tfixture", write))
 		out, err := exec.Command(sh, "-c", script).Output()
 		if err != nil {
 			t.Fatal(err)
+		}
+		want := strings.TrimPrefix(strings.TrimSpace(string(out)), "WOOTC_MARKER=")
+		serial := filepath.Join(t.TempDir(), "serial.log")
+		for _, before := range []string{"\x1b[0m\x1b[37m\x1b[40m", "\x1b[2J\x1b[01;01H", "check 3 of 16: "} {
+			if err := os.WriteFile(serial, append([]byte(before), out...), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if got := vmMarkerReport(serial); got != want {
+				t.Fatalf("write=%v, after %q: report %q, want %q", write, before, got, want)
+			}
 		}
 		return strings.TrimSpace(string(out))
 	}
@@ -110,6 +123,15 @@ func TestVMMarkerScripts(t *testing.T) {
 	}
 	if got := run(false, "two"); got != "WOOTC_MARKER=absent" {
 		t.Fatalf("marker of another run: %q", got)
+	}
+	if err := os.Remove(dir + "/marker"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir+"/marker", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(true, "one"); got != "WOOTC_MARKER=write-failed" {
+		t.Fatalf("failed write: %q", got)
 	}
 	conf, err := os.ReadFile(dir + "/custom.conf")
 	if want := "[daemon]\nAutomaticLoginEnable=True\nAutomaticLogin=tfixture\n"; err != nil || string(conf) != want {

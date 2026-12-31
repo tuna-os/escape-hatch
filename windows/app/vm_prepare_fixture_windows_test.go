@@ -162,6 +162,7 @@ func TestVMPrepareRealHelperWHPX(t *testing.T) {
 	again := bootPreparedDisk(t, cap, state, logs+"-second", vmSecondBootWindow, vmMarkerArgs(state.RunID, state.Username, false))
 	receipt["second_boot_outcome"], receipt["second_boot_detail"] = again.outcome, again.detail
 	receipt["second_boot_elapsed_seconds"], receipt["second_boot_pictures"] = int(again.elapsed.Seconds()), again.pictures
+	receipt["second_boot_shutdown"] = again.shutdown
 	receipt["marker_second_boot"] = vmMarkerReport(logs + "-second-boot-serial.log")
 	t.Logf("second boot of the prepared disk: %s", writeReceipt())
 	reportBootLogs(t, logs+"-second", hash)
