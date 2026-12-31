@@ -9,22 +9,37 @@ setup() {
     export LIB="${WOOTC_DEPLOY_BOOTC_FILE:-$REPO_ROOT/payload/deployer/deploy-bootc.sh}"
     export T="$BATS_TEST_TMPDIR" CALLS="$BATS_TEST_TMPDIR/calls"
     export DEPLOYMENT="$T/target/ostree/deploy/default/deploy/abc123.0"
+    export CFS_DEPLOYMENT="$T/target/state/deploy/abc123"
+    export WOOTC_BOOTC_SCRATCH_PARENT="$T/scratch"
+    mkdir -p "$T/scratch"
     : >"$CALLS"
     mkdir -p "$T/bin"
     local tool
-    for tool in setfattr sfdisk mkfs.fat mkfs.ext4 mkfs.xfs mkfs.btrfs partprobe udevadm mount umount fstrim chown; do
+    for tool in setfattr sfdisk mkfs.fat mkfs.ext4 mkfs.xfs mkfs.btrfs partprobe udevadm mount umount fstrim chown skopeo; do
         printf '#!/bin/sh\necho "%s $*" >>"$CALLS"\n' "$tool" >"$T/bin/$tool"
     done
     cat >>"$T/bin/sfdisk" <<'EOF'
 cat >"$T/sfdisk.stdin"
 EOF
-    # podman run: leave behind the deployment bootc would create.
+    # podman run: leave behind the deployment bootc would create. A composefs
+    # deployment has an etc and no /usr; the image's files are asked of podman.
     cat >"$T/bin/podman" <<'EOF'
 #!/bin/sh
 echo "podman $*" >>"$CALLS"
 [ -z "${PODMAN_FAILS:-}" ] || exit 1
-mkdir -p "$DEPLOYMENT/etc/skel" "$DEPLOYMENT/usr/share/zoneinfo/Europe" "$T/target/ostree/deploy/default/var"
-: >"$DEPLOYMENT/usr/share/zoneinfo/Europe/Berlin"
+case "$*" in
+    *" test -e /usr/share/zoneinfo/Europe/Berlin") exit 0 ;;
+    *" test -e "*) exit 1 ;;
+    *" cat /usr/share/systemd/kbd-model-map") echo 'de-latin1 de pc105 - -'; exit 0 ;;
+    *--composefs-backend*)
+        DEPLOYMENT=$CFS_DEPLOYMENT
+        mkdir -p "$DEPLOYMENT/etc/skel"
+        ;;
+esac
+if [ "$DEPLOYMENT" != "$CFS_DEPLOYMENT" ]; then
+    mkdir -p "$DEPLOYMENT/etc/skel" "$DEPLOYMENT/usr/share/zoneinfo/Europe" "$T/target/ostree/deploy/default/var"
+    : >"$DEPLOYMENT/usr/share/zoneinfo/Europe/Berlin"
+fi
 echo skel >"$DEPLOYMENT/etc/skel/.bashrc"
 printf 'root:x:0:0::/root:/bin/bash\n' >"$DEPLOYMENT/etc/passwd"
 printf 'root:x:0:\n%s' "${NO_WHEEL-wheel:x:10:}" >"$DEPLOYMENT/etc/group"
@@ -52,6 +67,20 @@ case "$*" in
     *--only-values*) printf 'system_u:object_r:etc_t:s0' ;;
     *) [ -n "${FILES_LABELLED:-}" ] || exit 1 ;;
 esac
+EOF
+    # useradd and chpasswd --root <deployment>, as the composefs path runs them.
+    cat >"$T/bin/useradd" <<'EOF'
+#!/bin/sh
+echo "useradd $*" >>"$CALLS"
+[ -z "${USERADD_FAILS:-}" ] || exit 9
+root=$2
+for user; do :; done
+echo "$user:x:1000:1000::/var/home/$user:/bin/bash" >>"$root/etc/passwd"
+EOF
+    cat >"$T/bin/chpasswd" <<'EOF'
+#!/bin/sh
+echo "chpasswd $*" >>"$CALLS"
+cat >"$T/chpasswd.stdin"
 EOF
     chmod +x "$T/bin/"*
     export PATH="$T/bin:$PATH"
@@ -414,4 +443,108 @@ recorded_ref() {
     grep -Fxq 'COPY payload/deployer/deploy-bootc.sh /usr/libexec/wootc-deploy-bootc.sh' "$REPO_ROOT/payload/deployer/Containerfile"
     grep -Fq 'wootc-deploy-bootc.sh' <(grep 'for module in wootc-initramfs-lib.sh' "$REPO_ROOT/payload/deployer/Containerfile")
     grep -Fxq '    inst_simple /usr/libexec/wootc-deploy-bootc.sh' "$REPO_ROOT/payload/deployer/module-setup.sh"
+}
+
+composefs() {
+    export COMPOSEFS=1 BOOTLOADER=systemd FILESYSTEM=ext4 ROOTFS_SEALED=1
+    export IMAGE=ghcr.io/projectbluefin/dakota:stable SOURCE_IMAGE=ghcr.io/projectbluefin/dakota:stable
+}
+
+@test "composefs with systemd-boot installs on ext4 and on btrfs" {
+    local fs
+    for fs in ext4 btrfs; do
+        : >"$CALLS"
+        rm -rf "$T/target"
+        composefs
+        export FILESYSTEM=$fs
+        install_bootc
+        [ "$status" -eq 0 ] || { echo "$fs: $output"; return 1; }
+        grep -q "^mkfs.$fs .* /dev/loop7p2$" "$CALLS"
+    done
+}
+
+@test "composefs refuses xfs, LUKS and an offline bundle before it touches the disk" {
+    local case
+    for case in FILESYSTEM=xfs LUKS_TYPE=luks-passphrase WOOTC_OFFLINE=1; do
+        : >"$CALLS"
+        composefs
+        export LUKS_TYPE=none WOOTC_OFFLINE=0
+        export "${case?}"
+        install_bootc
+        [ "$status" -ne 0 ] || { echo "not refused: $case"; return 1; }
+        [[ "$output" == *"wootc.backend=bootc"*refusing* ]]
+        absent '^(sfdisk|mkfs|mount|podman|skopeo|setfattr)'
+    done
+}
+
+@test "an offline ostree install is not refused" {
+    export WOOTC_OFFLINE=1
+    install_bootc
+    [ "$status" -eq 0 ]
+}
+
+@test "composefs has two partitions: the ESP and the root, mounted at /boot/efi" {
+    composefs
+    install_bootc
+    [ "$status" -eq 0 ]
+    [ "$(cat "$T/sfdisk.stdin")" = 'label: gpt
+
+size=2GiB, type=uefi, name="EFI-SYSTEM"
+type=4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709, name="root"' ]
+    grep -qxF 'mkfs.ext4 -F -L root -O verity /dev/loop7p2' "$CALLS"
+    absent 'loop7p3|-L boot'
+    [ "$(line_of "mount -t ext4 /dev/loop7p2 $T/target")" -lt "$(line_of "mount -t vfat /dev/loop7p1 $T/target/boot/efi")" ]
+}
+
+@test "composefs exports the image to an OCI layout and passes bootc its flags" {
+    composefs
+    install_bootc
+    [ "$status" -eq 0 ]
+    local oci
+    oci=$(sed -n "s|^skopeo copy containers-storage:$IMAGE oci:||p" "$CALLS")
+    [[ "$oci" == "$T/scratch/"* ]]
+    [ ! -e "$oci" ]
+    [ "$(line_of 'skopeo copy')" -lt "$(line_of sfdisk)" ]
+    grep '^podman run' "$CALLS" |
+        grep -qF -- "$IMAGE bootc install to-filesystem --target-imgref $SOURCE_IMAGE --composefs-backend --source-imgref oci:$oci --bootloader systemd --skip-finalize /target"
+}
+
+@test "composefs configures the deployment under state/deploy and its var" {
+    composefs
+    install_bootc
+    [ "$status" -eq 0 ]
+    local dep="$CFS_DEPLOYMENT"
+    [ "$(cat "$dep/etc/hostname")" = fishbox ]
+    grep -qxF "useradd --root $dep --no-create-home --shell /bin/bash --groups wheel --comment Alice Smith -- alice" "$CALLS"
+    grep -qxF "chpasswd --root $dep -e" "$CALLS"
+    absent '^chroot'
+    absent SECRETHASH
+    [ "$(cat "$T/target/state/os/default/var/home/alice/.bashrc")" = skel ]
+    grep -qxF 'Z /var/home/alice - alice alice -' "$dep/etc/tmpfiles.d/wootc-home-alice.conf"
+    [ "$(readlink "$dep/etc/localtime")" = ../usr/share/zoneinfo/Europe/Berlin ]
+    grep -qxF 'LANG=de_DE.UTF-8' "$dep/etc/locale.conf"
+    grep -qxF 'KEYMAP=de-latin1' "$dep/etc/vconsole.conf"
+    [ ! -e "$dep/usr" ]
+}
+
+@test "composefs leaves out a time zone the image does not have" {
+    composefs
+    export SETTINGS_JSON='"timezone": "Mars/Olympus",'
+    install_bootc
+    [ "$status" -eq 0 ]
+    [ ! -e "$CFS_DEPLOYMENT/etc/localtime" ]
+    [[ "$output" == *"Mars/Olympus"* ]]
+}
+
+@test "composefs fails the deploy when the user cannot be created" {
+    composefs
+    export USERADD_FAILS=1
+    install_bootc
+    [ "$status" -ne 0 ]
+    grep -qF "umount -R $T/target" "$CALLS"
+}
+
+@test "the initramfs build fails without useradd and chpasswd" {
+    sed -n '/^RUN for bin in wootc-json-check/,/; do/p' "$REPO_ROOT/payload/deployer/Containerfile" |
+        grep -q ' useradd chpasswd '
 }
