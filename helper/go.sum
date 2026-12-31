@@ -284,6 +284,8 @@ github.com/transparency-dev/merkle v0.0.2 h1:Q9nBoQcZcgPamMkGn7ghV8XiTZ/kRxn1yCG
 github.com/transparency-dev/merkle v0.0.2/go.mod h1:pqSy+OXefQ1EDUVmAJ8MUhHB9TXGuzVAT58PqBoHz1A=
 github.com/tuna-os/tacklebox v0.2.1-0.20261230222958-723e2abf1818 h1:dNT0tsQYeFtWaQJifeaC6Z9bTbmO3G67tD1WKvgGBJo=
 github.com/tuna-os/tacklebox v0.2.1-0.20261230222958-723e2abf1818/go.mod h1:SNufo3CqFU1gSa0Sa0nU49bgDwuiwo5bFI4lq61Kc5U=
+github.com/tuna-os/tacklebox v0.2.1-0.20261231053014-6a22d825a430 h1:QKgrFH3s0ZGUMbDMBUGHlBTcQpVpz/Vtc/8bGotfBQA=
+github.com/tuna-os/tacklebox v0.2.1-0.20261231053014-6a22d825a430/go.mod h1:SNufo3CqFU1gSa0Sa0nU49bgDwuiwo5bFI4lq61Kc5U=
 github.com/youmark/pkcs8 v0.0.0-20240726163527-a2c0da244d78 h1:ilQV1hzziu+LLM3zUTJ0trRztfwgjqKnBWNtSRkbmwM=
 github.com/youmark/pkcs8 v0.0.0-20240726163527-a2c0da244d78/go.mod h1:aL8wCCfTfSfmXjznFBSZNN13rSJjlIOI1fUNAtF7rmI=
 github.com/zalando/go-keyring v0.2.6 h1:r7Yc3+H+Ux0+M72zacZoItR3UDxeWfKTcabvkI8ua9s=
