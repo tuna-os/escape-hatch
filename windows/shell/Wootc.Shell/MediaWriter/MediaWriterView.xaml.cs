@@ -181,7 +181,8 @@ public sealed partial class MediaWriterView : UserControl
         WriterSystemContinueButton.IsEnabled = !model.CheckingListing;
         WriterSystemStatus.Text = model.CheckingListing ? MediaWriterText.CheckingSignature : model.ListingProblem;
         // A system that passed is now the installer image above.
-        if (checkingListing && !model.CheckingListing && picked is not null && model.SelectedImage?.Bootables?.Listing == picked.Id)
+        if (checkingListing && !model.CheckingListing && picked is not null && model.ListingProblem.Length == 0
+            && model.SelectedImage?.Bootables?.Listing == picked.Id)
             WriterImageChoice.Focus(FocusState.Programmatic);
         checkingListing = model.CheckingListing;
     }
@@ -220,7 +221,7 @@ public sealed partial class MediaWriterView : UserControl
         mark.Children.Add(logo);
         ShowLogo?.Invoke(logo, letter, listing);
 
-        string[] lines = new[] { listing.Summary, listing.Facts, MediaWriterText.ListingTag(listing) }.Where(line => line.Length != 0).ToArray();
+        string[] lines = new[] { listing.Summary, listing.Facts }.Concat(MediaWriterText.ListingRowTags(listing)).Where(line => line.Length != 0).ToArray();
         var words = new StackPanel();
         words.Children.Add(new TextBlock { Text = listing.Name, TextWrapping = TextWrapping.Wrap, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
         foreach (string line in lines) words.Children.Add(new TextBlock { Text = line, TextWrapping = TextWrapping.Wrap });
@@ -283,7 +284,26 @@ public sealed partial class MediaWriterView : UserControl
         if (!rendering && WriterVersionChoice.SelectedItem is CatalogLabel version) flow?.SelectListing(version.Id);
     }
 
-    private void SystemBack_Click(object sender, RoutedEventArgs args) => flow?.SelectListing(null);
+    private void SystemBack_Click(object sender, RoutedEventArgs args)
+    {
+        if (flow?.PickedListing is not { } left) return;
+        flow.SelectListing(null);
+        // After the render that shows the list again.
+        DispatcherQueue.TryEnqueue(() => FocusRow(left.Id));
+    }
+
+    // Back to the person's place in the list, or to the search box when the
+    // filter hides that system.
+    private void FocusRow(string id)
+    {
+        if (flow is not { } model) return;
+        var (listings, desktop, search) = shownList;
+        string? row = listings is null ? null : SystemList.RowOf(id, model.Listings, SystemList.Shown(listings, desktop, search));
+        Control focus = WriterSystemGroups.Children.OfType<Button>()
+            .FirstOrDefault(button => AutomationProperties.GetAutomationId(button) == "WriterSystem:" + row) is { } found ? found : WriterSystemSearch;
+        WriterSystemList.UpdateLayout();
+        focus.Focus(FocusState.Programmatic);
+    }
 
     private async void SystemContinue_Click(object sender, RoutedEventArgs args)
     {

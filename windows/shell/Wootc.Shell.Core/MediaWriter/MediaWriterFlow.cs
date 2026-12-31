@@ -147,7 +147,8 @@ public sealed class MediaWriterFlow
     // failure leaves the TunaOS images to choose from.
     private async Task LoadListingsAsync()
     {
-        if (bootablesRefusal.Length != 0) return;
+        // The listings build only Intel and AMD sticks.
+        if (bootablesRefusal.Length != 0 || hostPlatform == "linux/arm64") return;
         var outcome = await helper.RunAsync(["listings"], false, _ => { }, CancellationToken.None);
         if (!outcome.Succeeded || outcome.Result is not HelperListings received) return;
         Listings = received.Listings;
@@ -161,6 +162,12 @@ public sealed class MediaWriterFlow
         if (Screen != WriterScreen.Choose) return;
         if (CheckingLink) LinkMessage = "";
         StopBootablesCheck();
+        // The warning of the system being left goes with it; a newer one stays.
+        if (ListingProblem.Length != 0 && LinkMessage == ListingProblem)
+        {
+            LinkRefused = false;
+            LinkMessage = "";
+        }
         ListingProblem = "";
         PickedListing = Listings.FirstOrDefault(listing => listing.Id == id);
         Raise();
@@ -666,6 +673,10 @@ public static class MediaWriterText
 
     // "" for a system that is neither suggested nor a preview.
     public static string ListingTag(Listing listing) => listing.Recommended ? GoodFirstDesktop : listing.Experimental ? Experimental : "";
+
+    // A row of the list shows both, as the Mac app's does.
+    public static IReadOnlyList<string> ListingRowTags(Listing listing) =>
+        new[] { listing.Recommended ? GoodFirstDesktop : "", listing.Experimental ? Experimental : "" }.Where(tag => tag.Length != 0).ToArray();
 
     public const string SystemNotChecked = "This link cannot be opened. The app could not find that system in the Bootables catalog.";
 

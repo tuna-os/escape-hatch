@@ -67,6 +67,15 @@ public static class SystemList
             ? Ranked(listings.Where(listing => listing.Family == one.Family && listing.Name == one.Name))
             : [];
 
+    // The id on the row of this listing's system, or null when none is shown.
+    // A filter may show the system by another of its versions.
+    public static string? RowOf(string id, IReadOnlyList<Listing> listings, ShownSystems shown)
+    {
+        var versions = Versions(id, listings).Select(version => version.Id).ToHashSet(StringComparer.Ordinal);
+        return shown.NewHere.Concat(shown.Families.SelectMany(family => family.Systems))
+            .FirstOrDefault(system => versions.Contains(system.First.Id))?.First.Id;
+    }
+
     // The desktops to filter by, by name.
     public static IReadOnlyList<CatalogLabel> Desktops(IReadOnlyList<Listing> listings) => listings
         .Where(listing => listing.Desktop is not ("none" or ""))

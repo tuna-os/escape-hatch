@@ -93,8 +93,8 @@ public sealed class MediaWriterListingTests : IDisposable
         }
     });
 
-    private MediaWriterFlow Flow(FakeHelperLauncher launcher, string refusal = "") =>
-        new(new MediaHelperClient("tunaos-media-helper.exe", launcher, Path.Combine(cache, "runs"), pollInterval: TimeSpan.FromMilliseconds(10)), cache, "linux/amd64", refusal);
+    private MediaWriterFlow Flow(FakeHelperLauncher launcher, string refusal = "", string platform = "linux/amd64") =>
+        new(new MediaHelperClient("tunaos-media-helper.exe", launcher, Path.Combine(cache, "runs"), pollInterval: TimeSpan.FromMilliseconds(10)), cache, platform, refusal);
 
     [Fact]
     public async Task TheListIsReadAndAChosenListingIsCheckedThenBuilt()
@@ -136,6 +136,58 @@ public sealed class MediaWriterListingTests : IDisposable
         Assert.DoesNotContain(flow.Images, image => image.Bootables is not null);
         flow.SelectListing("ublue-os/bluefin");
         Assert.Equal("", flow.ListingProblem);
+        Assert.False(flow.LinkRefused);
+        Assert.Equal("", flow.LinkMessage);
+    }
+
+    // The warning of a newer link is not the open system's to erase.
+    [Fact]
+    public async Task LeavingARefusedSystemKeepsANewerLinkRefusal()
+    {
+        var flow = Flow(Helper(run =>
+        {
+            if (run.Subcommand[0] != "check-image") return Task.FromResult<int?>(null);
+            run.Emit("""{"event":"error","kind":"signature","message":"Not signed."}""");
+            return Task.FromResult<int?>(1);
+        }));
+        await flow.LoadAsync();
+        flow.SelectListing("ublue-os/bazzite");
+        await flow.OpenListingAsync();
+        flow.OpenLink(LaunchLink.Parse("tunaos-media-writer://build?target=nope"));
+        string refusal = flow.LinkMessage;
+        flow.SelectListing(null);
+        Assert.True(flow.LinkRefused);
+        Assert.Equal(refusal, flow.LinkMessage);
+    }
+
+    [Theory]
+    [InlineData(false, false, new string[0])]
+    [InlineData(true, false, new[] { MediaWriterText.GoodFirstDesktop })]
+    [InlineData(false, true, new[] { MediaWriterText.Experimental })]
+    [InlineData(true, true, new[] { MediaWriterText.GoodFirstDesktop, MediaWriterText.Experimental })]
+    public void AListRowShowsEveryTagOfItsSystem(bool recommended, bool experimental, string[] tags) =>
+        Assert.Equal(tags, MediaWriterText.ListingRowTags(Item("a/x", "X", recommended: recommended, experimental: experimental)));
+
+    [Fact]
+    public void BackReturnsToTheRowOfTheOpenSystem()
+    {
+        Assert.Equal("a/x", SystemList.RowOf("a/x-gnome", Sample, SystemList.Shown(Sample, "", "")));
+        // A filter may show the system by another version than its first.
+        Assert.Equal("a/x-gnome", SystemList.RowOf("a/x", Sample, SystemList.Shown(Sample, "gnome", "")));
+        Listing[] suggested = [Item("a/x", "X", recommended: true)];
+        Assert.Equal("a/x", SystemList.RowOf("a/x", suggested, SystemList.Shown(suggested, "", "")));
+        Assert.Null(SystemList.RowOf("a/x", Sample, SystemList.Shown(Sample, "", "no such words")));
+    }
+
+    // The listings build only Intel and AMD sticks.
+    [Fact]
+    public async Task AnArmPcReadsNoList()
+    {
+        var launcher = Helper();
+        var flow = Flow(launcher, platform: "linux/arm64");
+        await flow.LoadAsync();
+        Assert.Empty(flow.Listings);
+        Assert.DoesNotContain(launcher.Runs, run => run.Subcommand[0] == "listings");
     }
 
     [Theory]

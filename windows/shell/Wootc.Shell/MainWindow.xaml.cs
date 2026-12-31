@@ -578,6 +578,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     private void ShowListLogo(XamlImage logo, TextBlock letter, ConfigurationImage image)
     {
         logo.Source = null;
+        // A download still running is for what was shown before.
+        logo.Tag = null;
         logo.Visibility = Visibility.Collapsed;
         letter.Visibility = Visibility.Visible;
         if (highContrast) return;
