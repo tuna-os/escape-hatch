@@ -33,7 +33,9 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   builds in `/var/tmp`. If the finished files do not fit on the ESP, the
   migration stops before it changes the ESP (#1115).
 - A run of Phase 5 over an earlier one keeps the old boot entries until the new
-  one is written. An interrupted run is not taken as complete (#1115).
+  one is written. An interrupted run is not taken as complete: Phase 5 is
+  skipped only if it left its completion mark after its last step. An earlier
+  release left no mark, so Phase 5 runs once more over its entries (#1115).
 - A move from a package system now starts through a firmware entry with the
   new system's `NAME`, not the old system's (for example "Fedora" after a move
   to Bonito, #975). `commit --apply` deletes the old system's entry when it can identify it, and the

@@ -4,6 +4,7 @@
 
 use super::boot_deployments::{BootDeployment, enumerate_deployments, find_kver_in_modules};
 use super::esp_boot_files::StagedBootFiles;
+use super::phase5_mark;
 use super::*;
 use crate::preflight::SystemInfo;
 use crate::preflight::system_info::get_free_space;
@@ -123,22 +124,50 @@ pub(super) fn remove_entries(entries: &[PathBuf], keep: &[PathBuf]) -> Result<()
     Ok(())
 }
 
-/// Whether `loader.conf` makes one of `entries` the default. Phase 5 writes it
-/// after the boot loader, so a run that was interrupted has not done so.
-fn loader_default_is_one_of(esp: &Path, entries: &[PathBuf]) -> bool {
-    let conf = fs::read_to_string(esp.join("loader/loader.conf")).unwrap_or_default();
-    conf.lines().any(|line| {
-        let mut fields = line.split_whitespace();
-        fields.next() == Some("default")
-            && fields.next().is_some_and(|id| {
-                entries
-                    .iter()
-                    .any(|entry| entry.file_stem().is_some_and(|stem| stem == id))
-            })
-    })
+// ---- Phase 5 ----
+
+/// The parts of the running system that Phase 5 changes besides the ESP and
+/// the target mount. Tests give it a temporary tree and their own steps.
+struct Phase5System {
+    /// `/boot`, for the GRUB2 path.
+    boot_root: PathBuf,
+    /// The composefs state directory, which holds the `.origin` files.
+    deploy_root: PathBuf,
+    install_loader: InstallLoader,
+    /// Whether the firmware now has an entry for the loader.
+    register_loader: fn(&str, Option<&'static shim_chain::ShimLayout>) -> bool,
 }
 
-// ---- Phase 5 ----
+/// [`install_systemd_boot_from_target`].
+type InstallLoader =
+    fn(&Path, &Path, &str, bool, bool) -> Result<Option<&'static shim_chain::ShimLayout>>;
+
+impl Phase5System {
+    fn live() -> Self {
+        Self {
+            boot_root: "/boot".into(),
+            deploy_root: "/sysroot/state/deploy".into(),
+            install_loader: install_systemd_boot_from_target,
+            register_loader,
+        }
+    }
+
+    /// Clear the completion marks, before a boot file changes: the one in
+    /// `/boot`, and the ESP's when this run uses the ESP.
+    fn clear_marks(&self, esp: Option<&Path>) -> Result<()> {
+        phase5_mark::clear(&self.boot_root)?;
+        esp.map_or(Ok(()), phase5_mark::clear)
+    }
+}
+
+/// Register the installed loader in NVRAM (best-effort). With the shim chain,
+/// an entry for systemd-boot itself would not start with Secure Boot on.
+fn register_loader(esp_path: &str, shim_layout: Option<&'static shim_chain::ShimLayout>) -> bool {
+    match shim_layout {
+        Some(layout) => register_shim_nvram(esp_path, layout),
+        None => register_systemd_boot_nvram(esp_path),
+    }
+}
 
 pub fn phase5_setup_bootloader(
     report: &PreflightReport,
@@ -161,6 +190,7 @@ pub fn phase5_setup_bootloader(
         super::image_access::open_target,
         |esp| get_free_space(esp),
         super::initrd::rebuild_initrd_with_lvm_if_needed,
+        &Phase5System::live(),
     )
 }
 
@@ -177,6 +207,7 @@ fn phase5_setup_bootloader_with_mounts(
     open_target: impl FnOnce(&str, &str, &Path, &str, &str) -> Result<super::image_access::TargetMount>,
     esp_free_space: impl FnOnce(&Path) -> Result<u64>,
     rebuild_initrd: impl Fn(&str, &Path, &str, &Path) -> Result<()>,
+    system: &Phase5System,
 ) -> Result<()> {
     println!("=== Phase 5: Setting Up Bootloader ===");
 
@@ -206,7 +237,7 @@ fn phase5_setup_bootloader_with_mounts(
     let entries_check = if let Some(ref esp) = esp {
         Path::new(esp).join("loader/entries")
     } else {
-        Path::new("/boot/loader/entries").to_path_buf()
+        system.boot_root.join("loader/entries")
     };
     let existing_entries = if entries_check.exists() {
         bootc_bls_entries(&entries_check)?
@@ -222,9 +253,9 @@ fn phase5_setup_bootloader_with_mounts(
             has_stale = true;
         }
     }
-    let finished = esp
-        .as_ref()
-        .is_none_or(|esp| loader_default_is_one_of(Path::new(esp), &current_entries));
+    let esp_path = esp.as_deref().map(Path::new);
+    // Where the last step of an earlier run left its mark.
+    let finished = phase5_mark::is_set(esp_path.unwrap_or(&system.boot_root), verity.as_hex());
 
     if !current_entries.is_empty() && !has_stale && !force && finished {
         println!(
@@ -242,6 +273,7 @@ fn phase5_setup_bootloader_with_mounts(
     // this rootfs goes first, because its boot files get replaced. On the
     // systemd-boot path that happens after the build (StagedBootFiles).
     if !use_systemd_boot {
+        system.clear_marks(esp_path)?;
         remove_entries(&current_entries, &[])?;
     }
 
@@ -438,6 +470,26 @@ fn phase5_setup_bootloader_with_mounts(
                 filename: bls_entry_filename(&target_os, verity.as_hex(), 1),
                 sort_key: format!("bootc-{}-0", target_os.id),
             };
+            system.clear_marks(Some(esp_path))?;
+
+            // boot_digest is sha256(vmlinuz || initrd), which `bootc status`
+            // requires to set soft-reboot capability; without it, status fails
+            // with "Could not find boot digest for deployment". It is in the
+            // .origin file before the new entry can be booted, and comes from
+            // the staged files, which are the ones the ESP gets.
+            let mut complete = true;
+            if have_initrd
+                && let Err(e) = patch_origin_boot_digest(
+                    &system.deploy_root,
+                    verity,
+                    &staged.path("vmlinuz"),
+                    &staged.path("initrd"),
+                )
+            {
+                eprintln!("[phase5] warning: failed to patch origin boot_digest: {e:#}");
+                complete = false;
+            }
+
             let published = staged.publish(
                 esp_path,
                 &esp_boot_dir,
@@ -445,7 +497,7 @@ fn phase5_setup_bootloader_with_mounts(
                 &existing_entries,
                 &current_entries,
                 || {
-                    install_systemd_boot_from_target(
+                    (system.install_loader)(
                         esp_path,
                         &mount_path,
                         target_image,
@@ -456,27 +508,9 @@ fn phase5_setup_bootloader_with_mounts(
             )?;
             match published {
                 Ok(shim_layout) => {
-                    // Now that vmlinuz + initrd are on the ESP, compute their
-                    // boot_digest (sha256(vmlinuz || initrd)) and patch the
-                    // .origin file. `bootc status` requires this digest to set
-                    // soft-reboot capability; without it, status fails with
-                    // "Could not find boot digest for deployment".
-                    if have_initrd
-                        && let Err(e) = patch_origin_boot_digest(
-                            verity,
-                            &esp_boot_dir.join("vmlinuz"),
-                            &esp_boot_dir.join("initrd"),
-                        )
-                    {
-                        eprintln!("[phase5] warning: failed to patch origin boot_digest: {e:#}");
-                    }
-
-                    // Register the loader in NVRAM (best-effort). With the shim
-                    // chain, an entry for systemd-boot itself would not start
-                    // with Secure Boot on.
-                    match shim_layout {
-                        Some(layout) => register_shim_nvram(esp, layout),
-                        None => register_systemd_boot_nvram(esp),
+                    complete &= (system.register_loader)(esp, shim_layout);
+                    if complete {
+                        phase5_mark::set(esp_path, verity.as_hex())?;
                     }
 
                     sd_boot_installed = true;
@@ -502,8 +536,9 @@ fn phase5_setup_bootloader_with_mounts(
     if !sd_boot_installed {
         // GRUB2 path
         println!("Staying on GRUB2 bootloader (BLS Type 1)...");
+        system.clear_marks(esp_path)?;
         let boot_dir_name = format!("bootc_composefs-{}", verity.as_hex());
-        let grub_boot_dir = Path::new("/boot").join(&boot_dir_name);
+        let grub_boot_dir = system.boot_root.join(&boot_dir_name);
         fs::create_dir_all(&grub_boot_dir)
             .with_context(|| format!("creating GRUB boot dir: {}", grub_boot_dir.display()))?;
 
@@ -555,8 +590,8 @@ fn phase5_setup_bootloader_with_mounts(
         }
 
         // Write to entries.staged/ first
-        let staged_dir = Path::new("/boot/loader/entries.staged");
-        fs::create_dir_all(staged_dir).context("creating /boot/loader/entries.staged")?;
+        let staged_dir = system.boot_root.join("loader/entries.staged");
+        fs::create_dir_all(&staged_dir).context("creating /boot/loader/entries.staged")?;
         for entry in &entries {
             let entry_path = staged_dir.join(&entry.filename);
             fs::write(&entry_path, entry.render())
@@ -564,8 +599,8 @@ fn phase5_setup_bootloader_with_mounts(
         }
 
         // Propagate rename errors.
-        let entries_dir = Path::new("/boot/loader/entries");
-        fs::create_dir_all(entries_dir)?;
+        let entries_dir = system.boot_root.join("loader/entries");
+        fs::create_dir_all(&entries_dir)?;
         for entry in &entries {
             let src = staged_dir.join(&entry.filename);
             let dst = entries_dir.join(&entry.filename);
@@ -593,6 +628,7 @@ fn phase5_setup_bootloader_with_mounts(
             .status()
             .map(|s| s.success())
             .unwrap_or(false);
+        let mut default_set = saved_ok;
         if !saved_ok {
             // Fall back to grub2-set-default which writes through to grubenv.
             let sd_ok = Command::new("grub2-set-default")
@@ -600,6 +636,7 @@ fn phase5_setup_bootloader_with_mounts(
                 .status()
                 .map(|s| s.success())
                 .unwrap_or(false);
+            default_set = sd_ok;
             if !sd_ok {
                 eprintln!(
                     "Warning: failed to set grub saved_entry={}. Composefs may not be the default boot target.",
@@ -639,6 +676,10 @@ fn phase5_setup_bootloader_with_mounts(
             if patched != cfg {
                 fs::write(grub_cfg_path, &patched).context("failed to write patched grub.cfg")?;
             }
+        }
+
+        if default_set {
+            phase5_mark::set(&system.boot_root, verity.as_hex())?;
         }
     }
 
@@ -733,7 +774,12 @@ pub(crate) fn copy_kernel_modules_from_mount(
 /// `boot_digest = …` line. `bootc status` uses this digest to set the soft
 /// reboot capability; without it, status bails with
 /// "Could not find boot digest for deployment".
-fn patch_origin_boot_digest(verity: &VerityDigest, vmlinuz: &Path, initrd: &Path) -> Result<()> {
+fn patch_origin_boot_digest(
+    deploy_root: &Path,
+    verity: &VerityDigest,
+    vmlinuz: &Path,
+    initrd: &Path,
+) -> Result<()> {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     let v = fs::read(vmlinuz).with_context(|| format!("reading vmlinuz {}", vmlinuz.display()))?;
@@ -746,7 +792,7 @@ fn patch_origin_boot_digest(verity: &VerityDigest, vmlinuz: &Path, initrd: &Path
         digest.push_str(&format!("{:02x}", b));
     }
 
-    let origin_path = Path::new("/sysroot/state/deploy")
+    let origin_path = deploy_root
         .join(verity.as_hex())
         .join(format!("{}.origin", verity.as_hex()));
     let text = fs::read_to_string(&origin_path)
@@ -899,7 +945,7 @@ fn install_systemd_boot_from_target(
 /// Register the target's shim in UEFI NVRAM and put it first in BootOrder.
 /// Best-effort like [`register_systemd_boot_nvram`]: the removable-media
 /// copy of shim at `\EFI\BOOT\BOOTX64.EFI` remains when this fails.
-fn register_shim_nvram(esp_path: &str, layout: &shim_chain::ShimLayout) {
+fn register_shim_nvram(esp_path: &str, layout: &shim_chain::ShimLayout) -> bool {
     let loader = layout.loader();
     let listed = Command::new("efibootmgr")
         .arg("-v")
@@ -908,14 +954,14 @@ fn register_shim_nvram(esp_path: &str, layout: &shim_chain::ShimLayout) {
         .unwrap_or_default();
     if listed.contains(&loader.to_ascii_lowercase()) {
         println!("{loader} is already registered in UEFI NVRAM.");
-        return;
+        return true;
     }
     let Some((disk, part)) = get_esp_disk_and_part(esp_path) else {
         eprintln!(
             "Warning: could not parse ESP device for efibootmgr. The shim is on the ESP \
              at \\EFI\\BOOT\\BOOTX64.EFI (removable-media path) but no NVRAM entry was created."
         );
-        return;
+        return false;
     };
     // efibootmgr --create puts the new entry first in BootOrder.
     match Command::new("efibootmgr")
@@ -932,7 +978,10 @@ fn register_shim_nvram(esp_path: &str, layout: &shim_chain::ShimLayout) {
         ])
         .status()
     {
-        Ok(s) if s.success() => println!("Registered '{}' ({loader}) in UEFI NVRAM.", layout.label),
+        Ok(s) if s.success() => {
+            println!("Registered '{}' ({loader}) in UEFI NVRAM.", layout.label);
+            return true;
+        }
         Ok(s) => eprintln!(
             "Warning: efibootmgr --create failed (exit {:?}). \
              Removable-media loader at \\EFI\\BOOT\\BOOTX64.EFI remains as fallback.",
@@ -940,18 +989,19 @@ fn register_shim_nvram(esp_path: &str, layout: &shim_chain::ShimLayout) {
         ),
         Err(e) => eprintln!("Warning: failed to invoke efibootmgr ({e})."),
     }
+    false
 }
 
 /// Register `Linux Boot Manager` in UEFI NVRAM pointing at the systemd-boot loader.
 /// Idempotent — skips if an entry by that label already exists. Best-effort: warns
 /// on failure instead of erroring, since the removable-media loader at \EFI\BOOT\BOOTX64.EFI
 /// keeps the system bootable as a last resort.
-pub(crate) fn register_systemd_boot_nvram(esp_path: &str) {
+pub(crate) fn register_systemd_boot_nvram(esp_path: &str) -> bool {
     if let Ok(out) = Command::new("efibootmgr").arg("-v").output() {
         let txt = String::from_utf8_lossy(&out.stdout);
         if txt.lines().any(|l| l.contains("Linux Boot Manager")) {
             println!("Linux Boot Manager already registered in UEFI NVRAM.");
-            return;
+            return true;
         }
     }
 
@@ -963,7 +1013,7 @@ pub(crate) fn register_systemd_boot_nvram(esp_path: &str) {
                  systemd-boot binary is on the ESP at \\EFI\\BOOT\\BOOTX64.EFI \
                  (removable-media path) but no NVRAM entry was created."
             );
-            return;
+            return false;
         }
     };
 
@@ -981,7 +1031,10 @@ pub(crate) fn register_systemd_boot_nvram(esp_path: &str) {
         ])
         .status();
     match status {
-        Ok(s) if s.success() => println!("Registered 'Linux Boot Manager' in UEFI NVRAM."),
+        Ok(s) if s.success() => {
+            println!("Registered 'Linux Boot Manager' in UEFI NVRAM.");
+            return true;
+        }
         Ok(s) => eprintln!(
             "Warning: efibootmgr --create failed (exit {:?}). \
              Removable-media loader at \\EFI\\BOOT\\BOOTX64.EFI remains as fallback.",
@@ -989,6 +1042,7 @@ pub(crate) fn register_systemd_boot_nvram(esp_path: &str) {
         ),
         Err(e) => eprintln!("Warning: failed to invoke efibootmgr ({}).", e),
     }
+    false
 }
 
 /// Build an OSTree fallback BLS entry placed on the ESP (systemd-boot path).
@@ -1675,6 +1729,7 @@ mod tests {
             |_, _, _, _, _| Err(anyhow!("unexpected target-image access during dry run")),
             |_| panic!("dry run read the free space"),
             |_, _, _, _| panic!("dry run rebuilt an initrd"),
+            &Phase5System::live(),
         )
         .unwrap();
     }
@@ -1697,6 +1752,7 @@ mod tests {
             |_, _, _, _, _| Err(anyhow!("unexpected target-image access during dry run")),
             |_| panic!("dry run read the free space"),
             |_, _, _, _| panic!("dry run rebuilt an initrd"),
+            &Phase5System::live(),
         )
         .unwrap();
     }
@@ -1782,24 +1838,44 @@ mod tests {
         out
     }
 
+    /// The system of a Phase 5 test: the ESP, `/boot` and the deployment's
+    /// `.origin` file, with a loader that installs and registers.
+    fn test_system(root: &Path) -> Phase5System {
+        let deploy = root.join("deploy").join(VERITY.repeat(64));
+        fs::create_dir_all(&deploy).unwrap();
+        let origin = deploy.join(format!("{}.origin", VERITY.repeat(64)));
+        if !origin.exists() {
+            fs::write(origin, "[boot]\ndigest = placeholder\n").unwrap();
+        }
+        Phase5System {
+            boot_root: root.join("boot"),
+            deploy_root: root.join("deploy"),
+            install_loader: install_systemd_boot_from_target,
+            register_loader: |_, _| true,
+        }
+    }
+
     /// Run Phase 5 on `esp` with a target image that ships systemd-boot.
     fn run_phase5(
         esp: &Path,
         free: u64,
         rebuild: impl Fn(&str, &Path, &str, &Path) -> Result<()>,
     ) -> Result<()> {
-        run_phase5_with(esp, true, free, rebuild)
+        let root = tempdir().unwrap();
+        run_phase5_on(
+            &test_system(root.path()),
+            esp,
+            "systemd-boot",
+            true,
+            free,
+            rebuild,
+        )
     }
 
-    fn run_phase5_unforced(
+    fn run_phase5_on(
+        system: &Phase5System,
         esp: &Path,
-        rebuild: impl Fn(&str, &Path, &str, &Path) -> Result<()>,
-    ) -> Result<()> {
-        run_phase5_with(esp, false, u64::MAX, rebuild)
-    }
-
-    fn run_phase5_with(
-        esp: &Path,
+        bootloader: &str,
         force: bool,
         free: u64,
         rebuild: impl Fn(&str, &Path, &str, &Path) -> Result<()>,
@@ -1809,6 +1885,13 @@ mod tests {
         fs::create_dir_all(&modules).unwrap();
         fs::write(modules.join("vmlinuz"), "kernel").unwrap();
         fs::write(modules.join("initramfs.img"), "initrd").unwrap();
+        // A VERSION_ID gives every build of this version the same entry name.
+        fs::create_dir_all(target.path().join("etc")).unwrap();
+        fs::write(
+            target.path().join("etc/os-release"),
+            "ID=utah\nVERSION_ID=44\n",
+        )
+        .unwrap();
         let loader = target.path().join("usr/lib/systemd/boot/efi");
         fs::create_dir_all(&loader).unwrap();
         fs::write(loader.join("systemd-bootx64.efi"), "new loader").unwrap();
@@ -1818,7 +1901,7 @@ mod tests {
             "example.invalid/image:latest",
             "config",
             false,
-            "systemd-boot",
+            bootloader,
             force,
             |_| Ok(esp.to_string_lossy().into_owned()),
             |_, _, _, _, _| {
@@ -1828,7 +1911,181 @@ mod tests {
             },
             |_| Ok(free),
             rebuild,
+            system,
         )
+    }
+
+    /// Whether a run without `--force` does Phase 5 again. It is stopped at
+    /// the rebuild, or at the image when the ESP is not in use.
+    fn runs_again(system: &Phase5System, esp: &Path) -> bool {
+        run_phase5_on(
+            system,
+            esp,
+            "systemd-boot",
+            false,
+            u64::MAX,
+            |_, _, _, _| Err(anyhow!("stop here")),
+        )
+        .is_err()
+    }
+
+    /// Run Phase 5 with `--force` and stop it with a panic in a step.
+    fn stopped_run(system: &Phase5System, esp: &Path) {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run_phase5_on(system, esp, "systemd-boot", true, u64::MAX, |_, _, _, _| {
+                Ok(())
+            })
+        }))
+        .expect_err("the run was not stopped");
+    }
+
+    fn origin_text(system: &Phase5System) -> String {
+        let verity = VERITY.repeat(64);
+        fs::read_to_string(
+            system
+                .deploy_root
+                .join(&verity)
+                .join(format!("{verity}.origin")),
+        )
+        .unwrap()
+    }
+
+    /// A run over a complete one has the same entry name, so `loader.conf`
+    /// names the entry while the run is still under way. Stopped in any step,
+    /// it must be done again.
+    #[test]
+    fn phase5_runs_again_after_a_run_that_was_stopped() {
+        let stop_in_loader: fn(&mut Phase5System) =
+            |s| s.install_loader = |_, _, _, _, _| panic!("stopped");
+        let stop_in_nvram: fn(&mut Phase5System) = |s| s.register_loader = |_, _| panic!("stopped");
+        for stop in [stop_in_loader, stop_in_nvram] {
+            let (root, esp) = (tempdir().unwrap(), used_esp("0ld"));
+            let mut system = test_system(root.path());
+            run_phase5_on(
+                &system,
+                esp.path(),
+                "systemd-boot",
+                false,
+                u64::MAX,
+                |_, _, _, _| Ok(()),
+            )
+            .unwrap();
+            assert!(!runs_again(&system, esp.path()), "a complete run is kept");
+            stop(&mut system);
+            stopped_run(&system, esp.path());
+            assert!(runs_again(&system, esp.path()));
+        }
+    }
+
+    /// The digest is in the origin before `loader.conf` makes the new entry
+    /// the default.
+    #[test]
+    fn phase5_patches_the_boot_digest_before_the_esp_changes() {
+        let (root, esp) = (tempdir().unwrap(), used_esp("0ld"));
+        let mut system = test_system(root.path());
+        system.install_loader = |_, _, _, _, _| panic!("stopped");
+        stopped_run(&system, esp.path());
+        assert!(!origin_text(&system).contains("placeholder"));
+    }
+
+    /// A step that only warns when it fails is tried again by the next run.
+    #[test]
+    fn phase5_runs_again_when_the_boot_digest_was_not_patched() {
+        let (root, esp) = (tempdir().unwrap(), used_esp("0ld"));
+        let system = test_system(root.path());
+        fs::remove_dir_all(&system.deploy_root).unwrap();
+        run_phase5_on(
+            &system,
+            esp.path(),
+            "systemd-boot",
+            false,
+            u64::MAX,
+            |_, _, _, _| Ok(()),
+        )
+        .unwrap();
+        assert!(runs_again(&system, esp.path()));
+    }
+
+    /// The firmware entry is part of the run too.
+    #[test]
+    fn phase5_runs_again_when_the_loader_was_not_registered() {
+        let (root, esp) = (tempdir().unwrap(), used_esp("0ld"));
+        let mut system = test_system(root.path());
+        system.register_loader = |_, _| false;
+        run_phase5_on(
+            &system,
+            esp.path(),
+            "systemd-boot",
+            false,
+            u64::MAX,
+            |_, _, _, _| Ok(()),
+        )
+        .unwrap();
+        assert!(runs_again(&system, esp.path()));
+    }
+
+    /// GRUB2 keeps a finished run by its mark in `/boot`, and a run that
+    /// changes the entries clears the mark first.
+    #[test]
+    fn phase5_grub2_is_complete_only_with_its_mark() {
+        let (root, esp) = (tempdir().unwrap(), tempdir().unwrap());
+        let system = test_system(root.path());
+        let entries = system.boot_root.join("loader/entries");
+        fs::create_dir_all(&entries).unwrap();
+        fs::write(
+            entries.join("bootc_utah-44-1.conf"),
+            format!("options composefs={}\n", VERITY.repeat(64)),
+        )
+        .unwrap();
+        super::super::phase5_mark::set(&system.boot_root, &VERITY.repeat(64)).unwrap();
+        let run = |force| {
+            run_phase5_on(
+                &system,
+                esp.path(),
+                "grub2",
+                force,
+                u64::MAX,
+                |_, _, _, _| Err(anyhow!("stop here")),
+            )
+        };
+        run(false).unwrap();
+        run(true).unwrap_err();
+        assert!(!super::super::phase5_mark::is_set(
+            &system.boot_root,
+            &VERITY.repeat(64)
+        ));
+    }
+
+    /// An entry alone, as a stopped GRUB2 run or an older release leaves it,
+    /// does not show that Phase 5 finished.
+    #[test]
+    fn phase5_does_not_take_an_entry_alone_as_complete() {
+        for bootloader in ["grub2", "systemd-boot"] {
+            let root = tempdir().unwrap();
+            let system = test_system(root.path());
+            let esp = used_esp(&VERITY.repeat(64));
+            fs::write(
+                esp.path().join("loader/loader.conf"),
+                "default bootc_old-1\n",
+            )
+            .unwrap();
+            let entries = system.boot_root.join("loader/entries");
+            fs::create_dir_all(&entries).unwrap();
+            fs::write(
+                entries.join("bootc_utah-44-1.conf"),
+                format!("options composefs={}\n", VERITY.repeat(64)),
+            )
+            .unwrap();
+            run_phase5_on(
+                &system,
+                esp.path(),
+                bootloader,
+                false,
+                u64::MAX,
+                |_, _, _, _| Err(anyhow!("stop here")),
+            )
+            .unwrap_err();
+        }
     }
 
     /// #1115: the rebuild runs off the ESP, and a failed one changes nothing.
@@ -1864,26 +2121,6 @@ mod tests {
         let before = snapshot(esp.path());
         run_phase5(esp.path(), u64::MAX, |_, _, _, _| Ok(())).unwrap_err();
         assert_eq!(snapshot(esp.path()), before);
-    }
-
-    /// A run that stopped before `loader.conf` must not be taken as complete.
-    #[test]
-    fn phase5_runs_again_until_loader_conf_names_the_entry() {
-        let esp = used_esp(&VERITY.repeat(64));
-        let rebuilt = std::cell::Cell::new(false);
-        let stop = |_: &str, _: &Path, _: &str, _: &Path| {
-            rebuilt.set(true);
-            Err(anyhow!("stop here"))
-        };
-        run_phase5_unforced(esp.path(), stop).unwrap_err();
-        assert!(rebuilt.replace(false));
-        fs::write(
-            esp.path().join("loader/loader.conf"),
-            "default bootc_old-1\n",
-        )
-        .unwrap();
-        run_phase5_unforced(esp.path(), stop).unwrap();
-        assert!(!rebuilt.get());
     }
 
     #[test]

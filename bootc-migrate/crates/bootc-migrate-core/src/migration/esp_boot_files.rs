@@ -41,6 +41,11 @@ impl StagedBootFiles {
         Ok(staged)
     }
 
+    /// The path of the staged file `name`.
+    pub(super) fn path(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+
     /// The files that `build` made, each with its place in `boot_dir`.
     fn files(&self, boot_dir: &Path) -> Vec<(PathBuf, PathBuf)> {
         ["vmlinuz", "initrd"]
@@ -57,7 +62,7 @@ impl StagedBootFiles {
         let mut available = free;
         for (staged, dst) in self.files(boot_dir) {
             needed += fs::metadata(&staged)?.len();
-            available += fs::metadata(&dst).map_or(0, |m| m.len());
+            available = available.saturating_add(fs::metadata(&dst).map_or(0, |m| m.len()));
         }
         if needed > available {
             let mib = |bytes: u64| bytes.div_ceil(1024 * 1024);
