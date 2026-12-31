@@ -27,6 +27,7 @@
 //! - [`image_signature`] — cosign signature check of the target image before a move
 //! - [`bootables_catalog`] — who must have signed an image, from the signed Bootables catalog
 //! - [`registry`] — disk-bounded, layer-at-a-time file extraction from OCI images
+//! - [`host_report`] — read-only, unprivileged report of the starting system
 //! - [`preflight`] — system introspection and migration readiness checks
 //! - [`migration`] — the phase 0–5 migration pipeline, bootloader/BLS handling,
 //!   kernel command-line construction, and os-release parsing
@@ -57,6 +58,7 @@ pub mod firstboot_verify;
 pub mod flatpak_preinstall;
 pub mod hardware;
 pub mod host_overview;
+pub mod host_report;
 pub mod identity_supplement;
 pub mod image_signature;
 pub mod kmsg;

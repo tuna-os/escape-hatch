@@ -552,6 +552,11 @@ fn mount_facts(sys: &Path, m: &MountInfoLine) -> MountFacts {
     }
 }
 
+/// The filesystem mounted at `point` in a mountinfo text.
+pub(crate) fn mounted_at(sys: &Path, mountinfo: &str, point: &str) -> Option<MountFacts> {
+    mount_at(&parse_mountinfo(mountinfo), point).map(|m| mount_facts(sys, m))
+}
+
 /// `name (pid N)` for every running process whose comm is a package manager.
 fn running_package_managers(proc_root: &Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(proc_root) else {

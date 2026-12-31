@@ -65,6 +65,14 @@ enum Commands {
     /// staged route and target, the first-boot verify verdict, and whether
     /// `commit` is available.
     Status,
+    /// Report what this computer starts from (distribution, bootc or package
+    /// host, root filesystem, LUKS/LVM, ESP) and whether a move is refused.
+    /// Needs no root and changes nothing.
+    Preflight {
+        /// Print the report as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Stash or restore a user's DE config around a cross-DE re-base (issue
     /// #68), for one explicitly-named DE and one explicitly-named home. The
     /// `rebase` flow does this automatically for every human account when
@@ -724,6 +732,21 @@ fn run() -> Result<()> {
                 "{}",
                 bootc_migrate_core::status::render(&bootc_migrate_core::status::gather())
             );
+            Ok(())
+        }
+        Some(Commands::Preflight { json }) => {
+            let report = bootc_migrate_core::host_report::gather();
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!(
+                    "{} ({}): root {}, ESP {}",
+                    report.distro, report.host, report.root_fs, report.esp
+                );
+                for refusal in &report.refusals {
+                    println!("REFUSED: {refusal}");
+                }
+            }
             Ok(())
         }
         Some(Commands::Repair(ref a)) => {
