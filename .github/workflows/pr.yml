@@ -110,6 +110,8 @@ jobs:
           - '.github/workflows/bootc-migrate-*.yml'
         catalog:
           - 'catalog/**'
+          # catalog/tests/test_golden_path.py checks the matrix.
+          - 'docs/support-matrix.md'
           - '.github/workflows/catalog.yml'
         govulncheck:
           - 'helper/**'

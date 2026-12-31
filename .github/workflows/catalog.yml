@@ -3,7 +3,7 @@ name: check
 on:
   push:
     branches: [main]
-    paths: ["catalog/**", ".github/workflows/catalog.yml"]
+    paths: ["catalog/**", "docs/support-matrix.md", ".github/workflows/catalog.yml"]
   # Pull requests reach this workflow through pr.yml.
   workflow_call:
 permissions:

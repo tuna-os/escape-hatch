@@ -146,6 +146,8 @@ is carried, what is not, and what is unproven.
 
 ## Status
 
+- The [support matrix for newcomers](docs/support-matrix.md) says which paths
+  passed on real computers. No path has passed.
 - All three apps have both modes. CI builds and tests the macOS app, the
   Windows setups, the MSI and the Linux Flatpak on their own runners.
 - `release.yml` ships the macOS DMG from `macos/`, the Windows MSI and the
