@@ -49,8 +49,11 @@ boot() {
   local name=$1 stick=() extra_args=()
   [ $# -le 2 ] || extra_args=("${@:3}")
   if [ "${2:-}" = stick ]; then
+    # A boot with -kernel takes boot index 0 itself.
+    local index=,bootindex=0
+    [ "$name" != debug ] || index=""
     stick=(-drive "if=none,id=stick,format=raw,snapshot=on,file=$out/stick.iso"
-      -device "usb-storage,drive=stick,removable=on,bootindex=0")
+      -device "usb-storage,drive=stick,removable=on$index")
   fi
   rm -f "$mon"
   qemu-system-x86_64 -machine q35 -enable-kvm -cpu host -smp 4 -m 8192 \
@@ -133,10 +136,12 @@ sandbox python3 - < "$here/install-recipe.py" > "$ev/recipe.json"
 jq 'del(.user.password)' "$ev/recipe.json"
 cache=$(sandbox sh -c 'printf %s "$XDG_CACHE_HOME"' < /dev/null)
 sandbox sh -c 'cat > "$XDG_CACHE_HOME/proof.json"' < "$ev/recipe.json"
+# install: run the installer on the recipe until fisherman has ended.
+install() {
+local started="" n=0 end=$((SECONDS + 3600)) since
+since=$(guest date +%s)
 as_user --wait flatpak kill "$app" 2>/dev/null || true
-as_user --unit=install-proof flatpak run "$app" --autoinstall "$cache/proof.json"
-
-started="" n=0 end=$((SECONDS + 3600))
+as_user --unit="$1" flatpak run "$app" --autoinstall "$cache/proof.json"
 while [ "$SECONDS" -lt "$end" ]; do
   if guest pgrep -x fisherman > /dev/null 2>&1; then
     started=1
@@ -149,8 +154,31 @@ while [ "$SECONDS" -lt "$end" ]; do
 done
 sleep 15
 shot installed
-guest "journalctl -b --no-pager | grep -i -e fisherman -e installer | tail -n 400" > "$ev/install.log" || true
-[ -n "$started" ] || { tail -n 40 "$ev/install.log"; echo "::error::the install never started"; exit 1; }
+guest "journalctl -b --since=@$since --no-pager | grep -i -e fisherman -e installer | tail -n 400" > "$ev/$1.log" || true
+[ -n "$started" ] || { tail -n 40 "$ev/$1.log"; echo "::error::the install never started"; exit 1; }
+}
+# failed LOG: the installer logs this when fisherman does not finish.
+failed() { grep -q -e 'fisherman reported an error' -e 'fisherman exited with code [1-9]' "$ev/$1.log"; }
+
+install install
+if failed install; then
+  grep -a -e 'Installer::Progress ERROR' "$ev/install.log" | tail -n 30
+  # What a fix needs: the policy state, its denials and the full installer log.
+  guest getenforce | tee "$ev/getenforce.txt" || true
+  guest "journalctl -b --no-pager | grep -i -e 'avc:' -e chpasswd -e pam_ | tail -n 100" | tee "$ev/denials.log" || true
+  guest cat /var/log/bootc-installer.log > "$ev/installer-full.log" || true
+  # Try again with the policy permissive, only to learn whether it is the cause.
+  # The run fails either way.
+  guest setenforce 0 || true
+  install install-permissive
+  if failed install-permissive; then
+    echo "the install also fails with the security policy permissive"
+  else
+    echo "the install works with the security policy permissive"
+  fi
+  echo "::error::$listing: the installer reported an error"
+  exit 1
+fi
 guest systemctl poweroff || true
 timeout 300 tail --pid="$qemu" -f /dev/null || kill "$qemu"
 qemu=""
@@ -162,6 +190,8 @@ sleep 90
 shot installed-boot
 guest bootc status --format json > "$ev/bootc-status.json"
 guest getent passwd proof
+guest "getent shadow proof | grep -q '^proof:[$]'" ||
+  { echo "::error::the account on the installed system has no password"; exit 1; }
 jq '.status.booted.image' "$ev/bootc-status.json"
 got=$(jq -r .status.booted.image.imageDigest "$ev/bootc-status.json")
 tracks=$(jq -r .status.booted.image.image.image "$ev/bootc-status.json")
