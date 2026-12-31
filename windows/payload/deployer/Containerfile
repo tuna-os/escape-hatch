@@ -24,6 +24,7 @@ RUN dnf install -y \
     efibootmgr \
     mokutil \
     cpio zstd gzip xz lz4 \
+    attr \
     && dnf clean all
 
 # ── Build fisherman statically ──────────────────────────────────────────────
@@ -62,6 +63,7 @@ COPY payload/deployer/phase2-overlay.sh /usr/libexec/wootc-phase2-overlay.sh
 COPY payload/deployer/lifecycle.sh /usr/libexec/wootc-lifecycle.sh
 COPY payload/deployer/migration-diagnostics.sh /usr/libexec/wootc-migration-diagnostics.sh
 COPY payload/deployer/flatpak-install.sh /usr/libexec/wootc-flatpak-install.sh
+COPY payload/deployer/deploy-bootc.sh /usr/libexec/wootc-deploy-bootc.sh
 COPY payload/deployer/deploy.sh /usr/bin/wootc-deploy
 RUN chmod +x /usr/bin/wootc-deploy
 
@@ -120,11 +122,11 @@ RUN for bin in wootc-json-check wootc-ntfs-state-write conmon crun podman skopeo
         mkfs.xfs qemu-ga qemu-img qemu-nbd cryptsetup systemd-cryptenroll \
         ntfs-3g efibootmgr mokutil \
         df sync truncate journalctl jq tee which basename date head mv find \
-        dd tr wc gzip zstd xz lz4; do \
-        lsinitrd /out/deployer-initramfs.img | grep -q "bin/${bin}$" || \
+        dd tr wc gzip zstd xz lz4 mkfs.fat partprobe fstrim chroot chmod awk gawk grep setfattr timeout; do \
+        lsinitrd /out/deployer-initramfs.img | grep -qE "bin/${bin}( -> .*)?$" || \
             { echo "FATAL: ${bin} missing from initramfs"; exit 1; }; \
     done && \
-    for module in wootc-initramfs-lib.sh wootc-phase2-overlay.sh wootc-lifecycle.sh wootc-migration-diagnostics.sh wootc-flatpak-install.sh; do \
+    for module in wootc-initramfs-lib.sh wootc-phase2-overlay.sh wootc-lifecycle.sh wootc-migration-diagnostics.sh wootc-deploy-bootc.sh wootc-flatpak-install.sh; do \
         lsinitrd /out/deployer-initramfs.img | grep -q "usr/libexec/${module}$" || \
             { echo "FATAL: deployer module ${module} missing from initramfs"; exit 1; }; \
     done && \

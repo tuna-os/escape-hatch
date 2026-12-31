@@ -175,9 +175,29 @@ It leaves these out on purpose:
 | Scratch on the target disk when `/var` is tmpfs or overlay | The Intel bootc path always uses the target disk. The Apple silicon one always uses `/var`. |
 | Image store redirect and OCI export on a tmpfs root (Intel) | The Intel bootc path binds a directory on the target over `/var/lib/containers` instead, and passes no `--source-imgref`. |
 
-`windows/fisherman` and `macos/bootstrap-image/fisherman.rev` stay unchanged.
-Windows has no new path yet, and the Mac default is still fisherman. Both bootstraps and the Windows build use
-them until then.
+The deployer path exists for one case only, behind the kernel argument
+`wootc.backend=bootc` (`windows/payload/deployer/deploy-bootc.sh`). Nothing in
+the product sets it, so the default is still fisherman. The path is
+**UNPROVEN**: no run has installed with it. The unit tests stub every disk,
+container and account tool.
+
+The case is an ostree image with grub2, an xfs or ext4 root and no LUKS. Every
+other case is refused before the target disk is written. Still missing:
+
+- LUKS (every type).
+- Composefs and systemd-boot.
+- A btrfs root.
+- A CI cell that sets the switch.
+- A passed run.
+
+The path leaves out the other steps that fisherman runs, such as the Wi-Fi
+profile copy and the Plymouth kernel args. It adds no SELinux relabel for the
+files that it writes, apart from the home directory. The effect of both on the
+installed system is unproven.
+
+`windows/fisherman` and `macos/bootstrap-image/fisherman.rev` stay unchanged,
+and the deployer still copies fisherman into the installed system. Both
+bootstraps and the Windows build use them until the new paths are proven.
 
 ## Proof for each move
 
