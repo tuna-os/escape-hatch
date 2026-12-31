@@ -33,6 +33,7 @@ The maintainer reaffirmed VM-first as an RC requirement on 2026-10-30 in
 [#596](https://github.com/tuna-os/wootc/issues/596#issuecomment-6514382140).
 Closure of #178 does not establish complete acceptance here.
 That still needs a desktop on Windows, persistent work, and native promotion of the same system.
+A CI fixture showed such a desktop on 2026-12-31 (see [Phase 1](#phase-1-linux-inside-windows)); the app's own path is unproven.
 The soak has no recorded start; earlier native/Wails passes cannot count.
 
 The following dated records remain historical evidence. References below to
@@ -66,8 +67,8 @@ real BitLocker/TPM, signed setup, firmware mutation or VM promotion of the same 
 
 | Gate | Status | Evidence as of 2026-12-31 |
 |---|:--:|---|
-| Windows-hosted VM readiness | 🟡 | Experimental helper preflight passed under nested WHPX: both disks, DHCP, scratch mounts, and matching serial/IPC marker; full target desktop unproven |
-| Persistent target preparation and first desktop | ✅ | Fixture only, on a hosted Windows runner: run `53007585997` prepared the disk and showed its desktop in a QEMU window. The app's own launch path and the "Try first" screen are unproven |
+| Windows-hosted VM readiness | 🟡 | Experimental helper preflight passed under nested WHPX: both disks, DHCP, scratch mounts, and matching serial/IPC marker. That preflight installed no target; the next row has the fixture desktop. The app's own path to a desktop is unproven |
+| Persistent target preparation and first desktop | 🟡 | Fixture only, on a hosted Windows runner: run `53007585997` prepared the disk and showed its desktop in a QEMU window. The app's own launch path and the "Try first" screen are unproven |
 | Guest work survives VM restart and native promotion | 🟡 | Run `53007585997`: a marker file of the first boot is there in a second VM boot. A direct start of that disk is not run ([plan](experiments/vm-direct-start-plan.md)). Migration acceptance remains open |
 
 On the review page of a first installation, the opt-in panel
@@ -92,7 +93,7 @@ Run `52854859887` recorded this on a hosted `windows-latest` runner:
 | Free space | C: 24.4 GiB, D: 219.3 GiB |
 
 The probe runs a 512-byte boot sector. It installs no Linux and shows no desktop,
-so the desktop is unproven. A second job in the same workflow has the real helper
+so the probe does not prove a desktop. A second job in the same workflow has the real helper
 prepare a persistent disk under WHPX on such a runner. Its result is report
 only.
 

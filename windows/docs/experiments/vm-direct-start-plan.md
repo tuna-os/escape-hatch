@@ -33,10 +33,11 @@ It changes no ESP and no firmware entry.
 ## What is missing
 
 - **A likely fault in the export.** `prepare_native_initramfs` takes the kernel
-  version from the `version` line of the boot entry. In an ostree boot entry that
-  line is usually a sort number, as in the `version 1` of
-  `tests/unit/composefs-grub-entries.bats`. The export would then stop with
-  "installed kernel has no matching module tree". No run has tried it.
+  version from the `version` line of the boot entry. ostree writes a sort number
+  there, not the kernel version
+  ([`ostree-sysroot-deploy.c`, v2025.7](https://github.com/ostreedev/ostree/blob/v2025.7/src/libostree/ostree-sysroot-deploy.c#L2074-L2076)).
+  The export would then stop with "installed kernel has no matching module tree".
+  No run has tried it, and no entry from a prepared disk has been read.
 - Nothing puts `native-entry.conf`, the kernel or the native initramfs on the ESP.
 - No decision for the Secure Boot chain of the installed kernel on this path.
 - No preflight of the ESP space, BitLocker, Fast Startup or the volume state for
@@ -46,13 +47,15 @@ It changes no ESP and no firmware entry.
 
 ## How CI can run it
 
-**Step A, in the current `windows-prepare` job.** After the marker boots, run
+**Step A, in the current `windows-prepare` job.** After the three boots, run
 `prepareVMNativeExport`. Then make a VHD with an NTFS volume, copy `root.disk` to
 `\wootc\disks\` in it, and detach it. Boot QEMU with the exported kernel, the
 native initramfs, the options of `native-entry.conf` (with the serial number of
 that volume) and the VHD as the only disk. The marker unit must report
 `present`. This tests the initramfs and the loop attach. It does not test the
-ESP, the firmware or Secure Boot, so it is not a direct start.
+ESP, the firmware or Secure Boot, so it is not a direct start. It needs what
+part 2 of the first code slice needs, and more time than that part: it adds a
+disk copy and one more boot.
 
 **Step B, on the hosted KVM rig (`windows-e2e-hosted.yml`).** Put a prepared
 `root.disk` in the Windows guest, let the app stage and arm the direct start,
@@ -69,7 +72,22 @@ second done-when item of #953.
    content as the kernel of the entry. Write the test in
    `tests/unit/test_vm_helper.py` first, with `version 1` in the entry.
 2. In `app/vm_prepare_fixture_windows_test.go`, call `prepareVMNativeExport`
-   after the marker boots and record `export_outcome` and its detail in the
-   receipt, report only.
+   after the three boots and record `export_outcome` and its detail in the
+   receipt, report only. It needs these, or it does not test the export:
+   - **The key.** The export verifies the runtime with `artifactPublicKey`, which
+     is empty in a plain `go test`. Set it to
+     `WOOTC_TEST_ARTIFACT_PUBLIC_KEY` and restore it afterwards, as
+     `app/deployer_auth_windows_test.go` does with its test key.
+   - **A trusted state folder.** The export also refuses a `wootc` folder that
+     ordinary users can change (`prepareTrustedStateTree`). The job's runtime
+     install creates that folder with inherited rights, so it may be refused
+     (not run). If so, create it with the trusted rights before that install.
+   - **A clean stop.** The export accepts only a disk in the `stopped` state, so
+     the last boot must shut down cleanly.
+   - **Time.** The test allows the helper 60 minutes and the three boots 24 with
+     their shutdown waits. The export has its own limit of 20. That is 104
+     minutes, more than the job's `go test -timeout 85m`. Raise it to 110m, and
+     `timeout-minutes: 110` in `windows-vm-runtime.yml` to 135, which keeps the
+     present 25 minutes for the other steps.
 
 Neither part changes the ESP, the firmware or a screen.
