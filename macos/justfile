@@ -31,6 +31,7 @@ asahi-bootbin-sync:
 
 agent:
     ./components/bootsahi-agent/test-agent.sh
+    ./components/bootsahi-agent/test-agent-skips.sh
 
 payload zip data:
     sudo ./scripts/test-payload.sh {{zip}} {{data}}

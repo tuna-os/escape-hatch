@@ -42,3 +42,8 @@ def test_a_download_error_names_the_picked_system():
         assert source.os_name in error_text(error, source)[0]
     # Nothing is picked while the list of systems loads.
     assert strings.TUNAOS not in error_text(error)[0]
+
+
+def test_the_base_picker_follows_the_shared_not_tested_label(monkeypatch):
+    monkeypatch.setattr(strings, "NOT_TESTED", "Fixture Label")
+    assert strings.base_not_tested("Fixture base") == "Fixture base (fixture label)"

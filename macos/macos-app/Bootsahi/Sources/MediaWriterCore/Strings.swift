@@ -27,10 +27,10 @@ public enum Strings {
     // person must know it before they pick the row.
 
     // Start page
-    public static let startTitle = String(localized: "What would you like to do?")
-    public static let modeMove = String(localized: "Move This Computer to a New System")
+    public static let startTitle = SwitchStrings.startTitle
+    public static let modeMove = SwitchStrings.modeMove
     public static let modeMoveSubtitle = String(localized: "It goes beside macOS. Your files stay.")
-    public static let modeWrite = String(localized: "Write a USB Installer")
+    public static let modeWrite = SwitchStrings.modeWrite
     public static let modeWriteSubtitle = String(localized: "Make a USB stick that installs a new system on a PC")
 
     // Move this computer
@@ -91,7 +91,7 @@ public enum Strings {
     public static let pickSource = String(localized: "From the Bootables catalog")
     public static let bootablesURL = URL(string: "https://bootables.org")!
     public static let goodFirstDesktop = String(localized: "Good First Desktop")
-    public static let experimental = String(localized: "Preview")
+    public static let experimental = SwitchStrings.preview
     public static let versionLabel = String(localized: "Version")
     public static let desktopLabel = String(localized: "Desktop")
     public static let seeScreenshots = String(localized: "See Screenshots on Bootables")
@@ -111,9 +111,10 @@ public enum Strings {
     public static let baseGroup = String(localized: "System")
     public static let baseLabel = String(localized: "Based on")
     // A system that no test has installed.
-    public static let notTested = String(localized: "Not tested")
-    public static func baseNotTested(_ base: String) -> String {
-        String(localized: "\(base) (not tested)")
+    public static let notTested = SwitchStrings.notTested
+    // The shared label, in lower case: it shows inside the brackets.
+    public static func baseNotTested(_ base: String, label: String = Strings.notTested) -> String {
+        String(localized: "\(base) (\(label.lowercased()))")
     }
     public static func testedOn(_ date: String) -> String {
         String(localized: "Test results from \(date)")
