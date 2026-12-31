@@ -112,6 +112,7 @@ class Bootables:
     display_name: str
     image: str
     digest: str
+    installer: bool = False  # the helper puts an installer on the stick
 
 
 @dataclass(frozen=True)
@@ -145,6 +146,7 @@ class Signature:
     method: str = "keyless"
     key_path: str = ""
     platform_digest: str = ""
+    installer: bool = False  # the helper puts an installer on the stick
 
 
 Event = Union[Progress, Log, Error, Version, Drives, CatalogEvent, Done, Bootables, System, Systems, Signature]
@@ -233,7 +235,8 @@ def parse_event(line: str | bytes) -> Event | None:
         return CatalogEvent(data=obj)
     if name == "bootables":
         return Bootables(listing=_str(obj, "listing"), display_name=_str(obj, "displayName"),
-                         image=_str(obj, "image"), digest=_str(obj, "digest"))
+                         image=_str(obj, "image"), digest=_str(obj, "digest"),
+                         installer=obj.get("installer") is True)
     if name == "system":
         return _system(obj)
     if name == "systems":
@@ -242,7 +245,8 @@ def parse_event(line: str | bytes) -> Event | None:
         return Systems(systems=tuple(s for s in systems if s is not None))
     if name == "signature":
         return Signature(image=_str(obj, "image"), signed_by=_str(obj, "signedBy"), method=_str(obj, "method", "keyless"),
-                         key_path=_str(obj, "keyPath"), platform_digest=_str(obj, "platformDigest"))
+                         key_path=_str(obj, "keyPath"), platform_digest=_str(obj, "platformDigest"),
+                         installer=obj.get("installer") is True)
     if name == "done":
         return Done(
             bytes=_int(obj, "bytes"),

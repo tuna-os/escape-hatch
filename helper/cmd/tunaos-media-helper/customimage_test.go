@@ -57,6 +57,9 @@ func TestCheckImage(t *testing.T) {
 		t.Fatalf("signed: %d %v", code, evs)
 	}
 
+	if e["installer"] != false {
+		t.Fatalf("installer flag: %v", e)
+	}
 	if e["method"] != "keyless" || e["branch"] != "main" || e["keyUrl"] != nil {
 		t.Fatalf("signed, signer fields: %v", e)
 	}

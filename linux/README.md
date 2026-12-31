@@ -263,8 +263,9 @@ refusal shows the helper's message and selects nothing. Then the step and the
 repository built and signed the system. The signature shows only who built the image,
 not that it is safe or that it starts.
 
-The helper adds no installer to such an image or to a Bootables listing. For
-these two, the app says from the USB-stick step to the last page that the stick
+The helper says in its check whether it adds an installer to such an image or
+to a Bootables listing (`installer`, [`helper/PROTOCOL.md`](../helper/PROTOCOL.md)).
+It adds none now. Then, for these two, the app says from the USB-stick step to the last page that the stick
 or file starts the system to try it and may have no installer
 (`Source.may_lack_installer`, `strings.TRY_TEXT`).
 
