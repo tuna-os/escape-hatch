@@ -17,6 +17,8 @@
 #   wootc.debug                                      (optional, verbose consoles and a shell on failure)
 #   wootc.debug=1                                    (optional, the same, and accepts the staged debug SSH key)
 #   wootc.debug_ssh_key=<base64 pubkey>              (optional, enables root SSH)
+#   wootc.backend=fisherman|bootc                    (bootc is test only and
+#                                                     UNPROVEN, docs/adr/0001)
 #   wootc.stage1_sha256=<64 hex>                     (test only: deliver the small
 #                                                     startup stage, ADR 0007; its
 #                                                     failure paths are UNPROVEN)
@@ -36,6 +38,8 @@ source /usr/libexec/wootc-lifecycle.sh
 source /usr/libexec/wootc-migration-diagnostics.sh
 # shellcheck source=payload/deployer/flatpak-install.sh
 source "${WOOTC_FLATPAK_INSTALL_FILE:-/usr/libexec/wootc-flatpak-install.sh}"
+# shellcheck source=payload/deployer/deploy-bootc.sh
+source "${WOOTC_DEPLOY_BOOTC_FILE:-/usr/libexec/wootc-deploy-bootc.sh}"
 
 # Set once the Windows NTFS volume is mounted. Keep this log append-only so a
 # failed reboot or a later deployment attempt cannot erase the evidence from
@@ -396,6 +400,9 @@ FAULT="$(read_cmdline wootc.fault)"
 # Test only (ADR 0007): "-" means no switch. Nothing in the product sets it. An
 # empty or malformed value is not "-", so it fails the deploy at delivery.
 STAGE1_SHA256="$(read_cmdline wootc.stage1_sha256 -)"
+# Who installs (ADR 0001). "bootc" is test only: nothing in the product sets it.
+INSTALL_BACKEND="$(read_cmdline wootc.backend fisherman)"
+bootc_check_backend "$INSTALL_BACKEND"
 
 # ── Observed vs product mode ────────────────────────────────────────────────
 # The E2E harness arms the deployer with console=ttyS0 so it can watch the
@@ -1924,6 +1931,12 @@ if [[ "${ROOTFS_SEALED:-0}" == 1 || "$COMPOSEFS" == 1 ]] && \
     log "  composefs-sealed rootfs → ext4 (fs-verity, proven); btrfs available via wootc.filesystem=btrfs on supported kernels"
 fi
 
+# The bootc path takes one case only. Refuse the rest here, where the backend
+# and filesystem are known and nothing on the target disk is written.
+if [[ "$INSTALL_BACKEND" == bootc ]]; then
+    bootc_preflight
+fi
+
 # ── btrfs preflight: can the TARGET kernel actually LOAD btrfs? ─────────────
 # Knowable here in seconds, otherwise it costs a full deploy plus a Phase-2
 # emergency shell to discover. bluefin-lts-win11pro-btrfs (hosted matrix run
@@ -2131,7 +2144,9 @@ recipe_user_json() {
         '{username: $u, password: $p, groups: ["wheel"]} + (if $f == "" then {} else {fullname: $f} end)'
 }
 USER_JSON=""
-if [[ -n "$VAULT_USER" && -n "$VAULT_PASSWORD_HASH" ]]; then
+# Only fisherman reads the recipe: the bootc path leaves the hash out of it, so
+# that it is in no argv and no log.
+if [[ "$INSTALL_BACKEND" == fisherman && -n "$VAULT_USER" && -n "$VAULT_PASSWORD_HASH" ]]; then
     USER_JSON=",\"user\": $(recipe_user_json "$VAULT_USER" "$VAULT_PASSWORD_HASH" "$VAULT_FULL_NAME")"
     if [[ -n "$VAULT_FULL_NAME" ]]; then
         log "  account full name from Windows: ${VAULT_FULL_NAME}"
@@ -2200,8 +2215,13 @@ jq 'if .encryption.passphrase then .encryption.passphrase = "<redacted>" else . 
 # ── Run fisherman ───────────────────────────────────────────────────────────
 phase "fisherman"
 check_fault_injection "fisherman"
-log "Running fisherman — this pulls the image and deploys it..."
-fisherman "$RECIPE"
+if [[ "$INSTALL_BACKEND" == bootc ]]; then
+    log "Running bootc install (wootc.backend=bootc, unproven) — fisherman is not used..."
+    bootc_install
+else
+    log "Running fisherman — this pulls the image and deploys it..."
+    fisherman "$RECIPE"
+fi
 
 losetup -d "$LOOP_DEV"
 LOOP_DEV=""
