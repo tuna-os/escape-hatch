@@ -430,6 +430,30 @@ The floor prevents unintended drops in test coverage. Run `just coverage` locall
 E2E workflows write failure summaries to `$GITHUB_STEP_SUMMARY`.
 The summary contains the last phase banner, failed assertions, and log tails.
 
+### E2E run 53013169552 of `utah -> utah` (#1115)
+
+A single-cell run on `main` with #1116: `utah -> utah`, `btrfs+crypt`,
+`composefs-migrate`. It failed: SSH did not answer for 1082s after the
+migration reboot.
+
+The initrd rebuild passed. The log has
+`[phase5] LVM/DM/crypt + loopback store initrd rebuilt and staged at /var/tmp/bootc-boot-files-8smv4B/initrd.`,
+then `systemd-boot installed from target image` and
+`=== MIGRATION COMPLETED ===`, and no `No space left on device`. In `qemu.log`,
+systemd-boot started that entry, the passphrase query finished
+(`Password query on /dev/ttyS0 finished successfully.`) and the initrd reached
+`Switching root.`
+
+The boot then stopped in the new system. SELinux loaded as enforcing, PID 1
+stayed in `kernel_t` (`avc:  denied  { relabelto } for  pid=1 comm="systemd" ... scontext=system_u:system_r:kernel_t:s0`),
+and systemd ended with `Failed to allocate manager object: Permission denied`.
+
+Cause (inference from the code, not from the log): the native composefs store
+built the image with no `security.selinux` labels. It now labels the image with
+the SELinux policy of the target. **The boot fix is unproven until the cell runs
+with KVM on `main`.** The legacy `bootc internals cfs` store path is not
+changed. The cell stays `allow_failure`.
+
 ### E2E run 52942484813 of 2026-12-31 (#912)
 
 Run 52942484813 on `main` (head c3d0e7dc) passed, and 9 non-gating cells

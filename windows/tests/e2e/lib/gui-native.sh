@@ -628,6 +628,55 @@ gui_native_exit_record_report() {
     vm_screendump "native-engine-exit" || true
 }
 
+# Takes the guest's boot identity before the install directive, so the drive
+# loop can see a restart: the app and engine do not come back from one, and the
+# last drive report stays on disk (run 52997036289 read it for 30 minutes).
+# No answer means no baseline and no verdict.
+gui_guest_boot_baseline() {
+    local try
+    GUI_BOOT_BASELINE="" GUI_BOOT_BASELINE_AT=$SECONDS
+    for try in 1 2 3; do
+        if GUI_BOOT_BASELINE=$(qga_windows_boot_observe 5); then
+            GUI_BOOT_BASELINE_AT=$SECONDS
+            return 0
+        fi
+        [ "$try" -eq 3 ] || sleep 5
+    done
+    GUI_BOOT_BASELINE=""
+    warn "  no boot time from the guest before the install; a guest restart will not be detected"
+}
+
+# A Windows boot token (FILETIME) as a UTC time by the guest's clock.
+gui_guest_boot_time() {
+    date -u -d "@$(($1 / 10000000 - 11644473600))" +%FT%TZ
+}
+
+# Returns 0 only for a proven restart since the baseline; GUI_BOOT_NOW then
+# holds the new token. LastBootUpTime also moves when the guest clock is set,
+# so the guest's uptime (a monotonic counter) must be shorter than the time
+# since the baseline as well. A query that fails gives no verdict.
+gui_guest_restarted() {
+    local uptime
+    [ -n "${GUI_BOOT_BASELINE:-}" ] || return 1
+    GUI_BOOT_NOW=$(qga_windows_boot_observe 5) || return 1
+    [ "$GUI_BOOT_NOW" != "$GUI_BOOT_BASELINE" ] || return 1
+    uptime=$(WOOTC_QGA_CALL_TIMEOUT=5 qga_powershell \
+        '[long][math]::Floor([Diagnostics.Stopwatch]::GetTimestamp() / [Diagnostics.Stopwatch]::Frequency)' \
+        2>/dev/null | tr -d '\r\n') || return 1
+    [[ "$uptime" =~ ^[0-9]{1,9}$ ]] || return 1
+    [ "$uptime" -lt $((SECONDS - GUI_BOOT_BASELINE_AT)) ]
+}
+
+# Fails the run with what gui_guest_restarted found. $1 is the last progressStep.
+gui_guest_restart_report() {
+    local step="${1:-<none>}" before after
+    before=$(gui_guest_boot_time "$GUI_BOOT_BASELINE")
+    after=$(gui_guest_boot_time "$GUI_BOOT_NOW")
+    infra_fail "unexpected guest restart during the GUI-driven install (last progressStep: $(wootc_redact_fixture_password "$step"); booted $before before the install, now $after)"
+    printf '::warning::Unexpected guest restart during the GUI-driven install: progressStep=%s; boot time before=%s; after=%s\n' \
+        "$(wootc_annotation_field "$step")" "$before" "$after"
+}
+
 # PowerShell that says what the guest runs when the drive loop times out.
 # Read-only. Engine roles are those of gui_native_integrity_ps; the command
 # line itself is never printed. A query that fails says so: it must not read
@@ -637,6 +686,10 @@ gui_native_drive_timeout_ps() {
 $ErrorActionPreference = "Stop"
 $now = (Get-Date).ToUniversalTime().ToString("s")
 Write-Output "guest time ${now}Z"
+try {
+    $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().ToString("s")
+    Write-Output "booted ${boot}Z"
+} catch { Write-Output "boot time unreadable: $_" }
 try {
     $all = @(Get-CimInstance Win32_Process)
     foreach ($name in "Wootc.Shell.exe", "wootc-engine.exe", "consent.exe") {
@@ -699,7 +752,7 @@ gui_native_drive_timeout_guest() {
     while IFS= read -r line; do
         [ -n "$line" ] || continue
         printf '    guest: %s\n' "$line"
-        # Nine lines are normal; an error text could have many more.
+        # Ten lines are normal; an error text could have many more.
         lines=$((lines + 1))
         [ "$lines" -gt 12 ] || text+="${text:+; }$(wootc_annotation_field "$line")"
     done <<< "$out"

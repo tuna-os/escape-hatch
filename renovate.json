@@ -43,12 +43,13 @@
       "enabled": false
     },
     {
-      "description": "composefs and composefs-oci are released in lockstep; a bump of one does not compile without the other. Carried over from bootc-migrate/renovate.json.",
+      "description": "composefs, composefs-boot and composefs-oci are released in lockstep; a bump of one does not compile without the others. Carried over from bootc-migrate/renovate.json.",
       "matchManagers": [
         "cargo"
       ],
       "matchPackageNames": [
         "composefs",
+        "composefs-boot",
         "composefs-oci"
       ],
       "groupName": "composefs crates"

@@ -26,6 +26,9 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 
 ### Fixed
 
+- The image that the migrated system boots has the SELinux labels of its own
+  policy. It had none, so a target that enforces SELinux stopped at boot with
+  `Failed to allocate manager object` (#1115).
 - The tool needs no `curl` to reach the registry, so it runs on a migrated
   system that has none, such as Debian (#1114). It reads the proxy variables
   as `curl` does, SOCKS proxies included.
