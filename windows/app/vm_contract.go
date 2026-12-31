@@ -66,6 +66,15 @@ func vmDiskDrive(path string) string {
 	return "file=" + strings.ReplaceAll(path, ",", ",,") + ",format=raw,if=virtio"
 }
 
+// vmSerialDiskArgs attaches a raw disk that the helper finds by its serial.
+func vmSerialDiskArgs(id, path, serial string, readOnly bool) []string {
+	drive := "file=" + qemuEscape(path) + ",format=raw,if=none,id=" + id
+	if readOnly {
+		drive += ",readonly=on"
+	}
+	return []string{"-drive", drive, "-device", "virtio-blk-pci,drive=" + id + ",serial=" + serial}
+}
+
 func builderStepMessage(step string) string {
 	switch step {
 	case "pulling":
