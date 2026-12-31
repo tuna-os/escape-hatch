@@ -611,10 +611,14 @@ refuses it for real users. The design is in
   kernel after a failed try. Run 51737720245 passed with the default (see below;
   pictures not looked at). The fallback is unproven (VM run not run). After
   "Replace Windows" the native entry is the default, with the installer's kernel.
-  A sync of the native system with Secure Boot off adds an own-kernel entry that
-  can be selected and is not the default. It has no fallback and gets no pending
-  `/var` move. It is unproven: unit tests only, no VM run. The own-kernel E2E
-  knob does not work with `--replace-windows`. A weekly VM test
+  The native system also has an own-kernel entry, off by default and for testers
+  only. A tester turns it on with the file `EFI\wootc\native-own-kernel` on the
+  ESP ([steps](systemd-boot.md#the-own-kernel-entry-experimental)). With Secure
+  Boot off, the next native sync then adds an entry that can be selected and is
+  not the default. It has no fallback and gets no pending `/var` move. It has
+  unit tests only, and no VM run has booted it. A VM run is necessary before it
+  can be on by default. The own-kernel E2E knob does not work with
+  `--replace-windows`. A weekly VM test
   run exists (`windows-e2e-own-kernel.yml`), and it can also be dispatched. Its
   runs up to 51674103839 tested a
   selected entry that was not the default. Its run 51558714042 proved the

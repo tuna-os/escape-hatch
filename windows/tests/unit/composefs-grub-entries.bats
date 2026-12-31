@@ -629,6 +629,9 @@ moved() {
 }
 native_sync() { cfs_sync --native-root "$PHASE2_ROOT:$NATIVE" --booted native "$@"; }
 native_entry() { cfg | sed -n '/--id wootc-native {/,/^}/p'; }
+# The tester's opt-in for the native own-kernel entry; nothing in the product
+# creates this file.
+native_opt_in() { touch "$HOST_ESP/EFI/wootc/native-own-kernel"; }
 
 @test "after the move a Phase 2 boot keeps its own-kernel entry" {
     secure_boot "$SB_OFF"
@@ -639,9 +642,28 @@ native_entry() { cfg | sed -n '/--id wootc-native {/,/^}/p'; }
     own_entry | grep -qF "root=UUID=$PHASE2_ROOT "
 }
 
-@test "a native boot with Secure Boot off adds an own-kernel entry that is not the default" {
+@test "a native boot without the opt-in marker has no own-kernel entry and no copy" {
     secure_boot "$SB_OFF"
     moved
+    native_sync
+    no_own_kernel
+    native_entry | grep -qF "/EFI/wootc/$A-initrd"
+    # Opted in, then out again: the next sync removes the entry and the copy.
+    native_opt_in
+    native_sync
+    [ -n "$(own_entry)" ]
+    [ -f "$HOST_ESP/EFI/wootc/$A-vmlinuz" ]
+    [ -f "$HOST_ESP/EFI/wootc/native-own-kernel" ]
+    rm "$HOST_ESP/EFI/wootc/native-own-kernel"
+    native_sync
+    no_own_kernel
+    native_entry | grep -qF "/EFI/wootc/$A-initrd"
+}
+
+@test "an opted-in native boot with Secure Boot off adds an own-kernel entry that is not the default" {
+    secure_boot "$SB_OFF"
+    moved
+    native_opt_in
     run native_sync
     [ "$status" -eq 0 ]
     [ "$(cfg | grep -c 'own kernel, experimental')" -eq 1 ]
@@ -665,6 +687,7 @@ native_entry() { cfg | sed -n '/--id wootc-native {/,/^}/p'; }
     for value in "$SB_ON" ''; do
         secure_boot "$SB_OFF"
         moved
+    native_opt_in
         native_sync
         [ -f "$HOST_ESP/EFI/wootc/$A-vmlinuz" ]
         secure_boot "$value"
@@ -680,6 +703,7 @@ native_entry() { cfg | sed -n '/--id wootc-native {/,/^}/p'; }
 @test "after Windows is deleted the native own-kernel entry is still there" {
     secure_boot "$SB_OFF"
     moved
+    native_opt_in
     native_sync
     run native_sync --gone
     [ "$status" -eq 0 ]
@@ -692,6 +716,7 @@ native_entry() { cfg | sed -n '/--id wootc-native {/,/^}/p'; }
 @test "a native boot with too little ESP space leaves only the own-kernel entry out" {
     secure_boot "$SB_OFF"
     moved
+    native_opt_in
     stub_df 1
     run native_sync
     [ "$status" -eq 0 ]
@@ -705,6 +730,7 @@ native_entry() { cfg | sed -n '/--id wootc-native {/,/^}/p'; }
 @test "a later Phase 2 sync does not keep the native own-kernel entry as another kind" {
     secure_boot "$SB_OFF"
     moved
+    native_opt_in
     native_sync
     # The next native sync does not take it for a Phase 2 entry to keep.
     native_sync

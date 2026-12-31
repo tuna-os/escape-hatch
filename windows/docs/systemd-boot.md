@@ -60,7 +60,7 @@ GRUB loads `EFI/wootc/phase2-overlay.cpio` first and then the initrd of the entr
 ### The own-kernel entry (experimental)
 
 The image's own modules may not load with the deployer kernel (#717).
-When Secure Boot is off, a sync of the system that booted adds one more entry: `<title> (own kernel, experimental)`.
+When Secure Boot is off, a sync of the Phase 2 system adds one more entry: `<title> (own kernel, experimental)`.
 It starts the default deployment with that deployment's own kernel.
 The options and the initrds are the same as in the normal entry.
 
@@ -76,7 +76,26 @@ The options and the initrds are the same as in the normal entry.
 - If a step for this entry fails, the sync writes a warning and the normal menu.
 - If a necessary initrd does not fit, the sync deletes the kernel copy and tries one more time.
 - After an update or a rollback, the entry follows the new default deployment. If Secure Boot is on at a later sync, the entry and the copy go away.
-- After "Replace Windows", a sync of the native system adds such an entry for the first native entry. It can be selected and is never the default. It has no fallback, records no try and gets no pending `/var` move. A later Phase 2 sync does not keep it. It is unproven (unit tests only, no VM run).
+- After "Replace Windows", the native system has no such entry by default. A tester can turn it on (see below).
+
+#### The native entry (testers only, off by default)
+
+The entry has unit tests only. No VM run has booted it, so a VM run is necessary before it can be on by default.
+No part of the product creates or deletes the file that turns it on.
+To turn it on, run these commands on the native system, with Secure Boot off:
+
+```bash
+. /etc/wootc/host-esp.conf
+sudo mount "/dev/disk/by-uuid/$HOST_ESP_UUID" /mnt
+sudo touch /mnt/EFI/wootc/native-own-kernel
+sudo umount /mnt
+sudo systemctl restart wootc-esp-sync.service
+```
+
+The sync adds the entry for the first native entry. It can be selected and is never the default.
+It has no fallback, records no try and gets no pending `/var` move. A later Phase 2 sync does not keep it.
+To turn it off, do the same steps with `rm` in place of `touch`. The sync then removes the entry and the kernel copy.
+The uninstaller keeps files that it did not write, so remove the file before you uninstall.
 
 VM run 51558714042 proved the firmware seeding with the real VM image, and Secure Boot was off in Windows.
 It found no own-kernel entry: the 512 MiB ESP had 187781120 bytes free, which was less than the old reserve for Dakota.
