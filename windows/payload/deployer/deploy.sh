@@ -1620,6 +1620,45 @@ target_python_imports() {  # <module>...
     fi
 }
 
+# inject_deployer_ntfs3g — copy the deployer's own ntfs-3g and the libraries
+# the deployment lacks into $DEPLOY_ROOT, as /usr/local/sbin/ntfs-3g.
+inject_deployer_ntfs3g() {
+    local _ntfs_src _lib
+    _ntfs_src="$(command -v ntfs-3g 2>/dev/null || true)"
+    [[ -n "$_ntfs_src" && -x "$_ntfs_src" ]] || return 1
+    mkdir -p "$DEPLOY_ROOT/usr/local/sbin"
+    cp -L --preserve=mode --remove-destination \
+        "$_ntfs_src" "$DEPLOY_ROOT/usr/local/sbin/ntfs-3g" 2>/dev/null || return 1
+    # Carry its shared libraries too: dracut resolves an installed binary's
+    # deps INSIDE the chroot, so a bare copy would be installed and then fail
+    # to run for want of libntfs-3g.
+    # `|| true` is load-bearing under `set -o pipefail`: dso_closure returns 1
+    # for a binary with no closure, and a missing ntfs-3g closure must not
+    # abort the deploy.
+    # -L: the soname (libntfs-3g.so.N) is usually a link; copying only the
+    # link leaves it dangling (run 53022970060).
+    { dso_closure "$_ntfs_src" || true; } | \
+    while read -r _lib; do
+        [[ -e "$DEPLOY_ROOT$_lib" ]] && continue
+        mkdir -p "$DEPLOY_ROOT${_lib%/*}" 2>/dev/null || continue
+        cp -L --preserve=mode --remove-destination "$_lib" "$DEPLOY_ROOT$_lib" 2>/dev/null || true
+    done
+    log "  Injected the deployer's own ntfs-3g into the deployment (the image had none)"
+}
+
+# check_phase2_ntfs3g <path in the deployment> — without a kernel ntfs3, Phase 2
+# depends on this binary, so it must execute inside $DEPLOY_ROOT.
+check_phase2_ntfs3g() {
+    local bin="$1" out
+    if find "$DEPLOY_ROOT/usr/lib/modules/$KVER" -name 'ntfs3.ko*' -print -quit 2>/dev/null | grep -q .; then
+        return 0
+    fi
+    out=$(timeout 60 chroot "$DEPLOY_ROOT" "$bin" --version 2>&1) && return 0
+    err "  [FAIL] $bin cannot execute in the deployment: $(printf '%s' "$out" | tail -c 400 | tr '\n' ' ')"
+    err "         Kernel $KVER has no ntfs3, so Phase 2 could not mount the Windows volume."
+    return 1
+}
+
 ensure_ntfs_support() {
     # Pull BEFORE probing. `podman run` on an image that is not local pulls it,
     # and a multi-GB image cannot pull inside a probe bound, so the probe used
@@ -2680,28 +2719,8 @@ if [[ -n "$VERIFY_ROOT" ]]; then
         #   wootc: EXIT: cannot mount host NTFS rw (no ntfs3, no ntfs-3g)
         #   /proc/filesystems ntfs3=0 ntfs-3g=no
         # 91 minutes to discover something knowable at deploy time.
-        if (( ${#NTFS_BINS[@]} == 0 )); then
-            _ntfs_src="$(command -v ntfs-3g 2>/dev/null || true)"
-            if [[ -n "$_ntfs_src" && -x "$_ntfs_src" ]]; then
-                mkdir -p "$DEPLOY_ROOT/usr/local/sbin"
-                if cp -a "$_ntfs_src" "$DEPLOY_ROOT/usr/local/sbin/ntfs-3g" 2>/dev/null; then
-                    # Carry its shared libraries too: dracut resolves an
-                    # installed binary's deps INSIDE the chroot, so a bare copy
-                    # would be installed and then fail to run for want of
-                    # libntfs-3g.
-                    # `|| true` is load-bearing under `set -o pipefail`:
-                    # dso_closure returns 1 for a binary with no closure, and
-                    # a missing ntfs-3g closure must not abort the deploy.
-                    { dso_closure "$_ntfs_src" || true; } | \
-                    while read -r _lib; do
-                        [[ -e "$DEPLOY_ROOT$_lib" ]] && continue
-                        mkdir -p "$DEPLOY_ROOT${_lib%/*}" 2>/dev/null || continue
-                        cp -a "$_lib" "$DEPLOY_ROOT$_lib" 2>/dev/null || true
-                    done
-                    NTFS_BINS+=("/usr/local/sbin/ntfs-3g")
-                    log "  Injected the deployer's own ntfs-3g into the deployment (the image had none)"
-                fi
-            fi
+        if (( ${#NTFS_BINS[@]} == 0 )) && inject_deployer_ntfs3g; then
+            NTFS_BINS+=("/usr/local/sbin/ntfs-3g")
         fi
 
         # Fail CLOSED. Without an NTFS driver Phase 2 cannot reach root.disk, so
@@ -2716,6 +2735,8 @@ if [[ -n "$VERIFY_ROOT" ]]; then
 
         DRACUT_INSTALL_ARGS=()
         if (( ${#NTFS_BINS[@]} > 0 )); then
+            # The first entry is the one wootc-attach tries first.
+            check_phase2_ntfs3g "${NTFS_BINS[0]}" || exit 1
             DRACUT_INSTALL_ARGS=(--install "${NTFS_BINS[*]}")
             log "  Including userspace NTFS driver in Phase-2 initramfs: ${NTFS_BINS[*]}"
         else

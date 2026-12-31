@@ -1,0 +1,77 @@
+#!/usr/bin/env bats
+# Run 53022970060 (#949): the Graduation boot's initramfs had ntfs-3g without
+# libntfs-3g.so.93, so the Windows drive could not mount. The deployer's copy
+# into the deployment must carry file contents, and a copy that cannot execute
+# there must stop the deploy.
+
+setup() {
+    REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
+    DEPLOY="$REPO_ROOT/payload/deployer/deploy.sh"
+    T="$BATS_TEST_TMPDIR"
+    DEPLOY_ROOT="$T/root" HOST="$T/host" KVER=6.12.0-test
+    mkdir -p "$HOST/bin" "$HOST/lib64" "$DEPLOY_ROOT/usr/lib/modules/$KVER"
+    log() { echo "$*"; }
+    err() { echo "$*"; }
+    # shellcheck disable=SC1090
+    source <(sed -n '/^inject_deployer_ntfs3g()/,/^}/p;/^check_phase2_ntfs3g()/,/^}/p' "$DEPLOY")
+}
+
+@test "a symlinked library and binary arrive as files, not dangling links" {
+    printf 'binary\n' > "$HOST/bin/ntfs-3g.real"
+    chmod +x "$HOST/bin/ntfs-3g.real"
+    ln -s ntfs-3g.real "$HOST/bin/ntfs-3g"
+    printf 'library\n' > "$HOST/lib64/libntfs-3g.so.93.0.0"
+    ln -s libntfs-3g.so.93.0.0 "$HOST/lib64/libntfs-3g.so.93"
+    dso_closure() { echo "$HOST/lib64/libntfs-3g.so.93"; }
+    PATH="$HOST/bin:$PATH" inject_deployer_ntfs3g
+    local copy
+    for copy in "$DEPLOY_ROOT/usr/local/sbin/ntfs-3g" "$DEPLOY_ROOT$HOST/lib64/libntfs-3g.so.93"; do
+        [ -f "$copy" ]
+        [ ! -L "$copy" ]
+    done
+    [ "$(cat "$DEPLOY_ROOT$HOST/lib64/libntfs-3g.so.93")" = library ]
+}
+
+@test "a dangling library link in the deployment is replaced" {
+    printf '#!/bin/sh\n' > "$HOST/bin/ntfs-3g"
+    chmod +x "$HOST/bin/ntfs-3g"
+    printf 'library\n' > "$HOST/lib64/libntfs-3g.so.93"
+    mkdir -p "$DEPLOY_ROOT$HOST/lib64"
+    ln -s libntfs-3g.so.93.0.0 "$DEPLOY_ROOT$HOST/lib64/libntfs-3g.so.93"
+    dso_closure() { echo "$HOST/lib64/libntfs-3g.so.93"; }
+    PATH="$HOST/bin:$PATH" inject_deployer_ntfs3g
+    [ "$(cat "$DEPLOY_ROOT$HOST/lib64/libntfs-3g.so.93")" = library ]
+}
+
+# A chroot that runs the deployment's binary by its path under the root.
+stub_chroot() {
+    mkdir -p "$T/bin" "$DEPLOY_ROOT/usr/local/sbin"
+    printf '#!/bin/sh\nr=$1; shift; b=$1; shift; exec "$r$b" "$@"\n' > "$T/bin/chroot"
+    chmod +x "$T/bin/chroot"
+    PATH="$T/bin:$PATH"
+}
+
+deployed_ntfs3g() {
+    printf '#!/bin/sh\n%s\n' "$1" > "$DEPLOY_ROOT/usr/local/sbin/ntfs-3g"
+    chmod +x "$DEPLOY_ROOT/usr/local/sbin/ntfs-3g"
+}
+
+@test "an ntfs-3g that cannot execute in the deployment fails with the loader error" {
+    stub_chroot
+    deployed_ntfs3g 'echo "ntfs-3g: error while loading shared libraries: libntfs-3g.so.93" >&2; exit 127'
+    run check_phase2_ntfs3g /usr/local/sbin/ntfs-3g
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"[FAIL]"*"/usr/local/sbin/ntfs-3g"*"libntfs-3g.so.93"* ]]
+}
+
+@test "an ntfs-3g that runs passes, and a kernel ntfs3 needs none" {
+    stub_chroot
+    deployed_ntfs3g 'exit 0'
+    run check_phase2_ntfs3g /usr/local/sbin/ntfs-3g
+    [ "$status" -eq 0 ]
+    deployed_ntfs3g 'exit 127'
+    mkdir -p "$DEPLOY_ROOT/usr/lib/modules/$KVER/kernel/fs/ntfs3"
+    : > "$DEPLOY_ROOT/usr/lib/modules/$KVER/kernel/fs/ntfs3/ntfs3.ko.xz"
+    run check_phase2_ntfs3g /usr/local/sbin/ntfs-3g
+    [ "$status" -eq 0 ]
+}
