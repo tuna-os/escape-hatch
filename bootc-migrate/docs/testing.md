@@ -430,6 +430,32 @@ The floor prevents unintended drops in test coverage. Run `just coverage` locall
 E2E workflows write failure summaries to `$GITHUB_STEP_SUMMARY`.
 The summary contains the last phase banner, failed assertions, and log tails.
 
+### E2E run 52942484813 of 2026-12-31 (#912)
+
+Run 52942484813 on `main` (head c3d0e7dc) passed, and 9 non-gating cells
+failed. The causes below come from the logs of those 9 cells. "Inference" marks
+what the log does not show directly. **Each fix is unproven until the cell runs
+with KVM on `main`.** Each cell stays `allow_failure`.
+
+| Cell | Kind | Cause | Log line | State |
+|---|---|---|---|---|
+| `dakota -> fedora-bootc (OstreeInstall)` | harness fault (inference) | The boot transaction check read `BootNext` with a seeking `od -j4`, which returned nothing. The tool had armed the entry. The log does not show why the read was empty | `[boot-txn] committed: BootNext=Boot0007`, then `FAIL: BootNext=, target=0007` | fix, unproven: the check reads the whole variable |
+| `dakota -> utah (OstreeInstall)` | harness fault (inference) | As above | The same two lines | fix, unproven |
+| `dakota -> fedora-bootc boot transaction resume before BootNext` | harness fault (inference) | As above | The same two lines, the first from the resumed run | fix, unproven |
+| `bluefin -> Debian (composefs)` | product bug | The tool needs `curl` to reach the registry, and the Debian target has none. So a second run on the migrated system fails | ``could not execute `curl` to probe https://ghcr.io/v2/ (is curl installed in this image?)`` | not fixed |
+| `bluefin -> Ubuntu (composefs)` | not classified | `/etc/resolv.conf` is an empty regular file, while `systemd-resolved` runs and writes its files in `/run`. So programs ask `[::1]:53`. The log does not show if the file came from the source or the target. The CA store directory `/etc/ssl/certs` is there | `-rw-r--r--+ 1 root root 0 Dec 31 12:32 /etc/resolv.conf` | not fixed. A failed upgrade check now also prints the other copies of the file and the `tmpfiles.d` rules |
+| `tunaOS albacore xfce -> gnome` | image fault (inference) | `foomaticrip-upgrade.service` of the target ran when the file was written, 8 s after the boot. The file got `etc_runtime_t`, and the policy wants `etc_t` | `written: ... etc_runtime_t:s0 0 2026-12-31 13:05:05.323 ... /etc/foomatic/hashes.d/hashes.new`, `13:05:05.301747 ... Starting foomaticrip-upgrade.service` | not fixed, not allowed |
+| `tunaOS marlin gnome -> utah (ImageSwap)` | not classified | The pull of the image config ended early. A network or registry fault is an inference. The disk space and journal did not print, because `set -e` with `pipefail` ended the harness first (a harness fault) | `Failed to pull config Descriptor ...: unexpected EOF reading tar entry` | pull not fixed. Diagnostics fix, unproven: they print on the next failed swap |
+| `utah -> utah (btrfs on LUKS)` | product bug | The initrd rebuild writes a second initrd, and the 512 MiB ESP has no room for it | `initrd.tmp': No space left on device`, `... 230 MiB; the initrd was 256 MiB before the rebuild` | not fixed: it needs a design change |
+| `dakota -> utah (ImageSwap)` | product bug (SELinux denials), image fault (inference, `/etc` label) | Services read `/var` while it was still unlabeled. `foomaticrip-upgrade.service` ran when the mislabeled file was written | `avc:  denied  { getattr } for  pid=711 comm="systemd-modules" path="/var" ... tcontext=system_u:object_r:unlabeled_t:s0`, `written: ... 13:14:30.581 ... hashes.foomatic-opt-update` | not fixed, not allowed |
+
+These earlier fixes now have one green run: Tumbleweed (ostree re-base and
+composefs), `albacore gnome -> niri`, the ESP wipe recovery, `marlin -> utah
+(OstreeInstall)` and `utah -> ohio`. This is an inference from their absence
+among the 9 failed cells. The job list of the run was not read for this record.
+Nothing changed for the host name fault of `utah -> ohio`, so one green run does
+not show that it is fixed. No cell is promoted.
+
 ### E2E run of 2026-12-31 (#912)
 
 Run 52891277110 on `main` (head 06a61fb2, dispatch) passed, and 12 non-gating
@@ -476,8 +502,9 @@ The scheduled run takes only an alternate-night half of the matrix: 23 jobs with
 `plan`, against 46 in a dispatch. A cell that is absent from 52368262120 may not
 have run there.
 
-The [run of 2026-12-31](#e2e-run-of-2026-12-31-912) replaces the causes and fix
-states below for the cells that it lists.
+The runs [52891277110](#e2e-run-of-2026-12-31-912) and
+[52942484813](#e2e-run-52942484813-of-2026-12-31-912) replace the causes and fix
+states below for the cells that they list. The later run wins.
 
 | Cell | Failed in | Gating | Symptom | Kind and cause |
 |---|---|---|---|---|
