@@ -27,6 +27,11 @@ SHARED = (
     ("startPage", "write", "MODE_WRITE", "WriteMode", "modeWrite"),
     ("labels", "notTested", "NOT_TESTED", "NotTested", "notTested"),
     ("labels", "preview", "PREVIEW", "Preview", "preview"),
+    ("warnings", "untested", "WARNING_UNTESTED", "UntestedWarning", "untestedWarning"),
+    ("warnings", "eraseBody", "WARNING_ERASE_BODY", "EraseBodyWarning", "eraseBodyWarning"),
+    ("warnings", "eraseDrives", "WARNING_ERASE_DRIVES", "EraseDrivesWarning", "eraseDrivesWarning"),
+    ("warnings", "keepStickIn", "WARNING_KEEP_STICK_IN", "KeepStickInWarning", "keepStickInWarning"),
+    ("warnings", "keepComputerOn", "WARNING_KEEP_COMPUTER_ON", "KeepComputerOnWarning", "keepComputerOnWarning"),
 )
 
 PYTHON = "linux/tunaos_media_writer/switch_strings.py"
@@ -51,7 +56,7 @@ def python(data: dict, brand: dict) -> str:
     return (f'"""{HEADER}"""\n\nimport gettext\n\n'
             f'_ = gettext.translation({literal(brand["urlScheme"])}, fallback=True).gettext\n\n'
             f"# Switch mode: (name, help text).\nSWITCH_MODE_TEXT = {{\n{entries}}}\n\n"
-            f"# Start page and labels.\n{shared}")
+            f"# Start page, labels and warnings.\n{shared}")
 
 
 def csharp(data: dict, brand: dict) -> str:
