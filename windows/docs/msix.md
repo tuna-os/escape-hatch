@@ -220,6 +220,8 @@ what they start. With `update_check` on, they run on the updated package.
      found`. An agent opened `msix-gui-settings.png`: it shows Installed apps
      with a "Search apps" box and the start of the list. No Escape Hatch entry
      is in view. The entry stays unproven.
+   - The `1 gui` check was changed after that run to find the search box, and
+     has not yet run.
 2. **Start.** Start the app from the Start menu. The app window must
    open. The app then starts its engine to read the computer, so an
    engine process can run. It must be the `wootc-engine.exe` of the package
