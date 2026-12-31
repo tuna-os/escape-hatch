@@ -391,7 +391,7 @@
         "desktop": "gnome",
         "desktopName": "GNOME",
         "imageRef": "ghcr.io/projectbluefin/dakota-nvidia:stable",
-        "description": "Bluefin for NVIDIA graphics cards, with the NVIDIA driver. Experimental: not fully tested yet.",
+        "description": "Bluefin for NVIDIA graphics cards, with the NVIDIA driver. Not tested yet.",
         "bootloader": "systemd-boot",
         "composeFs": true,
         "family": "custom",

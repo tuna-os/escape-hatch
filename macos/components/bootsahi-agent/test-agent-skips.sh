@@ -93,6 +93,14 @@ check "no sudo -E" "" "$(grep -nE '^[^#]*sudo +(-E|--preserve-env( |$))' "$WORKF
 check "every root selftest gets CI" "" \
 	"$(grep -E '^[^#]*sudo .*test-agent-(disk|install)\.sh' "$WORKFLOW" | grep -vF 'CI="$CI"' || true)"
 
+# One run must measure both backends, and a failure of either must fail the job.
+echo "==> macos-selftest.yml runs the bootc install after a failed fisherman install"
+bootc_step=$(awk '/^      - / { on = /name: Real-install selftest, bootc backend$/ } on' "$WORKFLOW")
+check "bootc step runs after an earlier failure" "1" \
+	"$(grep -cE '^        if: .*!cancelled\(\)' <<<"$bootc_step" || true)"
+check "no real-install failure is ignored" "" \
+	"$(grep -nE '^ *continue-on-error:' "$WORKFLOW" || true)"
+
 if [ "$fail" -ne 0 ]; then
 	echo "SKIP-GUARD TEST FAILED"
 	exit 1

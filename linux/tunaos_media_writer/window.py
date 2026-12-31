@@ -42,7 +42,6 @@ _PART_LABELS = {
 _STAGE_LABELS = {
     Stage.PREPARING: strings.STAGE_PREPARING,
     Stage.DOWNLOADING: strings.STAGE_DOWNLOADING,
-    Stage.BUILDING: strings.STAGE_BUILDING,
     Stage.WAITING_PERMISSION: strings.STAGE_WAITING_PERMISSION,
     Stage.WRITING: strings.STAGE_WRITING,
     Stage.VERIFYING: strings.STAGE_VERIFYING,
@@ -338,7 +337,7 @@ class MainWindow(Adw.ApplicationWindow):
         box.append(self.drives_group)
 
         save_group = Adw.PreferencesGroup(title=strings.SAVE_GROUP)
-        self.save_row = Adw.ActionRow(title=strings.SAVE_ISO, subtitle=strings.SAVE_ISO_SUBTITLE, activatable=True)
+        self.save_row = Adw.ActionRow(subtitle=strings.SAVE_ISO_SUBTITLE, activatable=True)
         self.save_row.add_prefix(Gtk.Image(icon_name="document-save-symbolic"))
         self.save_row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
         self.save_row.connect("activated", lambda *_: self._choose_save_path())
@@ -461,6 +460,10 @@ class MainWindow(Adw.ApplicationWindow):
             if flow.source is not None and flow.source.untested:
                 self.drives_group.set_description(GLib.markup_escape_text(
                     f"{strings.ERASE_UNTESTED} {strings.DRIVES_GROUP_DESCRIPTION}"))
+            if flow.source is not None:
+                self.save_row.set_title(flow.source.medium_text.save)
+                if flow.source.may_lack_installer:
+                    self.drives_group.set_description(f"{strings.TRY_ONLY} {self.drives_group.get_description()}")
             if flow.source != self._rendered_source:
                 self._rendered_source = flow.source
                 if self.systems_dialog is not None:
@@ -561,7 +564,7 @@ class MainWindow(Adw.ApplicationWindow):
         previous = self._base_ids[index] if index < len(self._base_ids) else None
         bases = catalog.bases_for(desktop, self.platform)
         self._base_ids = [b.id for b in bases]
-        labels = [strings.BASE_NOT_TESTED.format(base=b.label)
+        labels = [strings.base_not_tested(b.label)
                   if catalog.target_for(b.id, desktop, self.platform).untested else b.label for b in bases]
         self.base_row.set_model(Gtk.StringList.new(labels))
         keep = catalog.default_base_for(desktop, self.platform, keep=previous)
@@ -595,7 +598,8 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _render_progress(self) -> None:
         flow = self.flow
-        stage = _STAGE_LABELS[flow.stage]
+        medium_text = flow.source.medium_text if flow.source is not None else strings.INSTALLER_TEXT
+        stage = medium_text.building if flow.stage is Stage.BUILDING else _STAGE_LABELS[flow.stage]
         if flow.stage is Stage.DOWNLOADING and flow.source is not None:
             stage = strings.STAGE_DOWNLOADING_NAMED.format(name=flow.source.os_name)
         self.stage_label.set_label(stage)
@@ -643,7 +647,8 @@ class MainWindow(Adw.ApplicationWindow):
         step = flow.build_step
         if step is not None:
             number, count, phase = step
-            return strings.PROGRESS_STEP.format(current=number, total=count, name=strings.BUILD_PHASES[phase])
+            name = flow.source.medium_text.packing if phase == "iso" else strings.BUILD_PHASES[phase]
+            return strings.PROGRESS_STEP.format(current=number, total=count, name=name)
         if flow.stage is not Stage.DOWNLOADING or progress is None or progress.total <= 0 or progress.unit != "bytes":
             return ""
         parts = [strings.PROGRESS_BYTES.format(current=format_size(progress.current), total=format_size(progress.total))]
@@ -664,19 +669,19 @@ class MainWindow(Adw.ApplicationWindow):
         return GLib.SOURCE_CONTINUE
 
     def _render_done(self) -> None:
+        source = self.flow.source
+        try_only = strings.TRY_ONLY if source.may_lack_installer else ""
         if isinstance(self.flow.destination, FileDestination):
-            self.done_status.set_title(strings.DONE_FILE_TITLE)
-            self.done_status.set_description(
-                strings.DONE_FILE_BODY.format(path=GLib.markup_escape_text(self.flow.destination.path))
-            )
+            self.done_status.set_title(source.medium_text.done_file)
+            saved = strings.DONE_FILE_BODY.format(path=GLib.markup_escape_text(self.flow.destination.path))
+            self.done_status.set_description("\n\n".join(filter(None, (saved, try_only))))
             self.docs_link.set_visible(False)
             self.show_file_button.set_visible(True)
         else:
             self.done_status.set_title(strings.DONE_DRIVE_TITLE)
-            source = self.flow.source
-            body = strings.DONE_DRIVE_BODY.format(name=source.os_name)
+            body = source.medium_text.done_drive.format(name=source.os_name)
             note = source.system.note if source.system is not None else ""
-            self.done_status.set_description(GLib.markup_escape_text("\n\n".join(filter(None, (body, note)))))
+            self.done_status.set_description(GLib.markup_escape_text("\n\n".join(filter(None, (body, try_only, note)))))
             self.docs_link.set_visible(source.from_tunaos)
             self.show_file_button.set_visible(False)
 
@@ -916,6 +921,8 @@ class MainWindow(Adw.ApplicationWindow):
         if source is not None and source.system is not None:
             origin = strings.ERASE_SYSTEM.format(name=source.label, place=source.system.place)
             body = f"{body} {origin}"
+        if source is not None and source.may_lack_installer:
+            body = f"{body} {strings.TRY_ONLY}"
         dialog = Adw.AlertDialog(
             heading=strings.ERASE_HEADING.format(name=choice.label, size=format_size(choice.size_bytes)),
             body=body,
@@ -937,7 +944,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _choose_save_path(self) -> None:
         source = self.flow.source
-        dialog = Gtk.FileDialog(title=strings.SAVE_DIALOG_TITLE, modal=True,
+        dialog = Gtk.FileDialog(title=(source.medium_text if source else strings.INSTALLER_TEXT).save_dialog, modal=True,
                                 initial_name=source.save_name if source else "tunaos.iso")
         downloads = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)
         if downloads:

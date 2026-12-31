@@ -179,10 +179,10 @@ jobs:
       #
       #   Failed to open boot loader directory /usr/lib/systemd/boot/efi
       #
-      # bonito:gnome-asahi does ship systemd-boot and installs cleanly, so this
-      # is a property of the stand-in, not a defect in the recipe. Adding the one
-      # package that supplies those binaries keeps the pull small and makes the
-      # stand-in able to satisfy the recipe actually under test.
+      # Adding the one package that supplies those binaries keeps the pull small
+      # and makes the stand-in able to satisfy the recipe actually under test.
+      # The real image must ship them too: the bonito:gnome-asahi of 2026-12-22
+      # does not, and its install fails with this error (run 52864747642).
       - name: Give the stand-in image a systemd-boot to install
         if: ${{ !inputs.install_target_image }}
         id: standin
@@ -250,6 +250,8 @@ jobs:
       # The same install without fisherman (docs/adr/0001). The script makes a
       # new loop disk on each run and removes it on exit.
       - name: Real-install selftest, bootc backend
+        # Also after a failed fisherman install: one run measures both.
+        if: ${{ !cancelled() && (inputs.install_target_image != '' || steps.standin.outcome == 'success') }}
         env:
           BOOTSAHI_INSTALL_BACKEND: bootc
           TARGET_IMAGE: ${{ inputs.install_target_image || steps.standin.outputs.ref }}

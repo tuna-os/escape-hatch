@@ -77,8 +77,9 @@ instead, through the normal install. Windows stays the default. A PC below
 6 GB RAM is not offered the runtime setup. This behaviour is unproven (unit tests only, no Windows run).
 
 CI builds a test-signed VM runtime (`windows-vm-runtime.yml`) and keeps it as a
-short-lived artifact. No release ships the runtime, so a released build cannot
-set up the Linux window. The desktop on Windows is still unproven.
+short-lived artifact. It also checks that runtime on a hosted Windows runner and
+records whether WHPX works there. No release ships the runtime, so a released
+build cannot set up the Linux window. The desktop on Windows is still unproven.
 
 The [Windows preflight evidence](experiments/vm-first-2026-09-26.md#experiment-3-windows-hypervisor-prerequisites)
 used a disposable target and scratch disk. It did not install a distro.
@@ -266,7 +267,10 @@ goes for good.
   itself, with no `loop=` and no `wootc.host_uuid=`. No run has tried
   BitLocker, other images, btrfs or composefs.
   A cancelled removal and a power loss during it are not run (#949). The
-  E2E input `interrupt_removal=cancel` is the check for the first.
+  E2E input `interrupt_removal=cancel` is the check for the first. The input
+  `interrupt_removal=power-loss` is the check for the second: it exists, and
+  no run has tried it. It resets the VM between two steps, after the
+  confirmation and before the first restart, not in the middle of a write.
 - The app offers "Replace Windows" on every channel since that run. Before
   it takes space, it refuses the cases that no E2E has run:
   - BitLocker on C: (only the E2E cell can run it, see below);
