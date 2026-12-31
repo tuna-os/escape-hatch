@@ -78,23 +78,37 @@ them today. No app screen calls `SpacePlanner`.
 
 `bootc-migrate` and `bootc-rebase` treat two kinds of computer differently: a
 bootc host, and a package host (`package_host::assess`, then
-`hardware::check_and_gate`). The app in `linux/` runs these tools. `--force`,
-`--skip-preflight` or `--accept-hardware-gaps` can override some refusals.
+`hardware::check_and_gate`). The app in `linux/` runs these tools.
+
+A bootc host has five routes. A check on one route does not cover the others:
+
+| Route | From, to | Code |
+|---|---|---|
+| **convert** | ostree to composefs | `run_migration` |
+| **swap** | composefs to composefs | `ImageSwapConfig` (`bootc switch`) |
+| **re-base** | ostree to ostree | `OstreeDeployConfig` (`bootc switch`) |
+| **back** | composefs to ostree | `OstreeInstallConfig` |
+| **loader** | GRUB2 to systemd-boot, same system | `migrate_bootloader_standalone` |
+
+A package host has one route. It shares its installer with **back**
+(`ostree_install.rs`). `--force`, `--skip-preflight`, `--accept-cross-base`
+or `--accept-hardware-gaps` can override some refusals. "All image routes"
+means every route except **loader**.
 
 | Id | bootc host | Package host |
 |---|---|---|
-| `esp-space` | Preflight tests a fixed 150 MB, and uses GRUB2 below it. The move to composefs with systemd-boot compares the real size of the kernel and initrd (`StagedBootFiles::check_room`), but only in phase 5, after the image is downloaded and staged. It refuses before the ESP or the boot entries change | A separate `/boot` with less than 200 MiB free is refused (`REQUIRED_BOOT_FREE_BYTES`). The real size of the startup files is not compared |
-| `disk-space` | The move to composefs refuses too little space (`check_free_space`). Low container storage is a warning | Refused from the image size (`Free space`); a warning when a size is unknown |
-| `encryption` | LUKS with TPM2: notice, and the unlock is handed over. From composefs, with `/boot` on LUKS: refused when the ESP has no systemd-boot | A LUKS root with an unencrypted `/boot` is accepted. Refused: LUKS without it, LVM on LUKS, an encrypted `/boot`, an encrypted separate `/home` |
-| `secure-boot` | A boot loader that the firmware does not trust is refused (`enforce_target_bootloaders`); notice about MOK enrolment | The same loader refusal |
-| `architecture` | The move does not filter its list by architecture. The registry scan reads the image for this architecture. A target with no devicetree is refused on a devicetree host | As for a bootc host. An image that cannot be scanned stops the run |
+| `esp-space` | **convert**: preflight tests a fixed 150 MB, and uses GRUB2 below it. With systemd-boot, phase 5 compares the real size of the kernel and initrd (`StagedBootFiles::check_room`), only after the image is downloaded and staged. It refuses before the ESP or the boot entries change. **loader**: less than 50 MB free is refused (`--force` overrides). This is also a fixed number, not the real size. **swap**, **re-base**, **back**: missing | A separate `/boot` with less than 200 MiB free is refused (`REQUIRED_BOOT_FREE_BYTES`). The real size of the startup files is not compared |
+| `disk-space` | **convert**: too little space is refused (`check_free_space`; a dry run skips it). Without reflink, `bootc-rebase` refuses without `--force`, and `bootc-migrate` asks. Low container storage is a warning. Other routes: missing | Refused from the image size (`Free space`); a warning when a size is unknown |
+| `encryption` | **convert** with systemd-boot: a disk that TPM2 unlocks gets a notice, and the unlock is handed over. **back**: `/boot` on LUKS is refused when the ESP has no systemd-boot. **swap**, **re-base**, **loader**: missing | A LUKS root with an unencrypted `/boot` is accepted. Refused: LUKS without it, LVM on LUKS, an encrypted `/boot`, an encrypted separate `/home` |
+| `secure-boot` | **convert** with systemd-boot, and **back**: the target boot loader is checked (`enforce_target_bootloaders`). It refuses only when the loader's Microsoft signer is identified, the firmware `db` is read, and the `db` does not trust that signer. An unknown signer or an unread `db` is only a warning. **convert** also gives a notice about MOK enrolment, and refuses a target with its own shim when `mokutil` is not installed. **swap**, **re-base**, **loader**: missing | The same loader check as **back**, with the same limits |
+| `architecture` | The list of systems is not filtered by architecture. The registry scan reads the image for this architecture, but on a bootc host a failed scan is only a warning. All image routes: a target with no devicetree is refused on a devicetree host | As for a bootc host, but an image that cannot be scanned stops the run |
 | `ram` | Missing | Missing |
 | `network` | Missing as a preflight. Failures are classified after they happen | Missing as a preflight. The image scan needs the registry before the first change |
-| `wifi` | Missing as a known-problem check; `hardware::check_and_gate` compares devices with the image's drivers and firmware, and refuses a blocking gap | The same check |
-| `gpu` | The same device check; NVIDIA steering (`steer_to_ohio_nvidia`; `nvidia_gpus` in `linux/tunaos_media_writer/migrate.py`) | The same device check; the app steers NVIDIA in the same way |
-| `firmware` | UEFI and NVRAM notices. The route back to ostree and the bootloader move refuse a computer without UEFI | Legacy BIOS is refused (`Boot mode`) |
+| `wifi` | All image routes: missing as a known-problem check. `hardware::check_and_gate` compares devices with the image's drivers and firmware, and refuses a blocking gap. A target that it cannot inspect is only a warning. **loader**: missing | The same check |
+| `gpu` | All image routes: the same device check, with the same limit. **loader**: missing. NVIDIA steering refuses nothing; it orders or labels the offered images: in the app (`_ohio_nvidia_fits` in `linux/tunaos_media_writer/migrate.py`) and in the `bootc-migrate` wizard (`steer_to_ohio_nvidia`) | The same device check, and the same steering in the app |
+| `firmware` | **convert**: legacy BIOS is refused (`legacy_bios_refusal`); NVRAM that is not writable is a notice, and GRUB2 is used. **back**: legacy BIOS is refused. **loader**: refused without UEFI, writable NVRAM or an ESP (`--force` overrides). **swap**, **re-base**: missing | Legacy BIOS is refused (`Boot mode`) |
 | `power` | Missing | Missing |
-| `system-state` | A pending ostree transaction is refused. The route back to ostree refuses an ostree deployment that is already there. A target of another OS family is refused (`cross_family`) | Refused: a running package manager or a pacman lock (`Package transaction`), a read-only root (`Root writable`), an unsupported root filesystem, a btrfs top-level root, an LVM root, an ostree deployment that is already there, a target of another OS family |
+| `system-state` | All image routes: a target of another OS family is refused (`cross_family`). **convert**: refused outside a bootc deployment, or with a pending ostree transaction; `bootc-rebase` also refuses an image that is not composefs-capable. **swap**: refused when the computer did not start from composefs; the same `bootc-rebase` image refusal. **re-base**: refused outside an ostree deployment, with a pending transaction, or for another or unknown base (`gate_cross_base`). **back**: refused when the computer did not start from composefs, when an ostree deployment is already there, or when the target has no bootc or no bootupd. **loader**: refused with no deployment | Refused: a running package manager or a pacman lock (`Package transaction`), a read-only root (`Root writable`), an unsupported root filesystem, a btrfs top-level root, an LVM root, an ostree deployment that is already there, a target of another OS family, a target with no bootc or no bootupd |
 | backup | Missing | Missing |
 | summary | Review and confirm screens in the app. No common summary | The same screens, and a printed report. No common summary |
 
