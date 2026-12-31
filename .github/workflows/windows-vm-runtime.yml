@@ -4,7 +4,8 @@ name: Windows VM runtime (test-signed)
 # open the Linux window (#953). It signs with a key made for this run and keeps
 # the ZIP as a short-lived artifact. It publishes nothing: no release ships it.
 # A Windows job then installs it, boots a probe boot sector with TCG, and records
-# whether the hosted runner can do the same with WHPX.
+# whether the hosted runner can do the same with WHPX. Another has the real
+# helper prepare a persistent Linux disk under WHPX, and records the result.
 
 on:
   # Pull requests reach this workflow through pr.yml.
@@ -165,4 +166,72 @@ jobs:
           name: wootc-vm-host-receipt-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/vm-host-receipt.json
           if-no-files-found: error
+          retention-days: 14
+
+  # Report only for the guest: passed or failed is in the receipt. It boots no
+  # desktop. A harness error or a skipped test fails the job.
+  windows-prepare:
+    needs: build
+    runs-on: windows-latest
+    # p95 is not known: the job is new. The test stops the helper after 60
+    # minutes, and the rest covers the download, the install and the build.
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: windows/app/go.mod
+          cache: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          path: ${{ runner.temp }}/bundle
+      - name: Pick the volume with the most free space
+        run: |
+          $disk = Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | Sort-Object FreeSpace -Descending | Select-Object -First 1
+          $drive = $disk.DeviceID.TrimEnd(':')
+          Add-Content -Path $env:GITHUB_ENV -Value "VM_DRIVE=$drive", "VM_ROOT=${drive}:\wootc"
+      - name: Install the bundle with the app's own installer
+        working-directory: windows/app
+        env:
+          WOOTC_TEST_RUNTIME_ARCHIVE: ${{ runner.temp }}/bundle/wootc-vm-runtime.zip
+        run: |
+          $env:WOOTC_TEST_RUNTIME_INSTALL_DIR = $env:VM_ROOT
+          $env:WOOTC_TEST_RUNTIME_PUBLIC_KEY = (Get-Content -Raw "$env:RUNNER_TEMP/bundle/public.hex").Trim()
+          go test ./internal/runtimebundle -run '^TestRealArchive$' -count=1 -v | Tee-Object "$env:RUNNER_TEMP/real-archive.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # A skipped test also passes.
+          if (-not (Select-String -Quiet -SimpleMatch '--- PASS: TestRealArchive ' "$env:RUNNER_TEMP/real-archive.log")) { throw 'TestRealArchive did not run' }
+      - name: Prepare a persistent disk with the real helper under WHPX
+        working-directory: windows/app
+        env:
+          WOOTC_TEST_PREPARE_RECEIPT: ${{ runner.temp }}/vm-prepare-receipt.json
+        run: |
+          $env:WOOTC_TEST_PREPARE_DRIVE = $env:VM_DRIVE
+          $env:WOOTC_TEST_ARTIFACT_PUBLIC_KEY = (Get-Content -Raw "$env:RUNNER_TEMP/bundle/public.hex").Trim()
+          go test . -run '^TestVMPrepareRealHelperWHPX$' -count=1 -v -timeout 70m | Tee-Object "$env:RUNNER_TEMP/prepare.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Select-String -Quiet -SimpleMatch '--- PASS: TestVMPrepareRealHelperWHPX ' "$env:RUNNER_TEMP/prepare.log")) { throw 'the helper preparation did not run' }
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '### VM helper preparation under WHPX', '```json', (Get-Content -Raw $env:WOOTC_TEST_PREPARE_RECEIPT), '```'
+      # Logs and the receipt only: never a disk or the account input file.
+      # Copied to one root: upload-artifact rejects paths that share none.
+      - name: Collect the helper logs
+        if: always()
+        run: |
+          $logs = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/vm-prepare-logs"
+          if ($env:VM_ROOT) { Get-ChildItem "$env:VM_ROOT/vm/*.log" -ErrorAction SilentlyContinue | Copy-Item -Destination $logs }
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: wootc-vm-prepare-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/vm-prepare-logs/*-builder.log
+            ${{ runner.temp }}/vm-prepare-logs/*-serial.log
+            ${{ runner.temp }}/vm-prepare-logs/*-builder-error.log
+            ${{ runner.temp }}/vm-prepare-receipt.json
+          if-no-files-found: warn
           retention-days: 14

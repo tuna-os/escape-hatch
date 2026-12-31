@@ -40,6 +40,12 @@ Each entry has one of these two fields, never both:
 `id` stays the name of the entry. Links (`migrate?image=ID`) and policies use
 it, so never change or remove one.
 
+## The helper
+
+`tunaos-media-helper` embeds `catalog.json` (`go.mod` and `embed.go` here).
+Its `moves` command joins it with the Bootables catalog
+([`../helper/PROTOCOL.md`](../helper/PROTOCOL.md)). No app reads `moves` yet.
+
 ## The offer gate
 
 An image is offered only when its platform block carries evidence:

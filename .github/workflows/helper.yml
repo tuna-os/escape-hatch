@@ -38,6 +38,8 @@ on:
       - linux/tunaos_media_writer/launch.py
       - linux/tunaos_media_writer/migrate.py
       - catalog/catalog.json
+      - catalog/go.mod
+      - catalog/embed.go
   workflow_dispatch:
     inputs:
       engine_smoke:
