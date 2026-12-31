@@ -278,3 +278,20 @@ func TestGenerateCSharpDTOsInvalidDir(t *testing.T) {
 		t.Fatalf("expected error for nonexistent directory, got nil")
 	}
 }
+
+// The shell compiles the committed Dto.cs, so a Go DTO change that skips
+// `go generate ./...` leaves C# with an older contract.
+func TestCommittedDtoIsCurrent(t *testing.T) {
+	want, err := GenerateCSharpDTOs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile("../../../shell/Wootc.Shell/Engine/Dto.cs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A Windows checkout may have CRLF line ends.
+	if strings.ReplaceAll(string(got), "\r\n", "\n") != want {
+		t.Error("shell/Wootc.Shell/Engine/Dto.cs is stale: run `go generate ./...` in windows/app")
+	}
+}

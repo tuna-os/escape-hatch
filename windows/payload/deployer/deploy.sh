@@ -338,6 +338,21 @@ read_cmdline() {
     echo "$default"
 }
 
+# stage_keep_default <deploy root> [source dir]: "switch and keep the old
+# system" (wootc.switch=keep). Without the option nothing is installed, so the
+# installed system never writes BootOrder.
+stage_keep_default() {
+    local root="$1" source="${2:-/usr/lib/wootc/migration}"
+    [[ "$(read_cmdline wootc.switch "")" == "keep" ]] || return 0
+    install -D -m755 "$source/wootc-keep-default" \
+        "$root/var/usrlocal/bin/wootc-keep-default"
+    install -D -m644 "$source/wootc-keep-default.service" \
+        "$root/etc/systemd/system/wootc-keep-default.service"
+    mkdir -p "$root/etc/systemd/system/multi-user.target.wants"
+    ln -sf ../wootc-keep-default.service \
+        "$root/etc/systemd/system/multi-user.target.wants/wootc-keep-default.service"
+}
+
 # debug_flag [cmdline file]: the value of wootc.debug=<value>, or 1 for the
 # bare word wootc.debug that the debug menu entry passes. An observed run
 # ignores the bare word: the E2E debug entry carries it too, and that run
@@ -3187,8 +3202,9 @@ QGAEOF
 
     # First-boot hold (#265): an image that restarts during its first boot
     # (Bazzite adds kernel arguments and reboots) lands in Linux again, not in
-    # Windows; once the boot settles the next boot is Windows's again. Only
-    # BootNext is written, never BootOrder (see wootc-boot-hold).
+    # Windows; once the boot settles the next boot is Windows's again. The
+    # hold writes BootNext, never BootOrder (see wootc-boot-hold). Only
+    # stage_keep_default below, on request, installs a BootOrder writer.
     install -m755 /usr/lib/wootc/migration/wootc-boot-hold \
         "$DEPLOY_ROOT/var/usrlocal/bin/wootc-boot-hold"
     install -m644 /usr/lib/wootc/migration/wootc-boot-hold.service \
@@ -3200,6 +3216,7 @@ QGAEOF
         "$DEPLOY_ROOT/etc/systemd/system/sysinit.target.wants/wootc-boot-hold.service"
     ln -sf ../wootc-boot-hold-release.service \
         "$DEPLOY_ROOT/etc/systemd/system/multi-user.target.wants/wootc-boot-hold-release.service"
+    stage_keep_default "$DEPLOY_ROOT"
 
     # Preserve Windows descriptors when Linux atomically replaces metadata.
     install -m755 /usr/bin/wootc-ntfs-state-write \
