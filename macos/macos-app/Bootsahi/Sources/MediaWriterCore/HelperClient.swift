@@ -203,6 +203,11 @@ public struct HelperClient: Sendable {
         try await query(["listings", "--all-platforms"]) { if case .listings(let l) = $0 { return l } else { return nil } }
     }
 
+    /// The Move catalog joined with the signed Bootables catalog.
+    public func moves() async throws -> [MoveListing] {
+        try await query(["moves"]) { if case .moves(let m) = $0 { return m } else { return nil } }
+    }
+
     private func query<T: Sendable>(_ args: [String], extract: @escaping @Sendable (HelperEvent) -> T?) async throws -> T {
         let found = LockedValue<T?>(nil)
         let result = await run(args) { event in
