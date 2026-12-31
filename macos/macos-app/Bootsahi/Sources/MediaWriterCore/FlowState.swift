@@ -39,6 +39,15 @@ public enum BuildSource: Equatable, Sendable {
         return false
     }
 
+    /// The helper adds no live overlay, so no installer, to an image that is
+    /// not in the catalog (helper/PROTOCOL.md, `build`).
+    public var mayLackInstaller: Bool {
+        if case .bootables = self { return true }
+        return false
+    }
+
+    public var mediumText: MediumText { mayLackInstaller ? .tryOnly : .installer }
+
     /// Downloaded as it is; nothing is built.
     public var isReadyMade: Bool {
         if case .system = self { return true }
@@ -106,7 +115,7 @@ public enum ProgressStage: Equatable, Sendable {
         switch self {
         case .preparing: return Strings.phasePreparing
         case .downloading: return Strings.phaseDownloading
-        case .building: return Strings.phaseBuilding
+        case .building: return MediumText.installer.building
         case .waitingForPermission: return Strings.phaseWaitingForPermission
         case .writing: return Strings.phaseWriting
         case .verifying: return Strings.phaseVerifying

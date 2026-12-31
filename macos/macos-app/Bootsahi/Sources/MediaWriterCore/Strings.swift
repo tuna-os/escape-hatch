@@ -208,9 +208,7 @@ public enum Strings {
         }
     }
     public static let saveGroup = String(localized: "Or")
-    public static let saveISOButton = String(localized: "Save the Installer as a File…")
     public static let saveISOSubtitle = String(localized: "An ISO file. Write it to a USB stick later with a different app.")
-    public static let savePanelMessage = String(localized: "Save the installer file")
     public static let backButton = String(localized: "Back")
     public static let eraseButton = String(localized: "Erase")
     public static let cancelButton = String(localized: "Cancel")
@@ -225,12 +223,9 @@ public enum Strings {
     }
 
     // 3. Progress
-    /// The name of the job for macOS's own list of what keeps the Mac awake.
-    public static let progressTitleUSB = String(localized: "Making a USB installer")
     public static let phasePreparing = String(localized: "Getting ready")
     public static let phaseDownloading = String(localized: "Downloading the system")
     public static func phaseDownloading(name: String) -> String { String(localized: "Downloading \(name)") }
-    public static let phaseBuilding = String(localized: "Making the installer")
     public static let phaseWaitingForPermission = String(localized: "Waiting for permission")
     public static let phaseWriting = String(localized: "Writing to the USB stick")
     public static let phaseVerifying = String(localized: "Checking the USB stick")
@@ -261,10 +256,6 @@ public enum Strings {
     // Mac and used on another computer.
     public static let doneTitleUSB = String(localized: "Your USB stick is ready")
     public static let doneMessageUSB = String(localized: "To install the system, start the PC from the USB stick")
-    public static func doneMessageUSB(name: String) -> String {
-        String(localized: "To install \(name), start the PC from the USB stick")
-    }
-    public static let doneTitleISO = String(localized: "The installer file is saved")
     public static func doneMessageISO(path: String) -> String { String(localized: "Saved to \(path)") }
     public static let showInFinder = String(localized: "Show in Finder")
     public static let installDocsLink = String(localized: "How to Install TunaOS")
@@ -277,7 +268,8 @@ public enum Strings {
 
     // Errors
     /// What went wrong, for the kinds of error the helper names.
-    public static func failedTitle(kind: String?, name: String?, downloading: Bool) -> String {
+    public static func failedTitle(kind: String?, name: String?, downloading: Bool,
+                                   medium: MediumText = .installer) -> String {
         switch kind {
         case "network": return name.map { String(localized: "Could not download \($0)") }
             ?? String(localized: "Could not download the system")
@@ -287,7 +279,7 @@ public enum Strings {
         case "verify-mismatch": return downloading ? String(localized: "The download is not what it should be")
             : String(localized: "The USB stick did not verify")
         case "image-mismatch": return String(localized: "This system is being updated")
-        case "engine": return String(localized: "Could not make the installer")
+        case "engine": return medium.failed
         default: return String(localized: "Something went wrong")
         }
     }
@@ -306,4 +298,45 @@ public enum Strings {
     public static let helperStoppedUnexpectedly = String(localized: "The build engine stopped unexpectedly.")
     public static let helperTooOld = String(localized: "This copy of the app is incomplete or out of date. Download it again.")
     public static let permissionFailed = String(localized: "macOS did not give permission to write to the USB stick.")
+}
+
+/// The texts that say what the USB stick or file is for.
+public struct MediumText: Equatable, Sendable {
+    public let save: String
+    public let savePanel: String
+    /// The name of the job for macOS's own list of what keeps the Mac awake.
+    public let jobName: String
+    public let building: String
+    public let doneFile: String
+    public let failed: String
+    /// Added where the person decides or finishes; empty for an installer.
+    public let note: String
+
+    /// The done page of a stick, with the picked system's name where known.
+    public func doneDrive(_ name: String?) -> String {
+        guard !note.isEmpty else {
+            return name.map { String(localized: "To install \($0), start the PC from the USB stick") } ?? Strings.doneMessageUSB
+        }
+        return name.map { String(localized: "To try \($0), start the PC from the USB stick") }
+            ?? String(localized: "To try the system, start the PC from the USB stick")
+    }
+
+    public static let installer = MediumText(
+        save: String(localized: "Save the Installer as a File…"),
+        savePanel: String(localized: "Save the installer file"),
+        jobName: String(localized: "Making a USB installer"),
+        building: String(localized: "Making the installer"),
+        doneFile: String(localized: "The installer file is saved"),
+        failed: String(localized: "Could not make the installer"),
+        note: "")
+
+    /// A Bootables listing: the helper adds no installer.
+    public static let tryOnly = MediumText(
+        save: String(localized: "Save the System as a File…"),
+        savePanel: String(localized: "Save the system file"),
+        jobName: String(localized: "Making a USB stick to try a system"),
+        building: String(localized: "Making the system to try"),
+        doneFile: String(localized: "The system file is saved"),
+        failed: String(localized: "Could not make the system to try"),
+        note: String(localized: "This starts the system so that you can try it. It may have no installer."))
 }

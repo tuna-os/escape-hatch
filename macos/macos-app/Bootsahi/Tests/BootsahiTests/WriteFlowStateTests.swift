@@ -20,6 +20,26 @@ final class WriteFlowStateTests: XCTestCase {
                        Strings.baseNotTested("Fixture base", label: SwitchStrings.notTested))
     }
 
+    /// Only a Bootables listing gets no live overlay, so no installer (#1000).
+    /// Checks which set of texts each source takes, not what they say.
+    func testOnlyAnImageWithoutTheLiveOverlayMayHaveNoInstaller() throws {
+        let target = try XCTUnwrap(try Fixture.catalog.targets.first)
+        let system = OtherSystem(id: "vanilla", name: "Vanilla OS",
+                                 from: "github.com/Vanilla-OS", file: "vanilla.iso")
+        let installs: [BuildSource] = [
+            .target(target), .cell(target: target, ref: "ref", digest: ""),
+            .request(url: URL(fileURLWithPath: "/tmp/r.json"), summary: "r", outputFilename: nil),
+            .system(system),
+        ]
+        for source in installs {
+            XCTAssertFalse(source.mayLackInstaller)
+            XCTAssertEqual(source.mediumText, .installer)
+        }
+        let listing = BuildSource.bootables(listing: "tuna-os/bonito-gnome", displayName: "Bonito", signedBy: "tuna-os/tunaOS")
+        XCTAssertTrue(listing.mayLackInstaller)
+        XCTAssertEqual(listing.mediumText, .tryOnly)
+    }
+
     private func loaded() throws -> FlowState {
         var state = FlowState()
         XCTAssertEqual(state.reduce(.reloadCatalog), .loadCatalog)
