@@ -877,22 +877,15 @@ cleanup() {
 }
 trap cleanup EXIT
 
-capture_vm_diagnostics() {
-    info "Collecting Windows VM diagnostics..."
-    mkdir -p "$ARTIFACT_DIR"
-    $DOCKER inspect "$CONTAINER_NAME" > "$ARTIFACT_DIR/container-inspect.json" 2>&1 || true
-    $DOCKER logs "$CONTAINER_NAME" > "$ARTIFACT_DIR/container.log" 2>&1 || true
-    $DOCKER exec "$CONTAINER_NAME" ps -ef > "$ARTIFACT_DIR/guest-processes.txt" 2>&1 || true
-    $DOCKER exec "$CONTAINER_NAME" ps -ef 2>/dev/null | grep '[q]emu-system' || true
-    $DOCKER cp "$CONTAINER_NAME:$SERIAL_SOURCE" "$ARTIFACT_DIR/qemu.pty" >/dev/null 2>&1 || true
-    # When QGA goes silent, tell a paused VM (werror=stop on a full host
-    # disk shows "paused (io-error)" and an "I/O status: nospace" drive)
-    # from a running guest whose agent stopped answering (#280: two
-    # aurora-dx runs, with no record of either). host-storage.txt is taken
-    # before Windows installs, so take the free space again here.
-    {
-        df -h "$STORAGE_DIR" 2>&1
-        timeout 20 $DOCKER exec "$CONTAINER_NAME" python3 -c '
+# host_status_report: the free space of the VM storage, then the QEMU monitor.
+# When QGA goes silent, tell a paused VM (werror=stop on a full host
+# disk shows "paused (io-error)" and an "I/O status: nospace" drive)
+# from a running guest whose agent stopped answering (#280: two
+# aurora-dx runs, with no record of either). host-storage.txt is taken
+# before Windows installs, so take the free space again here.
+host_status_report() {
+    df -h "$STORAGE_DIR" 2>&1
+    timeout 20 $DOCKER exec "$CONTAINER_NAME" python3 -c '
 import socket, time
 s = socket.socket(socket.AF_UNIX); s.settimeout(2); s.connect("/run/shm/monitor.sock")
 def run(cmd):
@@ -908,7 +901,17 @@ def run(cmd):
 time.sleep(0.3); run("")
 for cmd in ("info status", "info block"): print(run(cmd))
 ' 2>&1
-    } > "$ARTIFACT_DIR/qemu-status.txt" 2>&1 || true
+}
+
+capture_vm_diagnostics() {
+    info "Collecting Windows VM diagnostics..."
+    mkdir -p "$ARTIFACT_DIR"
+    $DOCKER inspect "$CONTAINER_NAME" > "$ARTIFACT_DIR/container-inspect.json" 2>&1 || true
+    $DOCKER logs "$CONTAINER_NAME" > "$ARTIFACT_DIR/container.log" 2>&1 || true
+    $DOCKER exec "$CONTAINER_NAME" ps -ef > "$ARTIFACT_DIR/guest-processes.txt" 2>&1 || true
+    $DOCKER exec "$CONTAINER_NAME" ps -ef 2>/dev/null | grep '[q]emu-system' || true
+    $DOCKER cp "$CONTAINER_NAME:$SERIAL_SOURCE" "$ARTIFACT_DIR/qemu.pty" >/dev/null 2>&1 || true
+    host_status_report > "$ARTIFACT_DIR/qemu-status.txt" 2>&1 || true
     grep -a -m1 'VM status' "$ARTIFACT_DIR/qemu-status.txt" | tr -d '\r' | sed 's/^/    qemu: /' || true
     grep -a 'I/O status' "$ARTIFACT_DIR/qemu-status.txt" | tr -d '\r' | sed 's/^/    qemu: /' || true
     if qga_probe; then
@@ -3225,7 +3228,7 @@ recovery_check() {
     if printf '%s' "$un_out" | grep -q 'RECOVERY-RESULT: PASS'; then
         product_pass recovery-uninstall "Recovery: Stage 4 (uninstall from interrupted state) validated successfully — boot order, ESP and power match the pre-install baseline"
     else
-        product_fail "Recovery: Stage 4 (uninstall from interrupted state) assertion failed"
+        product_fail "Recovery: Stage 4 (uninstall from interrupted state) assertion failed; $(printf '%s\n' "$un_out" | tr -d '\r' | sed -n 's/^\[FAIL\] //p' | paste -sd ';' -)"
     fi
 
     # 5. Post-uninstall reboot

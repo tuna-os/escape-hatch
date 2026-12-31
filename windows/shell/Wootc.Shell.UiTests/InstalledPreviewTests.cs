@@ -185,7 +185,6 @@ public sealed class InstalledPreviewTests
             // A separate install-purpose session of the same engine process
             // checks this plan (original-user capture, the plan over its own
             // pipe) when Next is chosen. The test never confirms an accepted intent, so it cannot install.
-            Assert.False(Find("PrepareInstall").IsEnabled);
             // The engine's default size can exceed what a hosted volume holds.
             // Every observed volume holds at least 20 GB, the form's minimum.
             var diskSize=Find("LinuxDiskSize");
@@ -209,6 +208,10 @@ public sealed class InstalledPreviewTests
             storageChoice.Collapse();
             Console.WriteLine($"Observed storage volumes: {observedVolumes}");
             Assert.True(volumes>0,"No observed storage volume");
+            // Between several drives the person picks, so the form is not yet
+            // complete. A single drive is preselected: a runner whose C: holds
+            // less than 20 GB offers only D:.
+            if(volumes>1)Assert.False(Find("PrepareInstall").IsEnabled);
             // Try each offered image on each volume until the form makes a plan.
             // A new image means Back to step 1, then Next again.
             int lastOffered=image;

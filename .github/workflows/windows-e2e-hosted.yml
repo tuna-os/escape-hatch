@@ -1063,6 +1063,27 @@ jobs:
           text=${text//$'\n'/%0A}
           printf '::error title=Phase 2 guest agent silent::%s\n' "$text"
 
+      # The record exists only when the stage 3 Graduation boot timed out (#949).
+      # It is guest text: no workflow command runs from it.
+      - name: Show why the Graduation boot was silent
+        if: always() && steps.safe_logs.outcome == 'success'
+        run: |
+          run_id=$(sed -n 's/^run_id=//p' /tmp/evidence/run-e2e.current 2>/dev/null | head -1 || true)
+          record="/tmp/evidence/$run_id/graduation-boot-silent.txt"
+          [ -s "$record" ] || exit 0
+          token=$(cat /proc/sys/kernel/random/uuid)
+          echo "::stop-commands::$token"
+          cat "$record"
+          printf '\n::%s::\n' "$token"
+          { echo '### Graduation boot silent'; echo; sed 's/^/    /' "$record"; } >> "$GITHUB_STEP_SUMMARY"
+          text=$(cat "$record")
+          # Cut before escaping, so that no escape is split.
+          text=${text:0:3000}
+          text=${text//'%'/%25}
+          text=${text//$'\r'/%0D}
+          text=${text//$'\n'/%0A}
+          printf '::error title=Graduation boot silent::%s\n' "$text"
+
       # The own-kernel boot check (#717): which kernel ran, and why it is wrong.
       # It is guest text: one escaped annotation.
       - name: Show why the own-kernel boot check failed
@@ -1316,6 +1337,20 @@ jobs:
             /tmp/evidence/*/screenshot.png
           retention-days: 90
           if-no-files-found: warn
+
+      # The record and screens of the stage 3 Graduation boot (#949), apart from
+      # the very large evidence artifact, so that a person can open them.
+      - name: Upload the Graduation boot records
+        if: always() && inputs.replace_windows && steps.safe_logs.outcome == 'success'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: graduation-boot-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            /tmp/evidence/*/results.jsonl
+            /tmp/evidence/*/graduation-boot-*
+            /tmp/evidence/*/linux-graduation*
+          retention-days: 90
+          if-no-files-found: ignore
 
       # The small records and captures of the startup stage run (ADR 0007, #715),
       # apart from the very large evidence artifact, so that a person can open

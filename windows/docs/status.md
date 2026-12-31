@@ -159,7 +159,44 @@ of the failure in run `52904176467` stays unproven.
 The fixture boot now also passes the guest a systemd unit as an SMBIOS
 credential. Each minute for 8 minutes it writes the unit states, the sessions,
 the display connectors and parts of the journal to the serial log. The installed
-disk is not configured for it. These boot diagnostics are not run.
+disk is not configured for it.
+
+Run `52946361459` (attempt 1, head `f3a4a978`) is the first run with these boot
+diagnostics:
+
+| Observable | Result |
+|---|---|
+| Outcome and detail | `passed`; detail empty |
+| Boot outcome and detail | `captured`; detail empty |
+| Elapsed time | preparation 324 seconds; boot 600 seconds |
+| Boot pictures | 20, all the same file: 1280x800, black with a short text cursor at the top left |
+| QEMU stderr | preparation: `failed to get xsave state` twice; boot: empty |
+
+The serial log holds 8 `WOOTC_DIAG` blocks, from 69 to 492 seconds of guest
+uptime:
+
+| Observable | Result |
+|---|---|
+| System state | `starting` in the first block, `running` in the other 7 |
+| `graphical.target` | inactive in the first block, then active |
+| Display manager (gdm) | active in all blocks; no entries in its own journal |
+| Pending jobs | 6 in the first block, with `flatpak-preinstall.service` running; then none |
+| Failed system units | none |
+| Sessions | none |
+| Display | `card0-Virtual-1` connected and enabled, `bochs-drm` |
+| Journal errors | `gnome-shell`: `Settings schema 'org.gnome.shell' is not installed`, then a core dump and `Failed to start org.gnome.Shell@gdm.service` |
+
+So the login screen stayed black because GNOME Shell aborted. The image of this
+run has no `org.gnome.shell` schema: no layer holds
+`org.gnome.shell.gschema.xml`, and its `gschemas.compiled` does not list the
+schema. This was read from the image layers on 2026-12-31. The
+[2026-09-26 helper experiment](experiments/vm-helper-2026-09-26.md) found the
+same fault in this image: the `gnome-shell-common` package was absent. The
+fixture now uses the `yellowfin:gnome` amd64 image of 2026-12-19
+(`sha256:c979412420c81f31ceb9bc9737ca875f6d8537b0c321212b1746ea857d55f87f`),
+which has both. A boot of that image is not run, so a login screen or a desktop
+is still unproven. The app's catalog uses the `yellowfin:gnome` tag, not the
+old digest.
 
 In run `52884018335`, that job stopped with a harness error: QEMU exited before
 the guest started. The helper's arguments used `-drive serial=`, which QEMU no
@@ -357,6 +394,9 @@ goes for good.
   `interrupt_removal=power-loss` is the check for the second: it exists, and
   no run has tried it. It resets the VM between two steps, after the
   confirmation and before the first restart, not in the middle of a write.
+  Run 52908160158 (main, 4e4e162a) stopped before both, at the stage 3
+  Graduation boot: no agent identified itself within 45 minutes. The cause is
+  unknown, and both removal checks remain unproven.
 - The app offers "Replace Windows" on every channel since that run. Before
   it takes space, it refuses the cases that no E2E has run:
   - BitLocker on C: (only the E2E cell can run it, see below);

@@ -743,6 +743,13 @@ public static class MediaWriterText
     public const string BaseLabel = "Based on";
     public const string SeeScreenshots = "See Screenshots on Bootables";
     public const string CheckingSignature = "Checking who signed it…";
+    public const string ComputerTypeLabel = "Computer type";
+    public const string IntelOrAmdComputer = "Intel or AMD PC";
+
+    // The labelled facts of a system's page, in the Mac app's order. This
+    // writer makes only Intel or AMD sticks from a listing (#946).
+    public static IReadOnlyList<(string Label, string Value)> PageFacts(Listing listing) =>
+        [(ComputerTypeLabel, IntelOrAmdComputer), (DesktopLabel, listing.DesktopName), (BaseLabel, listing.Base)];
 
     // "" for a system that is neither suggested nor a preview.
     public static string ListingTag(Listing listing) => listing.Recommended ? GoodFirstDesktop : listing.Experimental ? Experimental : "";
