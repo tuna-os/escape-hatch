@@ -215,6 +215,34 @@ public sealed class MediaWriterListingTests : IDisposable
         Assert.DoesNotContain(launcher.Runs, run => run.Subcommand[0] == "listings");
     }
 
+    // A link must not prepare an Intel or AMD stick on an ARM PC either,
+    // whether it arrives before the catalog or after it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnArmPcRefusesABootablesLink(bool beforeLoad)
+    {
+        const string ArmTarget = """{"id":"yellowfin:gnome:linux/arm64","base":"yellowfin","desktop":"gnome","platform":"linux/arm64","edition":"standard","hardware":"generic","image":"ghcr.io/tuna-os/yellowfin:gnome","compressedSize":1}""";
+        var launcher = Helper(run =>
+        {
+            if (run.Subcommand[0] != "catalog") return Task.FromResult<int?>(null);
+            run.Emit(Catalog.Replace("\"targets\":[", $"\"targets\":[{ArmTarget},"));
+            return Task.FromResult<int?>(0);
+        });
+        var refusals = ChoiceRefusals.For(OrganizationPolicy.None, Brand("tunaos"));
+        var flow = Flow(launcher, refusals.Bootables, "linux/arm64", refusals.Systems);
+        var link = LaunchLink.Parse("tunaos-media-writer://build?bootables=ublue-os%2Fbazzite");
+        if (beforeLoad) flow.OpenLink(link);
+        await flow.LoadAsync();
+        if (!beforeLoad) flow.OpenLink(link);
+        await flow.LinkCheck;
+        Assert.True(flow.LinkRefused);
+        Assert.Equal(MediaWriterText.BootablesNotOnArm, flow.LinkMessage);
+        Assert.DoesNotContain(flow.Images, image => image.Bootables is not null);
+        Assert.Equal("yellowfin:gnome:linux/arm64", flow.SelectedImage!.TargetId);
+        Assert.DoesNotContain(launcher.Runs, run => run.Subcommand[0] == "check-image");
+    }
+
     [Theory]
     [InlineData("listing")]
     [InlineData("image")]

@@ -210,6 +210,7 @@ public sealed class MediaWriterFlow
         if (Screen == WriterScreen.Working) { Refuse("A write is running, so the link was not opened."); return; }
         if (link.Request is not { } request) { Refuse(link.Refusal ?? LaunchLink.NotABuildLink); return; }
         if (request.Bootables.Length != 0 && bootablesRefusal.Length != 0) { Refuse(bootablesRefusal); return; }
+        if (request.Bootables.Length != 0 && hostPlatform == "linux/arm64") { Refuse(MediaWriterText.BootablesNotOnArm); return; }
         if (request.System.Length != 0 && systemsRefusal.Length != 0) { Refuse(systemsRefusal); return; }
         if (catalog is null)
         {
@@ -646,6 +647,7 @@ public static class MediaWriterText
     public const string UntestedWarning = SwitchStrings.UntestedWarning;
 
     public const string BootablesNotChecked = "This link cannot be opened. The app could not check the Bootables listing.";
+    public const string BootablesNotOnArm = "This link cannot be opened. Bootables systems make USB sticks only for Intel and AMD PCs, not for this ARM PC.";
 
     public static string BootablesSigner(WriterBootables listed) => $"{listed.SignedBy} built and signed this system. The signature shows who built it, not that it is safe or that it starts.";
 
