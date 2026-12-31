@@ -181,7 +181,11 @@ public sealed class MediaWriterFlow
     private void CloseLinkPage()
     {
         waitingPage = null;
-        if (!pageFromLink) return;
+        if (pageFromLink) ClosePage();
+    }
+
+    private void ClosePage()
+    {
         pageFromLink = false;
         PickedListing = null;
         ListingProblem = "";
@@ -261,7 +265,9 @@ public sealed class MediaWriterFlow
     public void Preselect(string imageRef)
     {
         if (Screen == WriterScreen.Working) { Refuse(SelectedImage?.MayLackInstaller == true ? MediaWriterText.NoStickWhileWritingToTry : MediaWriterText.NoStickWhileWriting); return; }
-        CloseLinkPage();
+        // The person asked for the stick step, so no page may cover it.
+        waitingPage = null;
+        ClosePage();
         if (catalog is null)
         {
             // This choice is newer than a link still waiting for the catalog.
@@ -356,7 +362,10 @@ public sealed class MediaWriterFlow
         var image = new WriterImage(id, name, target, new WriterBootables(listing, listed.Image, listed.Digest, signature.SignedBy, listed.Installer));
         Images = [.. Images.Where(candidate => candidate.TargetId != id), image];
         SelectedImage = image;
-        if (!picked)
+        // The system page stands alone: a pass from it goes back to the stick
+        // step, with the system selected.
+        if (picked) ClosePage();
+        else
         {
             if (Listings.Count == 0) waitingPage = listing;
             else OpenLinkPage(listing);

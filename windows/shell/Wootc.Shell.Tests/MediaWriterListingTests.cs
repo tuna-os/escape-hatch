@@ -488,4 +488,51 @@ public sealed class MediaWriterListingTests : IDisposable
         flow.OpenLink(LaunchLink.Parse(TargetLink));
         Assert.Equal("ublue-os/bluefin", flow.PickedListing?.Id);
     }
+
+    // The page stands alone, so a pass closes it: the person lands on the
+    // stick step with the system selected (#945).
+    [Theory]
+    [InlineData("pick")]
+    [InlineData("link")]
+    public async Task APassedCheckFromThePageClosesIt(string openedBy)
+    {
+        var flow = Flow(Helper());
+        await flow.LoadAsync();
+        if (openedBy == "link")
+        {
+            flow.OpenLink(LaunchLink.Parse(BazziteLink));
+            await flow.LinkCheck;
+        }
+        else flow.SelectListing("ublue-os/bazzite");
+        Assert.NotNull(flow.PickedListing);
+        await flow.OpenListingAsync();
+        Assert.Null(flow.PickedListing);
+        Assert.Equal("bootables:ublue-os/bazzite", flow.SelectedImage!.TargetId);
+        Assert.Equal("", flow.ListingProblem);
+    }
+
+    [Fact]
+    public async Task AFailedCheckKeepsThePageOpen()
+    {
+        var flow = Flow(Helper(run => Task.FromResult<int?>(run.Subcommand[0] == "check-image" ? 1 : null)));
+        await flow.LoadAsync();
+        flow.SelectListing("ublue-os/bazzite");
+        await flow.OpenListingAsync();
+        Assert.Equal("ublue-os/bazzite", flow.PickedListing?.Id);
+        Assert.NotEqual("", flow.ListingProblem);
+    }
+
+    // "Write a USB installer" on the move asks for the stick step, so no page
+    // may cover it.
+    [Theory]
+    [InlineData("ghcr.io/tuna-os/yellowfin:gnome")]
+    [InlineData("ghcr.io/someone/unlisted:latest")]
+    public async Task AStickOfferClosesAPageThePersonOpened(string image)
+    {
+        var flow = Flow(Helper());
+        await flow.LoadAsync();
+        flow.SelectListing("ublue-os/bluefin");
+        flow.Preselect(image);
+        Assert.Null(flow.PickedListing);
+    }
 }

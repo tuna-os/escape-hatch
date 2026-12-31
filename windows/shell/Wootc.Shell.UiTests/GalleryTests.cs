@@ -310,10 +310,17 @@ public sealed class GalleryTests
                 await usb.WaitFor("WriterContinue", element => element.IsEnabled, 10);
                 await Capture(usb, "usb-choose", "WriterContinue", await usb.Reach("WriterRefreshDrives", "WriterContinue"));
                 await Capture(usb, "usb-this-computer", "WriterMove", await usb.Reach("WriterMove"));
-                await Capture(usb, "usb-systems", "WriterSystemSearch", await usb.Reach("WriterSystemSearch"));
+                // The list, twice: its head with the first suggestion, then
+                // the project groups down to a preview. A row that takes focus
+                // scrolls only as far as it must.
+                await Capture(usb, "usb-systems", "WriterSystem:ublue-os/bazzite", await usb.Reach("WriterSystemSearch", "WriterSystem:ublue-os/bazzite"));
+                await Capture(usb, "usb-systems-rows", "WriterSystem:tuna-os/marlin-gnome", await usb.Reach("WriterSystem:tuna-os/yellowfin-gnome", "WriterSystem:tuna-os/marlin-gnome"));
                 // A system's page, in its colour; Back returns to the list.
                 await usb.Press("WriterSystem:ublue-os/bazzite");
                 await usb.WaitFor("WriterSystemContinue", element => element.IsEnabled, 10);
+                // The page stands alone, without the stick step above it.
+                foreach (string hidden in new[] { "WriterImageChoice", "WriterDriveChoice", "WriterContinue", "WriterMove", "WriterSystemSearch" })
+                    Assert.Null(usb.Maybe(hidden));
                 await Capture(usb, "usb-system", "WriterSystemContinue", await usb.Reach("WriterSystemBack", "WriterSystemScreenshots", "WriterSystemContinue"));
                 await usb.Press("WriterSystemBack");
                 await usb.WaitFor("WriterSystemSearch");
@@ -394,7 +401,7 @@ public sealed class GalleryTests
             Directory.CreateDirectory(Output);
             File.WriteAllText(Path.Combine(Output, "gallery.json"), JsonSerializer.Serialize(new { source = "recorded fixtures (shell/Wootc.Shell.Gallery)", shots }, new JsonSerializerOptions { WriteIndented = true }));
         }
-        string[] screens = ["startup", "system", "apps", "account", "review", "install-confirm", "progress", "done-mok-guide", "done", "done-restart-failed", "install-failed", "writer", "writer-untested", "usb-start", "usb-choose", "usb-this-computer", "usb-systems", "usb-system", "usb-confirm", "usb-building", "usb-writing", "usb-done", "interrupted", "manage", "manage-uninstall-confirm", "linux-window", "recovery", "startup-high-contrast"];
+        string[] screens = ["startup", "system", "apps", "account", "review", "install-confirm", "progress", "done-mok-guide", "done", "done-restart-failed", "install-failed", "writer", "writer-untested", "usb-start", "usb-choose", "usb-this-computer", "usb-systems", "usb-systems-rows", "usb-system", "usb-confirm", "usb-building", "usb-writing", "usb-done", "interrupted", "manage", "manage-uninstall-confirm", "linux-window", "recovery", "startup-high-contrast"];
         Assert.Equal(screens, shots.Select(shot => shot.Screen));
         foreach (var shot in shots) Assert.True(new FileInfo(Path.Combine(Output, shot.File)).Length > 0);
     }

@@ -36,6 +36,10 @@ public sealed class GalleryMediaHelper : IMediaHelper
             "universal-blue", "Universal Blue", "Images built on Fedora.", false, true, "", "", "#6841ea"),
         new("ublue-os/bluefin", "Bluefin", "", "Bluefin", "A desktop for daily work and for developers.", "", "gnome", "GNOME", "Fedora",
             "universal-blue", "Universal Blue", "Images built on Fedora.", false, false, "", "", ""),
+        new("tuna-os/yellowfin-gnome", "Yellowfin", "GNOME", "Yellowfin GNOME", "Modern GNOME desktop with long-term support.", "", "gnome", "GNOME", "AlmaLinux Kitten 10",
+            "tunaos", "TunaOS", "One set of desktops on many bases.", false, false, "", "", "#2f9e8f"),
+        new("tuna-os/marlin-gnome", "Marlin", "GNOME", "Marlin GNOME", "GNOME on Arch Linux.", "", "gnome", "GNOME", "Arch Linux",
+            "tunaos", "TunaOS", "One set of desktops on many bases.", true, false, "", "", ""),
     ]);
 
     // Bootables listings for two systems of the recorded configuration, one of
