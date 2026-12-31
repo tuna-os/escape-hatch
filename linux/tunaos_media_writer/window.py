@@ -1404,7 +1404,7 @@ class MigratePages:
             self.done_status.set_description(GLib.markup_escape_text(body))
         elif step is MigrateStep.FAILED:
             title, body = flow.failure_text
-            self.failed_status.set_title(GLib.markup_escape_text(title))
+            self.failed_status.set_title(title)
             self.failed_status.set_description(GLib.markup_escape_text(body))
             self.failed_retry.set_visible(flow.can_retry)
             self.failed_reason.set_label(flow.error)

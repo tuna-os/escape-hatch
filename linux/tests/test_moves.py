@@ -15,7 +15,7 @@ from tunaos_media_writer.migrate import MigrateFlow, MigrateStep, Offer
 from tunaos_media_writer.migrate_controller import MigrateController
 from tunaos_media_writer.policy import Policy
 from tunaos_media_writer.rules import Rules
-from tunaos_media_writer.window import MigratePages, Pango
+from tunaos_media_writer.window import Adw, Gdk, MigratePages, Pango
 
 HELPER = [sys.executable, FAKE_HELPER]
 RAW = "https://raw.githubusercontent.com/o/r/c/"
@@ -178,6 +178,31 @@ def test_a_link_refusal_shows_the_listed_name_as_it_is(name, booted):
     title = toast.get_title()
     shown = Pango.parse_markup(title, -1, "\0")[2] if toast.get_use_markup() else title
     assert name in shown
+
+
+@pytest.mark.parametrize("name", ["A & B", "A <B>"])
+def test_the_page_titles_show_the_listed_name_as_it_is(name):
+    """These titles are plain text, so an escaped name shows its entities.
+    CI has no display here: the failed page is real only where there is one."""
+    flow = MigrateFlow()
+    flow.set_listed({"bazzite": listed(display_name=name)})
+    flow.probe_started()
+    flow.probed(AURORA.image_ref, list(OFFERS))
+    flow.select(by_id(flow)["bazzite"])
+    pages = MagicMock()
+    if Gdk.Display.get_default() is not None:
+        pages.failed_status = Adw.StatusPage()
+
+    MigratePages._render(pages, flow)
+    for set_title in (pages.review_title.set_title, pages.review_page.set_title, pages.checking_status.set_title):
+        assert name in set_title.call_args.args[0]
+
+    flow.step = MigrateStep.RUNNING  # the check and confirmation are not the subject
+    flow.finished(False, "boom")
+    MigratePages._render(pages, flow)
+    status = pages.failed_status
+    title = status.get_title() if isinstance(status, Adw.StatusPage) else status.set_title.call_args.args[0]
+    assert name in title
 
 
 # -- the controller against the fake helper ----------------------------
