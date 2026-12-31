@@ -163,7 +163,8 @@ type vmBootResult struct {
 }
 
 // bootPreparedDisk boots the disk as launchManagedDesktop does, with no display
-// and a serial log, and takes a picture of the guest screen at intervals.
+// with a serial log and the diagnostics unit, and takes a picture of the guest
+// screen at intervals.
 func bootPreparedDisk(t *testing.T, cap VMCapability, state VMState, logs string) vmBootResult {
 	t.Helper()
 	serialPath := logs + "-boot-serial.log"
@@ -191,7 +192,8 @@ func bootPreparedDisk(t *testing.T, cap VMCapability, state VMState, logs string
 	if err := createVMVars(); err != nil {
 		return failed(err)
 	}
-	cmd, err := vmDesktopCommand(cap, state.DiskPath, "none", "-serial", "file:"+serialPath)
+	extra := append([]string{"-serial", "file:" + serialPath}, vmBootDiagnosticArgs()...)
+	cmd, err := vmDesktopCommand(cap, state.DiskPath, "none", extra...)
 	if err != nil {
 		return failed(err)
 	}
