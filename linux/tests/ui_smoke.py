@@ -126,9 +126,48 @@ def scenario(app: Application, out: str):
     shot("0-link-destination")
     flow.back()
 
-    yield lambda: flow.step is Step.CHOOSE
-    assert win.selected_desktop() == "gnome", win.selected_desktop()
+    # Step 1 lists the systems of Bootables, the suggested ones first.
+    yield lambda: flow.step is Step.CHOOSE and flow.listings and win.listing_rows
+    pc_only = ["fake/pc-os"] if win.platform == "linux/amd64" else []
+    assert [i for i, _row in win.listing_rows] == ["fake/known-os", *pc_only, "fake/other-os"]
+    assert not win.desktop_flow.get_visible() and not win.choose_view.get_reveal_bottom_bars()
+    assert win.this_computer.get_visible() and win.others_group.get_visible()
     shot("1-choose")
+    scroll = win.choose_stack.get_visible_child().get_vadjustment()
+    scroll.set_value(10000)
+    yield None
+    shot("1-choose-end")
+    scroll.set_value(0)
+    win.search_entry.set_text("kde other")
+    yield lambda: [i for i, _row in win.listing_rows] == ["fake/other-os"]
+    assert not win.this_computer.get_visible() and not win.others_group.get_visible()
+    shot("1-list-filtered")
+    win.search_entry.set_text("")
+    win.desktop_drop.set_selected(win._filter_ids.index("kde"))
+    yield lambda: [i for i, _row in win.listing_rows] == ["fake/known-os-kde", "fake/other-os"]
+    win.desktop_drop.set_selected(0)
+    yield lambda: win.listing_rows[0][0] == "fake/known-os"
+    # One system: nothing is checked or chosen until Continue.
+    win.listing_rows[0][1].emit("activated")
+    yield lambda: win.nav.get_visible_page().get_tag() == "system"
+    assert flow.selected_listing == "fake/known-os" and flow.source.target_id == LAUNCH_TARGET
+    assert win.version_row.get_visible() and win.system_continue.get_visible()
+    shot("1-system")
+    scroll = win.nav.get_visible_page().get_child().get_content().get_vadjustment()
+    scroll.set_value(10000)
+    yield None
+    shot("1-system-end")
+    scroll.set_value(0)
+    win.version_row.set_selected(1)
+    yield lambda: flow.selected_listing == "fake/known-os-kde" and win.variant_note.get_visible()
+    win.nav.pop()
+    yield lambda: win.nav.get_visible_page().get_tag() == "choose" and not flow.selected_listing
+
+    # Without a list (offline, an older helper) step 1 has the desktop cards.
+    flow.listings_loaded(())
+    yield lambda: win.desktop_flow.get_visible()
+    assert win.selected_desktop() == "gnome", win.selected_desktop()
+    shot("1-cards")
     assert win.lookup_action("open-request") is not None  # "Open a File From iso.tunaos.org…" in the menu
     # The catalog default's base is preselected; a different desktop keeps the
     # chosen base when that base offers it. Bases differ per architecture
@@ -156,7 +195,7 @@ def scenario(app: Application, out: str):
     assert strings.NOT_TESTED.lower() in win.base_row.get_model().get_string(index).lower()
     assert win.base_row.get_subtitle() == GLib.markup_escape_text(win.selected_target().note)
     yield None
-    shot("1-choose-untested")
+    shot("1-cards-untested")
     win.continue_button.emit("clicked")
     yield lambda: flow.step is Step.DESTINATION and win.controller.drives
     assert strings.ERASE_UNTESTED in win.drives_group.get_description()
@@ -266,12 +305,19 @@ def scenario(app: Application, out: str):
     for toast in shown:  # keep them off the next pages' screenshots
         toast.dismiss()
 
-    # A Bootables link: the helper checks the listing and the image
-    # signature, then step 2 names who signed it and waits for the user.
+    # A Bootables link opens the system's page. Continue checks the listing
+    # and the image signature, then step 2 names who signed it and waits.
+    win.controller.load_listings()
+    yield lambda: flow.listings
     second = launch_again(f"tunaos-media-writer://build?bootables={quote('fake/known-os', safe='')}")
-    yield lambda: second.poll() is not None and flow.step is Step.DESTINATION and flow.source.bootables
+    yield lambda: second.poll() is not None and flow.selected_listing == "fake/known-os"
+    assert flow.step is Step.CHOOSE and flow.source is None and win.controller._bootables_check is None
+    yield lambda: win.nav.get_visible_page().get_tag() == "system"
+    shot("6-bootables-page")
+    win.system_continue.emit("clicked")
+    assert flow.checking_listing and not win.system_continue.get_visible()
+    yield lambda: flow.step is Step.DESTINATION and flow.source.bootables
     assert flow.source.bootables == "fake/known-os" and flow.destination is None, flow.source
-    assert strings.LINK_BOOTABLES_CHECKING in toasts
     about = win.drives_group.get_description()
     assert strings.BOOTABLES_IMAGE.format(signer="fake/known-os") in about and strings.TRY_ONLY in about, about
     assert win.save_row.get_title() == strings.TRY_TEXT.save
@@ -285,8 +331,10 @@ def scenario(app: Application, out: str):
 
     # An image that the user types, with the repository that signed it.
     assert not win.lookup_action("own-image").get_enabled()  # step 1 only
-    flow.back()
-    yield lambda: flow.step is Step.CHOOSE
+    flow.back()  # to the system's page, then to the list
+    yield lambda: flow.step is Step.CHOOSE and win.nav.get_visible_page().get_tag() == "system"
+    win.nav.pop()
+    yield lambda: win.nav.get_visible_page().get_tag() == "choose"
     win.lookup_action("own-image").activate(None)
     yield lambda: win.image_dialog is not None
     win.image_row.set_text("quay.io/fake/own-os")
@@ -652,7 +700,8 @@ def main() -> int:
     status = app.run([sys.argv[0], "--fake-helper", helper, "--target", LAUNCH_TARGET])
     if state["failed"] is not None:
         return 1
-    expected = {"0-link-destination", "1-choose", "1-choose-untested",
+    expected = {"0-link-destination", "1-choose", "1-choose-end", "1-list-filtered", "1-system", "1-system-end", "1-cards", "1-cards-untested",
+                "6-bootables-page",
                 "2-destination-untested", "2-confirm-erase-untested", "2-destination", "2-confirm-erase", "3-progress-downloading",
                 "3-progress-building", "3-quit-confirm", "3-progress-writing",
                 "4-done-usb", "5-error-storage", "5-error-image-mismatch", "5-error", "5-error-details",

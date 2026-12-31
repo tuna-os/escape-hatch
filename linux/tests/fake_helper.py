@@ -167,8 +167,32 @@ def cmd_drives(_args):
     emit("drives", drives=drives())
 
 
+def listing(listing_id, name, variant="", desktop="gnome", family="fake", **more):
+    """An item of the `listings` event."""
+    return {"listing": listing_id, "name": name, "variant": variant,
+            "displayName": f"{name} {variant}".strip(), "summary": f"{name}, a desktop for tests.",
+            "variantNote": "", "desktop": desktop, "desktopName": {"gnome": "GNOME", "kde": "KDE Plasma"}.get(desktop, ""),
+            "base": "Fedora", "family": family, "familyName": f"{family.title()} Project",
+            "familySummary": "Desktops of the fake catalog.", "experimental": False, "recommended": False,
+            "logo": "", "logoDark": "", "color": "", "architectures": ["amd64", "arm64"], **more}
+
+
+FAKE_CATALOG = [
+    listing("fake/known-os", "Fake OS", recommended=True, color="#2f9e8f"),
+    listing("fake/known-os-kde", "Fake OS", "KDE", "kde", variantNote="For people who know KDE."),
+    listing("fake/other-os", "Other OS", desktop="kde", family="other", experimental=True, color="#8a2be2"),
+    listing("fake/pc-os", "PC Only OS", family="other", architectures=["amd64"]),
+    listing("fake/server-os", "Server OS", desktop="none", family="other"),
+]
+
 # Bootables listings the fake catalog has; any other listing is unknown.
-FAKE_LISTINGS = {"fake/known-os": "Fake OS", "fake/other-os": "Other OS"}
+FAKE_LISTINGS = {item["listing"]: item["displayName"] for item in FAKE_CATALOG}
+
+
+def cmd_listings(_args):
+    delay()
+    maybe_fail("listings", True)
+    emit("listings", listings=FAKE_CATALOG)
 
 
 def bootables(listing, signer=""):
@@ -368,10 +392,14 @@ def main():
     p.add_argument("--out", required=True)
     p.add_argument("--workdir")
     p.add_argument("--flatpaks")
+    p.add_argument("--platform")
     p = sub.add_parser("check-image", parents=[common])
     p.add_argument("--bootables")
     p.add_argument("--image")
     p.add_argument("--signed-by")
+    p.add_argument("--platform")
+    p = sub.add_parser("listings", parents=[common])
+    p.add_argument("--all-platforms", action="store_true")
     sub.add_parser("systems", parents=[common])
     p = sub.add_parser("system", parents=[common])
     p.add_argument("--id")
@@ -394,7 +422,7 @@ def main():
     _events_path = args.events
     {"version": cmd_version, "catalog": cmd_catalog, "drives": cmd_drives, "build": cmd_build,
      "medium": cmd_medium, "write": cmd_write, "check-image": cmd_check_image,
-     "systems": cmd_systems, "system": cmd_system, "moves": cmd_moves}[args.command](args)
+     "systems": cmd_systems, "listings": cmd_listings, "system": cmd_system, "moves": cmd_moves}[args.command](args)
 
 
 if __name__ == "__main__":

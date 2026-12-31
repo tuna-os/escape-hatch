@@ -109,6 +109,7 @@ class Source:
     signer: str = ""  # who must have signed `image`: OWNER/NAME or OWNER/NAME@BRANCH
     platform_digest: str = ""  # what the check of `image` found
     system: protocol.System | None = None
+    platform: str = ""  # --platform for a Bootables listing; "" is the helper's default
     ref: str = ""  # the image that gets installed; "" for a system that is not a bootc image
     # A request file says where to take the image, or which bytes, in a way
     # that this app cannot tie to `ref`. A limit on images refuses it.
@@ -163,7 +164,8 @@ class Source:
         if self.bootables:
             # The helper reads the listing from the signed catalog and
             # checks the image again; the app passes no image or signer.
-            return ["--bootables", self.bootables]
+            platform = ["--platform", self.platform] if self.platform else []
+            return ["--bootables", self.bootables, *platform]
         if self.image:
             return ["--image", self.image, "--signed-by", self.signer]
         if self.cell:
@@ -202,12 +204,13 @@ class Source:
                    ref=target.image, untested=untested)
 
     @classmethod
-    def from_bootables(cls, listing: protocol.Bootables, signature: protocol.Signature) -> "Source":
+    def from_bootables(cls, listing: protocol.Bootables, signature: protocol.Signature,
+                       platform: str = "") -> "Source":
         """A Bootables listing after `check-image --bootables` passed."""
         name = listing.listing.rsplit("/", 1)[-1]
         return cls(label=listing.display_name or listing.listing, save_name=f"{name}.iso",
                    bootables=listing.listing, signed_by=signature.signed_by, ref=listing.image,
-                   installer=listing.installer)
+                   installer=listing.installer, platform=platform)
 
     @classmethod
     def from_image(cls, signature: protocol.Signature, signer: str) -> "Source":
@@ -349,6 +352,14 @@ class Flow:
         self.pending_bootables: Source | None = None  # a checked Bootables link that arrived before the catalog
         self.pending_image: tuple[str, str] | None = None  # open_image_target() before the catalog
         self.link_message = ""  # why the helper refused a Bootables link
+        # The systems of Bootables: None until `listings` answered, () when it
+        # failed (step 1 then shows the desktop cards).
+        self.listings: tuple[protocol.Listing, ...] | None = None
+        self.selected_listing = ""  # the system whose page is open
+        self.checking_listing = False  # that page's Continue waits for the helper
+        # A Bootables link that waits for the lists: (listing, what to do when
+        # the list does not have it).
+        self.pending_listing: tuple[str, Callable[[str], None]] | None = None
         self._listeners: list[Callable[["Flow"], None]] = []
         self._clock = clock
         self._download_mark: tuple[float, int] | None = None  # (time, bytes) of the first download event
@@ -442,6 +453,77 @@ class Flow:
         elif self.pending_image is not None:
             pending, self.pending_image = self.pending_image, None
             self.open_image_target(*pending)
+        self._open_pending_listing()
+
+    # -- the systems of Bootables -------------------------------------
+    @property
+    def platform_listings(self) -> tuple[protocol.Listing, ...]:
+        """Those with a build for this computer's architecture."""
+        return tuple(item for item in self.listings or () if self.rules.platform in item.platforms)
+
+    @property
+    def offered_listings(self) -> tuple[protocol.Listing, ...]:
+        """The list of step 1. A listing names no image before its check, so
+        with a limit on images none can be listed as allowed."""
+        return () if self.rules.limited else self.platform_listings
+
+    @property
+    def listed(self) -> protocol.Listing | None:
+        """The system whose page is open."""
+        return next((i for i in self.platform_listings if i.listing == self.selected_listing), None)
+
+    def listings_loaded(self, listings: tuple[protocol.Listing, ...]) -> None:
+        self.listings = listings
+        if self.listed is None:
+            self.selected_listing = ""
+        self._changed()
+        self._open_pending_listing()
+
+    def select_listing(self, listing: str) -> None:
+        """Open the page of a system of the list, or ("") close it. Nothing
+        is checked, built or written."""
+        self._require(Step.CHOOSE)
+        self.selected_listing = listing if any(i.listing == listing for i in self.platform_listings) else ""
+        self.checking_listing = False
+        self._changed()
+
+    def open_listing(self, listing: str, unlisted: Callable[[str], None]) -> None:
+        """A Bootables link: open the system's page. `unlisted` gets a
+        listing that the list does not have."""
+        if self.step is Step.PROGRESS:
+            self._notify(Notice.LINK_BUSY)
+            return
+        self.pending_listing = (listing, unlisted)
+        self.pending_target = self.pending_bootables = self.pending_image = None  # the last link wins
+        self._open_pending_listing()
+
+    def _open_pending_listing(self) -> None:
+        if self.pending_listing is None or self.catalog is None or self.listings is None:
+            return
+        (listing, unlisted), self.pending_listing = self.pending_listing, None
+        if self.step is Step.PROGRESS:
+            self._notify(Notice.LINK_BUSY)
+        elif not any(i.listing == listing for i in self.platform_listings):
+            unlisted(listing)
+        else:
+            self.source = self.destination = self.error = self.result = None
+            self.step = Step.CHOOSE
+            self.select_listing(listing)
+
+    def listing_checking(self) -> None:
+        self.checking_listing = True
+        self._changed()
+
+    def check_cancelled(self) -> None:
+        if self.checking_listing:
+            self.checking_listing = False
+            self._changed()
+
+    def _keep_page(self, source: Source | None) -> None:
+        """Back from step 2 shows the system's page, only for that system."""
+        if source is None or source.bootables != self.selected_listing:
+            self.selected_listing = ""
+        self.checking_listing = False
 
     # -- the organization's policy -----------------------------------
     @property
@@ -525,6 +607,7 @@ class Flow:
 
     def _refuse(self, source: Source, notice: Notice) -> None:
         """A typed image says why in its dialog."""
+        self.checking_listing = False
         if source.image and notice is Notice.NOT_ALLOWED:
             self.image_refused(strings.IMAGE_NOT_ALLOWED)
         else:
@@ -542,7 +625,7 @@ class Flow:
             return
         if self.catalog is None:
             self.pending_image = (image, platform)  # applied by catalog_loaded
-            self.pending_target = self.pending_bootables = None  # the last request wins
+            self.pending_target = self.pending_bootables = self.pending_listing = None  # the last request wins
             return
         target = (self.offered.target_for_image(image, platform)
                   or self.catalog.target_for_image(image, platform))
@@ -553,6 +636,7 @@ class Flow:
         self.destination = None
         self.error = None
         self.result = None
+        self._keep_page(None)
         self.step = Step.CHOOSE
         self._changed()
 
@@ -571,7 +655,7 @@ class Flow:
             return
         if self.catalog is None:
             self.pending_target = (target_id, cell, digest)  # applied by catalog_loaded
-            self.pending_bootables = self.pending_image = None  # the last link wins
+            self.pending_bootables = self.pending_image = self.pending_listing = None  # the last link wins
             return
         if target_id in self.catalog.withheld:
             self.link_message = " ".join(filter(None, (strings.LINK_WITHHELD, self.catalog.withheld[target_id])))
@@ -604,7 +688,7 @@ class Flow:
             return
         if self.catalog is None:
             self.pending_bootables = source  # applied by catalog_loaded
-            self.pending_target = self.pending_image = None  # the last link wins
+            self.pending_target = self.pending_image = self.pending_listing = None  # the last link wins
             return
         refused = self.refusal(source)
         if refused is not None:
@@ -618,6 +702,7 @@ class Flow:
 
     def bootables_refused(self, message: str) -> None:
         """The helper refused a Bootables link: nothing is selected."""
+        self.checking_listing = False
         self.link_message = message
         self._notify(Notice.LINK_REFUSED)
 
@@ -635,6 +720,7 @@ class Flow:
         self._notify(Notice.IMAGE_BUSY)
 
     def _open(self, source: Source) -> None:
+        self._keep_page(source)
         self.source = source
         self.destination = None
         self.error = None
@@ -660,6 +746,7 @@ class Flow:
         if refused is not None:
             self._refuse(source, refused)
             return
+        self._keep_page(source)
         self.source = source
         self.step = Step.DESTINATION
         self._changed()
@@ -769,11 +856,13 @@ class Flow:
         self._require(Step.ERROR)
         self.error = None
         self.destination = None
+        self._keep_page(None)
         self.step = Step.CHOOSE if self.catalog is not None else Step.LOADING
         self._changed()
 
     def start_over(self) -> None:
         self._require(Step.DONE)
+        self._keep_page(None)
         self.source = None
         self.destination = None
         self.result = None

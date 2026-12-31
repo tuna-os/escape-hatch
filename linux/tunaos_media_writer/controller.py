@@ -145,6 +145,7 @@ class Controller:
         self._settle_id = 0
         self._job: HelperProcess | None = None
         self._bootables_check: HelperProcess | None = None
+        self._listings_proc: HelperProcess | None = None
         self._open_cancellable: Gio.Cancellable | None = None
         self._built: tuple[str, str] | None = None  # (source key, iso path) kept for "Try again"
         if udisks is not None:
@@ -191,9 +192,54 @@ class Controller:
         args = ["catalog"] + (["--base-url", self._base_url] if self._base_url else [])
         proc = self._spawn(args, on_event, on_exit)
 
+    def load_listings(self) -> None:
+        """The systems of Bootables for the list on step 1. A failure (no
+        network, an older helper) gives an empty list, never an error page."""
+        if self._listings_proc is not None and self._listings_proc.running:
+            return
+        state: dict = {}
+
+        def on_event(event):
+            state[type(event)] = event
+
+        def on_exit(code):
+            self.details.extend(proc.log)
+            found = state.get(protocol.Listings)
+            self.flow.listings_loaded(found.listings if code == protocol.EXIT_OK and found is not None else ())
+
+        proc = HelperProcess(self._helper_argv + ["listings", "--all-platforms"], on_event, on_exit)
+        try:
+            proc.start()
+        except GLib.Error as exc:
+            self.details.append(exc.message)
+            self.flow.listings_loaded(())
+            return
+        self._listings_proc = proc
+
     # -- a Bootables link --------------------------------------------
-    def open_bootables(self, listing: str) -> None:
-        """A tunaos-media-writer://build?bootables=OWNER/ID link: the helper
+    def open_listing_link(self, listing: str) -> None:
+        """A tunaos-media-writer://build?bootables=OWNER/ID link: open the
+        system's page. A system that the list does not have (or no list at
+        all) is checked at once, so that the helper says why it refuses it."""
+        if self.flow.rules.write_off:
+            self.flow.turned_off()
+            return
+        if self.flow.step is Step.PROGRESS:
+            self.flow.link_busy()
+            return
+        self.cancel_check()
+        self.flow.open_listing(listing, self.open_bootables)
+
+    def check_listing(self, listing: str) -> None:
+        """Continue on a system's page."""
+        self.open_bootables(listing, self.flow.listing_checking)
+
+    def _platform_args(self) -> list[str]:
+        """An ARM computer makes a stick for an ARM computer."""
+        return ["--platform", "linux/arm64"] if self.flow.rules.platform == "linux/arm64" else []
+
+    def open_bootables(self, listing: str, checking: Callable[[], None] | None = None) -> None:
+        """A Bootables listing: the helper
         reads the listing from the signed Bootables catalog and checks the
         image signature (`check-image --bootables`). Only then does the flow
         show step 2. Nothing is built or written here; a refusal selects
@@ -206,10 +252,11 @@ class Controller:
             listed, signed = state.get(protocol.Bootables), state.get(protocol.Signature)
             if (listed is not None and signed is not None
                     and listed.listing == listing and signed.image == listed.image and signed.signed_by):
-                return Source.from_bootables(listed, signed)
+                return Source.from_bootables(listed, signed, *platform[1:])
             return None
 
-        self._check_link(["check-image", "--bootables", listing], checked)
+        platform = self._platform_args()
+        self._check_link(["check-image", "--bootables", listing, *platform], checked, checking)
 
     def open_system(self, system_id: str) -> None:
         """A tunaos-media-writer://build?system=ID link: the helper reads the
@@ -268,12 +315,14 @@ class Controller:
         if self._bootables_check is not None:
             self._bootables_check.signal(signal.SIGTERM)
             self._bootables_check = None
+            self.flow.check_cancelled()
 
-    def _check_link(self, args: list[str], checked: Callable[[dict], Source | None]) -> None:
+    def _check_link(self, args: list[str], checked: Callable[[dict], Source | None],
+                    checking: Callable[[], None] | None = None) -> None:
         if self.flow.step is Step.PROGRESS:
             self.flow.link_busy()
             return
-        self._check(args, checked, self.flow.bootables_checking, self.flow.bootables_refused,
+        self._check(args, checked, checking or self.flow.bootables_checking, self.flow.bootables_refused,
                     strings.LINK_BOOTABLES_FAILED)
 
     def _check(self, args: list[str], checked: Callable[[dict], Source | None], checking: Callable[[], None],
@@ -586,4 +635,6 @@ class Controller:
             self._job.signal(signal.SIGTERM)
         if self._bootables_check is not None:
             self._bootables_check.signal(signal.SIGTERM)
+        if self._listings_proc is not None:
+            self._listings_proc.signal(signal.SIGTERM)
         self.discard_build()

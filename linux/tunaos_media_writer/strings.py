@@ -123,6 +123,26 @@ SYSTEMS_EMPTY = _("No systems are available now")
 SYSTEMS_FAILED = _("Could not load the list")
 SYSTEM_SIZE = _("{size} download")
 
+# Step 1: the systems of Bootables, in the words of the macOS app.
+PICK_TITLE = _("Try a new desktop")
+PICK_SUBTITLE = _("These are complete Linux desktops. Pick one you like. Each one is signed by the people who build it.")
+NEW_HERE = _("New Here?")
+NEW_HERE_BODY = _("A good first desktop. Start with the standard version.")
+PICK_SEARCH = _("Search desktops and bases")
+PICK_DESKTOP = _("Desktop")
+PICK_ANY_DESKTOP = _("Any Desktop")
+PICK_NO_MATCH = _("No desktop matches.")
+PICK_SOURCE = _("From the Bootables catalog")
+BOOTABLES_URL = "https://bootables.org"
+GOOD_FIRST_DESKTOP = _("Good First Desktop")
+# The page of one system.
+VERSION_LABEL = _("Version")
+VERSION_STANDARD = _("Standard")
+COMPUTER_TYPE_LABEL = _("Computer type")
+PLATFORM_LABELS = {"linux/amd64": _("Intel or AMD PC"), "linux/arm64": _("ARM PC")}
+SEE_SCREENSHOTS = _("See Screenshots on Bootables")
+CHECKING_SIGNATURE = _("Checking who signed it…")
+
 # Step 2: destination
 DESTINATION_TITLE = _("Choose a USB Stick")
 CELL_IMAGE = _("Installer image: {digest}")

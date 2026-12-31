@@ -4,6 +4,7 @@ USB installer) or MigrateFlow (move this computer to a new system)."""
 
 from __future__ import annotations
 
+from typing import ClassVar
 
 import gi
 
@@ -12,7 +13,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
-from . import APP_ID, logos, strings
+from . import APP_ID, listing as systems, logos, protocol, strings
 from .catalog import Target, host_platform
 from .controller import Controller, DriveChoice
 from .custom_image import default_signer
@@ -30,6 +31,7 @@ flowboxchild:selected .desktop-card { box-shadow: inset 0 0 0 2px @accent_bg_col
 .logo { border-radius: 9px; }
 .stage-mark { min-width: 16px; }
 .tag { padding: 2px 8px; border-radius: 99px; background: alpha(@warning_bg_color, 0.2); color: @warning_color; }
+.tag.good { background: alpha(@success_bg_color, 0.2); color: @success_color; }
 """
 
 _PART_LABELS = {
@@ -50,7 +52,7 @@ _STAGE_LABELS = {
 
 _STEP_PAGES = {
     Step.LOADING: ["choose"],
-    Step.CHOOSE: ["choose"],
+    Step.CHOOSE: ["choose"],  # "system" follows while a system's page is open
     Step.DESTINATION: ["choose", "destination"],
     Step.PROGRESS: ["progress"],
     Step.DONE: ["done"],
@@ -174,6 +176,18 @@ class MainWindow(Adw.ApplicationWindow):
         self.system_rows: list[Adw.ActionRow] = []
         self.image_dialog: Adw.Dialog | None = None
         self._image_checking = False  # the check of the image dialog runs
+        self._rendered_listings: tuple | None = None
+        self._rendered_list: tuple | None = None  # what the list was filled from
+        self._rendered_listing = ""  # the system page that was rendered last
+        self._filter_ids: list[str] = [""]
+        self._version_ids: list[str] = []
+        self._filling = False  # the widgets change by code, not by the person
+        self.listing_rows: list[tuple[str, Adw.ActionRow]] = []
+        self._listing_logos: list[LogoTile] = []
+        self._brand = ""
+        self._brand_style = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(), self._brand_style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
         self.toasts = Adw.ToastOverlay()
         self.nav = Adw.NavigationView()
@@ -183,6 +197,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         self.pages = {
             "choose": self._build_choose(),
+            "system": self._build_system(),
             "destination": self._build_destination(),
             "progress": self._build_progress(),
             "done": self._build_done(),
@@ -206,6 +221,9 @@ class MainWindow(Adw.ApplicationWindow):
         self._own_image.connect("activate", lambda *_: self.show_own_image())
         self.add_action(self._own_image)
 
+        style = Adw.StyleManager.get_default()
+        style.connect("notify::dark", lambda *_: self._restyle())
+        style.connect("notify::high-contrast", lambda *_: self._restyle())
         flow.connect(self._render)
         controller.connect_drives(self._render_drives)
         modes.connect(self._render_mode)
@@ -270,10 +288,22 @@ class MainWindow(Adw.ApplicationWindow):
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, margin_top=24, margin_bottom=24,
                       margin_start=12, margin_end=12)
-        box.append(_label(strings.CHOOSE_TITLE, "title-1"))
-        box.append(_label(strings.CHOOSE_DESCRIPTION, "dim-label"))
+        self.choose_title = _label(strings.CHOOSE_TITLE, "title-1")
+        self.choose_description = _label(strings.CHOOSE_DESCRIPTION, "dim-label")
+        box.append(self.choose_title)
+        box.append(self.choose_description)
+        self.filter_box = Gtk.Box(spacing=12)
+        self.search_entry = Gtk.SearchEntry(placeholder_text=strings.PICK_SEARCH, hexpand=True)
+        self.search_entry.connect("search-changed", lambda *_: self._fill_listings())
+        self.desktop_drop = Gtk.DropDown(model=Gtk.StringList.new([strings.PICK_ANY_DESKTOP]),
+                                         tooltip_text=strings.PICK_DESKTOP)
+        self.desktop_drop.update_property([Gtk.AccessibleProperty.LABEL], [strings.PICK_DESKTOP])
+        self.desktop_drop.connect("notify::selected", lambda *_: self._fill_listings())
+        self.filter_box.append(self.search_entry)
+        self.filter_box.append(self.desktop_drop)
+        box.append(self.filter_box)
 
-        this_computer = Adw.PreferencesGroup(title=strings.FOR_THIS_COMPUTER)
+        self.this_computer = this_computer = Adw.PreferencesGroup(title=strings.FOR_THIS_COMPUTER)
         self.move_row = Adw.ActionRow(title=strings.MODE_MIGRATE, subtitle=strings.THIS_COMPUTER_ROW_SUBTITLE,
                                       activatable=True)
         self.move_row.add_prefix(Gtk.Image(icon_name="computer-symbolic"))
@@ -299,13 +329,19 @@ class MainWindow(Adw.ApplicationWindow):
         self.base_group.add(self.base_row)
         box.append(self.base_group)
 
-        others = Adw.PreferencesGroup()
+        self.results_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        box.append(self.results_box)
+
+        self.others_group = others = Adw.PreferencesGroup()
         self.systems_row = Adw.ActionRow(title=strings.SYSTEMS_ROW, subtitle=strings.SYSTEMS_ROW_SUBTITLE,
                                          activatable=True)
         self.systems_row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
         self.systems_row.connect("activated", lambda *_: self.show_systems())
         others.add(self.systems_row)
         box.append(others)
+        self.source_link = Gtk.LinkButton(uri=strings.BOOTABLES_URL, label=strings.PICK_SOURCE,
+                                          halign=Gtk.Align.CENTER)
+        box.append(self.source_link)
 
         buttons = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER, margin_top=12, margin_bottom=12)
         self.continue_button = _pill(strings.CONTINUE, "suggested-action")
@@ -322,6 +358,48 @@ class MainWindow(Adw.ApplicationWindow):
         header.pack_start(_start_button(self.modes))
         header.pack_end(_menu_button((strings.OPEN_REQUEST, "win.open-request"),
                                      (strings.IMAGE_OPEN, "win.own-image")))
+        return page
+
+    def _build_system(self) -> Adw.NavigationPage:
+        """One system of the list: what it is, which version, and Continue."""
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, margin_top=24, margin_bottom=24,
+                      margin_start=12, margin_end=12)
+        self.system_logo = LogoTile(None, 96)
+        self.system_name = _label("", "title-1")
+        self.system_summary = _label("", "dim-label")
+        self.system_tag = _label("", "tag", "caption", wrap=False)
+        self.system_tag.set_halign(Gtk.Align.CENTER)
+        for widget in (self.system_logo, self.system_name, self.system_summary,
+                       _label(strings.FOR_OTHER_COMPUTER, "caption", "dim-label"), self.system_tag):
+            box.append(widget)
+
+        self.system_facts = Adw.PreferencesGroup()
+        self.version_row = Adw.ComboRow(title=strings.VERSION_LABEL, model=Gtk.StringList())
+        self.version_row.connect("notify::selected", self._on_version_selected)
+        self.system_facts.add(self.version_row)
+        self.fact_values: dict[str, Gtk.Label] = {}
+        for key, title in (("platform", strings.COMPUTER_TYPE_LABEL), ("desktop", strings.PICK_DESKTOP),
+                           ("base", strings.BASE_ROW)):
+            row = Adw.ActionRow(title=title)
+            self.fact_values[key] = _label("", "dim-label", wrap=False)
+            row.add_suffix(self.fact_values[key])
+            self.system_facts.add(row)
+        box.append(self.system_facts)
+        self.variant_note = _label("", "dim-label")
+        box.append(self.variant_note)
+        self.page_link = Gtk.LinkButton(label=strings.SEE_SCREENSHOTS, halign=Gtk.Align.CENTER,
+                                        uri=strings.BOOTABLES_URL)
+        box.append(self.page_link)
+
+        self.checking_box = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER)
+        self.checking_box.append(Adw.Spinner())
+        self.checking_box.append(_label(strings.CHECKING_SIGNATURE, "dim-label"))
+        box.append(self.checking_box)
+        self.system_continue = _pill(strings.CONTINUE, "suggested-action")
+        self.system_continue.connect("clicked",
+                                     lambda *_: self.controller.check_listing(self.flow.selected_listing))
+        box.append(self.system_continue)
+        page, _header = _page("system", strings.APP_NAME, _scrolled(box))
         return page
 
     def _build_destination(self) -> Adw.NavigationPage:
@@ -423,6 +501,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.mode_stack.set_visible_child_name("off" if self.flow.rules.app_off else mode.value)
         if mode is Mode.MIGRATE:
             self.migrate.controller.enter()
+        self._apply_listing_brand()
 
     def _navigate(self, tags: list[str]) -> None:
         _navigate(self.nav, self.pages, tags)
@@ -433,6 +512,8 @@ class MainWindow(Adw.ApplicationWindow):
         self._rendered_step = step
         if entering and step is Step.LOADING:
             self.controller.load_catalog()
+            if not flow.listings:
+                self.controller.load_listings()
         self.controller.watch_drives(step is Step.DESTINATION)
         self._own_image.set_enabled(step is Step.CHOOSE and flow.can_type_image)
         if step is not Step.CHOOSE:
@@ -441,7 +522,7 @@ class MainWindow(Adw.ApplicationWindow):
         if step is Step.LOADING:
             self.choose_stack.set_visible_child_name("loading")
             self.choose_view.set_reveal_bottom_bars(False)
-        elif step is Step.CHOOSE and entering:
+        elif step is Step.CHOOSE and (entering or flow.listings is not self._rendered_listings):
             self._fill_choose()
         elif step is Step.DESTINATION:
             self.destination_title.set_subtitle(flow.source.label if flow.source else "")
@@ -483,7 +564,17 @@ class MainWindow(Adw.ApplicationWindow):
         elif step is Step.ERROR:
             self._render_error()
         self._set_pulsing(step is Step.PROGRESS and flow.fraction is None)
-        self._navigate(_STEP_PAGES[step])
+        tags = _STEP_PAGES[step]
+        listed = flow.listed if step in (Step.CHOOSE, Step.DESTINATION) else None
+        if listed is not None:
+            self._render_system(listed)
+            tags = ["choose", "system", *tags[1:]]
+        opened = listed.listing if listed is not None and step is Step.CHOOSE else ""
+        if opened and opened != self._rendered_listing:
+            self._close_dialogs()  # a link opened this page under them
+        self._rendered_listing = opened
+        self._navigate(tags)
+        self._apply_listing_brand()
 
         notice = flow.take_notice()
         if self.image_dialog is not None and self._render_own_image(notice):
@@ -507,11 +598,35 @@ class MainWindow(Adw.ApplicationWindow):
         self.base_row.set_selected(self._base_ids.index(target.base))
 
     def _fill_choose(self) -> None:
-        catalog = self.flow.offered
+        self._rendered_listings = self.flow.listings
         if self.flow.nothing_allowed(self.platform):
             self.choose_stack.set_visible_child_name("none-allowed")
             self.choose_view.set_reveal_bottom_bars(False)
             return
+        if self.flow.listings is None and not self.flow.rules.limited:
+            self.choose_stack.set_visible_child_name("loading")
+            self.choose_view.set_reveal_bottom_bars(False)
+            return
+        listed = bool(self.flow.offered_listings)
+        self.choose_title.set_label(strings.PICK_TITLE if listed else strings.CHOOSE_TITLE)
+        self.choose_description.set_label(strings.PICK_SUBTITLE if listed else strings.CHOOSE_DESCRIPTION)
+        for widget in (self.filter_box, self.results_box, self.source_link):
+            widget.set_visible(listed)
+        for widget in (self.desktop_flow, self.base_group):
+            widget.set_visible(not listed)
+        if listed:
+            self._fill_filter()
+            self._fill_listings()
+        else:
+            self.this_computer.set_visible(True)
+            self.others_group.set_visible(True)
+            self._fill_cards()
+        self.choose_stack.set_visible_child_name("content")
+        self.choose_view.set_reveal_bottom_bars(not listed)
+
+    def _fill_cards(self) -> None:
+        """The TunaOS desktops: what step 1 shows without a list of systems."""
+        catalog = self.flow.offered
         if self.desktop_flow.get_child_at_index(0) is None and catalog is not None:
             if catalog.tested_on is not None:
                 shown = GLib.DateTime.new_local(*catalog.tested_on.timetuple()[:3], 0, 0, 0).format("%-d %B %Y")
@@ -536,8 +651,140 @@ class MainWindow(Adw.ApplicationWindow):
                 self.toasts.add_toast(Adw.Toast(title=strings.NO_TARGETS_FOR_HOST))
             else:
                 self.desktop_flow.select_child(self.desktop_flow.get_child_at_index(self._desktop_ids.index(default)))
-        self.choose_stack.set_visible_child_name("content")
-        self.choose_view.set_reveal_bottom_bars(True)
+            self._show_on_choose(self.flow.source)  # a link picked it before the cards were here
+
+    def _fill_filter(self) -> None:
+        found = systems.desktops(self.flow.offered_listings)
+        ids = ["", *(desktop for desktop, _name in found)]
+        if ids == self._filter_ids:
+            return
+        self._filling = True
+        self._filter_ids = ids
+        self.desktop_drop.set_model(Gtk.StringList.new([strings.PICK_ANY_DESKTOP, *(name for _id, name in found)]))
+        self.desktop_drop.set_selected(0)
+        self._filling = False
+
+    def _fill_listings(self) -> None:
+        listings = self.flow.offered_listings
+        if self._filling or not listings:
+            return
+        search, index = self.search_entry.get_text().strip(), self.desktop_drop.get_selected()
+        desktop = self._filter_ids[index] if index < len(self._filter_ids) else ""
+        filtered = bool(search or desktop)
+        self.this_computer.set_visible(not filtered)
+        self.others_group.set_visible(not filtered)
+        key = (listings, search, desktop, Adw.StyleManager.get_default().get_dark())
+        if key == self._rendered_list:
+            return
+        self._rendered_list = key
+        while (child := self.results_box.get_first_child()) is not None:
+            self.results_box.remove(child)
+        self.listing_rows, self._listing_logos = [], []
+        start, families = systems.split_new_here(systems.families(listings, desktop, search), filtered)
+        if start:
+            self._add_systems(strings.NEW_HERE, strings.NEW_HERE_BODY, start)
+        for family in families:
+            self._add_systems(family.name, family.summary, family.systems)
+        if not start and not families:
+            self.results_box.append(_label(strings.PICK_NO_MATCH, "dim-label"))
+
+    def _add_systems(self, title: str, description: str, found) -> None:
+        group = Adw.PreferencesGroup(title=GLib.markup_escape_text(title),
+                                     description=GLib.markup_escape_text(description))
+        for versions in found:
+            first = versions[0]
+            row = Adw.ActionRow(title=GLib.markup_escape_text(first.name), activatable=True, subtitle_lines=0)
+            row.set_subtitle(GLib.markup_escape_text("\n".join(filter(None, (first.summary, systems.facts(first))))))
+            logo = LogoTile(self.migrate.logos, 32, first)
+            row.add_prefix(logo)
+            for shown, text, classes in ((first.recommended, strings.GOOD_FIRST_DESKTOP, ("good",)),
+                                         (first.experimental, strings.PREVIEW, ())):
+                if shown:
+                    tag = _label(text, "caption", "tag", *classes, wrap=False)
+                    tag.set_valign(Gtk.Align.CENTER)
+                    row.add_suffix(tag)
+            row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
+            row.connect("activated", lambda _row, i=first.listing: self._open_system_page(i))
+            group.add(row)
+            self.listing_rows.append((first.listing, row))
+            self._listing_logos.append(logo)
+        self.results_box.append(group)
+
+    def _open_system_page(self, listing: str) -> None:
+        if self.flow.step is Step.CHOOSE:
+            self.controller.cancel_check()
+            self.flow.select_listing(listing)
+
+    def _render_system(self, item: protocol.Listing) -> None:
+        versions = systems.versions(item.listing, self.flow.platform_listings)
+        names = [v.variant or strings.VERSION_STANDARD for v in versions]
+        self._filling = True
+        self._version_ids = [v.listing for v in versions]
+        model = self.version_row.get_model()
+        if [model.get_string(i) for i in range(model.get_n_items())] != names:
+            self.version_row.set_model(Gtk.StringList.new(names))
+        self.version_row.set_selected(self._version_ids.index(item.listing))
+        self.version_row.set_visible(len(versions) > 1)
+        self._filling = False
+        self.pages["system"].set_title(item.name)
+        self.system_logo.show_offer(item, self.migrate.logos)
+        self.system_name.set_label(item.name)
+        self.system_summary.set_label(item.summary)
+        self.system_tag.set_label(strings.GOOD_FIRST_DESKTOP if item.recommended else strings.PREVIEW)
+        self.system_tag.set_visible(item.recommended or item.experimental)
+        if item.recommended:
+            self.system_tag.add_css_class("good")
+        else:
+            self.system_tag.remove_css_class("good")
+        # The list has only the systems with a build for this computer's kind.
+        platform = self.flow.rules.platform
+        self.fact_values["platform"].set_label(strings.PLATFORM_LABELS.get(platform, platform))
+        self.fact_values["desktop"].set_label(item.desktop_name)
+        self.fact_values["base"].set_label(item.base)
+        self.variant_note.set_label(item.variant_note)
+        self.variant_note.set_visible(bool(item.variant_note))
+        self.page_link.set_uri(systems.page(item))
+        checking = self.flow.checking_listing
+        self.system_facts.set_sensitive(not checking)
+        self.checking_box.set_visible(checking)
+        self.system_continue.set_visible(not checking)
+
+    def _on_version_selected(self, *_args) -> None:
+        index = self.version_row.get_selected()
+        if not self._filling and index < len(self._version_ids) and self.flow.step is Step.CHOOSE:
+            self.flow.select_listing(self._version_ids[index])
+
+    def _close_dialogs(self) -> None:
+        if self.systems_dialog is not None:
+            self.systems_dialog.force_close()
+            self.systems_dialog = None
+        if self.confirm_dialog is not None:
+            self.confirm_dialog.force_close()
+            self.confirm_dialog = None
+        self._close_own_image()
+
+    def _apply_listing_brand(self) -> None:
+        """The picked system's colour is the window's accent, from its page on.
+        High contrast keeps the person's own colours."""
+        style = Adw.StyleManager.get_default()
+        flow = self.flow
+        picked = flow.selected_listing
+        if flow.step is not Step.CHOOSE and flow.source is not None:
+            picked = flow.source.bootables
+        item = next((i for i in flow.platform_listings if i.listing == picked), None)
+        brand = ""
+        if item is not None and self.modes.mode is Mode.WRITE and not style.get_high_contrast():
+            brand = logos.accent_css(item.color, style.get_dark())
+        if brand != self._brand:
+            self._brand = brand
+            self._brand_style.load_from_data(brand.encode(), -1)
+
+    def _restyle(self) -> None:
+        """Dark or light mode, or high contrast, changed."""
+        for tile in [*self._listing_logos, self.system_logo]:
+            if tile.offer is not None:
+                tile.show_offer(tile.offer)
+        self._apply_listing_brand()
 
     def selected_target(self) -> Target | None:
         catalog, desktop, index = self.flow.offered, self.selected_desktop(), self.base_row.get_selected()
@@ -704,6 +951,9 @@ class MainWindow(Adw.ApplicationWindow):
     def _on_popped(self, _nav, page) -> None:
         if page.get_tag() == "destination" and self.flow.step is Step.DESTINATION:
             self.flow.back()
+        elif page.get_tag() == "system" and self.flow.step is Step.CHOOSE and self.flow.selected_listing:
+            self.controller.cancel_check()
+            self.flow.select_listing("")
 
     def _on_close_request(self, _window) -> bool:
         """Ask before quitting mid-build/write or mid-migration; True keeps
@@ -1012,7 +1262,11 @@ class LogoTile(Gtk.Stack):
     """A system's official logo, unchanged, or the letters of its name
     while there is none to show."""
 
-    def __init__(self, loader: logos.LogoLoader, size: int, offer: Offer | None = None) -> None:
+    _textures: ClassVar[dict[str, Gdk.Texture]] = {}  # drawn once: the list is filled again on each search
+    _tints: ClassVar[set[str]] = set()
+
+    def __init__(self, loader: logos.LogoLoader | None, size: int,
+                 offer: Offer | protocol.Listing | None = None) -> None:
         super().__init__(valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER, overflow=Gtk.Overflow.HIDDEN,
                          accessible_role=Gtk.AccessibleRole.PRESENTATION)
         self.add_css_class("logo")
@@ -1026,24 +1280,53 @@ class LogoTile(Gtk.Stack):
         if offer is not None:
             self.show_offer(offer)
 
-    def show_offer(self, offer: Offer) -> None:
+    def show_offer(self, offer: Offer | protocol.Listing, loader: logos.LogoLoader | None = None) -> None:
+        """loader: for a tile that was built before there was one."""
+        self._loader = loader or self._loader
         dark = Adw.StyleManager.get_default().get_dark()
         link = offer.logo_dark if dark and offer.logo_dark else offer.logo
         if offer == self.offer and link == self._link:
             return
         self.offer = offer
         self._link = link
-        self._letter.set_text(offer.name.split(" (")[0])
+        if isinstance(offer, protocol.Listing):
+            self._letter.set_text(offer.name[:1])
+            self._tint(offer.color)
+        else:
+            self._letter.set_text(offer.name.split(" (")[0])
         self.set_visible_child_name("letter")
-        self._loader.load(link, lambda body: self._loaded(link, body))
+        if link in self._textures:
+            self._show(self._textures[link])
+        else:
+            self._loader.load(link, lambda body: self._loaded(link, body))
+
+    def _tint(self, color: str) -> None:
+        """The letter tile in the system's brand colour."""
+        for name in [c for c in self._letter.get_css_classes() if c.startswith("tint-")]:
+            self._letter.remove_css_class(name)
+        name = f"tint-{color[1:].lower()}"
+        css = logos.tile_css(color, name)
+        if not css:
+            return
+        if name not in self._tints:
+            self._tints.add(name)
+            provider = Gtk.CssProvider()
+            provider.load_from_data(css.encode(), -1)
+            Gtk.StyleContext.add_provider_for_display(
+                Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        self._letter.add_css_class(name)
+
+    def _show(self, texture: Gdk.Texture) -> None:
+        self._image.set_from_paintable(texture)
+        self.set_visible_child_name("logo")
 
     def _loaded(self, link: str, body: bytes) -> None:
         if link != self._link:
             return  # another system since
         texture = logos.texture(link, body)
         if texture is not None:
-            self._image.set_from_paintable(texture)
-            self.set_visible_child_name("logo")
+            self._textures[link] = texture
+            self._show(texture)
 
 
 class MigratePages:

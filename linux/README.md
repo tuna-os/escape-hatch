@@ -21,7 +21,7 @@ the app offers, or that the user picked (`tests/test_strings.py`).
 
 ## Screenshots
 
-<img src="https://raw.githubusercontent.com/tuna-os/media-writer/refs/heads/screenshots/linux/7-start.png" width="320" alt="The start page"> <img src="https://raw.githubusercontent.com/tuna-os/media-writer/refs/heads/screenshots/linux/1-choose.png" width="320" alt="Choose your desktop">
+<img src="https://raw.githubusercontent.com/tuna-os/media-writer/refs/heads/screenshots/linux/7-start.png" width="320" alt="The start page"> <img src="https://raw.githubusercontent.com/tuna-os/media-writer/refs/heads/screenshots/linux/1-choose.png" width="320" alt="Try a new desktop">
 
 The UI smoke test takes a screenshot of every step of both modes. The
 [screenshots branch](https://github.com/tuna-os/media-writer/tree/screenshots#linux-app-gtk)
@@ -34,6 +34,7 @@ has the newest set from `main`.
 | `tunaos_media_writer/protocol.py` | JSONL event parser (protocol v1) |
 | `tunaos_media_writer/catalog.py` | `catalog` event model, host-arch standard/generic defaults |
 | `tunaos_media_writer/flow.py` | the four-step write flow as a pure state machine |
+| `tunaos_media_writer/listing.py` | the Bootables list: grouping, order, search and filter, as in the macOS app |
 | `tunaos_media_writer/launch.py` | `--target ID` / `tunaos-media-writer://build?target=ID` / `?bootables=OWNER/ID` / `?system=ID` parsing |
 | `tunaos_media_writer/custom_image.py` | the form of a typed image and of the repository that must have signed it |
 | `tunaos_media_writer/helper.py` | `Gio.Subprocess` line reader; `HelperProcess`: events from stdout, stderr kept for "Show Details" |
@@ -53,6 +54,24 @@ has the newest set from `main`.
 | `org.tunaos.MediaWriter.yml` | Flatpak manifest (GNOME 51 runtime, Go SDK extension for the helper, static `bootc-rebase`) |
 | `data/` | desktop file (also the `x-scheme-handler/tunaos-media-writer` handler), AppStream metainfo, icon |
 | `tests/` | pytest suite, `fake_helper.py`, `fake_host.py`, UI smoke, loop-device write test |
+
+## The list of systems
+
+Step 1 of the USB writer lists the desktops of
+[Bootables](https://bootables.org), from `helper listings --all-platforms`,
+with the grouping, search, desktop filter and words of the macOS app. A row
+opens the system's page: version, computer type, desktop, base and
+**Continue**. Continue runs `check-image --bootables`, then comes the
+USB-stick step. Nothing is built before the user picks a stick or a file.
+
+The list has only the systems with a build for this computer's architecture.
+On an ARM computer the app passes `--platform linux/arm64` to `check-image`
+and `build`.
+
+Step 1 shows the TunaOS desktop cards and base row instead of the list when
+`listings` fails or is empty (no network, an older helper), and when
+`AllowedImages` sets a limit: a listing names no image before its check, so
+the app cannot tell which listings the limit allows.
 
 ## How writing works (no `/dev` access in the sandbox)
 
@@ -302,10 +321,12 @@ python3 -m tunaos_media_writer 'tunaos-media-writer://build?target=yellowfin%3Ag
 ```
 
 `tunaos-media-writer://build?bootables=OWNER/ID` opens a listing of the
-[Bootables](https://github.com/tuna-os/bootables) catalog. The app runs
-`check-image --bootables OWNER/ID`. The helper verifies the signed catalog
-and the image signature. Then the app shows the USB-stick step, and says who
-signed the image. A refusal shows the helper's message and selects nothing.
+[Bootables](https://github.com/tuna-os/bootables) catalog, on the same page as
+a row of the list. **Continue** runs `check-image --bootables OWNER/ID`. The
+helper verifies the signed catalog and the image signature. Then the app shows
+the USB-stick step, and says who signed the image. A refusal shows the
+helper's message and selects nothing. When the list does not have the listing,
+or there is no list, the app runs the check at once.
 
 `tunaos-media-writer://build?system=ID` opens a system that is not a bootc
 image, such as Vanilla OS or Ubuntu Core Desktop. "Other Image-Based Systems"

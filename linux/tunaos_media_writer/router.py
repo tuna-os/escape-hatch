@@ -78,7 +78,7 @@ class Router:
         if not self.modes.set(Mode.WRITE):
             return
         if link.bootables:
-            self.controller.open_bootables(link.bootables)
+            self.controller.open_listing_link(link.bootables)
         elif link.system:
             self.controller.open_system(link.system)
         else:
