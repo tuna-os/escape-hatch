@@ -151,6 +151,7 @@ workflows:
     '.github/workflows/windows-e2e-gui.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/download-artifact@v8.0.2'
+    '.github/workflows/windows-e2e-gui-games.yml': []
     '.github/workflows/windows-e2e-hosted.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'

@@ -1,0 +1,33 @@
+name: E2E Your Games Case A
+
+# Weekly Your Games Case A lane (#895): the opt-in gui_games gate on the shared
+# hosted-KVM E2E (see windows-e2e-hosted.yml). It asks for what a manual
+# windows-e2e-nightly.yml run with gui_games=true asks for. Case A is proven
+# only when a run passes and its gui-games-* screenshots have been opened.
+
+on:
+  schedule:
+    # Tuesdays, at a time no other scheduled workflow uses.
+    - cron: '17 10 * * 2'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read                 # granted through to the reusable e2e-hosted (base-image pull)
+  actions: read                  # e2e-hosted's native jobs list this run's artifacts
+
+concurrency:
+  group: e2e-gui-games
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    uses: $/.github/workflows/windows-e2e-hosted.yml
+    with:
+      image: 'ghcr.io/tuna-os/yellowfin:gnome'
+      win_version: '11'
+      bitlocker: 'off'
+      use_base_image: true
+      gui_documents: false
+      gui_games: true
+      gui_install: false
