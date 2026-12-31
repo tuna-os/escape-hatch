@@ -433,7 +433,7 @@ public sealed class MediaWriterFlowTests : IDisposable
                 case "catalog": run.Emit(Catalog); return 0;
                 case "drives": run.Emit(Stick); return 0;
                 case "build": run.Emit("""{"event":"done","path":"staged.iso","bytes":1,"sha256":"ab"}"""); return 0;
-                case "systems": return 2;
+                case "systems" or "listings": return 2;
             }
             writing.TrySetResult();
             await release.Task;
@@ -469,7 +469,7 @@ public sealed class MediaWriterFlowTests : IDisposable
                 case "catalog": run.Emit(Catalog); return 0;
                 case "drives": run.Emit(Stick); return 0;
                 case "build": run.Emit("""{"event":"done","path":"staged.iso","bytes":1,"sha256":"ab"}"""); return 0;
-                case "systems": return 2;
+                case "systems" or "listings": return 2;
             }
             writing.TrySetResult();
             await release.Task;

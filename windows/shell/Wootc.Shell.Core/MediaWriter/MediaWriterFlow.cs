@@ -33,19 +33,23 @@ public sealed class MediaWriterFlow
     private CancellationTokenSource? job;
     private CancellationTokenSource? bootablesCheck;
     private int bootablesGeneration;
+    // The running check was chosen in the list, not opened from a link.
+    private bool checkingPicked;
     private readonly string bootablesRefusal;
+    private readonly string systemsRefusal;
     private bool loadingCatalog;
     private readonly List<string> details = [];
 
     // bootablesRefusal, when not "", refuses every link to a Bootables listing
-    // or another system with that message, and leaves those systems out: for an organization or a brand that limits which systems the
-    // app offers.
-    public MediaWriterFlow(IMediaHelper helper, string cacheDirectory, string hostPlatform, string bootablesRefusal = "")
+    // with that message and leaves the list out. systemsRefusal does the same
+    // for the other systems; null takes bootablesRefusal (ChoiceRefusals).
+    public MediaWriterFlow(IMediaHelper helper, string cacheDirectory, string hostPlatform, string bootablesRefusal = "", string? systemsRefusal = null)
     {
         this.helper = helper;
         this.cacheDirectory = cacheDirectory;
         this.hostPlatform = hostPlatform;
         this.bootablesRefusal = bootablesRefusal;
+        this.systemsRefusal = systemsRefusal ?? bootablesRefusal;
     }
 
     public event Action? Changed;
@@ -73,6 +77,13 @@ public sealed class MediaWriterFlow
     public bool CheckingLink { get; private set; }
     // The check of the last Bootables link; complete when there is none.
     public Task LinkCheck { get; private set; } = Task.CompletedTask;
+    // The Bootables list; empty when it was not or could not be read.
+    public IReadOnlyList<Listing> Listings { get; private set; } = [];
+    // The system whose page is open, or null for the list.
+    public Listing? PickedListing { get; private set; }
+    public bool CheckingListing => CheckingLink && checkingPicked;
+    // Why the open system could not be used; "" otherwise.
+    public string ListingProblem { get; private set; } = "";
     public string ProgressTitle { get; private set; } = "";
     public string ProgressMessage { get; private set; } = "";
     public double? ProgressFraction { get; private set; }
@@ -114,6 +125,7 @@ public sealed class MediaWriterFlow
         Raise();
         await RefreshDrivesAsync();
         await LoadSystemsAsync();
+        await LoadListingsAsync();
     }
 
     // The images for this PC, the tested ones first.
@@ -130,12 +142,59 @@ public sealed class MediaWriterFlow
     // is not reported; a link to one of them reports its own.
     private async Task LoadSystemsAsync()
     {
-        if (bootablesRefusal.Length != 0) return;
+        if (systemsRefusal.Length != 0) return;
         var outcome = await helper.RunAsync(["systems"], false, _ => { }, CancellationToken.None);
         if (!outcome.Succeeded || outcome.Result is not HelperSystems received) return;
         var known = Images.Select(image => image.TargetId).ToHashSet(StringComparer.Ordinal);
         Images = [.. Images, .. received.Systems.Select(SystemImage).Where(image => !known.Contains(image.TargetId)).OrderBy(image => image.Label, StringComparer.OrdinalIgnoreCase)];
         Raise();
+    }
+
+    // The other projects' images, for the list. As with the systems, a
+    // failure leaves the TunaOS images to choose from.
+    private async Task LoadListingsAsync()
+    {
+        // This writer passes no --platform to check-image or build yet, so it
+        // could make only an Intel or AMD stick from a listing (#946).
+        if (bootablesRefusal.Length != 0 || hostPlatform == "linux/arm64") return;
+        var outcome = await helper.RunAsync(["listings"], false, _ => { }, CancellationToken.None);
+        if (!outcome.Succeeded || outcome.Result is not HelperListings received) return;
+        Listings = received.Listings;
+        Raise();
+    }
+
+    // Opens a system's page, changes its version, or goes back to the list
+    // (null). This is a newer choice than any check still running.
+    public void SelectListing(string? id)
+    {
+        if (Screen != WriterScreen.Choose) return;
+        if (CheckingLink) LinkMessage = "";
+        StopBootablesCheck();
+        // The warning of the system being left goes with it; a newer one stays.
+        if (ListingProblem.Length != 0 && LinkMessage == ListingProblem)
+        {
+            LinkRefused = false;
+            LinkMessage = "";
+        }
+        ListingProblem = "";
+        PickedListing = Listings.FirstOrDefault(listing => listing.Id == id);
+        Raise();
+    }
+
+    // Checks the open system as a link to it is checked. It is selected, never
+    // written.
+    public Task OpenListingAsync()
+    {
+        if (Screen != WriterScreen.Choose || PickedListing is not { } listing || CheckingListing) return Task.CompletedTask;
+        StopBootablesCheck();
+        return LinkCheck = CheckBootablesAsync(listing.Id, picked: true);
+    }
+
+    private void DropListingCheck()
+    {
+        if (!CheckingListing) return;
+        StopBootablesCheck();
+        LinkMessage = "";
     }
 
     private static WriterImage SystemImage(HelperSystem system)
@@ -156,7 +215,9 @@ public sealed class MediaWriterFlow
         pendingImage = null;
         if (Screen == WriterScreen.Working) { Refuse("A write is running, so the link was not opened."); return; }
         if (link.Request is not { } request) { Refuse(link.Refusal ?? LaunchLink.NotABuildLink); return; }
-        if ((request.Bootables.Length != 0 || request.System.Length != 0) && bootablesRefusal.Length != 0) { Refuse(bootablesRefusal); return; }
+        if (request.Bootables.Length != 0 && bootablesRefusal.Length != 0) { Refuse(bootablesRefusal); return; }
+        if (request.Bootables.Length != 0 && hostPlatform == "linux/arm64") { Refuse(MediaWriterText.BootablesNotOnArm); return; }
+        if (request.System.Length != 0 && systemsRefusal.Length != 0) { Refuse(systemsRefusal); return; }
         if (catalog is null)
         {
             pendingLink = request;
@@ -228,14 +289,16 @@ public sealed class MediaWriterFlow
     // The helper reads the signed Bootables catalog, finds the listing and
     // checks the image's signature against the signer the catalog names.
     // Only then is the listing offered; it is selected, never written.
-    private async Task CheckBootablesAsync(string listing)
+    private async Task CheckBootablesAsync(string listing, bool picked = false)
     {
         int generation = ++bootablesGeneration;
         using var cancel = new CancellationTokenSource();
         bootablesCheck = cancel;
         CheckingLink = true;
+        checkingPicked = picked;
+        ListingProblem = "";
         LinkRefused = false;
-        LinkMessage = $"Checking the Bootables listing {listing}…";
+        LinkMessage = picked ? MediaWriterText.CheckingSignature : $"Checking the Bootables listing {listing}…";
         Raise();
         HelperBootables? listed = null;
         HelperOutcome outcome;
@@ -253,7 +316,11 @@ public sealed class MediaWriterFlow
         if (!outcome.Succeeded || outcome.Result is not HelperSignature signature || listed is null
             || listed.Listing != listing || listed.Image != signature.Image || signature.SignedBy.Length == 0 || listed.Digest.Length == 0)
         {
-            Refuse(outcome.Succeeded || outcome.Message.Length == 0 ? MediaWriterText.BootablesNotChecked : outcome.Message);
+            string problem = outcome.Succeeded || outcome.Message.Length == 0
+                ? picked ? MediaWriterText.ListingNotChecked : MediaWriterText.BootablesNotChecked
+                : outcome.Message;
+            if (picked) ListingProblem = problem;
+            Refuse(problem);
             return;
         }
         string id = "bootables:" + listing;
@@ -263,7 +330,7 @@ public sealed class MediaWriterFlow
         Images = [.. Images.Where(candidate => candidate.TargetId != id), image];
         SelectedImage = image;
         LinkRefused = false;
-        LinkMessage = $"Opened from a link: {name}, from Bootables. {MediaWriterText.BootablesSigner(image.Bootables!)}";
+        LinkMessage = $"{(picked ? "Selected" : "Opened from a link:")} {name}, from Bootables. {MediaWriterText.BootablesSigner(image.Bootables!)}";
         ReturnToChoose();
         Raise();
     }
@@ -307,6 +374,7 @@ public sealed class MediaWriterFlow
         bootablesCheck?.Cancel();
         bootablesCheck = null;
         CheckingLink = false;
+        checkingPicked = false;
     }
 
     private void Refuse(string message)
@@ -320,6 +388,7 @@ public sealed class MediaWriterFlow
     {
         if (Screen != WriterScreen.Choose) return;
         var chosen = Images.FirstOrDefault(image => image.TargetId == targetId);
+        DropListingCheck();
         // What was said about the last choice does not hold for another one.
         // A running check still says what it is doing.
         if (chosen != SelectedImage && !CheckingLink)
@@ -374,6 +443,7 @@ public sealed class MediaWriterFlow
     public void Continue()
     {
         if (!CanContinue) return;
+        DropListingCheck();
         Screen = WriterScreen.Confirm;
         Raise();
     }
@@ -432,7 +502,7 @@ public sealed class MediaWriterFlow
             {
                 // The catalog changed since the link was checked: the person
                 // saw one signer, so nothing signed by another is written.
-                Finish(Failure("verify-mismatch", $"The image is no longer the one that the app showed ({shown.SignedBy} signed {shown.Image}). Nothing was written. Open the link again."));
+                Finish(Failure("verify-mismatch", $"The image is no longer the one that the app showed ({shown.SignedBy} signed {shown.Image}). Nothing was written. Open the link or choose the system again."));
                 return;
             }
             var done = stagedOutcome.Done!;
@@ -610,6 +680,7 @@ public static class MediaWriterText
     public const string UntestedWarning = SwitchStrings.UntestedWarning;
 
     public const string BootablesNotChecked = "This link cannot be opened. The app could not check the Bootables listing.";
+    public const string BootablesNotOnArm = "This link cannot be opened. This app cannot yet make a USB stick from a Bootables system for an ARM PC.";
 
     public static string BootablesSigner(WriterBootables listed) => $"{listed.SignedBy} built and signed this system. The signature shows who built it, not that it is safe or that it starts.";
 
@@ -618,6 +689,34 @@ public static class MediaWriterText
     public const string NoStickWhileWriting = "The system you chose was not selected, because a USB installer was already being written.";
 
     public const string NoStickWhileWritingToTry = "The system you chose was not selected, because a USB stick was already being written.";
+
+    public const string ListingNotChecked = "The app could not check this system.";
+
+    // The words of the list, as in the Mac app (Strings.swift).
+    public const string PickTitle = "Try a new desktop";
+    public const string PickSubtitle = "These are complete Linux desktops. Pick one you like. Each one is signed by the people who build it.";
+    public const string NewHere = "New Here?";
+    public const string NewHereBody = "A good first desktop. Start with the standard version.";
+    public const string PickSearch = "Search desktops and bases";
+    public const string PickDesktop = "Desktop";
+    public const string PickAnyDesktop = "Any Desktop";
+    public const string PickNoMatch = "No desktop matches.";
+    public const string PickSource = "From the Bootables catalog";
+    public const string GoodFirstDesktop = "Good First Desktop";
+    public const string Experimental = SwitchStrings.Preview;
+    public const string VersionLabel = "Version";
+    public const string StandardVersion = "Standard";
+    public const string DesktopLabel = "Desktop";
+    public const string BaseLabel = "Based on";
+    public const string SeeScreenshots = "See Screenshots on Bootables";
+    public const string CheckingSignature = "Checking who signed it…";
+
+    // "" for a system that is neither suggested nor a preview.
+    public static string ListingTag(Listing listing) => listing.Recommended ? GoodFirstDesktop : listing.Experimental ? Experimental : "";
+
+    // A row of the list shows both, as the Mac app's does.
+    public static IReadOnlyList<string> ListingRowTags(Listing listing) =>
+        new[] { listing.Recommended ? GoodFirstDesktop : "", listing.Experimental ? Experimental : "" }.Where(tag => tag.Length != 0).ToArray();
 
     public const string SystemNotChecked = "This link cannot be opened. The app could not find that system in the Bootables catalog.";
 

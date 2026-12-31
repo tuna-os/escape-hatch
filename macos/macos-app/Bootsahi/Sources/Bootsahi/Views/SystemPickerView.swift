@@ -105,13 +105,16 @@ struct SystemPickerView: View {
                 RowGroup(title: Text(Strings.forThisMac), description: Text(Strings.forThisMacBody)) {
                     ForEach(Array(offered.enumerated()), id: \.element.id) { index, entry in
                         if index > 0 { Divider() }
-                        NavigationRow(title: Text(entry.title), lines: [entry.subtitle, entry.description],
+                        NavigationRow(title: Text(flow.title(for: entry)), lines: [entry.subtitle, entry.description],
                                       action: {
                                           flow.selectedEntry = entry
                                           app.leaveWrite(writer: writer)
                                           app.openInstallCheck()
                                       }) {
-                            SystemLogo(name: entry.name ?? entry.title, listing: entry.listing(in: state.listings))
+                            SystemLogo(name: flow.logoName(for: entry),
+                                       listing: flow.listing(for: entry, in: state.listings))
+                        } badge: {
+                            if flow.isPreview(entry) { Tag(text: Text(Strings.experimental), tint: .orange) }
                         }
                     }
                 }

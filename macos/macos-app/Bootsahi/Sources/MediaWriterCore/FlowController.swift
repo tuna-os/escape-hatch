@@ -14,6 +14,10 @@ import Foundation
 public final class FlowController: ObservableObject {
     @Published public private(set) var state: FlowState
 
+    /// The `moves` of the helper, for the Move list. Empty until it answers.
+    @Published public private(set) var moves: [MoveListing] = []
+    private var movesLoad: Task<Void, Never>?
+
     public let client: HelperClient
     /// `.administrator` for the real helper; `.eventsFile` with the fake
     /// helper (same file-tailing path, no password prompt).
@@ -57,6 +61,23 @@ public final class FlowController: ObservableObject {
     public func start() {
         guard state.catalog == nil, !state.loadingCatalog else { return }
         send(.reloadCatalog)
+    }
+
+    /// Reads `moves` in the background, apart from the catalog of the writer.
+    /// It is for display only, so `offersOtherSystems` does not turn it off,
+    /// and a failure is not reported. A later call tries again.
+    public func loadMoves() {
+        guard moves.isEmpty, movesLoad == nil else { return }
+        movesLoad = Task { [weak self, client] in
+            let found = try? await client.moves()
+            if let found { self?.moves = found }
+            self?.movesLoad = nil
+        }
+    }
+
+    /// Waits for the `moves` read in progress, if any.
+    public func movesSettled() async {
+        await movesLoad?.value
     }
 
     public func send(_ action: FlowAction) {

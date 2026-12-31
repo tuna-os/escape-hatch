@@ -462,6 +462,9 @@ capture_health_baseline() {
 hold_timed_updaters() {
     ssh $SSH_OPTS root@localhost '
         systemctl mask uupd.timer fwupd-refresh.timer
+        # Not every systemctl labels its mask (albacore:gnome, #912), and the
+        # move would carry that label into the health check.
+        command -v restorecon >/dev/null && restorecon /etc/systemd/system/uupd.timer /etc/systemd/system/fwupd-refresh.timer
         systemctl stop uupd.timer uupd.service fwupd-refresh.timer fwupd-refresh.service 2>/dev/null
         ls -lZ /etc/systemd/system/uupd.timer /etc/systemd/system/fwupd-refresh.timer' \
         2>&1 | sed 's/^/[updaters] /' || true
@@ -2350,6 +2353,12 @@ assert_follows_target_tag() {
     [ "$image" = "$VM_TARGET_IMAGE" ] || {
         echo "FAIL: the new system follows '$image', not '$VM_TARGET_IMAGE'"; exit 1; }
     if ! ssh $SSH_OPTS root@localhost "bootc upgrade --check" 2>&1 | sed 's/^/[upgrade-check] /'; then
+        ssh $SSH_OPTS root@localhost '
+            echo "--- resolver"; ls -l /etc/resolv.conf /run/systemd/resolve 2>&1; cat /etc/resolv.conf 2>&1
+            systemctl status --no-pager --lines 20 systemd-resolved.service NetworkManager.service systemd-networkd.service 2>&1
+            echo "--- CA store"; ls -ld /etc/ssl /etc/ssl/certs /etc/ssl/ca-bundle.pem /var/lib/ca-certificates /var/lib/ca-certificates/* 2>&1
+            systemctl status --no-pager --lines 20 bootc-migrate-ca-store.service ca-certificates-setup.service 2>&1' \
+            2>&1 | sed 's/^/[upgrade-check] /' || true
         echo "FAIL: bootc upgrade --check failed on the new system"; exit 1
     fi
     echo "OK: the new system follows $image, and bootc upgrade can check it."
@@ -3573,6 +3582,14 @@ REVFIX
     FAULT_ENV=""
     [ -n "$E2E_BOOT_TXN_FAULT" ] \
         && FAULT_ENV="BOOTC_REBASE_FAULT_POINT='$E2E_BOOT_TXN_FAULT'"
+    # The wiped-ESP case boots the source again and checks its health. The
+    # harness image enables sshd.service and sshd.socket beside its own
+    # e2e-sshd.socket, and only one can hold port 22 (#912). Mask them: the
+    # image also wants sshd.service from /usr/lib, which `disable` leaves in
+    # place. A mask also works for a unit that the base does not ship.
+    if [ "$E2E_BOOT_TXN_FAULT" = after-esp-wipe ]; then
+        ssh $SSH_OPTS root@localhost "systemctl mask sshd.service sshd.socket"
+    fi
     set +e
     ssh $SSH_OPTS root@localhost \
         "$SIGNATURE_ENV$FAULT_ENV /var/tmp/bootc-rebase --target-image '$VM_TARGET_IMAGE' --target-backend ostree --accept-cross-base" 2>&1 \
@@ -3675,8 +3692,13 @@ test -f "$J" || { echo "FAIL: boot transaction journal missing"; exit 1; }
 test "$(jq -r .phase "$J")" = committed || { echo "FAIL: boot transaction is not committed"; cat "$J"; exit 1; }
 TARGET=$(jq -r .target_entry "$J")
 ROLLBACK=$(jq -r .rollback_entry "$J")
-NEXT=$(efibootmgr | sed -n 's/^BootNext: *//p')
-FIRST=$(efibootmgr | sed -n 's/^BootOrder: *\([0-9A-Fa-f]\{4\}\).*/\1/p')
+# This runs on the source, which may ship no efibootmgr (marlin, #912), so
+# read the firmware variables: 4 attribute bytes, then 16-bit entry numbers.
+efi_first_entry() {
+    od -An -j4 -N2 -tx2 "/sys/firmware/efi/efivars/$1-8be4df61-93ca-11d2-aa0d-00e098032b8c" 2>/dev/null | tr -d ' '
+}
+NEXT=$(efi_first_entry BootNext)
+FIRST=$(efi_first_entry BootOrder)
 [ "${NEXT,,}" = "${TARGET,,}" ] || { echo "FAIL: BootNext=$NEXT, target=$TARGET"; exit 1; }
 [ "${FIRST,,}" = "${ROLLBACK,,}" ] || { echo "FAIL: BootOrder starts $FIRST, rollback=$ROLLBACK"; exit 1; }
 echo "OK: journal committed only after BootNext=Boot$TARGET was observed; rollback Boot$ROLLBACK remains first."
@@ -4020,6 +4042,9 @@ SWAPFIX
         | awk '{ print "[rebase] " $0; fflush() }'
     REBASE_RC=${PIPESTATUS[0]}
     if [ "$REBASE_RC" != "0" ]; then
+        # A pull can end early (#912): show the space left and the guest's log.
+        ssh $SSH_OPTS root@localhost 'df -h /sysroot /var /var/tmp; journalctl -b --no-pager -n 60' 2>&1 \
+            | sed 's/^/[swap-failure] /' || true
         echo "FAIL: bootc-rebase exited nonzero ($REBASE_RC)"
         exit 1
     fi
@@ -5522,8 +5547,10 @@ if echo "$CFS_CMDLINE" | grep -qE '(^| )ostree=' ; then
 fi
 
 CFS_SRC=$(ssh $SSH_OPTS root@localhost \
-    "${SIGNATURE_ENV}/var/tmp/bootc-migrate --dry-run --target-image $TARGET_IMAGE 2>&1" || {
-    echo "FAIL: bootc-migrate exited non-zero on a composefs host"; exit 1; })
+    "${SIGNATURE_ENV}/var/tmp/bootc-migrate --dry-run --target-image $TARGET_IMAGE 2>&1") || {
+    # Outside $( ): there the output and this line were lost (#912).
+    echo "$CFS_SRC" | sed 's/^/  /'
+    echo "FAIL: bootc-migrate exited non-zero on a composefs host"; exit 1; }
 echo "$CFS_SRC" | sed 's/^/  /'
 
 # The exact refusal from the bug report must be gone.

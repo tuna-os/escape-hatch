@@ -284,8 +284,18 @@ migration flow above, selected at start) and "Write a USB Installer". Every
 brand has both; the TunaOS build is named "Escape Hatch".
 
 The writer's first step is headed **For a Different Computer** and says which
-processor type the stick starts, this PC included. Below the step, **For This
-Computer** leads back to the move, where the move is allowed.
+processor type the stick starts, this PC included. **For This Computer**, at the
+end of the page, leads back to the move, where the move is allowed.
+
+Under **For a Different Computer**, below the USB stick step, the writer lists
+the desktops of the Bootables catalog, grouped by project, with a search box and
+a desktop filter, as the Mac app does (#945). A picked system has a page with its
+versions. **Continue** checks who signed it, and only then makes it the installer
+image. An organization or a brand that limits the systems gets no list. An ARM
+PC gets no list either and refuses a `bootables` link. Some of these systems
+have an `arm64` build, but the Windows writer cannot make a stick from it yet
+(#946).
+The list is not yet proven on Windows.
 
 The writer never writes anything itself. It runs `tunaos-media-helper.exe`
 from beside `Wootc.Shell.exe` as [`helper/PROTOCOL.md`](../../helper/PROTOCOL.md) specifies, always
@@ -345,8 +355,13 @@ changes what the window offers.
   turned off the app.
 - With `DisableWriteMedia` set, the window refuses a `tunaos-media-writer://`
   link or `--target` with the same text and selects nothing.
-- With `AllowedImages` set, or with `hideCustomImage` in the brand, the
-  window refuses a `bootables` or `system` link and selects nothing. The list
+- With `AllowedImages` set, the window refuses a `bootables` or `system`
+  link and selects nothing. The writer shows no Bootables list and none of
+  the other systems.
+- A brand that names its own `catalog` also has no Bootables list and refuses
+  a `bootables` link. A brand without one, such as `tunaos`, has both, also
+  with `hideCustomImage`, except on an ARM PC.
+- With `hideCustomImage` in the brand, the window refuses a `system` link and
   has none of the other systems.
 - The engine's configuration snapshot holds only the images that match
   `AllowedImages`. The shell shows that list and selects `DefaultImage` when
@@ -524,7 +539,8 @@ The screens are `startup` (the mode page), `system`, `apps`, `account`, `review`
 `done-restart-failed` (the gallery refuses the restart),
 `install-failed` (the install stopped with an error, with ✖ at the failed step and Back in place of Cancel),
 `writer` and `writer-untested` (the USB installer, with a tested and an untested
-image), `usb-start`, `usb-choose`, `usb-this-computer`, `usb-confirm`, `usb-building`,
+image), `usb-start`, `usb-choose`, `usb-this-computer`, `usb-systems` (the Bootables
+list), `usb-confirm`, `usb-building`,
 `usb-writing` and `usb-done` (a whole USB write), `interrupted` (with Details open),
 `manage`, `manage-uninstall-confirm`, `linux-window` (the manage page with
 `WOOTC_EXPERIMENTAL_VM=1`), `recovery` and

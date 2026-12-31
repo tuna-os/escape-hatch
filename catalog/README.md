@@ -44,10 +44,11 @@ it, so never change or remove one.
 
 `tunaos-media-helper` embeds `catalog.json` (`go.mod` and `embed.go` here).
 Its `moves` command joins it with the Bootables catalog
-([`../helper/PROTOCOL.md`](../helper/PROTOCOL.md)). The Linux and Windows apps
-read `moves`; the macOS app does not yet. They take the Bootables name, logos,
+([`../helper/PROTOCOL.md`](../helper/PROTOCOL.md)). All three apps read
+`moves`. They take the Bootables name, logos,
 colour and Preview mark from it. Everything else comes from the Linux app's
-bundled copy of `catalog.json`, or from the Windows engine's list. A TunaOS system
+bundled copy of `catalog.json`, from the macOS app's generated copy, or from
+the Windows engine's list. A TunaOS system
 keeps the title of "Display names", and two systems that would get the same
 title keep their catalog names. Without the signed Bootables catalog, the list
 is as bundled.

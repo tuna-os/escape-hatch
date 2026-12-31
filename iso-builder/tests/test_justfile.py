@@ -555,4 +555,4 @@ def test_vncdotool_is_installed_by_hash():
     pins = text.splitlines()
     assert any(pin.startswith('vncdotool==') for pin in pins)
     for pin in pins:
-        assert re.match(r'[\w.-]+==[\w.!+]+(?: ; [^#]*?)?(?:\s+--hash=sha256:[0-9a-f]{64})+\s*$', pin), pin
+        assert re.match(r'[\w.-]+==[\w.!+]+(?: ?; [^#]*?)?(?:\s+--hash=sha256:[0-9a-f]{64})+\s*$', pin), pin

@@ -30,6 +30,11 @@ on:
         description: "Signed tunaOS x86_64 image to install"
         default: "ghcr.io/tuna-os/yellowfin:gnome"
         type: string
+      filesystem:
+        description: "Root filesystem of the fisherman install (the bootc install stays on ext4)"
+        type: choice
+        options: [ext4, btrfs]
+        default: ext4
 
 permissions:
   contents: read
@@ -94,6 +99,7 @@ jobs:
       - name: Boot it on an Intel-Mac-shaped disk and install
         env:
           IMAGE: ${{ inputs.image || 'ghcr.io/tuna-os/yellowfin:gnome' }}
+          FILESYSTEM: ${{ inputs.filesystem || 'ext4' }}
         run: |
           sudo -E env "PATH=$PATH" ./scripts/test-bootstrap-x86_64-boot.sh \
             /mnt/bootsahi/tunaesp /mnt/bootsahi/boot

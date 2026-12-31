@@ -526,12 +526,14 @@ Error kinds with extra fields:
 
    `moves` emits the Move catalog (`../catalog/catalog.json`, built into
    the helper) joined with the Bootables catalog. It takes no filter for an
-   app or a computer, so every app gets the same list. The Linux and Windows
-   apps read it: they take `displayName` (not for TunaOS systems), `logo`,
+   app or a computer, so every app gets the same list. All three apps read
+   it: they take `displayName` (not for TunaOS systems), `logo`,
    `logoDark`, `color` and `preview`. The Linux app applies them to the
    systems of its own bundled catalog, by `id`. The Windows app applies an
    item to a system that its engine offers only when `id`, `listing` and the
-   `windows-x86_64` `imageRef` all match. The macOS app does not read it yet.
+   `windows-x86_64` `imageRef` all match. The macOS app does the same with the
+   entries of its bundled catalog and the `macos-arm64` `imageRef`. A name
+   does not change there during a review or an install.
 
    ```
    {"event":"moves","moves":[{"id":"bluefin","listing":"ublue-os/bluefin","noListing":"",
@@ -728,7 +730,9 @@ tunaos-media-writer://build?bootables=ublue-os%2Fbazzite
   - a listing whose image signature does not pass;
   - any link during a build or a write;
   - on Windows, any `bootables` link when the organization sets
-    `AllowedImages` or the brand hides the custom image field;
+    `AllowedImages` or the brand names its own `catalog`;
+  - on Windows, any `bootables` link on an ARM PC, because the Windows app
+    does not yet pass `--platform` (tuna-os/escape-hatch#946);
   - on macOS, any `bootables` link when the organization sets
     `DisableWriteMedia`, as for a `target` link, or sets `AllowedImages`, as
     on Windows.
@@ -757,7 +761,8 @@ tunaos-media-writer://build?system=vanilla-os
   does not come from TunaOS, where the installer comes from, and the `note`.
   The user still picks the drive and confirms the erase.
 - An app whose choice of systems is limited by policy or by its brand refuses
-  this link, like a `bootables` link, and does not list these systems.
+  this link and does not list these systems. On Windows that is when the
+  organization sets `AllowedImages` or the brand hides the custom image field.
 
 | | Scheme registration | A link while the app runs |
 |---|---|---|

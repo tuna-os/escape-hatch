@@ -97,6 +97,8 @@ def project(core: dict) -> tuple[dict, dict]:
             "description": mac.get("description", src["description"]),
             "verified": mac["verified"],
         }
+        if "listing" in src:
+            entry["listing"] = src["listing"]
         if "distinguisher" in src:
             entry["distinguisher"] = src["distinguisher"]
         entries.append(entry)

@@ -56,6 +56,15 @@ class SyncCatalog(unittest.TestCase):
         self.assertEqual((bonito["name"], bonito["desktopName"], bonito["base"], bonito["distinguisher"]),
                          ("Bonito", "GNOME", "Fedora 44", "Fedora"))
 
+    def test_entries_carry_the_bootables_listing_only_when_they_have_one(self):
+        # The app matches the helper's `moves` items by id, listing and image.
+        source = next(e for e in self.doc["entries"] if e["id"] == "grouper-gnome")
+        del source["listing"]
+        catalog, _ = sc.project(self.doc)
+        entries = {e["id"]: e for e in catalog["entries"]}
+        self.assertEqual(entries["bonito-gnome"].get("listing"), "tuna-os/bonito-gnome")
+        self.assertNotIn("listing", entries["grouper-gnome"])
+
     def test_verified_without_evidence_is_refused(self):
         del mac(self.doc, "grouper-gnome")["evidence"]
         with self.assertRaisesRegex(sc.CatalogError, "clean N/N"):

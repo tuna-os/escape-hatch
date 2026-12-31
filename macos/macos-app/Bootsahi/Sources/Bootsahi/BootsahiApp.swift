@@ -116,7 +116,7 @@ struct AppRootView: View {
         switch app.screen {
         case .write: return writer.state.brand
         case .install where flow.step != .welcome && flow.step != .catalog:
-            return flow.selectedEntry?.listing(in: writer.state.listings)
+            return flow.selectedEntry.flatMap { flow.listing(for: $0, in: writer.state.listings) }
         default: return nil
         }
     }
@@ -134,7 +134,15 @@ struct AppRootView: View {
         .branded(brand)
         .environment(\.listings, writer.state.listings)
         // The install list takes its logos from the writer's catalog.
-        .onChange(of: app.screen) { if $0 == .install { writer.start() } }
+        .onChange(of: app.screen) {
+            if $0 == .install { writer.start() }
+            // A read that failed (offline) is tried again.
+            if $0 == .installCheck || $0 == .install { writer.loadMoves() }
+        }
+        // The Move list's Bootables names and logos, also for a user who
+        // never opens the writer.
+        .task { writer.loadMoves() }
+        .onReceive(writer.$moves) { flow.show(moves: $0) }
         .alert(Strings.linkErrorTitle, isPresented: Binding(
             get: { app.linkRefusal != nil },
             set: { if !$0 { app.linkRefusal = nil } })
