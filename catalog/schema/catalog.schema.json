@@ -100,12 +100,25 @@
       }
     },
     "linux": {
-      "description": "Offered to bootc hosts through bootc-migrate. No gate field: `bootc-rebase scan` decides compatibility on the host before anything changes.",
+      "description": "Offered to bootc and package hosts through bootc-migrate. No gate field: `bootc-rebase scan` decides compatibility on the host before anything changes. `proven` only ranks and labels the system in the Linux app; it never decides whether the system is offered.",
       "type": "object",
       "additionalProperties": false,
       "required": ["imageRef"],
       "properties": {
-        "imageRef": { "$ref": "#/$defs/imageRef" }
+        "imageRef": { "$ref": "#/$defs/imageRef" },
+        "proven": {
+          "description": "Moves to this image that passed when run from the Linux app.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["host", "ref"],
+            "properties": {
+              "host": { "description": "The kind of computer the run moved.", "enum": ["bootc", "package"] },
+              "ref": { "description": "The URL of the run.", "type": "string", "format": "uri", "pattern": "^https://" }
+            }
+          }
+        }
       }
     },
     "entry": {
