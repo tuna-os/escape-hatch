@@ -13,7 +13,7 @@ final class MacCompatibilityTests: XCTestCase {
         let result = try check("intel-no-t2-macbookpro14-1")
         XCTAssertEqual(result.usb, .init(.notTested, steps: [.optionKeyBoot]))
         XCTAssertEqual(result.beside, .init(.noGo, reasons: [.noIntelInstaller]))
-        XCTAssertEqual(result.hardware, [.wifi: .needsDriver, .trackpad: .notTested,
+        XCTAssertEqual(result.hardware, [.wifi: .mayNeedDriver, .trackpad: .notTested,
                                          .audio: .notTested, .gpu: .notTested])
         XCTAssertEqual(result.alternatives, [.usbStickOnThisMac, .writeForAnotherComputer, .keepMacOS])
     }
@@ -32,10 +32,24 @@ final class MacCompatibilityTests: XCTestCase {
             let result = try check(name)
             XCTAssertEqual(result.usb, .init(.noGo, reasons: [.noUSBBoot]), name)
             XCTAssertEqual(result.beside.verdict, .go, name)
-            XCTAssertTrue(result.beside.steps.contains(.recoveryApproval), name)
             XCTAssertEqual(Set(result.hardware.values), [.notTested], name)
             XCTAssertEqual(result.alternatives, [], name)
         }
+        // The M1 fixture has FileVault on, the M2 fixture has it off.
+        XCTAssertEqual(try check("apple-m1-macbookair10-1").beside.steps, [.fileVaultOn, .recoveryApproval])
+        XCTAssertEqual(try check("apple-m2-pro-mac14-9").beside.steps, [.recoveryApproval])
+    }
+
+    func testAFailedFileVaultProbeIsSaidBeforeAnyStep() throws {
+        var intel = try Fixtures.profile("intel-t2-macbookpro16-1")
+        intel.os.fileVault = nil
+        XCTAssertEqual(MacCompatibility.evaluate(intel, modelListed: true).usb.steps,
+                       [.fileVaultUnknown, .startupSecurityNone, .allowExternalBoot, .optionKeyBoot])
+
+        var apple = try Fixtures.profile("apple-m1-macbookair10-1")
+        apple.os.fileVault = nil
+        XCTAssertEqual(MacCompatibility.evaluate(apple, modelListed: true).beside.steps,
+                       [.fileVaultUnknown, .recoveryApproval])
     }
 
     func testAModelTheAppDoesNotListIsNoGo() throws {
@@ -56,13 +70,63 @@ final class MacCompatibilityTests: XCTestCase {
     }
 
     func testOldMacOSOffersAnUpdate() throws {
-        XCTAssertEqual(try check("apple-m1-macos-12").alternatives.first, .updateMacOS)
+        let result = try check("apple-m1-macos-12")
+        XCTAssertEqual(result.beside, .init(.noGo, reasons: [.move(.macOSTooOld)]))
+        XCTAssertEqual(result.alternatives, [.updateMacOS, .writeForAnotherComputer, .keepMacOS])
+    }
+
+    func testAnUpdateIsNotOfferedForAModelTheAppDoesNotList() throws {
+        let result = try check("apple-m1-macos-12", listed: false)
+        XCTAssertEqual(result.beside, .init(.noGo, reasons: [.move(.macOSTooOld), .modelNotListed]))
+        XCTAssertEqual(result.alternatives, [.writeForAnotherComputer, .keepMacOS])
+    }
+
+    func testAVirtualMacOrAFailedVirtualProbeHasNoRoute() throws {
+        var unread = try Fixtures.profile("intel-no-t2-macbookpro14-1")
+        unread.hardware.virtualMachine = nil
+        let cases: [(MacProfile, MoveRefusal)] = [
+            (try Fixtures.profile("virtual-dockur-imacpro1-1"), .virtualMac),
+            (try Fixtures.profile("hosted-macos-15-intel"), .virtualMac),
+            (unread, .virtualUnknown),
+        ]
+        for (profile, refusal) in cases {
+            let result = MacCompatibility.evaluate(profile, modelListed: true)
+            XCTAssertEqual(result.usb, .init(.noGo, reasons: [.move(refusal)]), refusal.rawValue)
+            XCTAssertEqual(result.beside, .init(.noGo, reasons: [.move(refusal), .noIntelInstaller]),
+                           refusal.rawValue)
+            XCTAssertEqual(result.alternatives, [.writeForAnotherComputer, .keepMacOS], refusal.rawValue)
+        }
+    }
+
+    func testAnotherRefusalAlreadyExplainsAnUnlistedModel() throws {
+        for (name, refusal) in [("apple-m3-mac15-3", MoveRefusal.chipNotYet),
+                                ("apple-m4-mac16-1", .chipUnsupported),
+                                ("virtual-hosted-arm64", .virtualMac)] {
+            XCTAssertEqual(try check(name, listed: false).beside.reasons, [.move(refusal)], name)
+        }
+    }
+
+    func testADiskRefusalStopsTheInstallButNotTheStick() throws {
+        let result = try check("intel-imac19-1-fusion")
+        XCTAssertEqual(result.usb.verdict, .notTested)
+        XCTAssertEqual(result.beside, .init(.noGo, reasons: [.move(.fusionDrive), .noIntelInstaller]))
+    }
+
+    func testOnlyABroadcomChipMayNeedADriver() throws {
+        XCTAssertEqual(try check("intel-t1-macbookpro13-2").hardware[.wifi], .mayNeedDriver)
+
+        var profile = try Fixtures.profile("intel-no-t2-macbookpro14-1")
+        profile.wifi?.vendor = "other"
+        XCTAssertEqual(MacCompatibility.evaluate(profile, modelListed: true).hardware[.wifi], .notTested)
+        profile.wifi = nil
+        XCTAssertEqual(MacCompatibility.evaluate(profile, modelListed: true).hardware[.wifi], .notTested)
     }
 
     func testAFailedProbeFailsClosed() throws {
         let result = try check("intel-bridge-probe-failed")
         XCTAssertEqual(result.usb, .init(.noGo, reasons: [.move(.generationUnknown)]))
-        XCTAssertEqual(result.beside.verdict, .noGo)
+        XCTAssertEqual(result.beside, .init(.noGo, reasons: [.move(.generationUnknown)]))
         XCTAssertEqual(Set(result.hardware.values), [.notTested])
+        XCTAssertEqual(result.alternatives, [.writeForAnotherComputer, .keepMacOS])
     }
 }

@@ -2,7 +2,9 @@ import Foundation
 
 /// Whether and how Linux will work on this Mac, to say before any download or
 /// write. Like the rest of the core it returns codes only. The facts are those
-/// of macos/docs/MIGRATION.md, and no real Mac has proven any of them.
+/// of macos/docs/MIGRATION.md, and no real Mac has proven any of them. That
+/// Apple silicon has no external boot is from macos/docs/DESIGN.md,
+/// "Constraints to design around".
 public struct MacCompatibility: Equatable {
     public enum Verdict: String, Equatable {
         case go
@@ -53,6 +55,8 @@ public struct MacCompatibility: Equatable {
     public enum HardwareSupport: String, Equatable {
         case notTested = "not-tested"
         case needsDriver = "needs-driver"
+        /// Some chips of this vendor need a driver that not every image has.
+        case mayNeedDriver = "may-need-driver"
         /// The firmware must come from the macOS of this Mac.
         case needsFirmware = "needs-firmware"
         /// The Linux driver is unfinished.
@@ -96,8 +100,9 @@ public struct MacCompatibility: Equatable {
         var besideReasons = move.refusals.map(Reason.move)
         if generation == .intelNoT2 || generation == .intelT2 {
             besideReasons.append(.noIntelInstaller)
-        } else if generation == .appleSilicon, besideReasons.isEmpty, !modelListed {
-            besideReasons = [.modelNotListed]
+        } else if [.m1, .m2].contains(move.macClass.chip), move.macClass.virtual != true, !modelListed {
+            // Said next to every other refusal: fixing that one is no help here.
+            besideReasons.append(.modelNotListed)
         }
         let beside = besideReasons.isEmpty
             ? Route(.go, steps: fileVault + [.recoveryApproval])
@@ -106,7 +111,7 @@ public struct MacCompatibility: Equatable {
         var hardware = Dictionary(uniqueKeysWithValues: Part.allCases.map { ($0, HardwareSupport.notTested) })
         switch generation {
         case .intelNoT2:
-            if profile.wifi?.vendor == "broadcom" { hardware[.wifi] = .needsDriver }
+            if profile.wifi?.vendor == "broadcom" { hardware[.wifi] = .mayNeedDriver }
         case .intelT2:
             hardware[.wifi] = .needsFirmware
             hardware[.trackpad] = .needsDriver
