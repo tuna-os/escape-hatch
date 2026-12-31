@@ -600,7 +600,7 @@ jobs:
   arm-listing-smoke:
     name: ARM stick boot (Bootables listing)
     if: github.event_name == 'workflow_dispatch' && inputs.arm_listing_smoke
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     # No p95 yet: no hosted run so far.
     timeout-minutes: 180
     env:
@@ -747,7 +747,7 @@ jobs:
   kvm-boot-smoke:
     name: USB stick boot (KVM)
     if: github.event_name == 'workflow_dispatch' && inputs.kvm_boot_smoke
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # No p95 yet: no hosted run so far.
     timeout-minutes: 90
     env:
