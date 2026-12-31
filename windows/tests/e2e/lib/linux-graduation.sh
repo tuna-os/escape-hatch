@@ -25,20 +25,61 @@
 
 LINUX_GRADUATION_HOST='/run/initramfs/wootc-host/wootc/install'
 
+# graduation_screen_changed: whether the captures of the Graduation boot differ.
+graduation_screen_changed() {
+    local shot first="" count=0 changed=no
+    for shot in "$ARTIFACT_DIR"/graduation-boot-{wait-*,timeout}.{png,ppm}; do
+        [ -f "$shot" ] || continue
+        count=$((count + 1))
+        if [ -z "$first" ]; then first="$shot"; elif ! cmp -s "$first" "$shot"; then changed=yes; fi
+    done
+    [ "$count" -ge 2 ] || changed=unknown
+    echo "$changed"
+}
+
+# graduation_silent_record — what the host can see of a Graduation boot that
+# never answered (#949), in graduation-boot-silent.txt. The serial comes first:
+# CI shows only the start of the record. It never stops the run.
+graduation_silent_record() {
+    local record="$ARTIFACT_DIR/graduation-boot-silent.txt" snapshot=ok
+    vm_screendump graduation-boot-timeout || true
+    snapshot_serial || snapshot=failed
+    {
+        printf 'screen_changed=%s\nserial_snapshot=%s\n' "$(graduation_screen_changed)" "$snapshot"
+        echo '--- serial: last 15 lines ---'
+        tail -c 65536 "$PTY" 2>/dev/null \
+            | LC_ALL=C sed -E $'s/\x1b(\\[[0-9;?]*[A-Za-z]|\\(B)//g' \
+            | LC_ALL=C tr -cd '\n\40-\176' | grep '[^ ]' | tail -n 15 | cut -c1-160 || true
+        echo '--- host storage and QEMU monitor ---'
+        host_status_report | LC_ALL=C tr -cd '\n\40-\176' || true
+    } > "$record" || { warn "Could not write $record"; return 0; }
+    info "Graduation boot: no agent; recorded in $record"
+}
+
 # graduation_wait_linux <label> <seconds> — after a restart: Linux, or fail.
+# The Graduation boot keeps a screen every 450 s.
 graduation_wait_linux() {
-    local label="$1" budget="$2" deadline seen=""
+    local label="$1" budget="$2" deadline seen="" next="" shot=0
     qga_wait_down "$label" 300 || return 1
     deadline=$(deadline_in "$budget")
+    if [ "$label" = "Graduation boot" ]; then next=$(deadline_in 450); fi
     while ! past_deadline "$deadline"; do
         if qga_linux_probe; then seen=linux; break; fi
         if qga_windows_probe; then seen=windows; break; fi
+        if [ -n "$next" ] && past_deadline "$next"; then
+            shot=$((shot + 1))
+            vm_screendump "graduation-boot-wait-$shot" || true
+            next=$(deadline_in 450)
+        fi
         sleep 10
     done
     case "$seen" in
         linux) pass "$label: Linux agent identified" ;;
         windows) product_fail "$label did not happen: Windows answered after the one-time boot"; return 2 ;;
-        *) infra_fail "$label: no agent identified itself within $((budget / 60)) minutes"; return 1 ;;
+        *)
+            infra_fail "$label: no agent identified itself within $((budget / 60)) minutes"
+            [ -z "$next" ] || graduation_silent_record || true
+            return 1 ;;
     esac
 }
 

@@ -357,6 +357,9 @@ goes for good.
   `interrupt_removal=power-loss` is the check for the second: it exists, and
   no run has tried it. It resets the VM between two steps, after the
   confirmation and before the first restart, not in the middle of a write.
+  Run 52908160158 (main, 4e4e162a) stopped before both, at the stage 3
+  Graduation boot: no agent identified itself within 45 minutes. The cause is
+  unknown, and both removal checks remain unproven.
 - The app offers "Replace Windows" on every channel since that run. Before
   it takes space, it refuses the cases that no E2E has run:
   - BitLocker on C: (only the E2E cell can run it, see below);
