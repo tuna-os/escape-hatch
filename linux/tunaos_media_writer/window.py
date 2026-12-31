@@ -1413,7 +1413,8 @@ class MigratePages:
         _navigate(self.nav, self.pages, _MIGRATE_PAGES[step])
         notice = flow.take_notice()
         if notice is not None:
-            self.window.toasts.add_toast(Adw.Toast(title=notice))
+            # Plain text: a notice can name a system as its listing does.
+            self.window.toasts.add_toast(Adw.Toast(title=notice, use_markup=False))
 
     def _fill_offers(self, offers: list[Offer]) -> None:
         """The system a link named on top, tagged. Then the proven systems;

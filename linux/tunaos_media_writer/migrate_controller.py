@@ -153,17 +153,21 @@ class MigrateController:
         if self._helper_argv is None or self._listed or self.fetching_listings:
             return
         events: list[protocol.Moves] = []
+        errors: list[protocol.Error] = []
 
         def on_event(event: protocol.Event) -> None:
             if isinstance(event, protocol.Moves):
                 events.append(event)
+            elif isinstance(event, protocol.Error):
+                errors.append(event)
 
         def on_exit(code: int) -> None:
             if code == 0 and events:
                 self._listed = True
                 self.flow.set_listed(events[-1].listed)
             else:
-                self.details.append(f"moves: no listings from the helper (exit {code})")
+                why = f": {errors[-1].kind}: {errors[-1].message}" if errors else ""
+                self.details.append(f"moves: no listings from the helper (exit {code}){why}")
 
         proc = HelperProcess(self._helper_argv + ["moves"], on_event, on_exit)
         try:

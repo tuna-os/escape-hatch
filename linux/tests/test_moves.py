@@ -4,6 +4,7 @@ source of everything else."""
 
 import json
 import sys
+from unittest.mock import MagicMock
 
 import pytest
 from conftest import FAKE_HELPER
@@ -14,6 +15,7 @@ from tunaos_media_writer.migrate import MigrateFlow, MigrateStep, Offer
 from tunaos_media_writer.migrate_controller import MigrateController
 from tunaos_media_writer.policy import Policy
 from tunaos_media_writer.rules import Rules
+from tunaos_media_writer.window import MigratePages, Pango
 
 HELPER = [sys.executable, FAKE_HELPER]
 RAW = "https://raw.githubusercontent.com/o/r/c/"
@@ -158,6 +160,26 @@ def test_a_late_listing_waits_until_a_check_is_left():
     assert flow.selected.title == "Aurora Desktop" and flow.linked_offer is not None
 
 
+# -- what the window shows ---------------------------------------------
+@pytest.mark.parametrize("name", ["A & B", "A <B>"])
+@pytest.mark.parametrize("booted", [BAZZITE.image_ref, None], ids=["running", "usb-only"])
+def test_a_link_refusal_shows_the_listed_name_as_it_is(name, booted):
+    """A toast reads its title as markup unless told not to, and shows
+    nothing when that fails. No display needed: the widgets are stand-ins,
+    the toast is real."""
+    flow = MigrateFlow()
+    flow.set_listed({"bazzite": listed(display_name=name)})
+    flow.probe_started()
+    flow.probed(booted, list(OFFERS), package_host=booted is None)
+    flow.set_link("bazzite")
+    pages = MagicMock()
+    MigratePages._render(pages, flow)
+    toast = pages.window.toasts.add_toast.call_args.args[0]
+    title = toast.get_title()
+    shown = Pango.parse_markup(title, -1, "\0")[2] if toast.get_use_markup() else title
+    assert name in shown
+
+
 # -- the controller against the fake helper ----------------------------
 def move_probed(host, run_until, helper=HELPER):  # noqa: F811
     flow = MigrateFlow()
@@ -199,5 +221,8 @@ def test_without_a_usable_listing_the_list_is_as_bundled(host, run_until, fake_e
     bundled = MigrateController(MigrateFlow(), host)._load_offers()
     assert flow.offers == bundled
     assert flow.step is MigrateStep.CHOOSE and flow.take_notice() is None
-    if case != "null":
-        assert sum("moves" in line for line in ctl.details) >= 1
+    lines = [line for line in ctl.details if line.startswith("moves:")]
+    assert len(lines) == (0 if case == "null" else 1)
+    if case in ("network", "signature"):
+        # With the helper's own error, so that the two can be told apart.
+        assert f": {case}: " in lines[0]
