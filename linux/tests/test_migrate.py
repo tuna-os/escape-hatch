@@ -457,17 +457,14 @@ def test_a_failure_after_the_switch_began_promises_nothing(error):
     assert_unsure(failed_flow(None, SWITCHING, error=error))
 
 
-def test_a_switch_that_failed_itself_keeps_the_promise(tmp_path):
-    state = tmp_path / "state" / "unfinished"
-    flow = failed_flow(None, SWITCHING, error=SWITCH_FAILED, flow=MigrateFlow(state_path=str(state)))
-    assert_starts(flow)
-    assert not state.exists()
+def test_a_switch_that_exits_with_an_error_promises_nothing():
+    # bootc can stage the new system, then fail on a later step and exit non-zero.
+    assert_unsure(failed_flow(None, SWITCHING, error=SWITCH_FAILED))
 
 
 def test_a_retry_that_fails_early_still_promises_nothing():
     flow = failed_flow(None, LATE)
     assert_unsure(failed_flow(None, "Pulling ghcr.io/x/y:z", flow=flow))
-    assert_unsure(failed_flow(None, SWITCHING, error=SWITCH_FAILED, flow=flow))
 
 
 @pytest.mark.parametrize("lines", [[LATE], [SWITCHING]])
@@ -480,12 +477,111 @@ def test_the_app_opened_again_still_promises_nothing(tmp_path, lines):
     assert_unsure(failed_flow(None, flow=MigrateFlow(state_path=state)))
 
 
-def test_a_finished_move_forgets_the_unfinished_one(tmp_path):
+def finished_flow(state, boot_id, *lines):
+    flow = running_flow(MigrateFlow(state_path=str(state), boot_id=boot_id))
+    for line in lines:
+        flow.output(line)
+    flow.finished(True)
+    return flow
+
+
+@pytest.mark.parametrize("package_host", [False, True])
+@pytest.mark.parametrize("failure", [migrate.Failure.PERMISSION, migrate.Failure.INCOMPLETE,
+                                     migrate.Failure.NETWORK])
+def test_a_finished_move_that_waits_for_a_restart_promises_nothing(tmp_path, failure, package_host):
+    state = tmp_path / "state" / "unfinished"
+    finished_flow(state, "boot-1")
+    # Restart Later, then the app opens again and the next move fails early.
+    again = MigrateFlow(state_path=str(state), boot_id="boot-1")
+    assert_unsure(failed_flow(failure, flow=again, package_host=package_host))
+
+
+@pytest.mark.parametrize("earlier", [[], [LATE]])
+def test_after_the_restart_a_finished_move_may_promise_again(tmp_path, earlier):
     state = tmp_path / "unfinished"
-    flow = failed_flow(None, LATE, flow=MigrateFlow(state_path=str(state)))
-    assert state.exists()
-    running_flow(flow).finished(True)
+    if earlier:
+        failed_flow(None, *earlier, flow=MigrateFlow(state_path=str(state), boot_id="boot-1"))
+    finished_flow(state, "boot-1")
+    assert_starts(failed_flow(None, flow=MigrateFlow(state_path=str(state), boot_id="boot-2")))
     assert not state.exists()
+
+
+def test_a_failed_move_is_remembered_across_restarts(tmp_path):
+    state = str(tmp_path / "unfinished")
+    failed_flow(None, LATE, flow=MigrateFlow(state_path=state, boot_id="boot-1"))
+    assert_unsure(failed_flow(None, flow=MigrateFlow(state_path=state, boot_id="boot-2")))
+
+
+def test_a_failed_move_after_a_finished_one_outlasts_the_restart(tmp_path):
+    state = str(tmp_path / "unfinished")
+    finished_flow(state, "boot-1")
+    failed_flow(None, LATE, flow=MigrateFlow(state_path=state, boot_id="boot-1"))
+    assert_unsure(failed_flow(None, flow=MigrateFlow(state_path=state, boot_id="boot-2")))
+
+
+def test_an_unknown_boot_keeps_the_record(tmp_path):
+    state = str(tmp_path / "unfinished")
+    finished_flow(state, "")
+    assert_unsure(failed_flow(None, flow=MigrateFlow(state_path=state, boot_id="boot-2")))
+
+
+def staged_status(staged):
+    def entry(ref):
+        return {"image": {"image": {"image": ref}}}
+
+    return json.dumps({"status": {"booted": entry(BLUEFIN), "staged": staged and entry(staged)}})
+
+
+@pytest.mark.parametrize("staged, other", [
+    (None, False),
+    (BLUEFIN, False),  # an ordinary update of the same system
+    ("ghcr.io/x/other:stable", True),
+])
+def test_a_staged_system_is_another_one_when_its_image_differs(staged, other):
+    assert migrate.stages_another_system(staged_status(staged)) is other
+
+
+@pytest.mark.parametrize("status", ["", "[]", "{}", '{"status": null}'])
+def test_a_status_without_a_staged_system(status):
+    assert migrate.stages_another_system(status) is False
+
+
+def test_a_staged_system_found_at_the_start_promises_nothing(tmp_path):
+    state = tmp_path / "unfinished"
+    flow = MigrateFlow(state_path=str(state))
+    flow.another_system_staged()
+    assert_unsure(failed_flow(None, flow=flow))
+    assert not state.exists()  # bootc reports it again while it is there
+
+
+@pytest.mark.parametrize("changed", [True, False])
+@pytest.mark.parametrize("action", ["go back", "remove"])
+def test_a_failed_change_of_the_previous_system_promises_nothing(action, changed):
+    flow = MigrateFlow()
+    flow.probed(BLUEFIN, load_offers(), way_back=WayBack("Ubuntu"))
+    if action == "go back":
+        flow.go_back_started()
+        flow.go_back_failed("x", changed=changed)
+    else:
+        flow.remove_started()
+        flow.remove_finished(False, "x", changed=changed)
+    flow.select(flow.visible_offers[0])
+    flow.scanned(ScanResult(True))
+    flow.planned(PlanResult("", True))
+    flow.proceed()
+    flow.start(migrate.CONFIRM_WORD)
+    flow.finished(False, "Error: x")
+    (assert_unsure if changed else assert_starts)(flow)
+
+
+@pytest.mark.parametrize("lines", [[], [LATE]])
+def test_the_page_names_technical_details_only_when_there_are_some(lines):
+    texts = (strings.MIGRATE_SEND_DETAILS, strings.MIGRATE_PHOTO_DETAILS)
+    body = failed_flow(migrate.Failure.OTHER, *lines, error="").failure_text[1]
+    assert not any(text in body for text in texts)
+    body = failed_flow(migrate.Failure.OTHER, *lines).failure_text[1]
+    assert strings.MIGRATE_SEND_DETAILS in body
+    assert (strings.MIGRATE_PHOTO_DETAILS in body) is bool(lines)
 
 
 def test_an_unwritable_state_still_promises_nothing_in_this_run(tmp_path):
@@ -1182,3 +1278,23 @@ def test_flow_the_usb_offer_ends_with_the_next_link_or_pick():
     assert flow.usb_only_offer is USB_OFFERS[1]
     flow.select(USB_OFFERS[0])
     assert flow.usb_only_offer is None and flow.usb_only_reason == ""
+
+
+def test_the_probe_reports_a_staged_system(host, run_until, monkeypatch):
+    monkeypatch.setenv("FAKE_HOST_STAGED", "ghcr.io/x/other:stable")
+    flow, _ctl = probed(host, run_until)
+    assert flow.unfinished
+
+
+@pytest.mark.parametrize("env, unsure", [
+    ({"FAKE_HOST_UNDO": "fail"}, True),
+    ({"FAKE_HOST_PKEXEC": "dismiss"}, False),
+])
+def test_a_failed_go_back_counts_only_when_the_tool_ran(host, run_until, monkeypatch, env, unsure):
+    monkeypatch.setenv("FAKE_HOST_WAY_BACK", "named")
+    flow, ctl = probed(host, run_until)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    ctl.go_back()
+    run_until(lambda: not flow.going_back)
+    assert flow.unfinished is unsure

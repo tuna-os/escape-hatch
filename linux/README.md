@@ -220,14 +220,17 @@ host's polkit agent asks for the administrator password.
    next step. The app knows these reasons: no space ("Free up space and try
    again"), network, a missing or unknown signature, and a dismissed password
    prompt. "Try Again" checks the same system again. The page also says
-   whether the old system still starts. It says so only when nothing shows
-   unfinished changes. The app promises nothing, and says to copy important
-   files before a restart, after any of these: a move reached the install
-   stage (`INSTALL_STAGE` in `migrate.py`); `bootc switch` started and did not
-   itself report a failure; or the tool reports a pending OSTree transaction or
-   an earlier boot transaction. It remembers this for retries and after a
-   restart of the app (`move-unfinished` in the app's state directory), until a
-   move finishes. The report of the tool,
+   whether the old system still starts. It says so only when nothing shows that
+   another system may start next. Else it promises nothing and says to copy
+   important files before a restart. That is the case after any of these: a move
+   reached the install stage (`INSTALL_STAGE` in `migrate.py`); `bootc switch`
+   started; the tool reports a pending OSTree transaction or an earlier boot
+   transaction; "Go back" or "Remove" ran and failed; a move finished and the
+   computer has not restarted; or `bootc status` shows a staged system with
+   another image. The app keeps all but the last of these in
+   `move-unfinished` in its state directory. After a finished move it holds until the computer restarts. After
+   a move or a change that did not finish, it holds until a later move finishes
+   and the computer restarts. The report of the tool,
    from its last `Error:` line on, is under "Technical Details". When the user quits during the move, the app asks first.
 6. **Go back**: after a package host switched, the app on the new system
    offers the old system again. The probe runs `bootc-rebase status`,

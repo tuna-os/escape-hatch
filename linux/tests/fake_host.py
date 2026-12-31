@@ -10,6 +10,7 @@ The app runs the real command lines (flatpak-spawn --host pkexec
                        package (bootc installed, nothing booted),
                        missing (no bootc on the host)
     FAKE_HOST_BOOTED   the booted image (default ghcr.io/ublue-os/bluefin:stable)
+    FAKE_HOST_STAGED   the image of a staged deployment (default none)
     FAKE_HOST_PKEXEC   ok (default) | dismiss
     FAKE_HOST_SOURCE   what bootc-rebase detects without a booted deployment:
                        unknown (default) | package (a Fedora/Ubuntu/Arch host)
@@ -101,10 +102,13 @@ def bootc(args):
         _say(sys.stderr, "ERROR Status: Initializing storage: This command must be executed as the root user")
         return 1
     image = os.environ.get("FAKE_HOST_BOOTED", DEFAULT_BOOTED)
+    def entry(ref):
+        return {"image": {"image": {"image": ref, "transport": "registry"}, "imageDigest": "sha256:" + "0" * 64}}
+
+    staged = os.environ.get("FAKE_HOST_STAGED")
     print(json.dumps({
         "apiVersion": "org.containers.bootc/v1", "kind": "BootcHost",
-        "status": {"booted": {"image": {"image": {"image": image, "transport": "registry"},
-                                        "imageDigest": "sha256:" + "0" * 64}}},
+        "status": {"booted": entry(image), "staged": entry(staged) if staged else None},
     }))
     return 0
 

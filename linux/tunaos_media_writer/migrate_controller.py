@@ -59,6 +59,7 @@ from .migrate import (
     plan_implemented,
     plan_route,
     scan_progress,
+    stages_another_system,
 )
 
 
@@ -180,6 +181,8 @@ class MigrateController:
     def _status(self, privileged: bool) -> None:
         def on_exit(code: int, out: list[str], err: list[str]) -> None:
             if code == 0:
+                if stages_another_system("\n".join(out)):
+                    self.flow.another_system_staged()
                 booted = booted_image("\n".join(out))
                 if booted is None:
                     self._probe_package()
@@ -362,12 +365,12 @@ class MigrateController:
             if code == 0:
                 return  # the computer is restarting
             if _denied(code, err):
-                self.flow.go_back_failed(strings.MIGRATE_GO_BACK_PERMISSION)
+                self.flow.go_back_failed(strings.MIGRATE_GO_BACK_PERMISSION, changed=False)
             else:
                 self.flow.go_back_failed(failed)
 
         if self._run(self.host.argv(self._rebase(way_back.command, "--reboot"), privileged=True), on_exit) is None:
-            self.flow.go_back_failed(failed)
+            self.flow.go_back_failed(failed, changed=False)
 
     def remove_previous(self) -> None:
         """Delete the previous system for good."""
@@ -377,13 +380,13 @@ class MigrateController:
             if code == 0:
                 self.flow.remove_finished(True, strings.MIGRATE_REMOVE_DONE)
             elif _denied(code, err):
-                self.flow.remove_finished(False, strings.MIGRATE_REMOVE_PERMISSION)
+                self.flow.remove_finished(False, strings.MIGRATE_REMOVE_PERMISSION, changed=False)
             else:
                 self.flow.remove_finished(False, strings.MIGRATE_REMOVE_FAILED)
 
         argv = self.host.argv(self._rebase("commit", "--apply", "--yes"), privileged=True)
         if self._run(argv, on_exit) is None:
-            self.flow.remove_finished(False, strings.MIGRATE_REMOVE_FAILED)
+            self.flow.remove_finished(False, strings.MIGRATE_REMOVE_FAILED, changed=False)
 
     def reboot(self) -> None:
         def on_exit(code: int, _out: list[str], _err: list[str]) -> None:

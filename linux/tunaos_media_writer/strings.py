@@ -394,10 +394,16 @@ MIGRATE_RESTART_LATER = _("Restart Later")
 MIGRATE_REBOOT_FAILED = _("Could not restart. Restart from the system menu.")
 MIGRATE_FAILED_TITLE = _("Moving to {name} failed")
 MIGRATE_FAILED_FALLBACK = _("The move stopped before it finished.")
-MIGRATE_FAILED_NEXT = _("Try again. If it fails again, keep the text under Technical details and send it when you ask for help.")
-# Under every failure: does the old system still start? (migrate.INSTALL_STAGE)
-MIGRATE_OLD_SYSTEM_STARTS = _("The move stopped before it changed how this computer starts. Your current system still starts as before.")
-MIGRATE_OLD_SYSTEM_UNSURE = _("This computer may have unfinished changes from installing a new system, so this app cannot promise that your current system starts as before. Before you restart, copy the files that you cannot lose to another drive, and take a photo of the Technical details.")
+MIGRATE_FAILED_NEXT = _("Try again.")
+MIGRATE_SEND_DETAILS = _("If it fails again, keep the text under Technical details "
+                         "and send it when you ask for help.")
+# Under every failure: does the old system still start? (MigrateFlow.unfinished)
+MIGRATE_OLD_SYSTEM_STARTS = _("The move stopped before it changed how this computer starts. "
+                              "Your current system still starts as before.")
+MIGRATE_OLD_SYSTEM_UNSURE = _("This computer may have changes that affect which system starts next, so this app "
+                              "cannot promise that your current system starts as before. Before you restart, "
+                              "copy the files that you cannot lose to another drive.")
+MIGRATE_PHOTO_DETAILS = _("Also take a photo of the Technical details.")
 MIGRATE_NO_SPACE_TITLE = _("Not enough space")
 MIGRATE_NO_SPACE = _("This computer does not have enough free space for {name}. Free up space and try again.")
 MIGRATE_NETWORK = _("Could not download {name}. Check your internet connection and try again.")
