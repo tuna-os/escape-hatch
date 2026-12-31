@@ -119,8 +119,8 @@ why_no_live() {
   xorriso -osirrox on -indev "$out/stick.iso" -extract "$kernel" "$ev/vmlinuz" -extract "$initrd" "$ev/initrd.img" 2>/dev/null || return 0
   kill "$qemu" 2>/dev/null || true
   wait "$qemu" 2>/dev/null || true
-  boot debug stick -kernel "$ev/vmlinuz" -initrd "$ev/initrd.img" -append "${args//quiet/} ignore_loglevel"
-  sleep 100
+  boot debug stick -kernel "$ev/vmlinuz" -initrd "$ev/initrd.img" -append "${args//quiet/} ignore_loglevel rd.debug udev.log_level=debug systemd.journald.forward_to_console=1"
+  sleep 150
   grep -a -i -e usb -e scsi -e xhci -e ' sd[a-z]' -e TUNAOS "$ev/serial-debug.log" | tail -n 80 || true
   rm -f "$ev/vmlinuz" "$ev/initrd.img"
 }

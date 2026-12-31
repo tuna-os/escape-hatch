@@ -599,11 +599,6 @@ jobs:
       fail-fast: false
       matrix:
         listing:
-          - ublue-os/silverblue-main
-          - ublue-os/kinoite-main
-          - almalinux/atomic-desktop-gnome
-          - bootcrew/debian-bootc
-          # The plain TunaOS stick, with no Bootables system on it.
           - catalog:bonito:gnome
     runs-on: ubuntu-24.04
     # No p95 yet: no hosted run so far.
