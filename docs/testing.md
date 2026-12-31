@@ -1,5 +1,11 @@
 # Testing
 
+## Newcomer test
+
+CI does not show that a newcomer can finish the move and get back. The
+[five-person newcomer test](newcomer-test.md) sets that check, on real
+computers. It is not run.
+
 ## Scheduled E2E cadence
 
 - **bootc-migrate E2E**: daily, with alternating halves of the scenario

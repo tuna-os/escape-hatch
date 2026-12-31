@@ -123,7 +123,8 @@ class Application(Adw.Application):
             udisks = UDisks.connect()
         self.controller = Controller(flow, argv, udisks, work_dir(), self.base_url)
         self.modes = Modes(rules, flow.turned_off)
-        self.migrate_flow = MigrateFlow(rules=rules)
+        self.migrate_flow = MigrateFlow(rules=rules, state_path=os.path.join(
+            GLib.get_user_state_dir(), "tunaos-media-writer", "move-unfinished"))
         self.migrate_controller = MigrateController(self.migrate_flow, Host(), helper_argv=argv)
         self.window = MainWindow(self, flow, self.controller, self.modes, self.migrate_flow, self.migrate_controller)
         self.router = Router(rules, flow, self.controller, self.modes, self.migrate_flow, self.migrate_controller)

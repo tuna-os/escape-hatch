@@ -139,6 +139,11 @@ iso.tunaos.org does not build images from arbitrary owners. Its relay serves
 only a fixed list of organizations, and it stays that way: a relay for every
 owner would be open to all. Use one of the three ways above instead.
 
+## What a move keeps
+
+[`docs/data-contract.md`](docs/data-contract.md) says, for each starting system, what
+is carried, what is not, and what is unproven.
+
 ## Status
 
 - All three apps have both modes. CI builds and tests the macOS app, the
@@ -149,6 +154,8 @@ owner would be open to all. Use one of the three ways above instead.
 - "Move this computer" from Windows and macOS still installs with
   `bootc install`. A change to the installer image as the payload must wait
   until tunaOS publishes one (`windows/docs/status.md`, `macos/ROADMAP.md`).
+- The [five-person newcomer test](docs/newcomer-test.md) on real computers is
+  not run.
 
 History: `windows/` is tuna-os/wootc, `macos/` is tuna-os/bootsahi,
 `iso-builder/` is tuna-os/iso-builder and `bootc-migrate/` is

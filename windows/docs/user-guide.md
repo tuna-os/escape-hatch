@@ -615,7 +615,8 @@ Uninstall does not undo work that you made on a graduated native disk.
   wootc also disables **Try again** and **Repair boot** when the account details for Linux are no longer on the PC.
   Then remove the installation and install again.
   From a command prompt, `wootc.exe recover --inspect` shows the same report and changes nothing.
-  Each check saves its evidence in `C:\wootc\install\repair\`. Attach that folder to a bug report.
+  Each check saves its evidence in `C:\wootc\install\repair\`, in a folder named after the date and time.
+  Attach the newest folder to a bug report. See [Check the folder before you attach it](#check-the-folder-before-you-attach-it).
 - **An import asks you to sign in:** authenticate again in the destination app.
   Browser profile transfer and account credentials have different limits.
 - **No TPM:** review the passphrase and unencrypted choices under **Advanced**.
@@ -632,6 +633,23 @@ Uninstall does not undo work that you made on a graduated native disk.
   To see the same result in a terminal, run `wootc.exe recover --classify`.
 - **Windows asks to scan a drive:** a power cut or forced shutdown can leave it unclean.
   Complete the Windows check and inspect its result. Do not assume every file survived a failed shutdown.
+
+### Check the folder before you attach it
+
+Nothing is sent from your PC. You attach the folder yourself.
+
+wootc replaces these with `<redacted>` in the copies: passwords and password hashes,
+BitLocker recovery keys, tokens and private keys, Wi-Fi names and keys, email addresses,
+user names, the computer name and the names in user-profile paths. Your own files do not change.
+The removal looks for known shapes and names, so it can miss one.
+
+1. Open the newest folder in `C:\wootc\install\repair\`.
+2. Open each file in Notepad. Look for your name, your passwords and anything else that you do not want to publish.
+3. Delete what you find, or do not attach that file.
+4. Compress the folder to a ZIP file and attach it to the [issue](https://github.com/tuna-os/escape-hatch/issues).
+
+`diagnostics.json` holds the app version, the preflight results, the phase that setup reached and the error.
+`index.txt` lists the files that were copied or missing. Say in the issue what you did and what you saw.
 
 For support, retain the exact release/build SHA, frontend, selected image,
 `C:\wootc\state.json` (or the selected drive's install root) and relevant
