@@ -16,6 +16,9 @@
 - **Windows engine-install lane** (`windows-e2e-nightly.yml`): weekly on
   Saturdays 10:13 UTC, on `ghcr.io/hanthor/bst-template-test:latest`, BitLocker
   off. It installs the signed image with the engine command (#212).
+- **Windows Your Games Case A** (`windows-e2e-gui-games.yml`): weekly on
+  Tuesdays 10:17 UTC, on `ghcr.io/tuna-os/yellowfin:gnome` and Windows 11,
+  BitLocker off. It runs the `gui_games` gate (#895).
 - **Windows own-kernel boot** (`windows-e2e-own-kernel.yml`): weekly on
   Wednesdays 13:41 UTC, on `ghcr.io/projectbluefin/dakota:stable` and Windows
   11, with Secure Boot off (#717).
@@ -83,6 +86,7 @@ earlier success on the commit does not cover the scheduled run:
 | `bootc-migrate-e2e-tests.yml` | The scenarios alternate from night to night. |
 | `windows-e2e-matrix.yml`, `windows-e2e-nightly.yml`, `windows-e2e-gui.yml` | They test image tags that move, and the scheduled cells differ from the default dispatch. |
 | `windows-e2e-own-kernel.yml`, `windows-e2e-stage1.yml` | They test an image tag that moves (`dakota:stable`). |
+| `windows-e2e-gui-games.yml` | It tests an image tag that moves (`yellowfin:gnome`). |
 | `iso-builder-ci.yml`, `iso-builder-catalog-refresh.yml`, `bootc-migrate-catalog.yml`, `bootc-migrate-upstream-drift-canary.yml`, `catalog-intake.yml`, `govulncheck.yml`, `fork-sync.yml` | They check registries, advisories or other repositories. |
 | `auto-release.yml`, `iso-builder-ci-reaper.yml`, `iso-builder-strict-runs.yml`, `screenshots.yml`, `windows-soak-ledger.yml` | They act on the state of runs and releases. |
 
