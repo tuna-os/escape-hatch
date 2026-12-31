@@ -629,6 +629,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf socat xorriso
           sudo modprobe vhost_vsock
+          # udev can reset the mode after the install, so let it finish first.
+          sudo udevadm settle
           sudo chmod 666 /dev/kvm /dev/vhost-vsock
 
       - name: free disk and choose the folders

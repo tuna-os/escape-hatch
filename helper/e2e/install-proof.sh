@@ -113,7 +113,8 @@ why_no_live() {
 
 boot live stick
 wait_guest 900 live || { why_no_live; echo "::error::$listing: the stick gave no live system"; exit 1; }
-as_user() { guest systemd-run --user -M liveuser@ --quiet "$@"; }
+# ssh joins its words into one line for the shell there, so quote each one.
+as_user() { guest "$(printf '%q ' systemd-run --user -M liveuser@ --quiet "$@")"; }
 end=$((SECONDS + 600))
 until as_user --wait true 2>/dev/null; do
   [ "$SECONDS" -lt "$end" ] || { echo "::error::no desktop session for liveuser"; exit 1; }
