@@ -184,7 +184,8 @@ public sealed partial class MediaWriterView : UserControl
             : HoldsFocus(WriterStickStep) || HoldsFocus(WriterSystemList) || HoldsFocus(WriterThisComputerArea);
         pageOpen = picked is not null;
         var others = picked is null ? Visibility.Visible : Visibility.Collapsed;
-        WriterHeading.Visibility = others;
+        // The title is shared by every screen of the writer.
+        WriterHeading.Visibility = model.PageShown ? Visibility.Collapsed : Visibility.Visible;
         WriterStickStep.Visibility = others;
         WriterSystemList.Visibility = others;
         WriterThisComputerArea.Visibility = others;

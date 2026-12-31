@@ -39,6 +39,8 @@ public sealed class MediaWriterFlow
     private bool pageFromLink;
     // A link passed before the list arrived; its page opens with the list.
     private string? waitingPage;
+    // The running link check is to open its page when it passes.
+    private bool pageWanted;
     private readonly string bootablesRefusal;
     private readonly string systemsRefusal;
     private bool loadingCatalog;
@@ -86,6 +88,8 @@ public sealed class MediaWriterFlow
     // The system whose page is open, or null for the list.
     public Listing? PickedListing { get; private set; }
     public bool CheckingListing => CheckingLink && checkingPicked;
+    // The system page is on screen, in place of the rest of the writer.
+    public bool PageShown => Screen == WriterScreen.Choose && PickedListing is not null;
     // Why the open system could not be used; "" otherwise.
     public string ListingProblem { get; private set; } = "";
     public string ProgressTitle { get; private set; } = "";
@@ -329,6 +333,7 @@ public sealed class MediaWriterFlow
         bootablesCheck = cancel;
         CheckingLink = true;
         checkingPicked = picked;
+        pageWanted = !picked;
         ListingProblem = "";
         LinkRefused = false;
         LinkMessage = picked ? MediaWriterText.CheckingSignature : $"Checking the Bootables listing {listing}…";
@@ -365,7 +370,7 @@ public sealed class MediaWriterFlow
         // The system page stands alone: a pass from it goes back to the stick
         // step, with the system selected.
         if (picked) ClosePage();
-        else
+        else if (pageWanted)
         {
             if (Listings.Count == 0) waitingPage = listing;
             else OpenLinkPage(listing);
@@ -486,6 +491,10 @@ public sealed class MediaWriterFlow
     {
         if (!CanContinue) return;
         DropListingCheck();
+        // Continue is a newer choice than a link's page still to come. The
+        // link's system is selected all the same.
+        pageWanted = false;
+        waitingPage = null;
         Screen = WriterScreen.Confirm;
         Raise();
     }

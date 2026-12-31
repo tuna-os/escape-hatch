@@ -407,6 +407,59 @@ public sealed class MediaWriterListingTests : IDisposable
         Assert.Null(flow.PickedListing);
     }
 
+    // Continue is a newer choice than a link's page that has not opened yet,
+    // whether the page waits for the list or for the link's check.
+    [Theory]
+    [InlineData("check", false)]
+    [InlineData("check", true)]
+    [InlineData("list", false)]
+    [InlineData("list", true)]
+    public async Task APageStillToComeDoesNotOpenAfterContinue(string first, bool back)
+    {
+        var (flow, load, release) = await LinkedBeforeTheList(first);
+        // The check has not answered yet when the list is read first.
+        if (first == "list")
+            while (flow.Drives.Count == 0) await Task.Delay(10);
+        flow.SelectDrive("usb-1");
+        flow.Continue();
+        Assert.Equal(WriterScreen.Confirm, flow.Screen);
+        if (back) flow.Back();
+        release.SetResult();
+        await load;
+        await flow.LinkCheck;
+        Assert.Null(flow.PickedListing);
+        Assert.Equal("bootables:ublue-os/bazzite", flow.SelectedImage!.TargetId);
+    }
+
+    // A link that comes after Continue is the newer choice.
+    [Fact]
+    public async Task ALinkAfterContinueStillOpensItsPage()
+    {
+        var flow = Flow(Helper());
+        await flow.LoadAsync();
+        flow.SelectDrive("usb-1");
+        flow.Continue();
+        flow.OpenLink(LaunchLink.Parse(BazziteLink));
+        await flow.LinkCheck;
+        Assert.Equal(WriterScreen.Choose, flow.Screen);
+        Assert.True(flow.PageShown);
+    }
+
+    // The writer's title is shared by all its screens, so a page hides it only
+    // while the page itself is on screen.
+    [Fact]
+    public async Task ThePageIsShownOnlyOnTheChoiceStep()
+    {
+        var flow = Flow(Helper());
+        await flow.LoadAsync();
+        flow.SelectDrive("usb-1");
+        Assert.False(flow.PageShown);
+        flow.SelectListing("ublue-os/bluefin");
+        Assert.True(flow.PageShown);
+        flow.Continue();
+        Assert.False(flow.PageShown);
+    }
+
     // Holds back the answer that is not `first` until `release` is set.
     private async Task<(MediaWriterFlow, Task, TaskCompletionSource)> LinkedBeforeTheList(string first)
     {

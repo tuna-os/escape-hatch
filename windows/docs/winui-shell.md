@@ -294,7 +294,9 @@ versions. The page stands alone, as on the Mac: the stick step, the list and
 **For This Computer** are hidden while it is open, and link and refusal messages
 stay. **Back** returns to the row. When **Continue** passes the signature check,
 the page closes, with the system selected as the installer image. A failed check
-keeps the page open. A USB stick offer also closes it. The page has the content and words of the Mac page: the project, the
+keeps the page open. A USB stick offer also closes it. A `bootables` link's
+page still to come does not open after **Continue** on the stick step.
+The page has the content and words of the Mac page: the project, the
 logo, the name, the summary, **For a Different Computer**, the tag, the version,
 the computer type, the desktop, the base, the variant note and the link to the
 screenshots. The computer type is always **Intel or AMD PC** (#946). The
