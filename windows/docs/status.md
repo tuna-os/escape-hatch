@@ -223,18 +223,55 @@ uptime:
 | Display | `card0-Virtual-1` connected; enabled in the first 5 blocks, then disabled |
 | Journal | GNOME Shell 50.0 runs; the excerpts hold no missing-schema error and no core dump, unlike run `52946361459` |
 
-So the prepared disk reaches a login screen. This is a hidden VM
-(`-display none`) on a hosted runner, not a window on Windows. A desktop is
-still unproven. The black pictures come after the greeter went idle, so the
-screen blanking is the likely cause.
+So in that run the prepared disk reaches a login screen, in a hidden VM
+(`-display none`) on a hosted runner. The black pictures come after the greeter
+went idle, so the screen blanking is the likely cause.
 
-The fixture now checks whether a file stays on the disk. In the first boot, a
+The fixture also checks whether a file stays on the disk. In the first boot, a
 fixture unit writes a marker file, runs `sync` and turns on automatic login for
 the fixture account. The test then asks the guest to shut down, and stops QEMU
 if it does not. A second boot of the same disk reports on the serial log whether
-the marker is there, and the receipt records it. The check is report only, and
-it does not prove that the file is there after a direct start. The marker check,
-the shutdown, the second boot and the automatic login are not run.
+the marker is there.
+
+Run `52976300802` (attempt 1, head `0377ad87`) is the first run of this check.
+Its job passed:
+
+| Observable | Result |
+|---|---|
+| Preparation | `passed`, 774 seconds; detail empty |
+| First boot | `captured`, 600 seconds; marker `written`; shutdown `clean` |
+| Second boot | `captured`, 300 seconds; marker `present`; shutdown `clean` |
+| Pictures | first boot 20, of which 7 are distinct files; second boot 10, of which 6 are distinct; all 1280x800; 12 distinct in total |
+| First picture of each boot | one and the same file: the boot splash with the Yellowfin logo |
+| First boot, pictures 2 to 11 | the GNOME desktop of the fixture session, in the overview: top bar, search field, wallpaper and dock. The dock holds more apps from picture 6 |
+| First boot, pictures 12 to 20 | one and the same file, all black |
+| Second boot, pictures 2 to 10 | the same desktop overview; none is black |
+| QEMU stderr | empty for the preparation and both boots |
+
+The serial logs hold 8 `WOOTC_DIAG` blocks in the first boot (79 to 503 seconds
+of guest uptime) and 4 in the second (74 to 256 seconds):
+
+| Observable | First boot | Second boot |
+|---|---|---|
+| System state | `starting` in blocks 1 and 2, then `running` | `running` |
+| `graphical.target` | inactive in blocks 1 and 2, then active | active |
+| Display manager (gdm) | active | active |
+| Pending jobs | 7 in blocks 1 and 2, with `flatpak-preinstall.service` running; then none | none |
+| Failed system units | none | none |
+| Sessions | the fixture account only; idle from block 6 | the fixture account only; not idle |
+| Display | connected; enabled in blocks 1 to 5, then disabled | connected and enabled |
+| Journal | GNOME Shell 50.0 runs; the excerpts hold no core dump or missing-schema abort; one extension, `custom-command-list`, cannot open its schema | the same |
+
+So the prepared disk reaches a desktop in a hidden VM on a hosted runner, and a
+file of the first boot is there in a second boot of the same disk. A window on
+Windows is unproven. This run does not test a direct start of the disk, so that
+stays unproven too.
+
+The job now boots the same disk a third time, for 3 minutes, with the display
+that the app uses for its window. It takes pictures of the Windows screen and
+records in the receipt whether QEMU opened a visible window, and why not if it
+did not. The result is report only. The app starts QEMU with `HideWindow`; the
+effect of that on the window is not known. This third boot is not run.
 
 In run `52884018335`, that job stopped with a harness error: QEMU exited before
 the guest started. The helper's arguments used `-drive serial=`, which QEMU no
