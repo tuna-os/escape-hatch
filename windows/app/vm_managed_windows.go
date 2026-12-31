@@ -165,7 +165,7 @@ func vmDesktopCommand(cap VMCapability, disk, display string, extra ...string) (
 	cmd := exec.Command(cap.QEMUPath, append(desktop.args(), extra...)...)
 	cmd.Dir = filepath.Dir(cap.QEMUPath)
 	cmd.Env = vmProcessEnvironment(cmd.Dir, previewDir())
-	cmd.SysProcAttr = vmProcessAttributes()
+	cmd.SysProcAttr = vmDesktopProcessAttributes()
 	return cmd, nil
 }
 

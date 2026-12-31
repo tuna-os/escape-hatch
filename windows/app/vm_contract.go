@@ -69,6 +69,29 @@ func vmDiskDrive(path string) string {
 // vmDesktopDisplay is the window that shows the desktop on Windows.
 const vmDesktopDisplay = "gtk,window-close=off,show-menubar=off"
 
+// Windows process creation flags for QEMU (CREATE_SUSPENDED, CREATE_NO_WINDOW).
+const (
+	vmCreateSuspended = 0x00000004
+	vmCreateNoWindow  = 0x08000000
+)
+
+// vmStartup is how Windows starts a QEMU process.
+type vmStartup struct {
+	HideWindow    bool
+	CreationFlags uint32
+}
+
+// vmHelperStartup is for a QEMU that must show nothing.
+func vmHelperStartup() vmStartup {
+	return vmStartup{HideWindow: true, CreationFlags: vmCreateSuspended}
+}
+
+// vmDesktopStartup is for the QEMU that opens the desktop window.
+// CREATE_NO_WINDOW keeps a console window away and does not hide the GTK one.
+func vmDesktopStartup() vmStartup {
+	return vmStartup{CreationFlags: vmCreateSuspended | vmCreateNoWindow}
+}
+
 // vmDesktop is one boot of the installed disk. The app and the CI boot of a
 // prepared disk (#953) both build QEMU's arguments from it.
 type vmDesktop struct {
