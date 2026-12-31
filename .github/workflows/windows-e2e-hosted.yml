@@ -99,8 +99,10 @@ on:
       # its 80G C:, which cannot hold the room beside root.disk.
       replace_windows: { type: boolean, default: false }
       remove_windows: { type: boolean, default: false }
-      # none | cancel (#949): with remove_windows, first start the removal
-      # without a confirmation and check that nothing changed.
+      # none | cancel | power-loss (#949): with remove_windows. cancel: first
+      # start the removal without a confirmation and check that nothing
+      # changed. power-loss: hard-reset the VM during the confirmed removal,
+      # before Windows is deleted, and check that both systems start.
       interrupt_removal: { type: string, default: 'none' }
       # Let the first MokManager countdown run out (#286): GRUB refuses the
       # kernel and starts Windows, Continue writes the key request again,

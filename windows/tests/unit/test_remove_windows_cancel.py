@@ -69,7 +69,7 @@ class CancelledRemovalTests(unittest.TestCase):
         nightly = (WORKFLOWS / 'windows-e2e-nightly.yml').read_text()
         hosted = (WORKFLOWS / 'windows-e2e-hosted.yml').read_text()
         self.assertIn('interrupt_removal: ${{ github.event.inputs.interrupt_removal || \'none\' }}', nightly)
-        self.assertIn('options: [none, cancel]', nightly)
+        self.assertIn('options: [none, cancel, power-loss]', nightly)
         self.assertIn('WOOTC_E2E_INTERRUPT_REMOVAL: ${{ inputs.interrupt_removal }}', hosted)
         run = (E2E / 'run-e2e.sh').read_text()
         self.assertIn('INTERRUPT_REMOVAL="${WOOTC_E2E_INTERRUPT_REMOVAL:-none}"', run)
@@ -80,7 +80,8 @@ class CancelledRemovalTests(unittest.TestCase):
         start = source.index('case "$INTERRUPT_REMOVAL" in')
         block = source[start:source.index('\nesac\n', start) + 6]
         for value, remove, code in (('none', 'false', 0), ('cancel', 'true', 0),
-                                    ('cancel', 'false', 2), ('powerloss', 'true', 2)):
+                                    ('cancel', 'false', 2), ('powerloss', 'true', 2),
+                                    ('power-loss', 'true', 0), ('power-loss', 'false', 2)):
             got = subprocess.run(['bash', '-c', block], capture_output=True,
                                  env=dict(os.environ, INTERRUPT_REMOVAL=value, REMOVE_WINDOWS=remove))
             self.assertEqual(got.returncode, code, (value, remove))
