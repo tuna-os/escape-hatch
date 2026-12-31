@@ -267,11 +267,40 @@ file of the first boot is there in a second boot of the same disk. A window on
 Windows is unproven. This run does not test a direct start of the disk, so that
 stays unproven too.
 
-The job now boots the same disk a third time, for 3 minutes, with the display
+The job then boots the same disk a third time, for 3 minutes, with the display
 that the app uses for its window. It takes pictures of the Windows screen and
 records in the receipt whether QEMU opened a visible window, and why not if it
-did not. The result is report only. The app starts QEMU with `HideWindow`; the
-effect of that on the window is not known. This third boot is not run.
+did not. The result is report only.
+
+Run `52988004835` (attempt 1, head `296df430`) is the first run of the third
+boot. Its job passed, but **no window opened**:
+
+| Observable | Result |
+|---|---|
+| `window_outcome` | `not opened` |
+| `window_detail` | `no visible window of the QEMU process; 12 hidden windows` |
+| Screen capture error | none; 6 pictures of the Windows screen, 1024x768, of which 4 are distinct files |
+| What the screen pictures show | the Windows Server 2025 desktop of the runner with the runner's own terminal window; no QEMU window |
+| Elapsed time and stop | 180 seconds; shutdown `clean` |
+| Guest pictures | 6, of which 4 are distinct: the boot splash, then the GNOME desktop overview; none is black |
+| QEMU stderr | empty |
+
+The other boots of that run:
+
+| Observable | Result |
+|---|---|
+| Preparation | `passed`, 751 seconds; detail empty; QEMU stderr `failed to get xsave state` twice |
+| First boot | `captured`, 600 seconds; marker `written`; shutdown `clean` |
+| Second boot | `captured`, 300 seconds; marker `present`; shutdown `clean` |
+| Pictures | first boot 20, of which 8 are distinct: splash, then the desktop overview in 2 to 11, black from 12; second boot 10, of which 6 are distinct: splash, then the desktop overview |
+| Guest state | the fixture account only; no core dump or missing-schema abort; `mcelog.service` failed in every block of all three boots, so systemd reports `degraded` |
+
+The app and the fixture build the desktop process with the same function, and it
+set `HideWindow`. Windows then hides the first window that a process shows. That
+is the likely cause of the hidden windows. The desktop launch no longer sets it.
+It sets `CREATE_NO_WINDOW`, so that QEMU opens no console window. The helper VM
+stays hidden. This change is not run on Windows, so a window on Windows is still
+unproven.
 
 In run `52884018335`, that job stopped with a harness error: QEMU exited before
 the guest started. The helper's arguments used `-drive serial=`, which QEMU no
