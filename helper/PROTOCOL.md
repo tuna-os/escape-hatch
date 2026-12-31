@@ -230,8 +230,8 @@ Error kinds with extra fields:
    event of a listing says it with the same field. `installer` is true only
    when the helper adds the installer to such an image. An app must call the
    result an installer only when the field is true. A false or missing field
-   means that the app must not (#1000). The Linux app reads the field; the
-   macOS and Windows apps do not call the result an installer.
+   means that the app must not (#1000). The Linux, macOS and Windows apps
+   read the field.
 
    `--bootables OWNER/ID` builds the image of a Bootables listing (item 8).
    The helper emits the `bootables` event, and then does the same steps as

@@ -285,6 +285,16 @@ final class WriteFlowControllerTests: XCTestCase {
         XCTAssertFalse(calls.contains { $0.hasPrefix("build") || $0.hasPrefix("write") })
     }
 
+    /// The listing picked in the app and the one from a link share this path.
+    func testTheHelpersInstallerFlagReachesTheSource() async {
+        for (value, installer) in [("true", true), ("false", false), ("", false)] {
+            let controller = makeController(["FAKE_HELPER_INSTALLER": value])
+            controller.open(link: URL(string: bazzite)!)
+            await waitUntil("step 2") { controller.state.step == .destination }
+            XCTAssertEqual(controller.state.source?.mayLackInstaller, !installer, value)
+        }
+    }
+
     func testRefusedBootablesListingSelectsNothingAndShowsTheHelpersReason() async {
         let controller = makeController(["FAKE_HELPER_FAIL": "check-image"])
         controller.open(link: URL(string: bazzite)!)

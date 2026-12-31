@@ -37,8 +37,9 @@ public sealed record HelperVersion(string Helper, string Engine, int Protocol) :
 // "keyless" or "key"; KeyPath is "" for keyless.
 public sealed record HelperSignature(string Image, string SignedBy, string Method, string KeyPath, string PlatformDigest) : HelperEvent;
 // check-image --bootables and build --bootables: the listing the signed
-// Bootables catalog offers, before its image is checked.
-public sealed record HelperBootables(string Listing, string Name, string Variant, string DisplayName, string Image, string Digest) : HelperEvent;
+// Bootables catalog offers, before its image is checked. Installer: the helper
+// puts one on the stick; false when the field is missing.
+public sealed record HelperBootables(string Listing, string Name, string Variant, string DisplayName, string Image, string Digest, bool Installer = false) : HelperEvent;
 // A system of the signed Bootables catalog that is not a bootc image: its
 // project's own installer goes on the stick. From is who serves that
 // installer; Bytes is about its size, 0 when unknown.
@@ -73,7 +74,7 @@ public static class HelperEventParser
                     Objects(root, "targets").Select(Target).Where(target => target.Id.Length != 0).ToArray(),
                     Objects(root, "withheld").Select(target => new WithheldTarget(Text(target, "id"), Text(target, "note"))).ToArray(), Text(root, "generatedAt")),
                 "signature" => new HelperSignature(Text(root, "image"), Text(root, "signedBy"), Text(root, "method"), Text(root, "keyPath"), Text(root, "platformDigest")),
-                "bootables" => new HelperBootables(Text(root, "listing"), Text(root, "name"), Text(root, "variant"), Text(root, "displayName"), Text(root, "image"), Text(root, "digest")),
+                "bootables" => new HelperBootables(Text(root, "listing"), Text(root, "name"), Text(root, "variant"), Text(root, "displayName"), Text(root, "image"), Text(root, "digest"), Flag(root, "installer")),
                 "system" => OtherSystem(root),
                 "systems" => new HelperSystems(Objects(root, "systems").Select(OtherSystem).Where(system => system.Id.Length != 0).ToArray()),
                 "version" => new HelperVersion(Text(root, "helper"), Text(root, "engine"), (int)Math.Clamp(Number(root, "protocol"), 0, int.MaxValue)),
