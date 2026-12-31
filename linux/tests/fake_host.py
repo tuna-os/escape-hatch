@@ -10,6 +10,7 @@ The app runs the real command lines (flatpak-spawn --host pkexec
                        package (bootc installed, nothing booted),
                        missing (no bootc on the host)
     FAKE_HOST_BOOTED   the booted image (default ghcr.io/ublue-os/bluefin:stable)
+    FAKE_HOST_STAGED   the image of a staged deployment (default none)
     FAKE_HOST_PKEXEC   ok (default) | dismiss
     FAKE_HOST_SOURCE   what bootc-rebase detects without a booted deployment:
                        unknown (default) | package (a Fedora/Ubuntu/Arch host)
@@ -23,6 +24,9 @@ The app runs the real command lines (flatpak-spawn --host pkexec
                        unnamed (a rollback entry, no source name),
                        composefs (changed from ostree to composefs),
                        composefs-staged (the same, before the restart)
+    FAKE_HOST_STATUS   how `bootc-rebase status` behaves: ok (default) | fail
+                       (exits 1) | boot-txn (an unfinished boot transaction on
+                       stderr) | boot-txn-settled (a complete one)
     FAKE_HOST_UNDO     ok (default) | fail
     FAKE_HOST_COMMIT   ok (default) | fail
     FAKE_HOST_DELAY    seconds between output lines (default 0)
@@ -101,10 +105,17 @@ def bootc(args):
         _say(sys.stderr, "ERROR Status: Initializing storage: This command must be executed as the root user")
         return 1
     image = os.environ.get("FAKE_HOST_BOOTED", DEFAULT_BOOTED)
+    def entry(ref):
+        return {"image": {"image": {"image": ref, "transport": "registry"}, "imageDigest": "sha256:" + "0" * 64}}
+
+    booted = entry(image)
+    if os.environ.get("FAKE_HOST_WAY_BACK") == "composefs":  # the new system runs
+        booted["composefs"] = {"verity": "0"}
+
+    staged = os.environ.get("FAKE_HOST_STAGED")
     print(json.dumps({
         "apiVersion": "org.containers.bootc/v1", "kind": "BootcHost",
-        "status": {"booted": {"image": {"image": {"image": image, "transport": "registry"},
-                                        "imageDigest": "sha256:" + "0" * 64}}},
+        "status": {"booted": booted, "staged": entry(staged) if staged else None},
     }))
     return 0
 
@@ -237,6 +248,14 @@ def _bootc_rebase(image, rest):
 
 
 def _status():
+    status = os.environ.get("FAKE_HOST_STATUS", "ok")
+    if status == "fail":
+        _say(sys.stderr, "Error: efibootmgr -v failed: no such image")
+        return 1
+    if status.startswith("boot-txn"):
+        classification = "complete" if status == "boot-txn-settled" else "in-progress"
+        _say(sys.stderr, f"[boot-txn] startup classification: {classification} "
+                         "(phase Committed, target ghcr.io/x/y:z)")
     mode = os.environ.get("FAKE_HOST_WAY_BACK", "none")
     _say(sys.stdout, "Migration status")
     if mode == "none":

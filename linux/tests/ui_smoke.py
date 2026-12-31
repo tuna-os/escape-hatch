@@ -29,6 +29,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(os.path.dirname(HERE))
 
 os.environ.setdefault("GSK_RENDERER", "cairo")
+# The app keeps "a move did not finish" here; an earlier walk must not count.
+os.environ["XDG_STATE_HOME"] = tempfile.mkdtemp(prefix="mw-smoke-state-")
 os.environ["FAKE_HELPER_DELAY"] = "0.1"
 os.environ["FAKE_HELPER_ISO_BYTES"] = str(8 * 1024 * 1024)
 os.environ["FAKE_HELPER_DIR"] = tempfile.mkdtemp(prefix="mw-smoke-drives-")
@@ -617,11 +619,24 @@ def scenario(app: Application, out: str):
     yield from to_confirm()
     shot("7-migrate-confirm")
 
+    # A failure before anything is installed: the old system still starts. It
+    # comes first: the app remembers a later one.
+    os.environ["FAKE_HOST_REBASE"] = "unsigned"
+    migrate.start_button.emit("clicked")
+    yield lambda: migrate.flow.step is MigrateStep.FAILED
+    assert strings.MIGRATE_OLD_SYSTEM_STARTS in migrate.flow.failure_text[1]
+    shot("7-migrate-failed-unchanged")
+    del os.environ["FAKE_HOST_REBASE"]
+    migrate.controller.back()
+    yield lambda: migrate.flow.step is MigrateStep.CHOOSE
+
+    yield from to_confirm()
     os.environ["FAKE_HOST_REBASE"] = "fail"
     migrate.start_button.emit("clicked")
     yield lambda: migrate.flow.step is MigrateStep.FAILED
     assert migrate.flow.error.endswith("No space left on device (os error 28)")
     assert migrate.failed_retry.get_visible()
+    assert strings.MIGRATE_OLD_SYSTEM_UNSURE in migrate.flow.failure_text[1]
     shot("7-migrate-failed")
     del os.environ["FAKE_HOST_REBASE"]
     migrate.controller.back()
@@ -724,6 +739,7 @@ def main() -> int:
                 "7-migrate-nvidia",
                 "7-migrate-incompatible",
                 "7-migrate-review", "7-migrate-review-details", "7-migrate-confirm", "7-migrate-failed",
+                "7-migrate-failed-unchanged",
                 "7-migrate-running", "7-migrate-running-details", "7-migrate-quit-confirm", "7-migrate-done",
                 "8-migrate-usb-only", "8-usb-preselected"}
     missing = expected - {os.path.splitext(f)[0] for f in os.listdir(out)}
