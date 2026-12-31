@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -18,9 +19,15 @@ func TestVMOwnedJobReapsChildOnClose(t *testing.T) {
 		time.Sleep(time.Minute)
 		os.Exit(0)
 	}
+	for name, attributes := range map[string]*syscall.SysProcAttr{"helper": vmProcessAttributes(), "desktop": vmDesktopProcessAttributes()} {
+		t.Run(name, func(t *testing.T) { testVMOwnedJobReapsChild(t, attributes) })
+	}
+}
+
+func testVMOwnedJobReapsChild(t *testing.T, attributes *syscall.SysProcAttr) {
 	cmd := exec.Command(os.Args[0], "-test.run=^TestVMOwnedJobReapsChildOnClose$")
 	cmd.Env = append(os.Environ(), "WOOTC_TEST_JOB_CHILD=1")
-	cmd.SysProcAttr = vmProcessAttributes()
+	cmd.SysProcAttr = attributes
 	output, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)

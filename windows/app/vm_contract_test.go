@@ -67,3 +67,23 @@ func TestVMDesktopArgs(t *testing.T) {
 		t.Fatalf("args = %q, want %q", got, want)
 	}
 }
+
+// HideWindow makes Windows hide the first window that a process shows, so the
+// desktop launch must not set it (#953). The helper stays hidden.
+func TestVMStartupShowsOnlyTheDesktopWindow(t *testing.T) {
+	desktop, helper := vmDesktopStartup(), vmHelperStartup()
+	if desktop.HideWindow {
+		t.Fatal("the desktop window is hidden")
+	}
+	if desktop.CreationFlags&vmCreateNoWindow == 0 {
+		t.Fatal("the desktop launch can open a console window")
+	}
+	if !helper.HideWindow {
+		t.Fatal("the helper is not hidden")
+	}
+	for _, s := range []vmStartup{desktop, helper} {
+		if s.CreationFlags&vmCreateSuspended == 0 {
+			t.Fatal("QEMU can run before its job owns it")
+		}
+	}
+}

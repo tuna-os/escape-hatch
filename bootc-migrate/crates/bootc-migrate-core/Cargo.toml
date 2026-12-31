@@ -30,6 +30,10 @@ rusqlite = { version = "0.44", features = ["bundled"] }
 composefs-oci = { version = "0.10", optional = true }
 tokio = { version = "1", features = ["rt"], optional = true }
 
+# Registry access. No `curl` program on the host or the target (#1114). TLS is
+# the vendored OpenSSL below, with the system CA store.
+ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default", "socks-proxy"] }
+
 # composefs uses OpenSSL. Build it from vendored sources on every target, so
 # that no binary depends on the host's libssl soname. A GNU build that links
 # the build host's libssl.so.3 does not start on Fedora 45, which has only
