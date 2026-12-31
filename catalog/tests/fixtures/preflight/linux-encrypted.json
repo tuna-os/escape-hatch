@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "platform": "linux",
+  "checks": [
+    {"id": "esp-space", "status": "pass"},
+    {"id": "disk-space", "status": "pass"},
+    {"id": "encryption", "status": "warn", "reason": "The disk is encrypted with LUKS and stays encrypted. Have the passphrase ready."},
+    {"id": "secure-boot", "status": "pass"},
+    {"id": "architecture", "status": "pass"},
+    {"id": "ram", "status": "pass"},
+    {"id": "network", "status": "pass"},
+    {"id": "wifi", "status": "unknown", "reason": "The known-issue data is not published yet.", "alternative": {"action": "usb-try", "text": "Start the system from a USB stick and try it first."}, "acknowledged": true},
+    {"id": "gpu", "status": "unknown", "reason": "The known-issue data is not published yet.", "alternative": {"action": "usb-try", "text": "Start the system from a USB stick and try it first."}, "acknowledged": true}
+  ],
+  "backup": {
+    "state": "confirmed",
+    "what": [
+      "Documents and photos"
+    ],
+    "where": "An external drive",
+    "verification": "Opened files from the copy"
+  },
+  "summary": {
+    "willChange": [
+      "The system image is replaced."
+    ],
+    "kept": [
+      "Your home folder"
+    ],
+    "goBack": [
+      "Choose the previous system in the boot menu."
+    ],
+    "powerLoss": "Fixture text: what a power loss does is unproven."
+  },
+  "verdict": "ready"
+}

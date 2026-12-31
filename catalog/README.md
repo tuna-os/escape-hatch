@@ -16,6 +16,8 @@ live here: the helper's `catalog` subcommand reads them from iso.tunaos.org.
 ## Contents
 
 - `schema/catalog.schema.json` — catalog shape.
+- `schema/preflight.v1.schema.json` — one preflight result, for every app
+  ([ADR 0003](../docs/adr/0003-unified-preflight.md)). No app writes it yet.
 - `catalog.json` — the catalog. Seeded from wootc's `app/data/images.json`,
   Bootsahi's `catalog.json` + `docs/harness-results.json`, and the published
   images of bootc-migrate `catalog/sources.json` at `8c9b551` (the `linux` blocks).
