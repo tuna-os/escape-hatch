@@ -44,7 +44,8 @@ case "$1" in
         [ -e "$FAKE/next" ] && echo had-bootnext >> "$FAKE/restarts" || echo no-bootnext >> "$FAKE/restarts"
         if [ -e "$FAKE/next" ]; then n=$(cat "$FAKE/next"); rm "$FAKE/next"; else n=$(cut -d, -f1 "$FAKE/order"); fi
         echo "$n" > "$FAKE/current"
-        echo second > "$FAKE/boot_id" ;;
+        echo second > "$FAKE/boot_id"
+        if [ -e "$FAKE/lost-at-reboot" ]; then touch "$FAKE/lost"; fi ;;
 esac
 '''
 
@@ -61,6 +62,7 @@ windows_booted() { [ "$(cat "$FAKE/current")" = 0000 ]; }
 qga_windows_probe() { windows_booted; }
 qga_call() {
     windows_booted && return 1
+    [ -e "$FAKE/lost" ] && return 1
     local script="${4//\/proc\/sys\/kernel\/random\/boot_id/$FAKE/boot_id}"
     "$2" "$3" "$script"
 }
@@ -104,6 +106,43 @@ class SwitchKeepCheck(unittest.TestCase):
 
     def next_boot(self):
         return (self.root / 'next').read_text().strip() if (self.root / 'next').exists() else None
+
+    def records(self, out, kind):
+        return [line for line in out.splitlines() if line.startswith(kind + ' ')]
+
+    def assert_only_infra(self, out):
+        self.assertEqual(self.records(out, 'FAIL'), [])
+        self.assertTrue(self.records(out, 'INFRA'), out)
+        self.assertIn('rc=1', out)
+
+    def test_an_agent_that_never_answers_is_not_a_product_failure(self):
+        self.put('lost', '')
+        out = self.check()
+        self.assertEqual(self.passes(out), [])
+        self.assert_only_infra(out)
+
+    def test_an_agent_lost_at_the_restart_is_not_a_product_failure(self):
+        self.put('lost-at-reboot', '')
+        out = self.check()
+        self.assertEqual(self.passes(out), ['switch-keep-default'])
+        self.assert_only_infra(out)
+
+    def test_a_guest_that_cannot_list_the_entries_to_arm_windows_is_not_a_product_failure(self):
+        self.put('efibootmgr', '#!/bin/sh\nexit 1\n')
+        self.assert_only_infra(self.check())
+
+    def test_a_refused_bootnext_is_a_product_failure(self):
+        self.put('efibootmgr', FAKE_EFIBOOTMGR.replace("args[0] == '-n':\n", "args[0] == '-n':\n    sys.exit(1)\n"))
+        out = self.check()
+        self.assertTrue(self.records(out, 'FAIL'), out)
+        self.assertIn('rc=1', out)
+
+    def test_a_unit_that_answers_but_never_finishes_is_a_product_failure(self):
+        self.put('unit', DONE.replace('=inactive', '=activating'))
+        out = self.check()
+        self.assertEqual(self.passes(out), [])
+        self.assertTrue(self.records(out, 'FAIL'), out)
+        self.assertEqual(self.records(out, 'INFRA'), [])
 
     def test_linux_first_and_windows_listed_passes_and_arms_windows(self):
         out = self.check()

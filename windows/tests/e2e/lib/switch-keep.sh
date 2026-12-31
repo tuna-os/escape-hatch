@@ -73,7 +73,8 @@ swk_observe() {
     grep -qx 'SWK_READ=complete' "$1"
 }
 
-# swk_unit_wait — 0 when wootc-keep-default ran and exited successfully.
+# swk_unit_wait — 0 when wootc-keep-default ran and exited successfully, 1
+# when the guest answered and it did not, 2 when the last read had no answer.
 swk_unit_wait() {
     local deadline out=""
     deadline=$(deadline_in "${WOOTC_E2E_SWITCH_KEEP_UNIT_SECS:-900}")
@@ -87,6 +88,7 @@ swk_unit_wait() {
         fi
         if printf '%s\n' "$out" | grep -qxE 'LoadState=not-found|ActiveState=failed' || past_deadline "$deadline"; then
             printf '%s\n' "$out" | sed 's/^/    unit: /'
+            printf '%s\n' "$out" | grep -q '^LoadState=' || return 2
             return 1
         fi
         sleep "${WOOTC_E2E_SWITCH_KEEP_POLL_SECS:-10}"
@@ -122,10 +124,12 @@ swk_default_check() {
     local first="$ARTIFACT_DIR/switch-keep-efibootmgr.txt"
     local armed="$ARTIFACT_DIR/switch-keep-before-restart.txt"
     local after="$ARTIFACT_DIR/switch-keep-after-restart.txt"
-    if ! swk_unit_wait; then
-        product_fail "Switch and keep: wootc-keep-default.service did not finish successfully"
-        return 0
-    fi
+    swk_unit_wait || rc=$?
+    case "$rc" in
+        0) ;;
+        2) infra_fail "Switch and keep: no answer about wootc-keep-default.service"; return 0 ;;
+        *) product_fail "Switch and keep: wootc-keep-default.service did not finish successfully"; return 0 ;;
+    esac
     swk_sh 'journalctl -b -u wootc-keep-default --no-pager | tail -20' | sed 's/^/    keep-default: /' || true
     if ! swk_observe "$first"; then
         infra_fail "Switch and keep: efibootmgr could not be read"
@@ -168,10 +172,17 @@ switch_keep_check() {
     swk_default_check "$1"
     # A restart that fell into Windows is already where the run goes next.
     if qga_windows_probe; then return 0; fi
+    local answer
+    # A refusal is an answer of its own: silence, or a list that could not be
+    # read, says nothing about the product.
     # shellcheck disable=SC2016  # expanded in the guest
-    if ! swk_sh 'n=$(efibootmgr -v | grep -iF '\''\efi\microsoft\boot\bootmgfw.efi'\'' | head -1 | cut -c5-8)
-[ -n "$n" ] && efibootmgr -n "$n" >/dev/null && echo bootnext=ok' | grep -qx 'bootnext=ok'; then
-        product_fail "Switch and keep: no firmware entry could start Windows"
-        return 1
-    fi
+    answer=$(swk_sh 'list=$(efibootmgr -v) || exit 1
+n=$(printf "%s\n" "$list" | grep -iF '\''\efi\microsoft\boot\bootmgfw.efi'\'' | head -1 | cut -c5-8)
+if [ -n "$n" ] && efibootmgr -n "$n" >/dev/null; then echo bootnext=ok; else echo bootnext=none; fi' || true)
+    case "$answer" in
+        bootnext=ok) return 0 ;;
+        bootnext=none) product_fail "Switch and keep: no firmware entry could start Windows" ;;
+        *) infra_fail "Switch and keep: no answer to the request to start Windows next" ;;
+    esac
+    return 1
 }
