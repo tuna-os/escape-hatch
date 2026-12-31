@@ -69,6 +69,8 @@ try {
     # MOK axis (#248): run-e2e.sh writes MokEnroll=1 from the catalog's
     # mokEnroll field, the same field the app reads for wootc.mok=enroll.
     if ($cfg.ContainsKey("MokEnroll") -and $cfg.MokEnroll -eq "1") { $setupArgs.MokEnroll = $true }
+    # run-e2e.sh writes SwitchKeep=1 for WOOTC_E2E_SWITCH_KEEP=1 (#948).
+    if ($cfg.ContainsKey("SwitchKeep") -and $cfg.SwitchKeep -eq "1") { $setupArgs.SwitchKeep = $true }
     if ($cfg.ContainsKey("Stage1Sha256") -and $cfg.Stage1Sha256) { $setupArgs.Stage1Sha256 = $cfg.Stage1Sha256 }
     if ($cfg.ContainsKey("RootDiskGiB") -and $cfg.RootDiskGiB) { $setupArgs.DiskSizeGB = [int]$cfg.RootDiskGiB }
     if ($cfg.ContainsKey("SetupAsset") -and $cfg.SetupAsset) {

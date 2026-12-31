@@ -29,7 +29,9 @@ public enum BuildSource: Equatable, Sendable {
     /// helper checked: `signedBy` is the repository that signed it, shown to
     /// the user and compared with the signer of the build. `platform` is the
     /// kind of computer the stick is for; nil from a link, which names none.
-    case bootables(listing: String, displayName: String, signedBy: String, platform: String? = nil)
+    /// `installer`: the helper says it puts an installer on the stick.
+    case bootables(listing: String, displayName: String, signedBy: String, platform: String? = nil,
+                   installer: Bool = false)
 
     /// A system that is not a bootc image: the project's own installer is
     /// downloaded, compared with the project's checksum and written.
@@ -40,10 +42,10 @@ public enum BuildSource: Equatable, Sendable {
         return false
     }
 
-    /// The helper adds no live overlay, so no installer, to an image that is
-    /// not in the catalog (helper/PROTOCOL.md, `build`).
+    /// An image that is not in the catalog has an installer only when the
+    /// helper says it adds one (`installer`, helper/PROTOCOL.md).
     public var mayLackInstaller: Bool {
-        if case .bootables = self { return true }
+        if case .bootables(_, _, _, _, let installer) = self { return !installer }
         return false
     }
 
@@ -97,7 +99,7 @@ public struct Job: Equatable, Sendable {
             return ["build", "--request", url.path, "--out", output]
         case .cell(_, let ref, _):
             return ["medium", "--cell", ref, "--out", output]
-        case .bootables(let listing, _, _, let platform):
+        case .bootables(let listing, _, _, let platform, _):
             return ["build", "--bootables", listing, "--out", output] + (platform.map { ["--platform", $0] } ?? [])
         case .system(let system):
             return ["system", "--id", system.id, "--out", output]
@@ -180,7 +182,8 @@ public enum FlowAction: Equatable, Sendable {
     case dismissLinkError
     /// A Bootables link whose listing and image signature the helper checked
     /// (`FlowController.open(bootables:)`): opens step 2 like a target link.
-    case openBootables(listing: String, displayName: String, signedBy: String, platform: String? = nil)
+    case openBootables(listing: String, displayName: String, signedBy: String, platform: String? = nil,
+                       installer: Bool = false)
     /// A system from the list on step 1 or from a link, as the helper read
     /// it from the signed Bootables catalog: opens step 2 like a target link.
     case openSystem(OtherSystem)
@@ -402,7 +405,7 @@ public struct FlowState: Equatable, Sendable {
     public var brand: Listing? {
         let picked = step == .choose ? nil : job?.source ?? source
         switch picked {
-        case .bootables(let listing, _, _, _)?:
+        case .bootables(let listing, _, _, _, _)?:
             return listings.first { $0.id == listing }
         case .target(let target)?, .cell(let target, _, _)?:
             return listings.first { $0.id == "tuna-os/\(target.base)-\(target.desktop)" }
@@ -446,7 +449,7 @@ public struct FlowState: Equatable, Sendable {
         case .target(let t):
             let arch = t.platform.split(separator: "/").dropFirst().first.map(String.init) ?? "amd64"
             return "tunaos-\(t.base)-\(t.desktop)-\(arch).iso"
-        case .bootables(let listing, _, _, let platform):
+        case .bootables(let listing, _, _, let platform, _):
             let arm = platform == "linux/arm64" ? "-arm64" : ""
             return "bootables-\(listing.replacingOccurrences(of: "/", with: "-"))\(arm).iso"
         case .system(let system):
@@ -627,7 +630,7 @@ public struct FlowState: Equatable, Sendable {
             notice = nil
             step = .destination
 
-        case .openBootables(let listing, let displayName, let signedBy, let platform):
+        case .openBootables(let listing, let displayName, let signedBy, let platform, let installer):
             // Like a target link: select, open step 2, never start a job.
             guard step != .progress else {
                 linkError = Strings.linkBusy
@@ -635,7 +638,8 @@ public struct FlowState: Equatable, Sendable {
             }
             selectedListing = listing
             listingChoice = platform
-            request = .bootables(listing: listing, displayName: displayName, signedBy: signedBy, platform: platform)
+            request = .bootables(listing: listing, displayName: displayName, signedBy: signedBy, platform: platform,
+                                 installer: installer)
             pendingErase = nil
             outcome = nil
             job = nil

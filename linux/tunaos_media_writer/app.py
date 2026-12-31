@@ -124,7 +124,7 @@ class Application(Adw.Application):
         self.controller = Controller(flow, argv, udisks, work_dir(), self.base_url)
         self.modes = Modes(rules, flow.turned_off)
         self.migrate_flow = MigrateFlow(rules=rules)
-        self.migrate_controller = MigrateController(self.migrate_flow, Host())
+        self.migrate_controller = MigrateController(self.migrate_flow, Host(), helper_argv=argv)
         self.window = MainWindow(self, flow, self.controller, self.modes, self.migrate_flow, self.migrate_controller)
         self.router = Router(rules, flow, self.controller, self.modes, self.migrate_flow, self.migrate_controller)
         self.window.present()

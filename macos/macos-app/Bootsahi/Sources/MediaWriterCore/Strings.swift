@@ -326,7 +326,7 @@ public struct MediumText: Equatable, Sendable {
         failed: String(localized: "Could not make the installer"),
         note: "")
 
-    /// A Bootables listing: the helper adds no installer.
+    /// A Bootables listing for which the helper reports no installer.
     public static let tryOnly = MediumText(
         save: String(localized: "Save the System as a File…"),
         savePanel: String(localized: "Save the system file"),

@@ -29,6 +29,8 @@ public static class MigrateFlow
     public const string Back = "Back";
     public const string CheckAgain = "Check again";
     public const string Stable = "Stable";
+    // The tag of a system that its own project calls a preview.
+    public const string Preview = "Preview";
     public const string NotTested = SwitchStrings.NotTested;
     // "Show untested systems" (#313): the switch above the list, and what it says
     // once it is on, and under each untested system.
@@ -147,7 +149,7 @@ public static class MigrateFlow
     // "TunaOS GNOME (Fedora base)", or "Bluefin". The code name is never part of it.
     public static string ImageTitle(ConfigurationImage image)
     {
-        if (!IsTunaOS(image)) return image.Name;
+        if (!IsTunaOS(image)) return image.ListedName.Length != 0 ? image.ListedName : image.Name;
         string title = $"TunaOS {(image.DesktopName.Length == 0 ? image.Name : image.DesktopName)}";
         return image.Distinguisher.Length == 0 ? title : $"{title} ({image.Distinguisher} base)";
     }
@@ -172,7 +174,7 @@ public static class MigrateFlow
 
     // The accessible name of one entry in the list of systems.
     public static string ImageName(ConfigurationImage image) =>
-        $"{ImageTitle(image)}, {ImageDetail(image)}" + (image.Experimental ? $". {ExperimentalNote}" : image.Admitted ? "" : $". {image.AdmissionBlockedReason}");
+        $"{ImageTitle(image)}, {ImageDetail(image)}" + (image.Preview ? $", {Preview}" : "") + (image.Experimental ? $". {ExperimentalNote}" : image.Admitted ? "" : $". {image.AdmissionBlockedReason}");
 
     // Why Next is not available on the system page, or "".
     public static string SystemProblem(ConsumerConfiguration model) =>

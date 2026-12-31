@@ -40,6 +40,15 @@ final class WriteFlowStateTests: XCTestCase {
         XCTAssertEqual(listing.mediumText, .tryOnly)
     }
 
+    func testAListingIsAnInstallerOnlyWhenTheHelperSaysSo() {
+        for installer in [true, false] {
+            var state = FlowState()
+            state.reduce(.openBootables(listing: "a/bb", displayName: "B", signedBy: "a/bb", installer: installer))
+            XCTAssertEqual(state.source?.mayLackInstaller, !installer)
+            XCTAssertEqual(state.source?.mediumText, installer ? .installer : .tryOnly)
+        }
+    }
+
     private func loaded() throws -> FlowState {
         var state = FlowState()
         XCTAssertEqual(state.reduce(.reloadCatalog), .loadCatalog)

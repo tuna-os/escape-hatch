@@ -27,10 +27,11 @@ import enum
 import json
 import os
 import re
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, replace
 from typing import Callable
 
-from . import strings
+from . import logos, protocol, strings
 from .policy import Policy
 from .rules import CATALOG_PATH, Rules
 
@@ -175,6 +176,8 @@ class Offer:
     logo_dark: str = ""  # for a dark background, when the logo is dark itself
     color: str = ""  # the brand colour, "#rrggbb"
     listing: str = ""  # the Bootables OWNER/ID; works where the id does
+    display_name: str = ""  # the Bootables name, see with_listed()
+    preview: bool = False  # its own project calls it a preview
 
     @property
     def repo(self) -> str:
@@ -192,7 +195,7 @@ class Offer:
         base)" for a TunaOS image, the product name ("Bluefin") for any
         other. The code name is never part of it."""
         if not self.tunaos:
-            return self.name
+            return self.display_name or self.name
         desktop = self.desktop_name or self.name
         if self.distinguisher:
             return strings.OFFER_TITLE_TUNAOS_DISTINCT.format(desktop=desktop, base=self.distinguisher)
@@ -281,6 +284,34 @@ def load_offers(path: str = CATALOG_PATH) -> list[Offer]:
             listing=str(entry.get("listing", "")),
         ))
     return offers
+
+
+def with_listed(offers: list[Offer], listed: dict[str, protocol.Listed]) -> list[Offer]:
+    """The offers with the name, look and Preview mark of their Bootables
+    listings (by entry id). Only display data changes. An empty field, or a
+    logo or colour that logos.py refuses, keeps the bundled one. Offers that
+    would get the same title keep their catalog names."""
+    result = []
+    for offer in offers:
+        new = listed.get(offer.id)
+        if new is not None:
+            offer = replace(
+                offer,
+                logo=logos.safe_link(new.logo) or offer.logo,
+                logo_dark=logos.safe_link(new.logo_dark) or offer.logo_dark,
+                color=new.color if logos.parse_color(new.color) else offer.color,
+                display_name="" if offer.tunaos else new.display_name,
+                preview=new.preview,
+            )
+        result.append(offer)
+    # A name that falls back can meet another listed name, so look again.
+    while True:
+        titles = Counter(offer.title for offer in result)
+        clashes = [i for i, offer in enumerate(result) if offer.display_name and titles[offer.title] > 1]
+        if not clashes:
+            return result
+        for i in clashes:
+            result[i] = replace(result[i], display_name="")
 
 
 # An OCI ref, split for matching: registry host, /org/name path, and the
@@ -501,6 +532,8 @@ class MigrateFlow:
         self.host_kind = HostKind.BOOTC
         self.booted: str = ""
         self.offers: list[Offer] = []
+        self._bundled_offers: list[Offer] = []  # offers, without the listings
+        self._listed: dict[str, protocol.Listed] = {}  # see set_listed()
         self.selected: Offer | None = None
         self.scan: ScanResult | None = None
         self.plan: PlanResult | None = None
@@ -742,11 +775,34 @@ class MigrateFlow:
         else:
             self.host_kind = HostKind.PACKAGE if booted is None else HostKind.BOOTC
             self.booted = booted or ""
-            self.offers = offers
+            self.offers = self._bundled_offers = offers
+            self._apply_listed()
             self.way_back_to = way_back if booted is not None else None
             self.step = MigrateStep.CHOOSE
         self._changed()
         self._resolve_link()
+
+    def set_listed(self, listed: dict[str, protocol.Listed]) -> None:
+        """The Bootables listings arrived (the helper's `moves`). The list
+        takes them at once; a check or a move in progress keeps the names it
+        started with, until the list shows again."""
+        self._listed = listed
+        if self.step is MigrateStep.CHOOSE:
+            self._apply_listed()
+            self._changed()
+
+    def _apply_listed(self) -> None:
+        if not self._listed:
+            return
+        self.offers = with_listed(self._bundled_offers, self._listed)
+        self.linked_offer = self._current(self.linked_offer)
+        self.usb_only_offer = self._current(self.usb_only_offer)
+
+    def _current(self, offer: Offer | None) -> Offer | None:
+        """The offer in the list now with the id of this one."""
+        if offer is None:
+            return None
+        return next((o for o in self.offers if o.id == offer.id), offer)
 
     def set_link(self, image: str, switch: str = "keep") -> None:
         """A migrate link arrived: remember it; resolve once the offers
@@ -827,6 +883,7 @@ class MigrateFlow:
         if refused:
             self.notify(refused)
             return False
+        offer = self._current(offer)
         if self.linked_offer is None or offer.id != self.linked_offer.id:
             self.clear_link()
         self.usb_only_offer = None
@@ -967,4 +1024,5 @@ class MigrateFlow:
             self.step = MigrateStep.REVIEW
         else:
             self.step = MigrateStep.CHOOSE
+            self._apply_listed()
         self._changed()

@@ -24,12 +24,15 @@
 # The test disk then gets a GRUB built from a copy of grub.cfg that adds
 # bootsahi.backend=bootc.
 #
+# FILESYSTEM is the one that the config asks for on TUNAROOT.
+#
 # Needs root (losetup, mkfs), KVM, qemu-system-x86_64, OVMF, grub-efi-amd64-bin,
 # dosfstools, exfatprogs, gdisk, python3.
 #
 # Usage: sudo ./scripts/test-bootstrap-x86_64-boot.sh BOOTSTRAP_DIR WORK_DIR
 # Env:
 #   IMAGE           target image (default ghcr.io/tuna-os/yellowfin:gnome)
+#   FILESYSTEM      root filesystem: ext4 (default) or btrfs
 #   INSTALL_TIMEOUT seconds for the install (default 3600)
 #   BOOT_TIMEOUT    seconds for the installed system's guest agent (default 900)
 #   ACCEL           kvm (default) or tcg, for a host with no /dev/kvm (slow)
@@ -46,6 +49,7 @@ IMAGE="${IMAGE:-ghcr.io/tuna-os/yellowfin:gnome}"
 INSTALL_TIMEOUT="${INSTALL_TIMEOUT:-3600}"
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-900}"
 BACKEND="${BOOTSAHI_INSTALL_BACKEND:-fisherman}"
+FILESYSTEM="${FILESYSTEM:-ext4}"
 DISK="$WORK/mac-disk.img"
 SERIAL="$WORK/serial.log"
 QGA_SOCK="$WORK/qga.sock"
@@ -61,6 +65,10 @@ done
 case "$BACKEND" in
 fisherman | bootc) ;;
 *) echo "unknown BOOTSAHI_INSTALL_BACKEND '$BACKEND' (use fisherman or bootc)" >&2; exit 1 ;;
+esac
+case "$FILESYSTEM" in
+ext4 | btrfs) ;;
+*) echo "unknown FILESYSTEM '$FILESYSTEM' (use ext4 or btrfs)" >&2; exit 1 ;;
 esac
 mkdir -p "$WORK"
 LOOP=""
@@ -131,8 +139,9 @@ if [ "$BACKEND" = bootc ]; then
 		"boot/grub/grub.cfg=$WORK/grub.cfg"
 fi
 jq -n --arg img "$IMAGE" --arg id "$identity" --arg iss "$issuer" \
+	--arg fs "$FILESYSTEM" \
 	--arg pw "$(openssl passwd -6 escape-hatch-e2e)" '{
-	targetImgref: $img, filesystem: "ext4", hostname: "intel-mac-e2e",
+	targetImgref: $img, filesystem: $fs, hostname: "intel-mac-e2e",
 	encryption: {type: "none"},
 	user: {username: "tuna", fullname: "Tuna E2E", password: $pw, groups: ["wheel"]},
 	cosignIdentity: $id, cosignIssuer: $iss}' >"$WORK/mnt/bootsahi/install-config.json"
@@ -328,10 +337,13 @@ check "the installed loader is on TUNAESP" "yes" \
 umount "$WORK/esp-view" 2>/dev/null
 # The wootc migration helpers and the app catalog in the installed system's
 # /var (D16 and D13 on #141). Read from the disk: the confined guest agent may
-# not read /var/usrlocal. QEMU was killed, so an XFS root needs norecovery.
+# not read /var/usrlocal. QEMU was killed, so an XFS or btrfs root may need no log replay.
+check "TUNAROOT is $FILESYSTEM" "$FILESYSTEM" "$(blkid -p -s TYPE -o value "${LOOP}p5")"
 mkdir -p "$WORK/root-view"
+# btrfs calls the no-replay option rescue=nologreplay.
 mount -o ro "${LOOP}p5" "$WORK/root-view" 2>/dev/null ||
-	mount -o ro,norecovery "${LOOP}p5" "$WORK/root-view" 2>/dev/null || true
+	mount -o ro,norecovery "${LOOP}p5" "$WORK/root-view" 2>/dev/null ||
+	mount -o ro,rescue=nologreplay "${LOOP}p5" "$WORK/root-view" 2>/dev/null || true
 check "no install scratch directory is left on TUNAROOT" "no" \
 	"$([ -e "$WORK/root-view/.bootsahi-scratch" ] && echo yes || echo no)"
 helpers=no catalog=no
