@@ -113,6 +113,11 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         ExperimentalWarning.Title = MigrateFlow.ExperimentalWarningTitle;
         ExperimentalWarning.Message = MigrateFlow.ExperimentalWarning;
         AccountIntro.Text = MigrateFlow.AccountIntro;
+        SwitchModeTry.Content = SwitchStrings.TryName;
+        AutomationProperties.SetName(SwitchModeTry, SwitchStrings.TryName);
+        SwitchModeKeep.Content = SwitchStrings.KeepName;
+        AutomationProperties.SetName(SwitchModeKeep, SwitchStrings.KeepName);
+        SwitchModeChoice.SelectedIndex = 0;
         LinuxReplaceWindows.Content = MigrateFlow.ReplaceWindowsChoice;
         AutomationProperties.SetName(LinuxReplaceWindows, MigrateFlow.ReplaceWindowsChoice);
         LinuxReplaceWindowsDetail.Text = MigrateFlow.ReplaceWindowsDetail;
@@ -616,7 +621,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             BrandCard.Background = Brush(theme.Card!.Value);
             var text = Brush(theme.Text!.Value);
             foreach (var block in new[] { ProductName, DistributionName, PolicyTurnedOff, PreviewStatus, StatusTitle, StatusBody,
-                SystemStep, SystemTitle, SystemIntro, SystemProblem, AppsStep, AppsTitle, AccountStep, AccountTitle, AccountIntro, LinuxReplaceWindowsDetail, InstallBlockedReason, ReviewStep, ReviewTitle, InstallGateStatus,
+                SystemStep, SystemTitle, SystemIntro, SystemProblem, AppsStep, AppsTitle, AccountStep, AccountTitle, AccountIntro, SwitchModeDetail, LinuxReplaceWindowsDetail, InstallBlockedReason, ReviewStep, ReviewTitle, InstallGateStatus,
                 ManageNote, InstallRecoveryText, ConnectionStatus, StartupRouteText, StartupObservations })
                 block.Foreground = text;
         }
@@ -730,6 +735,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             LinuxEncryption.SelectedItem = LinuxEncryption.Items.OfType<Microsoft.UI.Xaml.Controls.ComboBoxItem>().Single(item => (string)item.Tag == observed.Encryption);
             LinuxWindowsLook.IsChecked = observed.WindowsLook;
             LinuxReplaceWindows.IsChecked = false;
+            SwitchModeChoice.SelectedIndex = 0;
             RenderApps(observed);
             ConfigurationObservation.Text = $"Catalogue: {snapshot.CatalogueSource}; channel: {snapshot.Policy.Channel}; storage: {snapshot.StorageStatus}; installation authorization: unavailable";
             ConfigurationObservation.Visibility = Visibility.Visible;
@@ -807,6 +813,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         LinuxPassword.Password = ""; LinuxPasswordConfirmation.Password = ""; LinuxLuksPassphrase.Password = "";
 
         LinuxEncryption.SelectedItem = null; LinuxDiskSize.Value = double.NaN; LinuxWindowsLook.IsChecked = false; LinuxReplaceWindows.IsChecked = false;
+        SwitchModeChoice.SelectedIndex = 0;
         ImageFacts.Text = ""; StorageFacts.Text = ""; InstallBlockedReason.Text = "";
         _ = DiscardInstallGrantAsync();
     }
@@ -838,7 +845,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         configuration.LuksPassphrase = LinuxLuksPassphrase.Password;
         configuration.WindowsLook = LinuxWindowsLook.IsChecked == true;
         configuration.ReplaceWindows = LinuxReplaceWindows.IsChecked == true;
+        configuration.SwitchKeep = SwitchModeChoice.SelectedIndex == 1;
         ShowReplaceWindows(configuration);
+        ShowSwitchMode(configuration);
         foreach (var box in AppChoices.Children.OfType<CheckBox>())
             configuration.SelectApp((string)box.Tag, box.IsChecked == true);
         ImageFacts.Text = configuration.SelectedImage is null ? "Choose an observed image" :
@@ -881,6 +890,19 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         updatingConfiguration = true;
         try { LinuxReplaceWindows.IsChecked = model.ReplaceWindows; }
         finally { updatingConfiguration = false; }
+    }
+
+    // The switch choice shows only where the engine offers "switch and keep".
+    // "Replace Windows" excludes it.
+    private void ShowSwitchMode(ConsumerConfiguration model)
+    {
+        SwitchModePanel.Visibility = model.OffersSwitchKeep ? Visibility.Visible : Visibility.Collapsed;
+        SwitchModeKeep.IsEnabled = !model.ReplaceWindows;
+        // The selection reports its change, which would refresh the form again.
+        updatingConfiguration = true;
+        try { SwitchModeChoice.SelectedIndex = model.SwitchKeep ? 1 : 0; }
+        finally { updatingConfiguration = false; }
+        SwitchModeDetail.Text = MigrateFlow.SwitchModeDetail(model.SwitchKeep);
     }
 
     // The Apps section (SPEC §4.3): one checkbox per app the engine detected,
@@ -1138,7 +1160,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             DoneHardwareWarnings.Children.Clear();
             foreach (string warning in progress.HardwareWarnings)
                 DoneHardwareWarnings.Children.Add(new InfoBar { Message = warning, Severity = InfoBarSeverity.Warning, IsOpen = true, IsClosable = false });
-            DoneWayBack.Text = MigrateFlow.WayBack(BrandIdentity.ForScreens(brand, null));
+            DoneWayBack.Text = MigrateFlow.WayBack(BrandIdentity.ForScreens(brand, null), installGate?.SwitchKeep == true);
             DoneSaveWork.Text = InstallProgressText.SaveWork;
             RebootNowButton.IsEnabled = state == InstallGateState.Finished && MokGuide.RestartAllowed(image, MokReady.IsChecked == true);
         }
@@ -1931,6 +1953,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             LinuxEncryption.SelectedItem = LinuxEncryption.Items.OfType<ComboBoxItem>().Single(item => (string)item.Tag == model.Encryption);
             LinuxWindowsLook.IsChecked = model.WindowsLook;
             LinuxReplaceWindows.IsChecked = model.ReplaceWindows;
+            SwitchModeChoice.SelectedIndex = model.SwitchKeep ? 1 : 0;
             foreach (var box in AppChoices.Children.OfType<CheckBox>())
                 box.IsChecked = model.IsAppSelected((string)box.Tag);
         }

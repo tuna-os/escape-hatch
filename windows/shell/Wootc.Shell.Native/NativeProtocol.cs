@@ -158,9 +158,10 @@ internal static class NativeProtocol
     }
 
     private static readonly string[] InstallGrantFields = ["schemaVersion", "session", "brandId", "intentId", "imageRef", "storageDrive", "diskSizeGB", "encryption", "bitLockerOn", "bitLockerRecoveryKeyWarning", "fastStartupOn", "secureBootChainWarning", "profileAccounts", "profileWarnings"];
-    // "Replace Windows" (media-writer#35): present only when the plan sets
-    // aside space on C: for Linux, so an older engine's grant still decodes.
-    private static readonly string[] InstallGrantOptionalFields = ["replaceWindows"];
+    // "Replace Windows" (media-writer#35) and "switch and keep" (#948):
+    // present only when the plan makes the choice, so an older engine's grant
+    // still decodes.
+    private static readonly string[] InstallGrantOptionalFields = ["replaceWindows", "switchKeep"];
 
     internal static T DecodeResult<T>(string method, JsonElement result, string? expectedBrand)
     {
@@ -237,6 +238,7 @@ internal static class NativeProtocol
         if (result.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Install grant must be an object");
         Exactly(result, "Install grant", InstallGrantFields, InstallGrantOptionalFields);
         if (result.TryGetProperty("replaceWindows", out _)) Require(result, "replaceWindows", JsonValueKind.True);
+        if (result.TryGetProperty("switchKeep", out _)) Require(result, "switchKeep", JsonValueKind.True);
         foreach (string field in new[] { "session", "brandId", "intentId", "imageRef", "storageDrive", "encryption", "secureBootChainWarning" }) Require(result, field, JsonValueKind.String);
         foreach (string field in new[] { "bitLockerOn", "bitLockerRecoveryKeyWarning", "fastStartupOn" }) Require(result, field, JsonValueKind.True);
         string Text(string field) => result.GetProperty(field).GetString()!;

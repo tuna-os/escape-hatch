@@ -380,6 +380,13 @@ public class SupportPolicy
     public bool ReplaceWindowsComposefs { get; set; }
 
     /// <summary>
+    /// SwitchKeepOffered offers "switch and keep" in the app (#948). Only E2E
+    /// drive mode sets it until a run through the app passes.
+    /// </summary>
+    [JsonPropertyName("switchKeepOffered")]
+    public bool SwitchKeepOffered { get; set; }
+
+    /// <summary>
     /// one-liner for the UI
     /// </summary>
     [JsonPropertyName("reason")]
@@ -887,7 +894,8 @@ public class InstallConfig
     /// SwitchKeep is "switch and keep the old system" (#948): after its first
     /// good boot, the installed Linux puts its firmware entry first in
     /// BootOrder. Windows stays in the list. Default false: Windows stays the
-    /// default. The app does not offer it yet, and no VM run has proven it.
+    /// default. The app offers it only in E2E drive mode (SwitchKeepOffered),
+    /// and no run through the app has proven it.
     /// </summary>
     [JsonPropertyName("switchKeep")]
     public bool SwitchKeep { get; set; }
@@ -1197,6 +1205,13 @@ public class NativeInstallGrant
     /// </summary>
     [JsonPropertyName("replaceWindows")]
     public bool ReplaceWindows { get; set; }
+
+    /// <summary>
+    /// SwitchKeep discloses "switch and keep": after its first good boot Linux
+    /// is the default start. Absent means Windows stays the default.
+    /// </summary>
+    [JsonPropertyName("switchKeep")]
+    public bool SwitchKeep { get; set; }
 
     /// <summary>
     /// WindowsDriveClosed is the engine's sentence for an install from a

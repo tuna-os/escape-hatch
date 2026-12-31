@@ -6,6 +6,7 @@ A restart of the fake guest changes its boot id and starts the entry that the
 fake firmware would start: BootNext when set, else the first in BootOrder.
 """
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -242,7 +243,7 @@ class SwitchKeepOptions(unittest.TestCase):
         self.assertTrue(self.valid())
 
     def test_other_install_paths_and_boot_orders_are_refused(self):
-        for variable in ('GUI_INSTALL', 'RUN_PHASE3', 'REPLACE_WINDOWS', 'REMOVE_WINDOWS'):
+        for variable in ('RUN_PHASE3', 'REPLACE_WINDOWS', 'REMOVE_WINDOWS'):
             with self.subTest(variable=variable):
                 env = {variable: 'true'}
                 self.assertFalse(subprocess.run(
@@ -252,6 +253,21 @@ class SwitchKeepOptions(unittest.TestCase):
         for variable, value in (('WOOTC_E2E_BITLOCKER', 'on'), ('WOOTC_E2E_UNINSTALL', '1')):
             with self.subTest(variable=variable):
                 self.assertFalse(self.valid(**{variable: value}))
+
+    def test_a_gui_install_is_accepted(self):
+        env = dict(PATH=os.environ['PATH'], LIB=str(LIB), SWITCH_KEEP='true', GUI_INSTALL='true')
+        self.assertEqual(subprocess.run(
+            ['bash', '-c', 'source "$LIB"; switch_keep_options_valid'], env=env).returncode, 0)
+
+    def test_gui_installs_that_cannot_restart_linux_alone_are_refused(self):
+        # A passphrase prompt stops the restart; the refusal cell installs nothing.
+        for variable in ('LUKS_INSTALL', 'SMALL_ESP_REFUSAL'):
+            with self.subTest(variable=variable):
+                env = dict(PATH=os.environ['PATH'], LIB=str(LIB), SWITCH_KEEP='true',
+                           GUI_INSTALL='true', **{variable: 'true'})
+                self.assertNotEqual(subprocess.run(
+                    ['bash', '-c', 'source "$LIB"; switch_keep_options_valid'],
+                    env=env, capture_output=True).returncode, 0)
 
     def test_a_run_without_the_input_refuses_nothing(self):
         env = dict(PATH=os.environ['PATH'], LIB=str(LIB), SWITCH_KEEP='false', RUN_PHASE3='true')
@@ -265,6 +281,28 @@ class SwitchKeepWiring(unittest.TestCase):
         step = hosted[hosted.index('- name: Run the E2E'):]
         step = step[:step.index('bash run-e2e.sh "$WOOTC_TARGET_IMAGE"')]
         self.assertIn('WOOTC_E2E_SWITCH_KEEP: ${{ inputs.switch_keep', step)
+
+    def test_the_evidence_gets_a_small_artifact_of_its_own(self):
+        hosted = (ROOT.parent / '.github/workflows/windows-e2e-hosted.yml').read_text()
+        steps = re.split(r'^ {6}- ', hosted, flags=re.M)
+        sanitizer = next(i for i, step in enumerate(steps) if re.search(r'^ +id: safe_logs$', step, re.M))
+        own = [i for i, step in enumerate(steps)
+               if re.search(r'^ +name: e2e-switch-keep-run-\$\{\{ github\.run_id \}\}$', step, re.M)]
+        self.assertEqual(len(own), 1)
+        self.assertGreater(own[0], sanitizer)
+        upload = steps[own[0]]
+        self.assertIn('uses: actions/upload-artifact@', upload)
+        # always(): a failed run is the one whose evidence is needed.
+        condition = re.search(r'^ +if: (.*)$', upload, re.M)[1]
+        self.assertEqual({part.strip() for part in condition.split('&&')},
+                         {'always()', 'inputs.switch_keep', "steps.safe_logs.outcome == 'success'"})
+        paths = re.search(r'^ +path: \|\n((?: {12}.*\n)+)', upload, re.M)[1].split()
+        self.assertEqual(paths, ['/tmp/evidence/*/results.jsonl',
+                                 '/tmp/evidence/*/switch-keep-efibootmgr.txt',
+                                 '/tmp/evidence/*/switch-keep-before-restart.txt',
+                                 '/tmp/evidence/*/switch-keep-after-restart.txt',
+                                 '/tmp/evidence/*/switch-keep-restarted.png',
+                                 '/tmp/evidence/*/switch-keep-restarted.ppm'])
 
 
 if __name__ == '__main__':

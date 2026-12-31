@@ -213,4 +213,48 @@ public sealed class InstallSessionProtocolTests
         unknown["replaceWindowsNow"] = true;
         Assert.Throws<InvalidDataException>(() => Decode(unknown.ToJsonString()));
     }
+
+    // "Switch and keep" (#948): the same shape as replaceWindows.
+    [Fact]
+    public void TheSwitchKeepChoiceIsAnOptionalBooleanOfTheGrant()
+    {
+        Assert.False(Decode(Grant().ToJsonString()).SwitchKeep);
+        var chosen = Grant();
+        chosen["switchKeep"] = true;
+        Assert.True(Decode(chosen.ToJsonString()).SwitchKeep);
+        var mistyped = Grant();
+        mistyped["switchKeep"] = "yes";
+        Assert.Throws<InvalidDataException>(() => Decode(mistyped.ToJsonString()));
+    }
+
+    // The plan names the choice only when it was made, and a grant that does
+    // not answer it is refused.
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    public async Task ThePlanAndTheGrantAgreeOnSwitchKeep(bool chosen, bool granted, bool accepted)
+    {
+        using var toShell = new AnonymousPipeServerStream(PipeDirection.Out);
+        using var shellReads = new AnonymousPipeClientStream(PipeDirection.In, toShell.ClientSafePipeHandle);
+        using var toEngine = new AnonymousPipeServerStream(PipeDirection.Out);
+        using var engineReads = new AnonymousPipeClientStream(PipeDirection.In, toEngine.ClientSafePipeHandle);
+        var engineSide = new Duplex(engineReads, toShell);
+        var session = new NativeEngineSession(new Duplex(shellReads, toEngine), Process.GetCurrentProcess(), expectedBrand: "wootc", installSession: Session);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var plan = new InstallConfig { ImageRef = "ghcr.io/tuna-os/yellowfin:gnome", DiskSizeGB = 40, Username = "linux_user", Password = "public synthetic password", Hostname = "linux-pc", Bootloader = "auto", StorageDrive = "D", Encryption = "none", SwitchKeep = chosen };
+        var preparing = session.PrepareInstallAsync(plan, deadline.Token);
+        using (var request = JsonDocument.Parse(await NativeEngineSession.ReadLineAsync(engineSide, 65536, deadline.Token)))
+        {
+            Assert.Equal(chosen, request.RootElement.GetProperty("params").TryGetProperty("switchKeep", out var sent) && sent.GetBoolean());
+            var grant = Grant();
+            if (granted) grant["switchKeep"] = true;
+            await engineSide.WriteAsync(Encoding.UTF8.GetBytes($"{{\"jsonrpc\":\"2.0\",\"id\":{request.RootElement.GetProperty("id").GetInt64()},\"result\":{grant.ToJsonString()}}}\n"), deadline.Token);
+            await engineSide.FlushAsync(deadline.Token);
+        }
+        if (accepted) Assert.Equal(chosen, (await preparing).SwitchKeep);
+        else await Assert.ThrowsAsync<InvalidDataException>(() => preparing);
+        toShell.Dispose();
+    }
 }

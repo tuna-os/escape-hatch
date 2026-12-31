@@ -39,7 +39,9 @@ public sealed record ConfigurationCatalogue(int SchemaVersion, string BrandId, s
     // The engine's policy: is "Replace Windows" offered, and also for a composefs image?
     bool ReplaceWindowsOffered = true, bool ReplaceWindowsComposefs = false,
     // The engine's plain-language reason why no drive can be used.
-    string StorageBlockedReason = "");
+    string StorageBlockedReason = "",
+    // The engine's policy: is "switch and keep" offered (#948)?
+    bool SwitchKeepOffered = false);
 
 public sealed class InstallDriveMapping
 {
@@ -60,6 +62,8 @@ public sealed class InstallDriveMapping
     public IReadOnlyList<string>? Flatpaks { get; init; }
     // Null: the directive did not name it, and "Replace Windows" stays off.
     public bool? ReplaceWindows { get; init; }
+    // Null: the directive did not name it, and the form keeps "Try first".
+    public bool? SwitchKeep { get; init; }
     public override string ToString() => "Native install directive (private configuration omitted)";
 }
 
@@ -110,8 +114,18 @@ public sealed class ConsumerConfiguration
     // C: for Linux now. Windows stays until the person is sure. Never chosen
     // for the person; the engine checks the space.
     // It stays off where the form does not offer it.
-    public bool ReplaceWindows { get => replaceWindows; set => replaceWindows = value && OffersReplaceWindows; }
+    public bool ReplaceWindows
+    {
+        get => replaceWindows;
+        set { replaceWindows = value && OffersReplaceWindows; if (replaceWindows) switchKeep = false; }
+    }
     private bool replaceWindows;
+    // "Switch now, keep the old system" (#948): Linux becomes the default
+    // start after its first good start. Off means "Try first". It stays off
+    // where the engine does not offer it, and beside "Replace Windows".
+    public bool SwitchKeep { get => switchKeep; set => switchKeep = value && OffersSwitchKeep && !ReplaceWindows; }
+    private bool switchKeep;
+    public bool OffersSwitchKeep => catalogue is { SwitchKeepOffered: true };
     // The engine offers "Replace Windows" by its policy, and for a composefs
     // or systemd-boot image only when the session allows that too (the
     // engine's replaceWindowsRefusal).
@@ -214,6 +228,7 @@ public sealed class ConsumerConfiguration
         Encryption = observation.Defaults.Encryption;
         WindowsLook = observation.Defaults.WindowsLook;
         ReplaceWindows = false;
+        SwitchKeep = false;
         storage = null;
         selected = null;
         ImageMismatch = false;
@@ -459,7 +474,7 @@ public sealed class ConsumerConfiguration
         if (FormProblem.Length != 0) throw new InvalidOperationException("Linux configuration is incomplete");
         return new InstallConfig { ImageRef = EffectiveImageRef(selected!), Username = Username, Password = Password,
             Hostname = Hostname, DiskSizeGB = DiskSizeGb, Encryption = Encryption, LuksPassphrase = LuksPassphrase,
-            WindowsLook = WindowsLook, ReplaceWindows = ReplaceWindows, Bootloader = catalogue!.Defaults.Bootloader,
+            WindowsLook = WindowsLook, ReplaceWindows = ReplaceWindows, SwitchKeep = SwitchKeep, Bootloader = catalogue!.Defaults.Bootloader,
             ComposeFs = catalogue.Defaults.ComposeFs, StorageDrive = storage!.DriveLetter,
             ProfileAccounts = profileAccounts?.Select(account => new ProfileAccount { WindowsDir = account.WindowsDir, LinuxUser = account.LinuxUser }).ToList(),
             Flatpaks = SelectedFlatpaks.ToList(), AllowExperimental = selected!.Experimental && showExperimental };
@@ -506,6 +521,10 @@ public sealed class ConsumerConfiguration
         {
             return new(directive.RunId, directive.DirectiveId, false, false, false, refusal.Message);
         }
+        // A run that asks for the choice must not install without it.
+        if (directive.SwitchKeep == true && (!OffersSwitchKeep || directive.ReplaceWindows == true))
+            return new(directive.RunId, directive.DirectiveId, false, false, false,
+                "The directive asks to keep the old system as a switch, and this form does not offer that choice.");
         selected = requested;
         storage = requestedStorage;
         ImageMismatch = false;
@@ -524,6 +543,7 @@ public sealed class ConsumerConfiguration
         LuksPassphrase = directive.LuksPassphrase;
         WindowsLook = directive.WindowsLook ?? catalogue!.Defaults.WindowsLook;
         ReplaceWindows = directive.ReplaceWindows ?? false;
+        SwitchKeep = directive.SwitchKeep ?? false;
         selectedApps.Clear();
         selectedApps.UnionWith(requestedApps);
         // Mapping a directive is not an Install click or a backend mutation.

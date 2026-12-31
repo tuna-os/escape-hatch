@@ -287,8 +287,11 @@ type SupportPolicy struct {
 	// ReplaceWindowsComposefs allows "Replace Windows" for a composefs
 	// image (Bluefin Dakota, #232). Only E2E drive mode sets it until an
 	// E2E run proves the case. The shell hides the choice by it (#323).
-	ReplaceWindowsComposefs bool   `json:"replaceWindowsComposefs"`
-	Reason                  string `json:"reason"` // one-liner for the UI
+	ReplaceWindowsComposefs bool `json:"replaceWindowsComposefs"`
+	// SwitchKeepOffered offers "switch and keep" in the app (#948). Only E2E
+	// drive mode sets it until a run through the app passes.
+	SwitchKeepOffered bool   `json:"switchKeepOffered"`
+	Reason            string `json:"reason"` // one-liner for the UI
 	// replaceWindowsBitLocker allows "Replace Windows" on a BitLocker C:
 	// (#232). Only E2E drive mode sets it until an E2E run proves the case.
 	replaceWindowsBitLocker bool

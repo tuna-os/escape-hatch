@@ -29,6 +29,9 @@ public sealed class InstallGate : IAsyncDisposable
     public event Action? Changed;
     public string Reason { get; private set; } = "";
     public NativeInstallGrant? Grant { get; private set; }
+    // The mode of the last granted plan. It outlives the grant: the done page
+    // says which system starts by default (#948).
+    public bool SwitchKeep { get; private set; }
     // An error event, or the engine's own status, said that the confirmed
     // install stopped. A cancel that did not finish says neither.
     private bool stopped;
@@ -62,6 +65,7 @@ public sealed class InstallGate : IAsyncDisposable
             if (State is not (InstallGateState.Idle or InstallGateState.Granted or InstallGateState.Refused or InstallGateState.Failed or InstallGateState.Cancelled) || CancelUnfinished) return;
             await CloseSessionAsync();
             Progress = null;
+            SwitchKeep = false;
             checkStarted = time.GetUtcNow();
             State = InstallGateState.Preparing;
             Reason = "";
@@ -78,6 +82,7 @@ public sealed class InstallGate : IAsyncDisposable
             string? mismatch = Mismatch(grant, plan);
             if (mismatch is not null) { await CloseSessionAsync(); Refuse(mismatch); return; }
             Grant = grant;
+            SwitchKeep = grant.SwitchKeep;
             State = InstallGateState.Granted;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

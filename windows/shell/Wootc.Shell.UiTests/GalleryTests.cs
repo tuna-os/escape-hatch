@@ -178,7 +178,7 @@ public sealed class GalleryTests
         var size = session.Find("LinuxDiskSize");
         if (size.Patterns.RangeValue.IsSupported) size.Patterns.RangeValue.Pattern.SetValue(20);
         await session.WaitFor("PrepareInstall", element => element.IsEnabled, 10);
-        await Shoot("account", "PrepareInstall", await session.Reach("LinuxUsername", "LinuxPassword", "LinuxPasswordConfirmation", "LinuxHostname", "StorageChoice", "LinuxEncryption", "AccountBack", "PrepareInstall"));
+        await Shoot("account", "PrepareInstall", await session.Reach("LinuxUsername", "LinuxPassword", "LinuxPasswordConfirmation", "LinuxHostname", "StorageChoice", "LinuxEncryption", "SwitchModeTry", "AccountBack", "PrepareInstall"));
         await session.Press("PrepareInstall");
         // Step 4: the plan in plain words, after the engine's check.
         await session.WaitFor("InstallLinux", element => element.IsEnabled);
