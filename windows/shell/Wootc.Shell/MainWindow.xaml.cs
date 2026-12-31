@@ -927,7 +927,10 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         text.Children.Add(new TextBlock { Text = MigrateFlow.ImageTitle(image), Style = TextStyle("BodyStrongTextBlockStyle") });
         if (image.Preview)
         {
-            var tag = new Border { Style = (Style)RootScroll.Resources["PreviewTagStyle"], Child = new TextBlock { Text = MigrateFlow.Preview, Style = TextStyle("CaptionTextBlockStyle") } };
+            // In the Mac app's caution colour, but not in high contrast, where
+            // it would break the selected state.
+            var words = new TextBlock { Text = MigrateFlow.Preview, Style = highContrast ? TextStyle("CaptionTextBlockStyle") : (Style)RootScroll.Resources["PreviewTagTextStyle"] };
+            var tag = new Border { Style = (Style)RootScroll.Resources["PreviewTagStyle"], Child = words };
             AutomationProperties.SetAutomationId(tag, $"ImageChoicePreview{index}");
             text.Children.Add(tag);
         }
