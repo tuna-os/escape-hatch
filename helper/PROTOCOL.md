@@ -526,12 +526,14 @@ Error kinds with extra fields:
 
    `moves` emits the Move catalog (`../catalog/catalog.json`, built into
    the helper) joined with the Bootables catalog. It takes no filter for an
-   app or a computer, so every app gets the same list. The Linux and Windows
-   apps read it: they take `displayName` (not for TunaOS systems), `logo`,
+   app or a computer, so every app gets the same list. All three apps read
+   it: they take `displayName` (not for TunaOS systems), `logo`,
    `logoDark`, `color` and `preview`. The Linux app applies them to the
    systems of its own bundled catalog, by `id`. The Windows app applies an
    item to a system that its engine offers only when `id`, `listing` and the
-   `windows-x86_64` `imageRef` all match. The macOS app does not read it yet.
+   `windows-x86_64` `imageRef` all match. The macOS app does the same with the
+   entries of its bundled catalog and the `macos-arm64` `imageRef`. A name
+   does not change there during a review or an install.
 
    ```
    {"event":"moves","moves":[{"id":"bluefin","listing":"ublue-os/bluefin","noListing":"",

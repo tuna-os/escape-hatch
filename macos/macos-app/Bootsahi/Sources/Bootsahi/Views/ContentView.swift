@@ -43,7 +43,7 @@ struct ContentView: View {
         .onAppear { flow.startE2EDriveIfEnabled() }
     }
 
-    private var name: String { flow.selectedEntry?.title ?? Strings.newSystem }
+    private var name: String { flow.selectedTitle ?? Strings.newSystem }
 
     private var quit: some View {
         Button(Strings.quitButton) { NSApp.terminate(nil) }

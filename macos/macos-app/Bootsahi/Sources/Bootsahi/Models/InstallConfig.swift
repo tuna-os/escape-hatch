@@ -108,12 +108,15 @@ struct CatalogEntry: Codable, Identifiable, Hashable {
     var desktopName: String? = nil
     var base: String? = nil
     var distinguisher: String? = nil
+    /// The system's Bootables listing, OWNER/ID, when the shared catalog
+    /// names one.
+    var listing: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case catalogId = "id"
         case variant, desktop, stream, imgref, description
         case cosignIdentity, cosignIssuer, verified
-        case name, desktopName, base, distinguisher
+        case name, desktopName, base, distinguisher, listing
     }
 }
 

@@ -16,7 +16,7 @@ struct InstallProgressView: View {
         _showLog = State(initialValue: previewShowLog)
     }
 
-    private var name: String { flow.selectedEntry?.title ?? Strings.newSystem }
+    private var name: String { flow.selectedTitle ?? Strings.newSystem }
 
     var body: some View {
         if let ask = flow.pendingAsk {

@@ -66,12 +66,13 @@ struct CatalogView: View {
         RowGroup(title: title.map { Text($0) }) {
             ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                 if index > 0 { Divider() }
-                NavigationRow(title: Text(entry.title),
+                NavigationRow(title: Text(flow.title(for: entry)),
                               lines: [entry.subtitle, entry.description, entry.codeNameDetail ?? ""],
                               action: { pick(entry) }) {
-                    SystemLogo(name: entry.name ?? entry.title, listing: entry.listing(in: listings))
+                    SystemLogo(name: flow.logoName(for: entry), listing: flow.listing(for: entry, in: listings))
                 } badge: {
                     if flow.linkedEntry == entry { Tag(text: Text("From a link")) }
+                    if flow.isPreview(entry) { Tag(text: Text(Strings.experimental), tint: .orange) }
                     // Stable needs no word; anything else is worth knowing.
                     if entry.stream.lowercased() != "stable" {
                         Tag(text: Text(entry.stream.capitalized), tint: .orange)
