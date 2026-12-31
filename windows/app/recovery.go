@@ -75,6 +75,7 @@ type ArmedBootParams struct {
 	SignedBy    string `json:"signedBy,omitempty"`
 	SignedByKey string `json:"signedByKey,omitempty"`
 	KeySHA256   string `json:"keySha256,omitempty"`
+	SwitchKeep  bool   `json:"switchKeep,omitempty"`
 	// RequireBundle is InstallConfig.requireBundle: a checked image of the
 	// installer's catalog has no signer fields here.
 	RequireBundle bool `json:"requireBundle,omitempty"`
@@ -108,6 +109,7 @@ func armedBootParams(cfg InstallConfig) *ArmedBootParams {
 		SignedBy:    cfg.SignedBy,
 		SignedByKey: cfg.SignedByKey,
 		KeySHA256:   cfg.KeySHA256,
+		SwitchKeep:  cfg.SwitchKeep,
 
 		RequireBundle: cfg.requireBundle,
 	}
@@ -151,6 +153,7 @@ func repairConfigFromArmed(armed ArmedState) (InstallConfig, error) {
 		SignedBy:     p.SignedBy,
 		SignedByKey:  p.SignedByKey,
 		KeySHA256:    p.KeySHA256,
+		SwitchKeep:   p.SwitchKeep,
 
 		requireBundle: p.RequireBundle,
 	}

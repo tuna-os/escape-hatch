@@ -71,6 +71,8 @@ These rules keep the way back to Windows:
 - After three boots that do not complete, the hold stops. The next boot is Windows.
 - The GRUB menu on the Windows ESP keeps its Windows entry.
 
+One exception is unproven (unit tests only, no VM run): for an install made with `-switch-keep`, `wootc-keep-default.service` puts Linux first in `BootOrder` after a good boot, so from then on a boot without `BootNext` starts Linux, not Windows.
+
 At shutdown, `wootc-esp-sync-shutdown.service` copies the new boot entry to the Windows ESP.
 It runs after ostree or bootc writes a staged deployment.
 A kernel argument change moves the ostree boot path, so the old entry on the ESP cannot boot.

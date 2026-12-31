@@ -1,0 +1,15 @@
+[Unit]
+Description=Make Linux the default start after a good boot
+Documentation=https://github.com/tuna-os/escape-hatch/issues/948
+# Installed only for "switch and keep". Boots of the installed system only.
+ConditionKernelCommandLine=loop
+After=wootc-boot-hold.service
+
+[Service]
+# Not oneshot: it waits for the boot to FINISH (systemctl is-system-running),
+# which a start job inside that boot could never see.
+Type=exec
+ExecStart=/var/usrlocal/bin/wootc-keep-default
+
+[Install]
+WantedBy=multi-user.target
