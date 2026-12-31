@@ -41,13 +41,13 @@ func listSystems(ctx context.Context, em *protocol.Emitter) error {
 }
 
 // listListings emits the listings of the signed Bootables catalog that
-// `build --bootables` takes.
-func listListings(ctx context.Context, em *protocol.Emitter) error {
+// `build --bootables` takes: without allPlatforms, those with an amd64 build.
+func listListings(ctx context.Context, em *protocol.Emitter, allPlatforms bool) error {
 	raw, err := bootablesCatalog(ctx, "")
 	if err != nil {
 		return err
 	}
-	list, err := bootables.Offers(raw)
+	list, err := bootables.Offers(raw, allPlatforms)
 	if err != nil {
 		return unreadableCatalog(err, "")
 	}
@@ -60,6 +60,7 @@ func listListings(ctx context.Context, em *protocol.Emitter) error {
 			"family": o.FamilyID, "familyName": o.FamilyName, "familySummary": o.FamilySummary,
 			"experimental": o.Experimental, "recommended": o.Recommended,
 			"logo": o.Logo, "logoDark": o.LogoDark, "color": o.Color,
+			"architectures": o.Architectures,
 		})
 	}
 	em.Emit(map[string]any{"event": "listings", "listings": items})

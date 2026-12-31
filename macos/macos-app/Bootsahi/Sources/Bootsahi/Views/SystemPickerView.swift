@@ -13,8 +13,6 @@ struct SystemPickerView: View {
     @State private var search = ""
     @State private var desktop = ""
     @State private var showingSystems = false
-    /// Opens the TunaOS builder, which also makes sticks for ARM computers.
-    let openBuilder: () -> Void
 
     private var state: FlowState { writer.state }
 
@@ -71,7 +69,7 @@ struct SystemPickerView: View {
                         }
                     }
                 }
-                if search.isEmpty, desktop.isEmpty { more }
+                if search.isEmpty, desktop.isEmpty, !state.systems.isEmpty { more }
                 Link(Strings.pickSource, destination: Strings.bootablesURL)
                     .font(.callout)
                     .frame(maxWidth: .infinity)
@@ -154,14 +152,8 @@ struct SystemPickerView: View {
 
     private var more: some View {
         RowGroup(title: Text(Strings.pickMore)) {
-            if !state.systems.isEmpty {
-                NavigationRow(title: Text(Strings.otherSystemsLabel), lines: [Strings.otherSystemsSubtitle],
-                              action: { showingSystems = true }) { RowIcon(symbol: "square.stack.3d.up") }
-                Divider()
-            }
-            NavigationRow(title: Text(Strings.armLabel), lines: [Strings.armSubtitle],
-                          action: openBuilder) { RowIcon(symbol: "cpu") }
-                .disabled(state.catalog == nil)
+            NavigationRow(title: Text(Strings.otherSystemsLabel), lines: [Strings.otherSystemsSubtitle],
+                          action: { showingSystems = true }) { RowIcon(symbol: "square.stack.3d.up") }
         }
     }
 }
@@ -172,6 +164,7 @@ private struct SystemPage: View {
     let listing: Listing
 
     private var versions: [Listing] { SystemList.versions(of: listing.id, in: writer.state.listings) }
+    private var platform: String { writer.state.platform(for: listing) }
 
     var body: some View {
         WizardPage(windowTitle: listing.name, windowSubtitle: listing.familyName, back: back) {
@@ -209,6 +202,21 @@ private struct SystemPage: View {
                         }
                         Divider()
                     }
+                    fact(Strings.computerTypeLabel) {
+                        if listing.platforms.count > 1 {
+                            Picker(Strings.computerTypeLabel, selection: Binding(
+                                get: { platform }, set: { writer.send(.selectListingPlatform($0)) })) {
+                                ForEach(listing.platforms, id: \.self) { Text(Strings.platformLabel($0)).tag($0) }
+                            }
+                            .pickerStyle(.menu)
+                            .labelsHidden()
+                            .fixedSize()
+                            .tint(.primary)
+                        } else {
+                            Text(Strings.platformLabel(platform))
+                        }
+                    }
+                    Divider()
                     fact(Strings.desktopLabel) { Text(listing.desktopName) }
                     Divider()
                     fact(Strings.baseLabel) { Text(listing.base) }
@@ -230,7 +238,7 @@ private struct SystemPage: View {
                 ProgressView().controlSize(.small)
                 Text(Strings.checkingSignature).foregroundStyle(.secondary)
             } else {
-                Button(Strings.continueButton) { writer.open(bootables: listing.id) }
+                Button(Strings.continueButton) { writer.open(bootables: listing.id, platform: platform) }
                     .primaryAction()
             }
         }

@@ -9,15 +9,16 @@ name: Build asahi-installer payload
 # The image is run `--privileged --pid=host` with the host's /dev, so it must
 # be exactly a bootstrap that a main build of build-bootstrap-image.yml signed
 # (#97, #122): a digest-pinned
-# ghcr.io/tuna-os/bootsahi-bootstrap reference, verified with cosign against
-# that workflow's refs/heads/main identity before anything pulls or runs it.
+# ghcr.io/tuna-os/escape-hatch/bootsahi-bootstrap reference, verified with
+# cosign against that workflow's refs/heads/main identity before anything
+# pulls or runs it.
 # No tag is accepted, so the bytes packaged are the bytes that were verified.
 
 on:
   workflow_dispatch:
     inputs:
       image:
-        description: "Signed bootstrap, pinned by digest: ghcr.io/tuna-os/bootsahi-bootstrap@sha256:… (printed in the summary of a main build-bootstrap-image run)"
+        description: "Signed bootstrap, pinned by digest: ghcr.io/tuna-os/escape-hatch/bootsahi-bootstrap@sha256:… (printed in the summary of a main build-bootstrap-image run)"
         required: true
         type: string
       name:
@@ -64,6 +65,15 @@ jobs:
           ./scripts/install-cosign.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
+      # The package may be private. verify-image.sh reads it as the runner
+      # user: skopeo with podman's login, cosign with its own.
+      - name: Login to GHCR to verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | podman login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          echo "$GH_TOKEN" | cosign login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+
       - name: Verify the bootstrap signature
         # Dispatch inputs travel via env, never interpolated into the script
         # body: a value containing shell metacharacters would be parsed as
@@ -73,8 +83,8 @@ jobs:
           PAYLOAD_IMAGE: ${{ inputs.image }}
         run: |
           set -euo pipefail
-          if ! [[ "$PAYLOAD_IMAGE" =~ ^ghcr\.io/tuna-os/bootsahi-bootstrap@sha256:[0-9a-f]{64}$ ]]; then
-            echo "::error::image must be ghcr.io/tuna-os/bootsahi-bootstrap@sha256:<digest>; tags and other repositories are refused"
+          if ! [[ "$PAYLOAD_IMAGE" =~ ^ghcr\.io/tuna-os/escape-hatch/bootsahi-bootstrap@sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::image must be ghcr.io/tuna-os/escape-hatch/bootsahi-bootstrap@sha256:<digest>; tags and other repositories are refused"
             exit 1
           fi
           pinned=$(./scripts/verify-image.sh "$PAYLOAD_IMAGE" "$BOOTSTRAP_IDENTITY" "$BOOTSTRAP_ISSUER")

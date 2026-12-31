@@ -26,8 +26,18 @@ public struct Listing: Decodable, Equatable, Identifiable, Sendable {
     public var logoDark: String
     /// #rrggbb, or "".
     public var color: String
+    /// The builds it has: "amd64", "arm64" or both. Nil from a helper that
+    /// does not say, which lists only systems with an amd64 build.
+    public var architectures: [String]?
 
     public var id: String { listing }
+
+    /// The computers that a stick of it can be for, as `--platform` values.
+    /// The first one is the default. The Mac's own processor plays no part.
+    public var platforms: [String] {
+        let found = ["amd64", "arm64"].filter { architectures?.contains($0) == true }
+        return (found.isEmpty ? ["amd64"] : found).map { "linux/\($0)" }
+    }
 
     /// Its page on bootables.org.
     public var page: URL? {
@@ -37,7 +47,8 @@ public struct Listing: Decodable, Equatable, Identifiable, Sendable {
     public init(listing: String, name: String, variant: String = "", displayName: String? = nil, summary: String = "",
                 variantNote: String = "", desktop: String = "", desktopName: String = "", base: String = "",
                 family: String = "", familyName: String = "", familySummary: String = "", experimental: Bool = false,
-                recommended: Bool = false, logo: String = "", logoDark: String = "", color: String = "") {
+                recommended: Bool = false, logo: String = "", logoDark: String = "", color: String = "",
+                architectures: [String]? = nil) {
         self.listing = listing
         self.name = name
         self.variant = variant
@@ -55,6 +66,7 @@ public struct Listing: Decodable, Equatable, Identifiable, Sendable {
         self.logo = logo
         self.logoDark = logoDark
         self.color = color
+        self.architectures = architectures
     }
 }
 
