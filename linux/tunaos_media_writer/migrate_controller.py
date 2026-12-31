@@ -16,6 +16,9 @@ results into MigrateFlow. The window only calls the public methods here.
 - The plan and the move name the backend of the picked system
   (`--target-backend`). The tool cannot tell it from the image: without the
   flag it turns every bootc host into a composefs one.
+- listings: `tunaos-media-helper moves` (the app's own helper, not a host
+  command), beside the probe. It gives the Bootables name, look and Preview
+  mark of the offers; without it the list is as bundled.
 - reboot: `systemctl reboot`.
 - way back: on a booted bootc system, `bootc-rebase status` (unprivileged:
   it reads report files) says whether a package host switched to it and
@@ -32,8 +35,8 @@ from typing import Callable
 
 from gi.repository import GLib
 
-from . import strings
-from .helper import LineProcess
+from . import protocol, strings
+from .helper import HelperProcess, LineProcess
 from .host import PKEXEC_DISMISSED, PKEXEC_NOT_AUTHORIZED, Host
 from .migrate import (
     CATALOG_PATH,
@@ -67,10 +70,14 @@ def _denied(code: int, stderr: list[str]) -> bool:
 
 
 class MigrateController:
-    def __init__(self, flow: MigrateFlow, host: Host, catalog_path: str = CATALOG_PATH) -> None:
+    def __init__(self, flow: MigrateFlow, host: Host, catalog_path: str = CATALOG_PATH,
+                 helper_argv: list[str] | None = None) -> None:
         self.flow = flow
         self.host = host
         self._catalog_path = catalog_path
+        self._helper_argv = helper_argv
+        self._listings: HelperProcess | None = None
+        self._listed = False  # `moves` answered
         self.details: list[str] = []
         self._probed = False
         self._checks: list[LineProcess] = []
@@ -131,8 +138,40 @@ class MigrateController:
         if self.flow.rules.migrate_off:
             return
         self._probed = True
+        self._fetch_listings()
         self.flow.probe_started()
         self._status(privileged=False)
+
+    # -- listings ----------------------------------------------------
+    @property
+    def fetching_listings(self) -> bool:
+        return self._listings is not None and self._listings.running
+
+    def _fetch_listings(self) -> None:
+        """Ask the helper for the Bootables listings; nothing waits for it.
+        A failure leaves a line in the details, and the next probe asks again."""
+        if self._helper_argv is None or self._listed or self.fetching_listings:
+            return
+        events: list[protocol.Moves] = []
+
+        def on_event(event: protocol.Event) -> None:
+            if isinstance(event, protocol.Moves):
+                events.append(event)
+
+        def on_exit(code: int) -> None:
+            if code == 0 and events:
+                self._listed = True
+                self.flow.set_listed(events[-1].listed)
+            else:
+                self.details.append(f"moves: no listings from the helper (exit {code})")
+
+        proc = HelperProcess(self._helper_argv + ["moves"], on_event, on_exit)
+        try:
+            proc.start()
+        except GLib.Error as exc:
+            self.details.append(f"moves: {exc.message}")
+            return
+        self._listings = proc
 
     def _status(self, privileged: bool) -> None:
         def on_exit(code: int, out: list[str], err: list[str]) -> None:
@@ -351,5 +390,7 @@ class MigrateController:
             self.flow.notify(strings.MIGRATE_REBOOT_FAILED)
 
     def shutdown(self) -> None:
-        # Only the read-only checks: a running migration is not interrupted.
+        # Only the read-only commands: a running migration is not interrupted.
         self._stop_checks()
+        if self._listings is not None:
+            self._listings.signal(signal.SIGTERM)

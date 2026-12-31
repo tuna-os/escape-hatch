@@ -44,7 +44,12 @@ it, so never change or remove one.
 
 `tunaos-media-helper` embeds `catalog.json` (`go.mod` and `embed.go` here).
 Its `moves` command joins it with the Bootables catalog
-([`../helper/PROTOCOL.md`](../helper/PROTOCOL.md)). No app reads `moves` yet.
+([`../helper/PROTOCOL.md`](../helper/PROTOCOL.md)). Only the Linux app reads
+`moves`. It takes the Bootables name, logos, colour and Preview mark from it,
+and everything else from its bundled copy of `catalog.json`. A TunaOS system
+keeps the title of "Display names", and two systems that would get the same
+title keep their catalog names. Without the signed Bootables catalog, the list
+is as bundled.
 
 ## The offer gate
 

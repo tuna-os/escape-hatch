@@ -1460,6 +1460,10 @@ class MigratePages:
                 tag = _label(strings.MIGRATE_LINKED, "caption", "tag", wrap=False)
                 tag.set_valign(Gtk.Align.CENTER)
                 row.add_suffix(tag)
+            if offer.preview:
+                tag = _label(strings.PREVIEW, "caption", "tag", wrap=False)
+                tag.set_valign(Gtk.Align.CENTER)
+                row.add_suffix(tag)
             if self.flow.experimental(offer):
                 tag = _label(strings.MIGRATE_UNTESTED, "caption", "tag", wrap=False)
                 tag.set_valign(Gtk.Align.CENTER)
