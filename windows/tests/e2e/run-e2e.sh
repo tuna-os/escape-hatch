@@ -5000,6 +5000,18 @@ capture_lifecycle_status() {
     _state_raw=$(tr -d '\r' < "$ARTIFACT_DIR/status-$phase.stdout")
 }
 
+# Exit code and the end of stderr, one line without passwords, for a failure
+# message: an empty stdout alone names no cause.
+lifecycle_status_detail() {
+    local tail_text
+    # Redact whole lines first, then keep the end: the cause is printed last.
+    tail_text=$(tail -n 3 "$ARTIFACT_DIR/status-$1.stderr" 2>/dev/null | python3 "$WOOTC_SAFE_LOG" 2>/dev/null) \
+        || tail_text='(text withheld: redaction failed)'
+    tail_text=$(wootc_redact_fixture_password "$tail_text" | tr -s '\r\n\t ' ' ')
+    [ "${#tail_text}" -le 300 ] || tail_text="...${tail_text: -300}"
+    printf 'exit %s; stderr: %s' "$_state_exit" "${tail_text:-(empty)}"
+}
+
 capture_lifecycle_failure() {
     local phase="$1"
     info "Status CLI/transport exit: $_state_exit; diagnostics: status-$phase.*"
@@ -6383,7 +6395,7 @@ else
         product_pass healthy "wootc.exe status reports healthy after Phase-2 first boot"
     else
         capture_lifecycle_failure healthy
-        product_fail "wootc.exe status did not report healthy after Phase-2 first boot (got: '$_state_raw')"
+        product_fail "wootc.exe status did not report healthy after Phase-2 first boot (got: '$_state_raw'; $(lifecycle_status_detail healthy))"
     fi
 
     first_boot_summary_check
