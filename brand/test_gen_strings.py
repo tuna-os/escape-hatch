@@ -21,6 +21,13 @@ CHOICE = {"name": "A name", "help": 'A "quoted" \\(help) text'}
 SHARED = {
     "startPage": {"title": "A title", "migrate": "A move", "write": "A write"},
     "labels": {"notTested": "A label", "preview": 'Another "label"'},
+    "warnings": {
+        "untested": "An untested warning",
+        "eraseBody": "An erase body",
+        "eraseDrives": "A drives note",
+        "keepStickIn": "A stick hint",
+        "keepComputerOn": 'A "computer" hint',
+    },
 }
 TEXTS = [text for group in SHARED.values() for text in group.values()]
 DATA = {"schemaVersion": 1, "switchModes": {m: dict(CHOICE) for m in gen.MODES}, **SHARED}
@@ -54,7 +61,7 @@ def test_a_changed_entry_makes_every_app_stale_until_generated(repo):
 
 
 @pytest.mark.parametrize("group, key", [(g, k) for g, entries in SHARED.items() for k in entries])
-def test_a_changed_start_page_string_or_label_reaches_every_app(repo, group, key):
+def test_a_changed_shared_string_reaches_every_app(repo, group, key):
     run()
     changed = json.loads(json.dumps(DATA))
     changed[group][key] = "A new text"
@@ -94,6 +101,8 @@ def test_python_output_keeps_each_text_in_gettext(repo, monkeypatch):
     {k: v for k, v in DATA.items() if k != "labels"},
     dict(DATA, startPage={"title": "t"}),
     dict(DATA, labels={"notTested": "n", "preview": ""}),
+    {k: v for k, v in DATA.items() if k != "warnings"},
+    dict(DATA, warnings={"untested": "u"}),
 ])
 def test_invalid_strings_are_refused(repo, data):
     (repo / "brand/strings.json").write_text(json.dumps(data))

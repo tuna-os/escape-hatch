@@ -14,4 +14,9 @@ public enum SwitchStrings {
     public static let modeWrite = String(localized: "Write a USB Installer")
     public static let notTested = String(localized: "Not tested")
     public static let preview = String(localized: "Preview")
+    public static let untestedWarning = String(localized: "This system is not tested. It may not install or start.")
+    public static let eraseBodyWarning = String(localized: "Everything on it will be deleted.")
+    public static let eraseDrivesWarning = String(localized: "Everything on the USB stick you pick will be erased")
+    public static let keepStickInWarning = String(localized: "Keep the USB stick plugged in until this finishes")
+    public static let keepComputerOnWarning = String(localized: "Keep this computer on and plugged in. This can take a while.")
 }

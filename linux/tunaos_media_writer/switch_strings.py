@@ -20,9 +20,14 @@ SWITCH_MODE_TEXT = {
     ),
 }
 
-# Start page and labels.
+# Start page, labels and warnings.
 START_TITLE = _("What would you like to do?")
 MODE_MIGRATE = _("Move This Computer to a New System")
 MODE_WRITE = _("Write a USB Installer")
 NOT_TESTED = _("Not tested")
 PREVIEW = _("Preview")
+WARNING_UNTESTED = _("This system is not tested. It may not install or start.")
+WARNING_ERASE_BODY = _("Everything on it will be deleted.")
+WARNING_ERASE_DRIVES = _("Everything on the USB stick you pick will be erased")
+WARNING_KEEP_STICK_IN = _("Keep the USB stick plugged in until this finishes")
+WARNING_KEEP_COMPUTER_ON = _("Keep this computer on and plugged in. This can take a while.")
