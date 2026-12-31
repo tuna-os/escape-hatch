@@ -33,6 +33,7 @@ The maintainer reaffirmed VM-first as an RC requirement on 2026-10-30 in
 [#596](https://github.com/tuna-os/wootc/issues/596#issuecomment-6514382140).
 Closure of #178 does not establish complete acceptance here.
 That still needs a desktop on Windows, persistent work, and native promotion of the same system.
+A CI fixture showed such a desktop on 2026-12-31 (see [Phase 1](#phase-1-linux-inside-windows)); the app's own path is unproven.
 The soak has no recorded start; earlier native/Wails passes cannot count.
 
 The following dated records remain historical evidence. References below to
@@ -64,11 +65,11 @@ real BitLocker/TPM, signed setup, firmware mutation or VM promotion of the same 
 
 ## Phase 1: Linux inside Windows
 
-| Gate | Status | Evidence as of 2026-09-26 |
+| Gate | Status | Evidence as of 2026-12-31 |
 |---|:--:|---|
-| Windows-hosted VM readiness | 🟡 | Experimental helper preflight passed under nested WHPX: both disks, DHCP, scratch mounts, and matching serial/IPC marker; full target desktop unproven |
-| Persistent target preparation and first desktop | ⚪ | No complete Windows-hosted target desktop proof yet |
-| Guest work survives VM restart and native promotion | ⚪ | Same-disk lifecycle and migration acceptance remain open |
+| Windows-hosted VM readiness | 🟡 | Experimental helper preflight passed under nested WHPX: both disks, DHCP, scratch mounts, and matching serial/IPC marker. That preflight installed no target; the next row has the fixture desktop. The app's own path to a desktop is unproven |
+| Persistent target preparation and first desktop | 🟡 | Fixture only, on a hosted Windows runner: run `53007585997` prepared the disk and showed its desktop in a QEMU window. The app's own launch path and the "Try first" screen are unproven |
+| Guest work survives VM restart and native promotion | 🟡 | Run `53007585997`: a marker file of the first boot is there in a second VM boot. A direct start of that disk is not run ([plan](experiments/vm-direct-start-plan.md)). Migration acceptance remains open |
 
 On the review page of a first installation, the opt-in panel
 (`WOOTC_EXPERIMENTAL_VM=1`) has the heading "Try first". There, a PC that
@@ -79,7 +80,8 @@ instead, through the normal install. Windows stays the default. A PC below
 CI builds a test-signed VM runtime (`windows-vm-runtime.yml`) and keeps it as a
 short-lived artifact. It also checks that runtime on a hosted Windows runner and
 records whether WHPX works there. No release ships the runtime, so a released
-build cannot set up the Linux window. The desktop on Windows is still unproven.
+build cannot set up the Linux window. A CI fixture has shown the desktop in a window
+(run `53007585997`, below). The app's own path to that window is unproven.
 
 Run `52854859887` recorded this on a hosted `windows-latest` runner:
 
@@ -91,7 +93,7 @@ Run `52854859887` recorded this on a hosted `windows-latest` runner:
 | Free space | C: 24.4 GiB, D: 219.3 GiB |
 
 The probe runs a 512-byte boot sector. It installs no Linux and shows no desktop,
-so the desktop is unproven. A second job in the same workflow has the real helper
+so the probe does not prove a desktop. A second job in the same workflow has the real helper
 prepare a persistent disk under WHPX on such a runner. Its result is report
 only.
 
@@ -263,9 +265,8 @@ of guest uptime) and 4 in the second (74 to 256 seconds):
 | Journal | GNOME Shell 50.0 runs; the excerpts hold no core dump or missing-schema abort; one extension, `custom-command-list`, cannot open its schema | the same |
 
 So the prepared disk reaches a desktop in a hidden VM on a hosted runner, and a
-file of the first boot is there in a second boot of the same disk. A window on
-Windows is unproven. This run does not test a direct start of the disk, so that
-stays unproven too.
+file of the first boot is there in a second boot of the same disk. This run did
+not try a window on Windows or a direct start of the disk.
 
 The job then boots the same disk a third time, for 3 minutes, with the display
 that the app uses for its window. It takes pictures of the Windows screen and
@@ -299,8 +300,38 @@ The app and the fixture build the desktop process with the same function, and it
 set `HideWindow`. Windows then hides the first window that a process shows. That
 is the likely cause of the hidden windows. The desktop launch no longer sets it.
 It sets `CREATE_NO_WINDOW`, so that QEMU opens no console window. The helper VM
-stays hidden. This change is not run on Windows, so a window on Windows is still
-unproven.
+stays hidden.
+
+Run `53007585997` (attempt 1, head `1f4c0843`) is the first run with that change.
+Its job passed, and **a window opened**:
+
+| Observable | Result |
+|---|---|
+| `window_outcome` | `opened` |
+| `window_detail` | `gdkWindowToplevel, 1296x839` |
+| Screen capture error | none; 6 pictures of the Windows screen, 1024x768, of which 3 are distinct files (`…-window-boot-screen-01.png`, `-03.png` and `-05.png`) |
+| What the screen pictures show | a window titled `QEMU (TunaOS (VM))` on the runner's Windows desktop, with the GNOME desktop overview in it: clock, search field and wallpaper. The window is larger than the screen, so its right and lower parts are not in the pictures |
+| Elapsed time and stop | 180 seconds; shutdown `clean` |
+| Guest pictures | 6, of which 3 are distinct: the GNOME desktop overview; none is black |
+| QEMU stderr | empty |
+
+The other boots of that run:
+
+| Observable | Result |
+|---|---|
+| Preparation | `passed`, 621 seconds; detail empty; QEMU stderr `failed to get xsave state` twice |
+| First boot | `captured`, 600 seconds; marker `written`; shutdown `clean` |
+| Second boot | `captured`, 300 seconds; marker `present`; shutdown `clean` |
+| Pictures | first boot 20, of which 8 are distinct: the desktop overview in 1 to 10, black from 11; second boot 10, of which 6 are distinct: the desktop overview |
+| Guest state | the fixture account only; no core dump or missing-schema abort; `mcelog.service` failed in every block of all three boots, so systemd reports `degraded` once startup ends |
+
+So the first done-when item of #953, a Linux desktop in a window, is met on a
+hosted Windows runner. The pictures are in the artifact
+`wootc-vm-prepare-53007585997-1`, which GitHub keeps for 14 days. The fixture
+does not go through the app's own launch path (`launchManagedDesktop`) or a "Try
+first" screen, so those stay unproven. It also turns on automatic login, which
+the app does not do. The second item, a file still there after a direct start,
+is not run: see the [plan](experiments/vm-direct-start-plan.md).
 
 In run `52884018335`, that job stopped with a harness error: QEMU exited before
 the guest started. The helper's arguments used `-drive serial=`, which QEMU no
