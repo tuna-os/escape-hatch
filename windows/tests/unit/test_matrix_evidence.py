@@ -272,6 +272,7 @@ class WorkflowContract(unittest.TestCase):
             'recovery-deploy-failure-win11pro',
             'el10-gnome-win11pro-bootc-backend',
             'fedora-gnome-win11pro-btrfs-bootc-backend',
+            'bluefin-dakota-win11pro-bootc-backend',
         }
         self.assertEqual({case['name'] for case in planned}, expected)
         bootc = {case['name']: case for case in planned if case['backend']}
@@ -280,7 +281,9 @@ class WorkflowContract(unittest.TestCase):
                          {'el10-gnome-win11pro-bootc-backend':
                               ('ghcr.io/tuna-os/yellowfin:gnome', '', 'bootc', False),
                           'fedora-gnome-win11pro-btrfs-bootc-backend':
-                              ('ghcr.io/tuna-os/bonito:gnome', 'btrfs', 'bootc', False)})
+                              ('ghcr.io/tuna-os/bonito:gnome', 'btrfs', 'bootc', False),
+                          'bluefin-dakota-win11pro-bootc-backend':
+                              ('ghcr.io/projectbluefin/dakota:stable', '', 'bootc', False)})
         self.assertEqual({case['image'] for case in planned if case['name'] not in bootc},
                          {'ghcr.io/tuna-os/yellowfin:gnome'})
 

@@ -70,3 +70,9 @@ validate() {
     grep -Pq "^smoke\t$name\tghcr.io/tuna-os/bonito:gnome\t11\tpro\t\S+\tfilesystem=btrfs,backend=bootc$" "$E2E/matrix.tsv"
     grep -qF "'$name'," "$REPO_ROOT/../.github/workflows/windows-e2e-matrix.yml"
 }
+
+@test "the matrix has a composefs cell on the bootc path, in the PR smoke set" {
+    local name=bluefin-dakota-win11pro-bootc-backend
+    grep -Pq "^smoke\t$name\tghcr.io/projectbluefin/dakota:stable\t11\tpro\t\S+\tbackend=bootc$" "$E2E/matrix.tsv"
+    grep -qF "'$name'," "$REPO_ROOT/../.github/workflows/windows-e2e-matrix.yml"
+}
