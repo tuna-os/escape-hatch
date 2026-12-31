@@ -154,7 +154,8 @@ public sealed class MediaWriterFlow
     // failure leaves the TunaOS images to choose from.
     private async Task LoadListingsAsync()
     {
-        // The listings build only Intel and AMD sticks.
+        // This writer passes no --platform to check-image or build yet, so it
+        // could make only an Intel or AMD stick from a listing (#946).
         if (bootablesRefusal.Length != 0 || hostPlatform == "linux/arm64") return;
         var outcome = await helper.RunAsync(["listings"], false, _ => { }, CancellationToken.None);
         if (!outcome.Succeeded || outcome.Result is not HelperListings received) return;
@@ -678,7 +679,7 @@ public static class MediaWriterText
     public const string UntestedWarning = SwitchStrings.UntestedWarning;
 
     public const string BootablesNotChecked = "This link cannot be opened. The app could not check the Bootables listing.";
-    public const string BootablesNotOnArm = "This link cannot be opened. Bootables systems make USB sticks only for Intel and AMD PCs, not for this ARM PC.";
+    public const string BootablesNotOnArm = "This link cannot be opened. This app cannot yet make a USB stick from a Bootables system for an ARM PC.";
 
     public static string BootablesSigner(WriterBootables listed) => $"{listed.SignedBy} built and signed this system. The signature shows who built it, not that it is safe or that it starts.";
 

@@ -292,8 +292,9 @@ the desktops of the Bootables catalog, grouped by project, with a search box and
 a desktop filter, as the Mac app does (#945). A picked system has a page with its
 versions. **Continue** checks who signed it, and only then makes it the installer
 image. An organization or a brand that limits the systems gets no list. An ARM
-PC gets no list either and refuses a `bootables` link, because these systems
-build only Intel and AMD sticks.
+PC gets no list either and refuses a `bootables` link. Some of these systems
+have an `arm64` build, but the Windows writer cannot make a stick from it yet
+(#946).
 The list is not yet proven on Windows.
 
 The writer never writes anything itself. It runs `tunaos-media-helper.exe`

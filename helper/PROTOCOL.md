@@ -727,8 +727,8 @@ tunaos-media-writer://build?bootables=ublue-os%2Fbazzite
   - any link during a build or a write;
   - on Windows, any `bootables` link when the organization sets
     `AllowedImages` or the brand names its own `catalog`;
-  - on Windows, any `bootables` link on an ARM PC, because these listings
-    build only Intel and AMD sticks;
+  - on Windows, any `bootables` link on an ARM PC, because the Windows app
+    does not yet pass `--platform` (tuna-os/escape-hatch#946);
   - on macOS, any `bootables` link when the organization sets
     `DisableWriteMedia`, as for a `target` link, or sets `AllowedImages`, as
     on Windows.

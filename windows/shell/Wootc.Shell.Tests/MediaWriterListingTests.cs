@@ -204,7 +204,8 @@ public sealed class MediaWriterListingTests : IDisposable
         Assert.Null(SystemList.RowOf("a/x", Sample, SystemList.Shown(Sample, "", "no such words")));
     }
 
-    // The listings build only Intel and AMD sticks.
+    // The writer passes no --platform yet, so it could make only an Intel or
+    // AMD stick from a listing (#946).
     [Fact]
     public async Task AnArmPcReadsNoList()
     {
@@ -237,7 +238,8 @@ public sealed class MediaWriterListingTests : IDisposable
         if (!beforeLoad) flow.OpenLink(link);
         await flow.LinkCheck;
         Assert.True(flow.LinkRefused);
-        Assert.Equal(MediaWriterText.BootablesNotOnArm, flow.LinkMessage);
+        // The limit is this app's: some systems do have an ARM build.
+        Assert.Equal("This link cannot be opened. This app cannot yet make a USB stick from a Bootables system for an ARM PC.", flow.LinkMessage);
         Assert.DoesNotContain(flow.Images, image => image.Bootables is not null);
         Assert.Equal("yellowfin:gnome:linux/arm64", flow.SelectedImage!.TargetId);
         Assert.DoesNotContain(launcher.Runs, run => run.Subcommand[0] == "check-image");
