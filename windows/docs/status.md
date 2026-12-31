@@ -93,7 +93,26 @@ Run `52854859887` recorded this on a hosted `windows-latest` runner:
 The probe runs a 512-byte boot sector. It installs no Linux and shows no desktop,
 so the desktop is unproven. A second job in the same workflow has the real helper
 prepare a persistent disk under WHPX on such a runner. Its result is report
-only, and the preparation is unproven until a passing run id is here.
+only.
+
+Run `52890298437` (attempt 1) passed the preparation. Its receipt and helper
+logs record:
+
+| Observable | Result |
+|---|---|
+| Outcome and detail | `passed`; detail empty |
+| Accelerator | `whpx,kernel-irqchip=off` |
+| Elapsed time | 442 seconds |
+| Peak disk use | target 4,353,228,800 bytes (4.1 GiB), scratch 7,193,493,504 bytes (6.7 GiB); capacity 40 GiB each |
+| Helper result | `success`, with the file system and EFI verified and the account created |
+| QEMU stderr | `failed to get xsave state: No error`, twice |
+
+That run did not boot the prepared disk. The job now boots it after a pass, with
+the QEMU arguments the app uses but no display, and keeps pictures of the guest
+screen for 10 minutes. This boot is not run until a run id is here. Its
+`captured` outcome says only that QEMU stayed up and wrote pictures. A picture
+from a hidden VM is not proof of a desktop in a window on Windows, and no
+desktop is claimed until someone has looked at one.
 
 In run `52884018335`, that job stopped with a harness error: QEMU exited before
 the guest started. The helper's arguments used `-drive serial=`, which QEMU no
