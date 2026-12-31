@@ -13,7 +13,7 @@ pub mod kernel_options;
 pub mod lifecycle;
 pub mod mount;
 pub mod os_release;
-mod phase5_mark;
+pub(crate) mod phase5_mark;
 pub mod pull;
 pub mod rollback;
 pub mod seal;

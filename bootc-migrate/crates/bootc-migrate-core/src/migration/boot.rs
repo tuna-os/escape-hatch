@@ -152,6 +152,12 @@ impl Phase5System {
         }
     }
 
+    /// The `.origin` file of the deployment `verity`.
+    fn origin_path(&self, verity: &VerityDigest) -> PathBuf {
+        let hex = verity.as_hex();
+        self.deploy_root.join(hex).join(format!("{hex}.origin"))
+    }
+
     /// Clear the completion marks, before a boot file changes: the one in
     /// `/boot`, and the ESP's when this run uses the ESP.
     fn clear_marks(&self, esp: Option<&Path>) -> Result<()> {
@@ -255,7 +261,11 @@ fn phase5_setup_bootloader_with_mounts(
     }
     let esp_path = esp.as_deref().map(Path::new);
     // Where the last step of an earlier run left its mark.
-    let finished = phase5_mark::is_set(esp_path.unwrap_or(&system.boot_root), verity.as_hex());
+    let finished = phase5_mark::is_set(
+        esp_path.unwrap_or(&system.boot_root),
+        verity.as_hex(),
+        &system.origin_path(verity),
+    );
 
     if !current_entries.is_empty() && !has_stale && !force && finished {
         println!(
@@ -480,8 +490,7 @@ fn phase5_setup_bootloader_with_mounts(
             let mut complete = true;
             if have_initrd
                 && let Err(e) = patch_origin_boot_digest(
-                    &system.deploy_root,
-                    verity,
+                    &system.origin_path(verity),
                     &staged.path("vmlinuz"),
                     &staged.path("initrd"),
                 )
@@ -510,7 +519,13 @@ fn phase5_setup_bootloader_with_mounts(
                 Ok(shim_layout) => {
                     complete &= (system.register_loader)(esp, shim_layout);
                     if complete {
-                        phase5_mark::set(esp_path, verity.as_hex())?;
+                        let origin = system.origin_path(verity);
+                        phase5_mark::set(
+                            esp_path,
+                            verity.as_hex(),
+                            &origin,
+                            &[&system.deploy_root],
+                        )?;
                     }
 
                     sd_boot_installed = true;
@@ -679,7 +694,16 @@ fn phase5_setup_bootloader_with_mounts(
         }
 
         if default_set {
-            phase5_mark::set(&system.boot_root, verity.as_hex())?;
+            // The GRUB files can be links to the ESP, a filesystem of its own.
+            let mut written = vec![system.deploy_root.as_path(), Path::new(grub_defaults_path)];
+            written.extend(
+                [grubenv, grub_cfg_path]
+                    .into_iter()
+                    .map(Path::new)
+                    .filter(|path| path.exists()),
+            );
+            let origin = system.origin_path(verity);
+            phase5_mark::set(&system.boot_root, verity.as_hex(), &origin, &written)?;
         }
     }
 
@@ -774,12 +798,7 @@ pub(crate) fn copy_kernel_modules_from_mount(
 /// `boot_digest = …` line. `bootc status` uses this digest to set the soft
 /// reboot capability; without it, status bails with
 /// "Could not find boot digest for deployment".
-fn patch_origin_boot_digest(
-    deploy_root: &Path,
-    verity: &VerityDigest,
-    vmlinuz: &Path,
-    initrd: &Path,
-) -> Result<()> {
+fn patch_origin_boot_digest(origin_path: &Path, vmlinuz: &Path, initrd: &Path) -> Result<()> {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     let v = fs::read(vmlinuz).with_context(|| format!("reading vmlinuz {}", vmlinuz.display()))?;
@@ -792,13 +811,10 @@ fn patch_origin_boot_digest(
         digest.push_str(&format!("{:02x}", b));
     }
 
-    let origin_path = deploy_root
-        .join(verity.as_hex())
-        .join(format!("{}.origin", verity.as_hex()));
-    let text = fs::read_to_string(&origin_path)
+    let text = fs::read_to_string(origin_path)
         .with_context(|| format!("reading origin {}", origin_path.display()))?;
     let patched = patch_boot_digest_in_content(&text, &digest)?;
-    fs::write(&origin_path, &patched)
+    fs::write(origin_path, &patched)
         .with_context(|| format!("writing patched origin {}", origin_path.display()))?;
     println!("[phase5] patched origin boot_digest = {}", digest);
     Ok(())
@@ -1940,14 +1956,8 @@ mod tests {
     }
 
     fn origin_text(system: &Phase5System) -> String {
-        let verity = VERITY.repeat(64);
-        fs::read_to_string(
-            system
-                .deploy_root
-                .join(&verity)
-                .join(format!("{verity}.origin")),
-        )
-        .unwrap()
+        let verity = VerityDigest::from_hex(&VERITY.repeat(64));
+        fs::read_to_string(system.origin_path(&verity)).unwrap()
     }
 
     /// A run over a complete one has the same entry name, so `loader.conf`
@@ -1975,6 +1985,36 @@ mod tests {
             stopped_run(&system, esp.path());
             assert!(runs_again(&system, esp.path()));
         }
+    }
+
+    /// `--force` makes Phase 4 rewrite the origin with the placeholder digest.
+    /// A run that then fails, in Phase 4 or before Phase 5 touches the mark,
+    /// must not leave the earlier run's mark in force.
+    #[test]
+    fn phase5_runs_again_after_a_forced_run_that_failed() {
+        let (root, esp) = (tempdir().unwrap(), used_esp("0ld"));
+        let system = test_system(root.path());
+        let run = |force, rebuild_works: bool| {
+            run_phase5_on(
+                &system,
+                esp.path(),
+                "systemd-boot",
+                force,
+                u64::MAX,
+                |_, _, _, _| {
+                    if rebuild_works {
+                        Ok(())
+                    } else {
+                        Err(anyhow!("stop here"))
+                    }
+                },
+            )
+        };
+        run(false, true).unwrap();
+        let origin = system.origin_path(&VerityDigest::from_hex(&VERITY.repeat(64)));
+        fs::write(origin, "[boot]\ndigest = placeholder\n").unwrap();
+        run(true, false).unwrap_err();
+        assert!(runs_again(&system, esp.path()));
     }
 
     /// The digest is in the origin before `loader.conf` makes the new entry
@@ -2037,7 +2077,8 @@ mod tests {
             format!("options composefs={}\n", VERITY.repeat(64)),
         )
         .unwrap();
-        super::super::phase5_mark::set(&system.boot_root, &VERITY.repeat(64)).unwrap();
+        let origin = system.origin_path(&VerityDigest::from_hex(&VERITY.repeat(64)));
+        phase5_mark::set(&system.boot_root, &VERITY.repeat(64), &origin, &[]).unwrap();
         let run = |force| {
             run_phase5_on(
                 &system,
@@ -2050,10 +2091,7 @@ mod tests {
         };
         run(false).unwrap();
         run(true).unwrap_err();
-        assert!(!super::super::phase5_mark::is_set(
-            &system.boot_root,
-            &VERITY.repeat(64)
-        ));
+        assert!(!phase5_mark::exists(&system.boot_root));
     }
 
     /// An entry alone, as a stopped GRUB2 run or an older release leaves it,
