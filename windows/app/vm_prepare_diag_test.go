@@ -23,11 +23,16 @@ ExecStart=/bin/sh -c 'for minute in 1 2 3 4 5 6 7 8; do sleep 60; echo; echo WOO
 // vmBootDiagnosticArgs passes the unit to the guest's systemd as SMBIOS
 // credentials, so nothing on the prepared disk is configured for it.
 func vmBootDiagnosticArgs() []string {
+	return vmCredentialArgs(
+		[2]string{"systemd.extra-unit.wootc-fixture-diag.service", vmBootDiagnosticUnit},
+		[2]string{"systemd.unit-dropin.multi-user.target", "[Unit]\nWants=wootc-fixture-diag.service\n"},
+	)
+}
+
+// vmCredentialArgs are QEMU arguments for name and value pairs of credentials.
+func vmCredentialArgs(credentials ...[2]string) []string {
 	var args []string
-	for _, c := range [][2]string{
-		{"systemd.extra-unit.wootc-fixture-diag.service", vmBootDiagnosticUnit},
-		{"systemd.unit-dropin.multi-user.target", "[Unit]\nWants=wootc-fixture-diag.service\n"},
-	} {
+	for _, c := range credentials {
 		args = append(args, "-smbios", "type=11,value=io.systemd.credential.binary:"+c[0]+"="+base64.StdEncoding.EncodeToString([]byte(c[1])))
 	}
 	return args

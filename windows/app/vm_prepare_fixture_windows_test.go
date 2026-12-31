@@ -108,6 +108,9 @@ func TestVMPrepareRealHelperWHPX(t *testing.T) {
 		"target_capacity_bytes": plan.Target, "scratch_capacity_bytes": plan.Scratch,
 		"target_peak_bytes": used[0], "scratch_peak_bytes": used[1],
 		"boot_outcome": "not run",
+		// Whether a file of the first boot is there in a second boot of the
+		// same disk. This does not prove a direct start of that disk.
+		"marker_first_boot": "not run", "marker_second_boot": "not run",
 		// The runner's processor: hosted runners do not all have the same one.
 		"host_cpu": os.Getenv("PROCESSOR_IDENTIFIER"),
 		// The processor that the accelerator gave the helper's guest.
@@ -140,21 +143,45 @@ func TestVMPrepareRealHelperWHPX(t *testing.T) {
 		return
 	}
 
-	boot := bootPreparedDisk(t, cap, state, logs)
+	boot := bootPreparedDisk(t, cap, state, logs, vmBootWindow, vmMarkerArgs(state.RunID, state.Username, true))
 	receipt["boot_outcome"], receipt["boot_detail"] = boot.outcome, boot.detail
 	receipt["boot_elapsed_seconds"], receipt["boot_pictures"] = int(boot.elapsed.Seconds()), boot.pictures
+	marker := vmMarkerReport(logs + "-boot-serial.log")
+	receipt["marker_first_boot"], receipt["boot_shutdown"] = marker, boot.shutdown
 	t.Logf("boot of the prepared disk: %s", writeReceipt())
-	if stderr, err := os.ReadFile(logs + "-boot-error.log"); err == nil && len(stderr) > 0 {
-		t.Logf("QEMU boot stderr:\n%s", stderr[max(0, len(stderr)-4096):])
-	}
-	t.Logf("end of boot-serial.log:\n%s", vmLogTail(logs+"-boot-serial.log", hash))
+	reportBootLogs(t, logs, hash)
 	if boot.outcome == "harness error" {
 		t.Fatal(boot.detail)
 	}
+	if marker != "written" {
+		return
+	}
+
+	// The same disk and firmware variables again. The names keep the upload
+	// patterns of the workflow.
+	again := bootPreparedDisk(t, cap, state, logs+"-second", vmSecondBootWindow, vmMarkerArgs(state.RunID, state.Username, false))
+	receipt["second_boot_outcome"], receipt["second_boot_detail"] = again.outcome, again.detail
+	receipt["second_boot_elapsed_seconds"], receipt["second_boot_pictures"] = int(again.elapsed.Seconds()), again.pictures
+	receipt["marker_second_boot"] = vmMarkerReport(logs + "-second-boot-serial.log")
+	t.Logf("second boot of the prepared disk: %s", writeReceipt())
+	reportBootLogs(t, logs+"-second", hash)
+	if again.outcome == "harness error" {
+		t.Fatal(again.detail)
+	}
+}
+
+func reportBootLogs(t *testing.T, logs, hash string) {
+	t.Helper()
+	if stderr, err := os.ReadFile(logs + "-boot-error.log"); err == nil && len(stderr) > 0 {
+		t.Logf("QEMU boot stderr:\n%s", stderr[max(0, len(stderr)-4096):])
+	}
+	t.Logf("end of %s:\n%s", filepath.Base(logs+"-boot-serial.log"), vmLogTail(logs+"-boot-serial.log", hash))
 }
 
 const (
 	vmBootWindow          = 10 * time.Minute
+	vmSecondBootWindow    = 5 * time.Minute
+	vmShutdownWait        = 2 * time.Minute
 	vmBootPictureInterval = 30 * time.Second
 )
 
@@ -162,12 +189,15 @@ type vmBootResult struct {
 	outcome, detail string
 	elapsed         time.Duration
 	pictures        int
+	// How a QEMU that ran for the whole window was stopped.
+	shutdown string
 }
 
 // bootPreparedDisk boots the disk as launchManagedDesktop does, with no display
 // with a serial log and the diagnostics unit, and takes a picture of the guest
-// screen at intervals.
-func bootPreparedDisk(t *testing.T, cap VMCapability, state VMState, logs string) vmBootResult {
+// screen at intervals. After the window it asks the guest to shut down, and
+// stops QEMU if the guest does not.
+func bootPreparedDisk(t *testing.T, cap VMCapability, state VMState, logs string, window time.Duration, credentials []string) vmBootResult {
 	t.Helper()
 	serialPath := logs + "-boot-serial.log"
 	failed := func(err error) vmBootResult {
@@ -195,6 +225,7 @@ func bootPreparedDisk(t *testing.T, cap VMCapability, state VMState, logs string
 		return failed(err)
 	}
 	extra := append([]string{"-serial", "file:" + serialPath}, vmBootDiagnosticArgs()...)
+	extra = append(extra, credentials...)
 	cmd, err := vmDesktopCommand(cap, state.DiskPath, "none", extra...)
 	if err != nil {
 		return failed(err)
@@ -215,7 +246,7 @@ func bootPreparedDisk(t *testing.T, cap VMCapability, state VMState, logs string
 	start := time.Now()
 	ticker := time.NewTicker(vmBootPictureInterval)
 	defer ticker.Stop()
-	end := time.After(vmBootWindow)
+	end := time.After(window)
 	var result vmBootResult
 	exited := false
 	for n, done := 1, false; !done; {
@@ -237,6 +268,16 @@ func bootPreparedDisk(t *testing.T, cap VMCapability, state VMState, logs string
 	}
 	result.elapsed = time.Since(start)
 	result.outcome = vmBootOutcome(nil, exited, result.pictures, serialPath)
+	if !exited {
+		ctx, cancel := context.WithTimeout(context.Background(), vmShutdownWait)
+		defer cancel()
+		result.shutdown = "clean"
+		if err := session.stop(ctx); err != nil {
+			// The marker unit ran sync, so its file does not need a shutdown:
+			// the deferred force stops a QEMU that still runs.
+			result.shutdown = "not clean: " + err.Error()
+		}
+	}
 	return result
 }
 

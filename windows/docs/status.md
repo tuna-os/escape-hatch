@@ -194,9 +194,47 @@ schema. This was read from the image layers on 2026-12-31. The
 same fault in this image: the `gnome-shell-common` package was absent. The
 fixture now uses the `yellowfin:gnome` amd64 image of 2026-12-19
 (`sha256:c979412420c81f31ceb9bc9737ca875f6d8537b0c321212b1746ea857d55f87f`),
-which has both. A boot of that image is not run, so a login screen or a desktop
-is still unproven. The app's catalog uses the `yellowfin:gnome` tag, not the
-old digest.
+which has both. The app's catalog uses the `yellowfin:gnome` tag, not the old
+digest.
+
+Run `52963431351` (attempt 1, head `c4c6b6ea`) boots that image:
+
+| Observable | Result |
+|---|---|
+| Outcome and detail | `passed`; detail empty |
+| Boot outcome and detail | `captured`; detail empty |
+| Elapsed time | preparation 533 seconds; boot 600 seconds |
+| Boot pictures | 20, of which 7 are distinct files, all 1280x800 |
+| Pictures 1 to 10 | the GDM login screen: one user (the fixture account), "Not listed?", the Yellowfin logo and a clock |
+| Pictures 11 to 20 | one and the same file, all black |
+| QEMU stderr | preparation: `failed to get xsave state` twice; boot: empty |
+
+The serial log holds 8 `WOOTC_DIAG` blocks, from 72 to 494 seconds of guest
+uptime:
+
+| Observable | Result |
+|---|---|
+| System state | `starting` in the first block, `degraded` in the other 7 |
+| `graphical.target` | inactive in the first block, then active |
+| Display manager (gdm) | active in all blocks |
+| Pending jobs | 7 in the first block, with `flatpak-preinstall.service` running; then none |
+| Failed system units | `mcelog.service` |
+| Sessions | the `gdm-greeter` user only; idle from the sixth block |
+| Display | `card0-Virtual-1` connected; enabled in the first 5 blocks, then disabled |
+| Journal | GNOME Shell 50.0 runs; the excerpts hold no missing-schema error and no core dump, unlike run `52946361459` |
+
+So the prepared disk reaches a login screen. This is a hidden VM
+(`-display none`) on a hosted runner, not a window on Windows. A desktop is
+still unproven. The black pictures come after the greeter went idle, so the
+screen blanking is the likely cause.
+
+The fixture now checks whether a file stays on the disk. In the first boot, a
+fixture unit writes a marker file, runs `sync` and turns on automatic login for
+the fixture account. The test then asks the guest to shut down, and stops QEMU
+if it does not. A second boot of the same disk reports on the serial log whether
+the marker is there, and the receipt records it. The check is report only, and
+it does not prove that the file is there after a direct start. The marker check,
+the shutdown, the second boot and the automatic login are not run.
 
 In run `52884018335`, that job stopped with a harness error: QEMU exited before
 the guest started. The helper's arguments used `-drive serial=`, which QEMU no
