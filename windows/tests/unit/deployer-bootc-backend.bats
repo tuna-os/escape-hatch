@@ -12,7 +12,7 @@ setup() {
     : >"$CALLS"
     mkdir -p "$T/bin"
     local tool
-    for tool in sfdisk mkfs.fat mkfs.ext4 mkfs.xfs mkfs.btrfs partprobe udevadm mount umount fstrim chown; do
+    for tool in setfattr sfdisk mkfs.fat mkfs.ext4 mkfs.xfs mkfs.btrfs partprobe udevadm mount umount fstrim chown; do
         printf '#!/bin/sh\necho "%s $*" >>"$CALLS"\n' "$tool" >"$T/bin/$tool"
     done
     cat >>"$T/bin/sfdisk" <<'EOF'
@@ -27,6 +27,8 @@ mkdir -p "$DEPLOYMENT/etc/skel" "$DEPLOYMENT/usr/share/zoneinfo/Europe" "$T/targ
 : >"$DEPLOYMENT/usr/share/zoneinfo/Europe/Berlin"
 echo skel >"$DEPLOYMENT/etc/skel/.bashrc"
 printf 'root:x:0:0::/root:/bin/bash\n' >"$DEPLOYMENT/etc/passwd"
+printf 'root:x:0:\n%s' "${NO_WHEEL-wheel:x:10:}" >"$DEPLOYMENT/etc/group"
+if [ -n "${VCONSOLE:-}" ]; then printf '%s\n' "$VCONSOLE" >"$DEPLOYMENT/etc/vconsole.conf"; fi
 EOF
     # chroot <deployment> env PATH=... <command>
     cat >"$T/bin/chroot" <<'EOF'
@@ -64,6 +66,15 @@ install_bootc() {
         source "$LIB"
         bootc_install
     '
+}
+
+# absent <extended regex> — no recorded call matches it. A bare `! grep` does
+# not fail a bats test unless it is the last command.
+absent() {
+    if grep -qE -- "$1" "$CALLS"; then
+        echo "unexpected call: $1"
+        return 1
+    fi
 }
 
 line_of() { grep -nF -- "$1" "$CALLS" | head -1 | cut -d: -f1; }
@@ -122,13 +133,14 @@ dispatch() {
     for case in COMPOSEFS=1 BOOTLOADER=systemd FILESYSTEM=btrfs LUKS_TYPE=luks-passphrase \
         LUKS_TYPE=tpm2-luks LUKS_TYPE=tpm2-luks-passphrase ROOTFS_SEALED=1; do
         : >"$CALLS"
-        (
-            export "${case?}"
-            install_bootc
-            [ "$status" -ne 0 ]
-            [[ "$output" == *"wootc.backend=bootc"*refusing* ]]
-        ) || { echo "not refused: $case"; return 1; }
-        ! grep -qE '^(sfdisk|mkfs|mount|podman)' "$CALLS"
+        export "${case?}"
+        install_bootc
+        if [[ "$status" -eq 0 || "$output" != *"wootc.backend=bootc"*refusing* ]]; then
+            echo "not refused: $case"
+            return 1
+        fi
+        absent '^(sfdisk|mkfs|mount|podman|setfattr)' || { echo "touched the disk: $case"; return 1; }
+        export COMPOSEFS=0 BOOTLOADER=grub2 FILESYSTEM=xfs LUKS_TYPE=none ROOTFS_SEALED=0
     done
 }
 
@@ -154,8 +166,8 @@ type=linux, name="root"' ]
     grep -qxF 'mkfs.ext4 -F -L boot /dev/loop7p2' "$CALLS"
     grep -qxF 'mkfs.xfs -f -L root /dev/loop7p3' "$CALLS"
     [ "$(line_of 'partprobe /dev/loop7')" -lt "$(line_of mkfs.fat)" ]
-    [ "$(line_of "mount /dev/loop7p3 $T/target")" -lt "$(line_of "mount /dev/loop7p2 $T/target/boot")" ]
-    [ "$(line_of "mount /dev/loop7p2 $T/target/boot")" -lt "$(line_of "mount /dev/loop7p1 $T/target/boot/efi")" ]
+    [ "$(line_of "mount -t xfs /dev/loop7p3 $T/target")" -lt "$(line_of "mount -t ext4 /dev/loop7p2 $T/target/boot")" ]
+    [ "$(line_of "mount -t ext4 /dev/loop7p2 $T/target/boot")" -lt "$(line_of "mount -t vfat /dev/loop7p1 $T/target/boot/efi")" ]
     [ "$(line_of "fstrim $T/target")" -lt "$(line_of "umount -R $T/target")" ]
 }
 
@@ -164,13 +176,29 @@ type=linux, name="root"' ]
     install_bootc
     [ "$status" -eq 0 ]
     grep -qxF 'mkfs.ext4 -F -L root -O verity /dev/loop7p3' "$CALLS"
+    grep -qxF "mount -t ext4 /dev/loop7p3 $T/target" "$CALLS"
+}
+
+@test "/boot and the ESP mountpoint get fisherman's boot_t label" {
+    install_bootc
+    [ "$status" -eq 0 ]
+    local label='setfattr -n security.selinux -v system_u:object_r:boot_t:s0'
+    # /boot after its filesystem is mounted, /boot/efi before the ESP covers it.
+    [ "$(line_of "mount -t ext4 /dev/loop7p2")" -lt "$(line_of "$label $T/target/boot")" ]
+    [ "$(line_of "$label $T/target/boot/efi")" -lt "$(line_of "mount -t vfat /dev/loop7p1")" ]
+}
+
+@test "a filesystem that refuses the label does not stop the install" {
+    printf '#!/bin/sh\nexit 1\n' >"$T/bin/setfattr"
+    install_bootc
+    [ "$status" -eq 0 ]
 }
 
 @test "bootc installs from inside the local image and keeps the target writable" {
     install_bootc
     [ "$status" -eq 0 ]
     [ "$(line_of acquire_image)" -lt "$(line_of 'podman run')" ]
-    ! grep -q '^podman pull' "$CALLS"
+    absent '^podman pull'
     local run
     run=$(grep '^podman run' "$CALLS")
     [[ "$run" == *"--privileged --pid=host --network host"* ]]
@@ -200,6 +228,32 @@ type=linux, name="root"' ]
     grep -qF 'Option "XkbLayout" "de"' "$DEPLOYMENT/etc/X11/xorg.conf.d/00-keyboard.conf"
 }
 
+@test "an image without a wheel group still gets the user, with a warning" {
+    export NO_WHEEL=
+    install_bootc
+    [ "$status" -eq 0 ]
+    grep -qF 'useradd --no-create-home --shell /bin/bash --comment Alice Smith -- alice' "$CALLS"
+    absent '--groups'
+    [[ "$output" == *"wheel"* ]]
+}
+
+@test "old XKB variant and model do not outlive the Windows layout" {
+    export VCONSOLE=$'FONT=eurlatgr\nKEYMAP=us\nXKBLAYOUT=us\nXKBVARIANT=intl\n  XKBMODEL=pc105'
+    install_bootc
+    [ "$status" -eq 0 ]
+    [ "$(cat "$DEPLOYMENT/etc/vconsole.conf")" = $'FONT=eurlatgr\nKEYMAP=de\nXKBLAYOUT=de' ]
+}
+
+@test "the console keymap matches rows that list several layouts or variants" {
+    export SETTINGS_JSON='"keyboard": {"layout": "mk"},'
+    export WOOTC_BOOTC_KBD_MAP="$T/kbd-model-map"
+    printf '%s\n' 'mk-phon mk,us pc105 phonetic,basic -' 'mk-utf mk,us pc105 - terminate' \
+        >"$WOOTC_BOOTC_KBD_MAP"
+    install_bootc
+    [ "$status" -eq 0 ]
+    grep -qxF 'KEYMAP=mk-utf' "$DEPLOYMENT/etc/vconsole.conf"
+}
+
 @test "the console keymap is the image's name for the first layout" {
     export SETTINGS_JSON='"keyboard": {"layout": "gb,us"},'
     export WOOTC_BOOTC_KBD_MAP="$T/kbd-model-map"
@@ -221,7 +275,7 @@ type=linux, name="root"' ]
     install_bootc
     [ "$status" -eq 0 ]
     [ "$(cat "$T/chpasswd.stdin")" = 'alice:$6$salt$SECRETHASH' ]
-    ! grep -qF SECRETHASH "$CALLS"
+    absent SECRETHASH
     [[ "$output" != *SECRETHASH* ]]
 }
 
@@ -234,7 +288,18 @@ type=linux, name="root"' ]
     install_bootc
     [ "$status" -ne 0 ]
     grep -qF "umount -R $T/target" "$CALLS"
-    ! grep -q '^chroot' "$CALLS"
+    absent '^chroot'
+}
+
+@test "the initramfs check accepts a symlinked tool and also wants its target" {
+    local file="$REPO_ROOT/payload/deployer/Containerfile" pattern list
+    list=$(sed -n '/^RUN for bin in wootc-json-check/,/; do/p' "$file")
+    [[ "$list" == *" gawk "* ]]
+    [[ "$list" == *" setfattr "* ]]
+    pattern=$(grep -A1 'timeout; do' "$file" | sed -n 's/.*grep -q[E]* "\([^"]*\)".*/\1/p')
+    pattern=${pattern//'${bin}'/awk}
+    echo 'lrwxrwxrwx 1 root root 4 Jan 1 00:00 usr/bin/awk -> gawk' | grep -qE "$pattern"
+    echo '-rwxr-xr-x 1 root root 4 Jan 1 00:00 usr/bin/awk' | grep -qE "$pattern"
 }
 
 @test "deploy-bootc.sh is sourced by deploy.sh and shipped in the initramfs" {

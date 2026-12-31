@@ -101,7 +101,7 @@ install() {
     # mkfs.fat, partprobe, blockdev, fsfreeze, fstrim, wipefs, lsblk, mkswap,
     # swapon/swapoff, fuser, useradd, chpasswd, restorecon. deploy.sh itself
     # needs install, mountpoint, udevadm, jq. deploy-bootc.sh calls the same
-    # tools, and chmod.
+    # tools, and chmod and setfattr.
     inst_multiple \
         podman skopeo conmon crun wootc-json-check \
         parted sfdisk partprobe wipefs \
@@ -112,7 +112,7 @@ install() {
         curl dhclient ip NetworkManager \
         mount umount mountpoint reboot sleep cat sed grep cut sync tr \
         shred chroot install mv udevadm jq truncate fallocate dd df awk qemu-ga journalctl \
-        tee which basename date chown chmod cp ln ls mkdir head wc tail stat sha256sum mktemp rm find timeout \
+        tee which basename date chown chmod cp ln ls mkdir head wc tail stat sha256sum mktemp rm find setfattr timeout \
         gzip zstd xz lz4
 
     # restorecon (policycoreutils) may not be installed in the build container.

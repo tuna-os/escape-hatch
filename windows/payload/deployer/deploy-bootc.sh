@@ -60,14 +60,25 @@ bootc_partition() {
     esac
 }
 
+# The targeted-policy label of /boot. Without it systemd-logind is denied
+# access on the installed system. Best-effort, as in fisherman.
+bootc_label_boot() {  # <path>
+    setfattr -n security.selinux -v system_u:object_r:boot_t:s0 "$1" 2>/dev/null || true
+}
+
+# Every mount names its type: this initramfs cannot probe it, and took a fresh
+# xfs root for ext4.
 bootc_mount() {  # <target>
     mkdir -p "$1"
-    mount "${LOOP_DEV}p3" "$1"
+    mount -t "$FILESYSTEM" "${LOOP_DEV}p3" "$1"
     BOOTC_MOUNTED=1
     mkdir -p "$1/boot"
-    mount "${LOOP_DEV}p2" "$1/boot"
+    mount -t ext4 "${LOOP_DEV}p2" "$1/boot"
+    bootc_label_boot "$1/boot"
     mkdir -p "$1/boot/efi"
-    mount "${LOOP_DEV}p1" "$1/boot/efi"
+    # Before the ESP hides the directory.
+    bootc_label_boot "$1/boot/efi"
+    mount -t vfat "${LOOP_DEV}p1" "$1/boot/efi"
 }
 
 # Releases the target after a failure. Safe to call twice.
@@ -107,7 +118,14 @@ bootc_create_user() {  # <deployment> <stateroot var>
     # The initramfs PATH has no sbin directory, where the image keeps both.
     local in_image=(chroot "$deploy" env PATH=/usr/sbin:/usr/bin:/sbin:/bin)
     # No home: /home is a link to a var that is not mounted here.
-    local args=(--no-create-home --shell /bin/bash --groups wheel)
+    local args=(--no-create-home --shell /bin/bash)
+    # useradd fails on a group the image does not have. As in fisherman, leave
+    # it out with a warning. An unreadable group file leaves useradd to decide.
+    if [[ ! -r "$deploy/etc/group" ]] || grep -q '^wheel:' "$deploy/etc/group"; then
+        args+=(--groups wheel)
+    else
+        err "  [WARN] the image has no wheel group; ${VAULT_USER} is created without it"
+    fi
     [[ -z "$VAULT_FULL_NAME" ]] || args+=(--comment "$VAULT_FULL_NAME")
     log "  creating user ${VAULT_USER}"
     "${in_image[@]}" useradd "${args[@]}" -- "$VAULT_USER"
@@ -132,22 +150,30 @@ bootc_create_user() {  # <deployment> <stateroot var>
         >"$deploy/etc/tmpfiles.d/wootc-home-${VAULT_USER}.conf"
 }
 
-# bootc_set_key <file> <key> <value>: keeps the file's other lines.
+# bootc_set_key <file> <key> [value]: keeps the file's other lines. Without a
+# value the key is removed.
 bootc_set_key() {
     local kept=""
-    [[ ! -f "$1" ]] || kept=$(grep -v "^$2=" "$1" || true)
-    printf '%s%s=%s\n' "${kept:+$kept$'\n'}" "$2" "$3" >"$1"
+    [[ ! -f "$1" ]] || kept=$(grep -vE "^[[:space:]]*$2=" "$1" || true)
+    {
+        [[ -z "$kept" ]] || printf '%s\n' "$kept"
+        [[ -z "${3:-}" ]] || printf '%s=%s\n' "$2" "$3"
+    } >"$1"
 }
 
 # The console keymap of the first layout, from the image's copy of systemd's
-# table (keymap layout model variant options). Without a line it is the
-# layout's own name.
+# table (keymap layout model variant options), as fisherman picks it: a row
+# may list several layouts and variants, and the first of each counts. A row
+# without a variant wins. Without a row it is the layout's own name.
 bootc_console_keymap() {  # <deployment> <layout>
     local map="${WOOTC_BOOTC_KBD_MAP:-$1/usr/share/systemd/kbd-model-map}" keymap=""
     if [[ -f "$map" ]]; then
-        keymap=$(awk -v l="$2" '$1 !~ /^#/ && $2 == l {
+        keymap=$(awk -v l="$2" '$1 !~ /^#/ && NF >= 4 {
+            split($2, layouts, ",")
+            if (layouts[1] != l) next
             if (first == "") first = $1
-            if ($4 == "-") { plain = $1; exit }
+            split($4, variants, ",")
+            if (variants[1] == "-" || variants[1] == "") { plain = $1; exit }
         } END { print plain != "" ? plain : first }' "$map")
     fi
     printf '%s\n' "${keymap:-$2}"
@@ -169,6 +195,10 @@ bootc_write_settings() {  # <deployment>
     if [[ -n "$layout" ]]; then
         bootc_set_key "$etc/vconsole.conf" KEYMAP "$(bootc_console_keymap "$1" "${layout%%,*}")"
         bootc_set_key "$etc/vconsole.conf" XKBLAYOUT "$layout"
+        # Windows gives a layout only. The image's variant and model belong
+        # to the image's layout.
+        bootc_set_key "$etc/vconsole.conf" XKBVARIANT
+        bootc_set_key "$etc/vconsole.conf" XKBMODEL
         mkdir -p "$etc/X11/xorg.conf.d"
         printf '%s\n' 'Section "InputClass"' \
             '        Identifier "system-keyboard"' \

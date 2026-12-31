@@ -24,6 +24,7 @@ RUN dnf install -y \
     efibootmgr \
     mokutil \
     cpio zstd gzip xz lz4 \
+    attr \
     && dnf clean all
 
 # ── Build fisherman statically ──────────────────────────────────────────────
@@ -121,8 +122,8 @@ RUN for bin in wootc-json-check wootc-ntfs-state-write conmon crun podman skopeo
         mkfs.xfs qemu-ga qemu-img qemu-nbd cryptsetup systemd-cryptenroll \
         ntfs-3g efibootmgr mokutil \
         df sync truncate journalctl jq tee which basename date head mv find \
-        dd tr wc gzip zstd xz lz4 mkfs.fat partprobe fstrim chroot chmod awk grep timeout; do \
-        lsinitrd /out/deployer-initramfs.img | grep -q "bin/${bin}$" || \
+        dd tr wc gzip zstd xz lz4 mkfs.fat partprobe fstrim chroot chmod awk gawk grep setfattr timeout; do \
+        lsinitrd /out/deployer-initramfs.img | grep -qE "bin/${bin}( -> .*)?$" || \
             { echo "FATAL: ${bin} missing from initramfs"; exit 1; }; \
     done && \
     for module in wootc-initramfs-lib.sh wootc-phase2-overlay.sh wootc-lifecycle.sh wootc-migration-diagnostics.sh wootc-deploy-bootc.sh wootc-flatpak-install.sh; do \
