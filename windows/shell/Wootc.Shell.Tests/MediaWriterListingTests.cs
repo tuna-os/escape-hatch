@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using Wootc.Shell.Core.MediaWriter;
 using Xunit;
 
@@ -25,6 +26,27 @@ public sealed class MediaWriterListingTests : IDisposable
         Item("a/server", "Server", desktop: "none"), Item("b/y-nvidia", "Y", "NVIDIA", family: "g"),
         Item("b/y-start", "Y", "Start", family: "g", note: "Start here if you are new."),
     ];
+
+    // The list only makes USB sticks, so it sits under the heading for a
+    // different computer, and "For This Computer" comes last, as on the Mac.
+    [Fact]
+    public void ListSitsInTheSectionForADifferentComputer()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !Directory.Exists(Path.Combine(root.FullName, "shell", "Wootc.Shell"))) root = root.Parent;
+        Assert.NotNull(root);
+        var view = XDocument.Load(Path.Combine(root.FullName, "shell", "Wootc.Shell", "MediaWriter", "MediaWriterView.xaml"));
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var names = view.Descendants().Select(element => (string?)element.Attribute(x + "Name")).ToList();
+        int Place(string name)
+        {
+            Assert.Contains(name, names);
+            return names.IndexOf(name);
+        }
+
+        Assert.True(Place("WriterOtherComputerHeading") < Place("WriterSystemsPanel"));
+        Assert.True(Place("WriterSystemsPanel") < Place("WriterThisComputerPanel"));
+    }
 
     [Fact]
     public void ListGroupsVersionsUnderTheirSystemAndProject()

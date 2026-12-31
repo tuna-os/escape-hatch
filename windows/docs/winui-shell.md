@@ -242,12 +242,6 @@ The window shows one page at a time, in the order of the Linux and macOS apps.
    that system selected when the writer lists it (#945). When it does not, the
    writer selects nothing and says that the system is not available there. The
    button is absent where policy turns the writer off.
-   The writer also lists the desktops of the Bootables catalog, grouped by
-   project, with a search box and a desktop filter, as the Mac app does (#945).
-   A picked system has a page with its versions. **Continue** checks who signed
-   it, and only then makes it the installer image. An organization or a brand
-   that limits the systems gets no list. An ARM PC gets no list either, because
-   these systems build only Intel and AMD sticks. The list is not yet proven on Windows.
    The list is headed **For This Computer**. Below it, **For a Different
    Computer** leads to the writer, unless the blocked system's own button
    already shows.
@@ -290,8 +284,16 @@ migration flow above, selected at start) and "Write a USB Installer". Every
 brand has both; the TunaOS build is named "Escape Hatch".
 
 The writer's first step is headed **For a Different Computer** and says which
-processor type the stick starts, this PC included. Below the step, **For This
-Computer** leads back to the move, where the move is allowed.
+processor type the stick starts, this PC included. **For This Computer**, at the
+end of the page, leads back to the move, where the move is allowed.
+
+Under **For a Different Computer**, below the USB stick step, the writer lists
+the desktops of the Bootables catalog, grouped by project, with a search box and
+a desktop filter, as the Mac app does (#945). A picked system has a page with its
+versions. **Continue** checks who signed it, and only then makes it the installer
+image. An organization or a brand that limits the systems gets no list. An ARM
+PC gets no list either, because these systems build only Intel and AMD sticks.
+The list is not yet proven on Windows.
 
 The writer never writes anything itself. It runs `tunaos-media-helper.exe`
 from beside `Wootc.Shell.exe` as [`helper/PROTOCOL.md`](../../helper/PROTOCOL.md) specifies, always
