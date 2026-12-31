@@ -224,6 +224,10 @@ Error kinds with extra fields:
    `--flatpaks default` adds no Flatpaks to a custom image. A custom image
    has no live overlay and no qualification. The request's `registry` is
    the registry of `REF`, `https://ghcr.io` or `https://quay.io`.
+   The live overlay carries the installer. Thus the result starts the system
+   to try it, and has an installer only if the image has its own. An app must
+   not call it an installer (#1000; the Linux app follows this, the macOS and
+   Windows apps do not yet).
 
    `--bootables OWNER/ID` builds the image of a Bootables listing (item 8).
    The helper emits the `bootables` event, and then does the same steps as

@@ -403,6 +403,33 @@ LISTED = protocol.Bootables(listing="ublue-os/bazzite", display_name="Bazzite GN
 SIGNED = protocol.Signature(image="ghcr.io/ublue-os/bazzite:stable", signed_by="ublue-os/bazzite")
 
 
+def test_only_an_image_without_the_live_overlay_may_have_no_installer():
+    """`build --bootables` and `build --image` add no installer
+    (helper/PROTOCOL.md): their texts must not promise one."""
+    path = "/tmp/build-request.json"
+    request = {"schemaVersion": 1, "image": "x"}
+    system = protocol.System(id="s", name="Core")
+    installs = [
+        Source(label="t", save_name="t.iso", target_id="t"),
+        Source(label="c", save_name="c.iso", target_id="t", cell=CELL),
+        Source.from_system(system),
+        Source.from_request(path, {**request, "customImage": False}),
+        Source.from_request(path, {**request, "customImage": True, "cell": CELL}),
+    ]
+    tries = [
+        Source.from_bootables(LISTED, SIGNED),
+        Source.from_image(SIGNED, "ublue-os/bazzite"),
+    ]
+    assert all(s.medium_text is strings.INSTALLER_TEXT for s in installs)
+    assert all(s.medium_text is strings.TRY_TEXT for s in tries)
+    assert not any(s.from_tunaos for s in tries)
+    # Every text differs, so no screen falls back to the installer wording.
+    assert all(a != b for a, b in zip(strings.INSTALLER_TEXT, strings.TRY_TEXT, strict=True))
+    error = protocol.Error("engine", "It stopped.")
+    assert error_text(error, installs[0])[0] == strings.INSTALLER_TEXT.failed
+    assert error_text(error, tries[0])[0] == strings.TRY_TEXT.failed
+
+
 def test_source_from_bootables():
     source = Source.from_bootables(LISTED, SIGNED)
     assert source.label == "Bazzite GNOME" and source.signed_by == "ublue-os/bazzite"
