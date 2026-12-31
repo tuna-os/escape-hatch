@@ -156,6 +156,8 @@
 #                         value is an error. Evidence:
 #                         strict-<mode>-<cold|warm>-branding.json and the
 #                         `branding` / `branding_ocr` keys of strict-qual-<mode>.json.
+#                         The live boot's verdict is only reported, in
+#                         strict-<mode>-live-branding.json.
 #   STRICT_BRANDING_GRACE Seconds after the desktop contract that a boot's
 #                         branding verdict may still arrive (default 180).
 #   E2E_WALL_CLOCK_LIMIT  Seconds before the whole harness gives up and
@@ -3774,6 +3776,8 @@ run_strict_gui_install() {
 		rm -f "$CANDIDATE_CONSOLE"
 		E2E_SERIAL_ARGS=(-chardev "socket,id=e2eserial,path=${CANDIDATE_CONSOLE},server=on,wait=off,logfile=${SERIAL_LOG},logappend=on" -serial chardev:e2eserial)
 	fi
+	# The live branding report below must never read an earlier boot's verdict.
+	[[ -z "${SERIAL_LOG:-}" ]] || : >"$SERIAL_LOG"
 	boot_live_iso || rc=$?
 	E2E_SERIAL_ARGS=("${live_diag_saved[@]}")
 	if [[ "$rc" -eq 0 && "${TUNAOS_LIVE_SERIAL_DIAG:-0}" == 1 ]]; then
@@ -3845,6 +3849,7 @@ run_strict_gui_install() {
 	[[ "$rc" -ne 0 || "$shutdown_rc" -eq 0 ]] || rc="$shutdown_rc"
 	# Keep each leg's backend/boot serial before the next VM reuses SERIAL_LOG.
 	cp -f "$SERIAL_LOG" "${OUTPUT_DIR}/strict-${mode}-live-serial.log" 2>/dev/null || true
+	strict_branding_live_report "$mode"
 	INSTALL_DISK="$saved_disk"
 	dur1=$(date +%s)
 	echo "$((dur1 - dur0))" >"${OUTPUT_DIR}/strict-${mode}-install-duration.txt"
@@ -4152,9 +4157,10 @@ strict_require_desktop_contract() {
 # Runtime branding contract, strict harness side. Every installed image runs
 # tunaos-branding-contract.service (after display-manager.service and
 # tunaos-desktop-contract.service on desktop images), which prints
-# TUNAOS_BRANDING_REPORT {json} then TUNAOS_BRANDING_OK|FAIL on serial. Live
-# boots are never read: only installed cold and warm boots. Images built
-# before the contract print nothing, which is recorded as `absent`.
+# TUNAOS_BRANDING_REPORT {json} then TUNAOS_BRANDING_OK|FAIL on serial. The
+# policy applies to installed cold and warm boots; the live boot's verdict is
+# only reported (strict_branding_live_report). Images built before the
+# contract print nothing, which is recorded as `absent`.
 strict_branding_mode() {
 	# report (default): a FAIL/absent verdict is a WARNING and never changes
 	# the exit status. block: it fails the strict leg. Any other value is
@@ -4251,6 +4257,25 @@ strict_branding_collect() {
 		return 1
 	fi
 	echo "WARNING: strict ${phase} boot (${mode}): installed branding ${result}, failed checks: ${failed}; reported only (TUNAOS_STRICT_BRANDING=report)" >&2
+	return 0
+}
+
+strict_branding_live_report() {
+	# $1 = plain|luks. Reads the live boot's saved serial log, writes
+	# strict-<mode>-live-branding.json and records one evidence line. Report
+	# only, whatever TUNAOS_STRICT_BRANDING says: always returns 0.
+	local mode="$1" summary result failed
+	local log="${OUTPUT_DIR}/strict-${mode}-live-serial.log"
+	local out="${OUTPUT_DIR}/strict-${mode}-live-branding.json"
+	summary="$(python3 "${SCRIPT_DIR}/lib/branding_marker.py" summarize --log "$log" --out "$out")" || {
+		echo "WARNING: strict live boot (${mode}): branding marker parser failed on ${log}" >&2
+		return 0
+	}
+	result="$(sed -nE 's/^result=([a-z_]+) .*/\1/p' <<<"$summary")"
+	failed="$(sed -nE 's/.* failed=([^ ]+) .*/\1/p' <<<"$summary")"
+	strict_offline_evidence "live_${mode}_branding=${result} failed=${failed}"
+	[[ "$result" == ok ]] ||
+		echo "WARNING: strict live boot (${mode}): live branding ${result}, failed checks: ${failed}; reported only" >&2
 	return 0
 }
 
@@ -4999,6 +5024,7 @@ run_strict_offline_gui() {
 	for _reset_mode in plain luks; do
 		rm -f "${OUTPUT_DIR}/session-${_reset_mode}-cold.json" "${OUTPUT_DIR}/session-${_reset_mode}-warm.json" "${OUTPUT_DIR}/frontend-${_reset_mode}.json" "${OUTPUT_DIR}/walkthrough-${_reset_mode}/walkthrough-xfce.json"
 		rm -f "${OUTPUT_DIR}/strict-qual-${_reset_mode}.json" "${OUTPUT_DIR}/walkthrough-${_reset_mode}/walkthrough-gnome.json" "${OUTPUT_DIR}/walkthrough-${_reset_mode}/walkthrough-pantheon.json" "${OUTPUT_DIR}/walkthrough-${_reset_mode}/walkthrough-kde.json" "${OUTPUT_DIR}/walkthrough-${_reset_mode}/walkthrough-cosmic.json" "${OUTPUT_DIR}/walkthrough-${_reset_mode}/walkthrough-niri.json"
+		rm -f "${OUTPUT_DIR}/strict-${_reset_mode}-live-branding.json"
 		rm -f "${OUTPUT_DIR}/strict-${_reset_mode}-cold-branding.json" "${OUTPUT_DIR}/strict-${_reset_mode}-warm-branding.json"
 	done
 	local rc=0 mrc
