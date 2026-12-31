@@ -4,13 +4,13 @@
   "checks": [
     {"id": "esp-space", "status": "pass"},
     {"id": "disk-space", "status": "pass"},
-    {"id": "encryption", "status": "warn", "reason": "FileVault is on. Keep the FileVault recovery key; the new system is encrypted too."},
+    {"id": "encryption", "status": "warn", "reason": "FileVault is on, and the new system gets disk encryption too. Keep the FileVault recovery key. Your files wait in a box without encryption until Linux copies them, and then Linux erases the box."},
     {"id": "secure-boot", "status": "warn", "reason": "You approve a lower startup security for the new system in macOS Recovery."},
     {"id": "architecture", "status": "pass"},
     {"id": "ram", "status": "pass"},
     {"id": "network", "status": "pass"},
-    {"id": "wifi", "status": "unknown", "reason": "The known-issue data is not published yet.", "alternative": {"action": "usb-try", "text": "Start the system from a USB stick and try it first."}, "acknowledged": true},
-    {"id": "gpu", "status": "unknown", "reason": "The known-issue data is not published yet.", "alternative": {"action": "usb-try", "text": "Start the system from a USB stick and try it first."}, "acknowledged": true}
+    {"id": "wifi", "status": "unknown", "reason": "The known-issue data is not published yet.", "alternative": {"action": "stop", "text": "Keep macOS and stop here. No USB system starts on a Mac with Apple silicon."}, "acknowledged": true},
+    {"id": "gpu", "status": "unknown", "reason": "The known-issue data is not published yet.", "alternative": {"action": "stop", "text": "Keep macOS and stop here. No USB system starts on a Mac with Apple silicon."}, "acknowledged": true}
   ],
   "backup": {
     "state": "confirmed",
@@ -22,7 +22,8 @@
   },
   "summary": {
     "willChange": [
-      "The macOS volume gets smaller, and Linux is added beside it."
+      "The macOS volume gets smaller, and Linux is added beside it.",
+      "Your files are copied to a box without encryption, which Linux erases after it copies them."
     ],
     "kept": [
       "macOS and your files"

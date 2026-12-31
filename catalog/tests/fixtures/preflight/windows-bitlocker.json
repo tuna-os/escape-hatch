@@ -4,7 +4,7 @@
   "checks": [
     {"id": "esp-space", "status": "pass"},
     {"id": "disk-space", "status": "pass"},
-    {"id": "encryption", "status": "warn", "reason": "BitLocker is on. Save the recovery key somewhere other than this PC first."},
+    {"id": "encryption", "status": "warn", "reason": "BitLocker is on. Save the recovery key somewhere other than this PC first. A copy of the key is kept on drive C:, readable only by administrators, until Linux first starts."},
     {"id": "secure-boot", "status": "pass"},
     {"id": "architecture", "status": "pass"},
     {"id": "ram", "status": "pass"},
