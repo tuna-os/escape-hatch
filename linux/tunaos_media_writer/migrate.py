@@ -549,10 +549,12 @@ def _status_fields(stdout: str) -> dict[str, str]:
 def reports_move_not_started(stdout: str, composefs: bool, package_host: bool) -> bool:
     """`bootc-rebase status` shows a move whose new system does not run: the
     next restart can start it. composefs and package_host say what runs now.
-    bootc does not know of these moves."""
+    bootc does not know of these moves. A CoreMigration report seen from the
+    ostree side has no "State:" line when /var is a filesystem of its own."""
     fields = _status_fields(stdout)
     route = fields.get("Route", "")
     return ("State" in fields  # "staged, not booted yet"
+            or (not composefs and route.endswith("composefs via CoreMigration"))
             or (composefs and route.endswith("via OstreeInstall"))
             or (package_host and route.endswith("via PackageInstall")))
 

@@ -580,6 +580,10 @@ def report(route, *lines):
     (report("ostree -> composefs via CoreMigration",
             "  State: staged, not booted yet. Reboot to start the new system."), False, False, True),
     (report("ostree -> composefs via CoreMigration", "  Commit: available"), True, False, False),
+    # A dedicated /var is not copied, so the report is live: no State line.
+    (report("ostree -> composefs via CoreMigration",
+            "  Commit: not applicable (booted the OSTree side; reboot into the composefs entry to commit)"),
+     False, False, True),
     (report("composefs -> ostree via OstreeInstall"), True, False, True),
     (report("composefs -> ostree via OstreeInstall"), False, False, False),
     (report("package -> ostree via PackageInstall"), False, True, True),
@@ -869,7 +873,7 @@ def host(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{tmp_path / 'host' / 'bin'}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("FAKE_HOST_LOG", str(tmp_path / "host.log"))
     for name in ("BOOTC", "BOOTED", "PKEXEC", "SCAN", "REBASE", "REBOOT", "DELAY", "ROOT", "WAY_BACK", "UNDO", "COMMIT",
-                 "CHANGES", "SOURCE", "READY"):
+                 "CHANGES", "SOURCE", "READY", "STATUS"):
         monkeypatch.delenv(f"FAKE_HOST_{name}", raising=False)
     pci = tmp_path / "pci"
     pci.mkdir()
@@ -1438,6 +1442,53 @@ def test_a_package_host_reports_a_move_that_has_not_started(host, run_until, mon
     flow, _ctl = probed(host, run_until)
     assert flow.host_kind is migrate.HostKind.PACKAGE
     assert flow.unfinished is unsure
+
+
+def dismissed_move(host, run_until, monkeypatch, package):
+    """Probe, review, then dismiss the password of the move."""
+    if package:
+        monkeypatch.setenv("FAKE_HOST_BOOTC", "missing")
+        monkeypatch.setenv("FAKE_HOST_SOURCE", "package")
+    offers = load_offers()
+    image = next(o.image_ref for o in offers if o.backend == "ostree" and o.image_ref != BLUEFIN) if package else DAKOTA
+    flow, ctl = reviewed(host, run_until, image)
+    assert flow.way_back_to is None
+    flow.proceed()
+    monkeypatch.setenv("FAKE_HOST_PKEXEC", "dismiss")
+    ctl.start(flow.selected.title)
+    run_until(lambda: flow.step is not MigrateStep.RUNNING)
+    assert (flow.step, flow.failure) == (MigrateStep.FAILED, Failure.PERMISSION)
+    return flow
+
+
+@pytest.mark.parametrize("package", [False, True], ids=["bootc", "package"])
+@pytest.mark.parametrize("status", ["boot-txn", "fail"])
+def test_a_status_that_cannot_rule_out_another_system_promises_nothing(host, run_until, monkeypatch, status, package):
+    monkeypatch.setenv("FAKE_HOST_STATUS", status)
+    assert_unsure(dismissed_move(host, run_until, monkeypatch, package))
+
+
+@pytest.mark.parametrize("package", [False, True], ids=["bootc", "package"])
+def test_a_status_that_cannot_start_promises_nothing(host, run_until, monkeypatch, package):
+    run = MigrateController._run
+
+    def no_status(self, argv, *args):
+        return None if argv[-1] == "status" else run(self, argv, *args)
+
+    monkeypatch.setattr(MigrateController, "_run", no_status)
+    assert_unsure(dismissed_move(host, run_until, monkeypatch, package))
+
+
+@pytest.mark.parametrize("package", [False, True], ids=["bootc", "package"])
+def test_a_quiet_status_keeps_the_promise(host, run_until, monkeypatch, package):
+    assert_starts(dismissed_move(host, run_until, monkeypatch, package))
+
+
+@pytest.mark.parametrize("package, unsure", [(False, False), (True, True)], ids=["bootc", "package"])
+def test_status_with_a_settled_boot_transaction(host, run_until, monkeypatch, package, unsure):
+    monkeypatch.setenv("FAKE_HOST_STATUS", "boot-txn-settled")
+    flow = dismissed_move(host, run_until, monkeypatch, package)
+    (assert_unsure if unsure else assert_starts)(flow)
 
 
 def test_a_successful_go_back_is_recorded_until_the_restart(host, run_until, monkeypatch, tmp_path):

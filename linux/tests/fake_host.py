@@ -24,6 +24,9 @@ The app runs the real command lines (flatpak-spawn --host pkexec
                        unnamed (a rollback entry, no source name),
                        composefs (changed from ostree to composefs),
                        composefs-staged (the same, before the restart)
+    FAKE_HOST_STATUS   how `bootc-rebase status` behaves: ok (default) | fail
+                       (exits 1) | boot-txn (an unfinished boot transaction on
+                       stderr) | boot-txn-settled (a complete one)
     FAKE_HOST_UNDO     ok (default) | fail
     FAKE_HOST_COMMIT   ok (default) | fail
     FAKE_HOST_DELAY    seconds between output lines (default 0)
@@ -105,10 +108,14 @@ def bootc(args):
     def entry(ref):
         return {"image": {"image": {"image": ref, "transport": "registry"}, "imageDigest": "sha256:" + "0" * 64}}
 
+    booted = entry(image)
+    if os.environ.get("FAKE_HOST_WAY_BACK") == "composefs":  # the new system runs
+        booted["composefs"] = {"verity": "0"}
+
     staged = os.environ.get("FAKE_HOST_STAGED")
     print(json.dumps({
         "apiVersion": "org.containers.bootc/v1", "kind": "BootcHost",
-        "status": {"booted": entry(image), "staged": entry(staged) if staged else None},
+        "status": {"booted": booted, "staged": entry(staged) if staged else None},
     }))
     return 0
 
@@ -241,6 +248,14 @@ def _bootc_rebase(image, rest):
 
 
 def _status():
+    status = os.environ.get("FAKE_HOST_STATUS", "ok")
+    if status == "fail":
+        _say(sys.stderr, "Error: efibootmgr -v failed: no such image")
+        return 1
+    if status.startswith("boot-txn"):
+        classification = "complete" if status == "boot-txn-settled" else "in-progress"
+        _say(sys.stderr, f"[boot-txn] startup classification: {classification} "
+                         "(phase Committed, target ghcr.io/x/y:z)")
     mode = os.environ.get("FAKE_HOST_WAY_BACK", "none")
     _say(sys.stdout, "Migration status")
     if mode == "none":

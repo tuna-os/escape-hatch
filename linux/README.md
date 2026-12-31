@@ -230,7 +230,11 @@ host's polkit agent asks for the administrator password.
    not restarted; `bootc status` shows a queued rollback or a staged system
    with another image; or `bootc-rebase status` shows a move whose new system
    does not run (its report stays, so this also holds after you went back from
-   such a move). The app reads the last two from the tools when it starts. It
+   such a move), reports unfinished work on stderr, fails or cannot start. The
+   app reads the `bootc status` and `bootc-rebase status` cases from the tools
+   when it starts. One move is not detected: on an ostree host that still has
+   an older install report, `status` prints that old route and hides a newer
+   staged composefs move with a copied `/var`. It
    keeps the others in `move-unfinished` in its state directory. After a
    finished move or "Go back" the record holds until the computer restarts.
    After a move or a change that did not finish, it holds until a later move

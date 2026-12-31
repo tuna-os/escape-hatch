@@ -27,7 +27,8 @@ results into MigrateFlow. The window only calls the public methods here.
   runs `pkexec bootc-rebase commit --apply --yes`. After a change from
   ostree to composefs, going back runs `rollback --reboot` instead.
   `bootc-rebase status` also shows a move that has not started yet, on a
-  bootc host and on a package host.
+  bootc host and on a package host. When it fails, or reports unfinished
+  work on stderr, the app does not promise that the old system starts.
 """
 
 from __future__ import annotations
@@ -62,6 +63,7 @@ from .migrate import (
     plan_implemented,
     plan_route,
     reports_move_not_started,
+    reports_unfinished_work,
     scan_progress,
     stages_another_system,
 )
@@ -239,26 +241,36 @@ class MigrateController:
         def finish() -> None:
             self.flow.probed(None, offers, package_host=True, nvidia_gpus=self._nvidia_gpus())
 
-        def on_exit(code: int, out: list[str], _err: list[str]) -> None:
+        def on_exit(code: int, out: list[str], err: list[str]) -> None:
+            self._check_status(code, err, HostKind.PACKAGE)
             if code == 0 and reports_move_not_started("\n".join(out), composefs=False, package_host=True):
                 self.flow.another_system_staged()
             finish()
 
         if self._run(self.host.argv(self._rebase("status")), on_exit) is None:
+            self.flow.another_system_staged()
             finish()
 
     def _probe_way_back(self, booted: str, composefs: bool) -> None:
         """A booted bootc system: did a move keep the old system beside it?
         Any failure means no way back is offered."""
 
-        def on_exit(code: int, out: list[str], _err: list[str]) -> None:
+        def on_exit(code: int, out: list[str], err: list[str]) -> None:
+            self._check_status(code, err, HostKind.BOOTC)
             status = "\n".join(out) if code == 0 else ""
             if reports_move_not_started(status, composefs=composefs, package_host=False):
                 self.flow.another_system_staged()
             self._finish_probe(booted, way_back=parse_way_back(status))
 
         if self._run(self.host.argv(self._rebase("status")), on_exit) is None:
+            self.flow.another_system_staged()
             self._finish_probe(booted)
+
+    def _check_status(self, code: int, stderr: list[str], host: HostKind) -> None:
+        """A failed `status` leaves the state unknown. One that answers can
+        still report unfinished work, on stderr."""
+        if code != 0 or any(reports_unfinished_work(line, host) for line in stderr):
+            self.flow.another_system_staged()
 
     def _finish_probe(self, booted: str | None, denied: bool = False, way_back=None) -> None:
         offers = self._load_offers() if booted is not None else []
