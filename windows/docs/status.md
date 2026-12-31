@@ -109,7 +109,7 @@ logs record:
 
 That run did not boot the prepared disk. The job now boots it after a pass, with
 the QEMU arguments the app uses but no display, and keeps pictures of the guest
-screen for 10 minutes. This boot is not run until a run id of a boot is here. Its
+screen for 10 minutes. Run `52929487946` is the first boot recorded here. Its
 `captured` outcome says only that QEMU stayed up and wrote pictures. A picture
 from a hidden VM is not proof of a desktop in a window on Windows, and no
 desktop is claimed until someone has looked at one.
@@ -131,7 +131,35 @@ The passing run used the same image and accelerator. The logs of both runs do
 not show the CPU of the runner or of the guest, so why one guest lacked
 x86-64-v3 is unproven. The helper now writes the guest CPU and its missing
 x86-64-v3 flags to the serial log, and the receipt names the runner CPU and that
-guest report. These diagnostics are not run on Windows.
+guest report.
+
+Run `52929487946` (attempt 1, head `9c751114`) ran these diagnostics, passed the
+preparation and booted the prepared disk in a hidden VM on a hosted runner:
+
+| Observable | Result |
+|---|---|
+| Outcome and detail | `passed`; detail empty |
+| Boot outcome and detail | `captured`; detail empty |
+| Host CPU | `AMD64 Family 25 Model 17 Stepping 1, AuthenticAMD` |
+| Guest CPU | `AMD EPYC 9V74 80-Core Processor`, `x86-64-v3-missing=none` |
+| Accelerator | `whpx,kernel-irqchip=off` |
+| Elapsed time | preparation 379 seconds; boot 600 seconds |
+| Peak disk use | target 4,354,408,448 bytes, scratch 6,811,746,304 bytes; capacity 40 GiB each |
+| Boot pictures | 20, all the same file: 1280x800, black with a short text cursor at the top left |
+| QEMU stderr | preparation: `failed to get xsave state` twice and a GLib `WaitForMultipleObjectsEx failed` warning twice; boot: empty |
+
+The boot serial log shows the firmware, GRUB 2.12 and its entry
+`Yellowfin (ostree:0)`, then the image's own install checks: 15 passed and 1
+failed. The failed one is that the system has booted; its state was `starting`.
+At that moment `gdm.service` was active, `graphical.target` was inactive and no
+unit had failed. The log ends there. No picture shows a desktop or a login
+screen, and these files do not show why. This guest had x86-64-v3, so the cause
+of the failure in run `52904176467` stays unproven.
+
+The fixture boot now also passes the guest a systemd unit as an SMBIOS
+credential. Each minute for 8 minutes it writes the unit states, the sessions,
+the display connectors and parts of the journal to the serial log. The installed
+disk is not configured for it. These boot diagnostics are not run.
 
 In run `52884018335`, that job stopped with a harness error: QEMU exited before
 the guest started. The helper's arguments used `-drive serial=`, which QEMU no
