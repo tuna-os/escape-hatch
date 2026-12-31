@@ -17,7 +17,7 @@ settings on Windows.
 | `DisableMigrate` | Boolean | `true` turns off **Move This Computer to a New System**. The app shows the choice as disabled, with the text "Turned off by your organization." It refuses `--migrate` and migrate links with the same text. |
 | `DisableWriteMedia` | Boolean | `true` turns off **Write a USB Installer**. The app shows the choice as disabled, with the same text. It also refuses `--target`, `tunaos-media-writer://build` links and request files. |
 | `AllowedImages` | Array of strings | Each string is an exact image reference, a Linux target ID such as `yellowfin:kde:linux/amd64`, or a catalog ID such as `bonito-gnome`. An empty or absent array sets no limit. Otherwise the app offers and accepts only these images. |
-| `DefaultImage` | String | The image that the app selects first, in the same three forms. The app ignores this key when it does not offer the image or `AllowedImages` does not allow it. |
+| `DefaultImage` | String | The image that the app selects first, in the same three forms. The app ignores this key when it does not offer the image or `AllowedImages` does not allow it. In the write mode it selects a desktop card; the list of Bootables systems has no selection, so the key has no effect there. |
 
 When both `DisableMigrate` and `DisableWriteMedia` are `true`, the app shows
 one screen only. That screen tells the user that the organization turned off
@@ -53,6 +53,8 @@ none of its entries is usable.
 
 - The lists of both modes show only the allowed images. When none is left, the
   app says so.
+- The write mode shows the desktop cards, not the list of Bootables systems: a
+  listing names no image before its check.
 - A typed image, a Bootables listing and a request file count only when their
   image is in the list.
 - The app does not build a typed image that is in the TunaOS catalog. Select
