@@ -167,9 +167,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         lookTheme = BrandRoot.ActualTheme;
         BrandRoot.ActualThemeChanged += (_, _) => { if (!refreshingTheme && BrandRoot.ActualTheme != lookTheme) RefreshImageLook(); };
         policy = RegistryPolicySource.ReadMachinePolicy(OrganizationPolicy.PolicyKey(brandJson));
-        // Bootables links open systems from outside the catalog; a limited
-        // choice of systems, by policy or by brand, refuses them.
-        writer = CreateWriter(policy.AllowedImages.Count != 0 || brand.HideCustomImage ? PolicyText.BootablesRefused : "");
+        // The writer's list and links reach systems from outside the catalog;
+        // policy or brand can limit that choice.
+        writer = CreateWriter(ChoiceRefusals.For(policy, brand));
         writer.Changed += () => DispatcherQueue.TryEnqueue(() =>
         {
             if (!closing && !MigrateShown) Show(ModeBackButton, requestedPage != MigratePage.Mode && writer.OffersLeave);
@@ -230,7 +230,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 
     // The helper and its write-medium engine sit beside the shell; staged
     // images and the helper's event files go to the user's cache.
-    private static MediaWriterFlow CreateWriter(string bootablesRefusal)
+    private static MediaWriterFlow CreateWriter(ChoiceRefusals refusals)
     {
         string cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Escape Hatch");
 #if NATIVE_GALLERY
@@ -242,7 +242,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 #else
         var helper = new MediaHelperClient(Path.Combine(AppContext.BaseDirectory, MediaHelperClient.HelperFileName), new SystemHelperProcessLauncher(), Path.Combine(cache, "runs"));
 #endif
-        return new MediaWriterFlow(helper, cache, MediaWriterFlow.HostPlatform(), bootablesRefusal);
+        return new MediaWriterFlow(helper, cache, MediaWriterFlow.HostPlatform(), refusals.Bootables, refusals.Systems);
     }
 
     // "Move This Computer" is the selected mode, on the mode page and after it.

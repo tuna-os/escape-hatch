@@ -353,8 +353,13 @@ changes what the window offers.
   turned off the app.
 - With `DisableWriteMedia` set, the window refuses a `tunaos-media-writer://`
   link or `--target` with the same text and selects nothing.
-- With `AllowedImages` set, or with `hideCustomImage` in the brand, the
-  window refuses a `bootables` or `system` link and selects nothing. The list
+- With `AllowedImages` set, the window refuses a `bootables` or `system`
+  link and selects nothing. The writer shows no Bootables list and none of
+  the other systems.
+- A brand that names its own `catalog` also has no Bootables list and refuses
+  a `bootables` link. A brand without one, such as `tunaos`, has both, also
+  with `hideCustomImage`.
+- With `hideCustomImage` in the brand, the window refuses a `system` link and
   has none of the other systems.
 - The engine's configuration snapshot holds only the images that match
   `AllowedImages`. The shell shows that list and selects `DefaultImage` when

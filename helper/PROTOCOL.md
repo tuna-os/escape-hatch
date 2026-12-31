@@ -673,7 +673,7 @@ tunaos-media-writer://build?bootables=ublue-os%2Fbazzite
   - a listing whose image signature does not pass;
   - any link during a build or a write;
   - on Windows, any `bootables` link when the organization sets
-    `AllowedImages` or the brand hides the custom image field;
+    `AllowedImages` or the brand names its own `catalog`;
   - on macOS, any `bootables` link when the organization sets
     `DisableWriteMedia`, as for a `target` link, or sets `AllowedImages`, as
     on Windows.
@@ -702,7 +702,8 @@ tunaos-media-writer://build?system=vanilla-os
   does not come from TunaOS, where the installer comes from, and the `note`.
   The user still picks the drive and confirms the erase.
 - An app whose choice of systems is limited by policy or by its brand refuses
-  this link, like a `bootables` link, and does not list these systems.
+  this link and does not list these systems. On Windows that is when the
+  organization sets `AllowedImages` or the brand hides the custom image field.
 
 | | Scheme registration | A link while the app runs |
 |---|---|---|

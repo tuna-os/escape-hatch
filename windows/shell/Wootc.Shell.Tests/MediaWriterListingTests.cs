@@ -1,5 +1,8 @@
+using System.Text.Json;
 using System.Xml.Linq;
+using Wootc.Shell.Core;
 using Wootc.Shell.Core.MediaWriter;
+using Wootc.Shell.Engine;
 using Xunit;
 
 namespace Wootc.Shell.Tests;
@@ -115,8 +118,8 @@ public sealed class MediaWriterListingTests : IDisposable
         }
     });
 
-    private MediaWriterFlow Flow(FakeHelperLauncher launcher, string refusal = "", string platform = "linux/amd64") =>
-        new(new MediaHelperClient("tunaos-media-helper.exe", launcher, Path.Combine(cache, "runs"), pollInterval: TimeSpan.FromMilliseconds(10)), cache, platform, refusal);
+    private MediaWriterFlow Flow(FakeHelperLauncher launcher, string refusal = "", string platform = "linux/amd64", string? systemsRefusal = null) =>
+        new(new MediaHelperClient("tunaos-media-helper.exe", launcher, Path.Combine(cache, "runs"), pollInterval: TimeSpan.FromMilliseconds(10)), cache, platform, refusal, systemsRefusal);
 
     [Fact]
     public async Task TheListIsReadAndAChosenListingIsCheckedThenBuilt()
@@ -256,6 +259,57 @@ public sealed class MediaWriterListingTests : IDisposable
         flow.SelectListing("ublue-os/bazzite");
         await flow.OpenListingAsync();
         Assert.DoesNotContain(launcher.Runs, run => run.Subcommand[0] is "listings" or "check-image");
+    }
+
+    // The bundled Branding/brand.json of a build is the brand's own file.
+    private static Branding Brand(string id)
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !Directory.Exists(Path.Combine(root.FullName, "app", "branding"))) root = root.Parent;
+        Assert.NotNull(root);
+        return JsonSerializer.Deserialize<Branding>(File.ReadAllText(Path.Combine(root.FullName, "app", "branding", id, "brand.json")))!;
+    }
+
+    // release.yml packages "tunaos", which hides the custom image field and
+    // still offers every Bootables system.
+    [Theory]
+    [InlineData("tunaos", true)]
+    [InlineData("wootc", true)]
+    [InlineData("aurora", false)]
+    [InlineData("bazzite", false)]
+    [InlineData("bluefin", false)]
+    public void OnlyABrandWithoutItsOwnCatalogOffersTheList(string brand, bool offered) =>
+        Assert.Equal(offered, ChoiceRefusals.For(OrganizationPolicy.None, Brand(brand)).Bootables.Length == 0);
+
+    [Theory]
+    [InlineData("tunaos")]
+    [InlineData("wootc")]
+    [InlineData("bazzite")]
+    public void AllowedImagesLeavesOutTheListAndTheOtherSystems(string brand)
+    {
+        var policy = OrganizationPolicy.None with { AllowedImages = ["ghcr.io/tuna-os/yellowfin:gnome"] };
+        var refusals = ChoiceRefusals.For(policy, Brand(brand));
+        Assert.Equal(PolicyText.BootablesRefused, refusals.Bootables);
+        Assert.Equal(PolicyText.BootablesRefused, refusals.Systems);
+    }
+
+    // The released app: the list, its check and a Bootables link work; the
+    // other systems, which are not in the list, stay out.
+    [Fact]
+    public async Task TheReleasedBrandReadsTheListAndOpensItsLinks()
+    {
+        var launcher = Helper();
+        var refusals = ChoiceRefusals.For(OrganizationPolicy.None, Brand("tunaos"));
+        var flow = Flow(launcher, refusals.Bootables, systemsRefusal: refusals.Systems);
+        flow.OpenLink(LaunchLink.Parse("tunaos-media-writer://build?bootables=ublue-os%2Fbazzite"));
+        await flow.LoadAsync();
+        Assert.False(flow.LinkRefused, flow.LinkMessage);
+        Assert.NotEmpty(flow.Listings);
+        Assert.Equal("bootables:ublue-os/bazzite", flow.SelectedImage!.TargetId);
+        flow.OpenLink(LaunchLink.Parse("tunaos-media-writer://build?system=vanilla-os"));
+        Assert.True(flow.LinkRefused);
+        Assert.Equal(refusals.Systems, flow.LinkMessage);
+        Assert.DoesNotContain(launcher.Runs, run => run.Subcommand[0] is "systems" or "system");
     }
 
     [Theory]

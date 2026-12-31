@@ -31,18 +31,20 @@ public sealed class MediaWriterFlow
     // The running check was chosen in the list, not opened from a link.
     private bool checkingPicked;
     private readonly string bootablesRefusal;
+    private readonly string systemsRefusal;
     private bool loadingCatalog;
     private readonly List<string> details = [];
 
     // bootablesRefusal, when not "", refuses every link to a Bootables listing
-    // or another system with that message, and leaves those systems out: for an organization or a brand that limits which systems the
-    // app offers.
-    public MediaWriterFlow(IMediaHelper helper, string cacheDirectory, string hostPlatform, string bootablesRefusal = "")
+    // with that message and leaves the list out. systemsRefusal does the same
+    // for the other systems; null takes bootablesRefusal (ChoiceRefusals).
+    public MediaWriterFlow(IMediaHelper helper, string cacheDirectory, string hostPlatform, string bootablesRefusal = "", string? systemsRefusal = null)
     {
         this.helper = helper;
         this.cacheDirectory = cacheDirectory;
         this.hostPlatform = hostPlatform;
         this.bootablesRefusal = bootablesRefusal;
+        this.systemsRefusal = systemsRefusal ?? bootablesRefusal;
     }
 
     public event Action? Changed;
@@ -135,7 +137,7 @@ public sealed class MediaWriterFlow
     // is not reported; a link to one of them reports its own.
     private async Task LoadSystemsAsync()
     {
-        if (bootablesRefusal.Length != 0) return;
+        if (systemsRefusal.Length != 0) return;
         var outcome = await helper.RunAsync(["systems"], false, _ => { }, CancellationToken.None);
         if (!outcome.Succeeded || outcome.Result is not HelperSystems received) return;
         var known = Images.Select(image => image.TargetId).ToHashSet(StringComparer.Ordinal);
@@ -207,7 +209,8 @@ public sealed class MediaWriterFlow
         pendingImage = null;
         if (Screen == WriterScreen.Working) { Refuse("A write is running, so the link was not opened."); return; }
         if (link.Request is not { } request) { Refuse(link.Refusal ?? LaunchLink.NotABuildLink); return; }
-        if ((request.Bootables.Length != 0 || request.System.Length != 0) && bootablesRefusal.Length != 0) { Refuse(bootablesRefusal); return; }
+        if (request.Bootables.Length != 0 && bootablesRefusal.Length != 0) { Refuse(bootablesRefusal); return; }
+        if (request.System.Length != 0 && systemsRefusal.Length != 0) { Refuse(systemsRefusal); return; }
         if (catalog is null)
         {
             pendingLink = request;
