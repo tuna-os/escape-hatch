@@ -177,9 +177,37 @@ A diagnostic or strict run still reaches a target that is not offered.
 
 ## Automatic TPM disk unlock
 
-Status: **unproven** (not run). The live overlays of the systems on the old
-hold list were rebuilt on 2026-12-26 with a newer installer
-(tuna-os/escape-hatch#1007). No run shows that the disk then unlocks by itself.
+Status: **proven** for `skipjack:gnome` only (run 52942330363). The other 17
+systems are **unproven**. The live overlays of the systems on the old hold list
+were rebuilt on 2026-12-26 with a newer installer (tuna-os/escape-hatch#1007).
+
+Run 52942330363 (`skipjack:gnome`, `main` at
+`c3d0e7dc24fb8a6e02e08a64ac2d6dc08a900543`, 2026-12-31): **proven: the disk
+unlocked**. The harness recorded `TUNAOS_LUKS_E2E_TPM_AUTOUNLOCK_CONFIRMED`.
+`installed-tpm-autounlock-serial.log` shows no passphrase prompt, and
+`installed-tpm-autounlock.png` shows the desktop.
+
+The build was **diagnostic-unqualified** (gate reason
+`installer-predates-tpm-fix`). It is not a qualification. The run annotations
+report 2 live-image smoke check failures (`/usr is read-only`,
+`ssh daemon is active`) and 2 screen checkpoint failures (`live-desktop`,
+`installed-login`: keyword missing). Those gates did not pass.
+
+The installer enrolls the TPM on the first installed start
+(`fisherman-tpm2-enroll.service`). That start still asks for the passphrase.
+Thus `luks-evidence.log` also holds
+`not ok - LUKS header has a systemd-tpm2 enrollment token`, from the check
+directly after the install.
+
+Digests from `browser-evidence-skipjack-gnome-run52942330363-a1`:
+
+| Input | Digest |
+| --- | --- |
+| Image (`linux/amd64` manifest) | `sha256:46a3c92a265f9cd218de0bafd42bcd3a1e27e2a5dc0df8c60eb4e8140166595a` |
+| Live overlay | `sha256:16dcfdff4d798c22c812b4568cf4ebc4d7f8b14d6a325b64afd6518f017cfd74` |
+| Installer (Flatpak commit) | `sha256:32170f9777c098028a9dadee84e03e06572236a14831ae8047c650619c3d67bb` |
+| `fisherman` | `sha256:65f6a3e5af07829a13d7024c93da949bb1ebdbf9d2c0ebba9de56d3a2af85ddb` |
+| ISO | `sha256:67badfd8d6fdd205db84bf09d60c33464b68a787ba3b639629b85133399c5bc6` |
 
 Run 52900336533 (`skipjack:gnome`): **not run**. The installer refused the 32 GiB
 target disk (`disk_too_small`, minimum 50 GiB), so the run never reached the TPM
@@ -201,8 +229,8 @@ does not drive the installer's windows. The desktop and pixel gates are
 advisory in this run.
 
 The ISO has no TCP `sshd`, so the harness reaches the live system over vsock
-(`systemd-ssh-generator`). This is unproven on TunaOS browser-built ISOs. If it
-fails, the result is "not run".
+(`systemd-ssh-generator`). This worked in run 52942330363. It is unproven on the
+other TunaOS browser-built ISOs. If it fails, the result is "not run".
 
 The `full-<slug>-diag` artifact holds the result:
 
@@ -232,7 +260,8 @@ Record the run id, the image and installer digests from the
 | `flounder-sid:gnome`, `flounder-sid:gnome-nvidia` | unproven |
 | `grouper:gnome`, `sailfin:gnome` | unproven |
 | `marlin:gnome`, `marlin:gnome-nvidia` | unproven |
-| `skipjack:gnome`, `skipjack:gnome-hwe`, `skipjack:gnome-nvidia` | unproven |
+| `skipjack:gnome` | proven: unlocked (run 52942330363, diagnostic build) |
+| `skipjack:gnome-hwe`, `skipjack:gnome-nvidia` | unproven |
 | `yellowfin:gnome`, `yellowfin:gnome-hwe`, `yellowfin:gnome-nvidia` | unproven |
 
 `flounder-sid:gnome-nvidia` has no cell in `e2e/editions.json`. This dispatch
