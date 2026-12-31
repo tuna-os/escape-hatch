@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -562,11 +563,17 @@ func writeRepairBundle(root string, obs BootObservation, report BootRepairReport
 	}
 	files["index.txt"] = strings.Join(index, "\n") + "\n"
 
-	texts := make([]string, 0, len(files))
-	for _, content := range files {
-		texts = append(texts, content)
+	// The vault and the recovery key are read to learn what they hold. They
+	// are never copied.
+	sources := maps.Clone(files)
+	if data, err := readRegularFile(filepath.Join(root, "install", "vault.json")); err == nil {
+		sources["vault.json"] = plainText(data)
 	}
-	scrubber := newBundleScrubber(root, texts)
+	var recoveryKey string
+	if data, err := readRegularFile(filepath.Join(root, "install", "bitlocker-key.txt")); err == nil {
+		recoveryKey = strings.TrimSpace(plainText(data))
+	}
+	scrubber := newBundleScrubber(sources, recoveryKey)
 	for name, content := range files {
 		// The files this app writes about the PC stay private, as before.
 		write := func(path string, data []byte) error { return os.WriteFile(path, data, 0o644) }
