@@ -34,6 +34,9 @@
 # "bootc" (docs/adr/0001) no fisherman is used, the config also creates a user,
 # and a missing tool fails the run instead of skipping it.
 #
+# FILESYSTEM is the one that the config asks for on the target: ext4 (default)
+# or btrfs.
+#
 # A missing prerequisite is a SKIP on a developer's machine. With CI set it
 # fails the run on both paths: a skip there is a green step with no install.
 #
@@ -56,7 +59,12 @@ TARGET_IMAGE="${TARGET_IMAGE:-ghcr.io/tuna-os/bonito:gnome-asahi}"
 DISK_SIZE="${DISK_SIZE:-14G}"
 
 BACKEND="${BOOTSAHI_INSTALL_BACKEND:-fisherman}"
-tools="sgdisk blkid losetup jq podman mkfs.ext4 mkfs.vfat"
+FILESYSTEM="${FILESYSTEM:-ext4}"
+case "$FILESYSTEM" in
+	ext4 | btrfs) ;;
+	*) echo "FAIL: unknown FILESYSTEM '$FILESYSTEM' (use ext4 or btrfs)"; exit 1 ;;
+esac
+tools="sgdisk blkid losetup jq podman mkfs.ext4 mkfs.vfat mkfs.$FILESYSTEM"
 case "$BACKEND" in
 	fisherman)
 		missing_rc=0 missing="SKIP"
@@ -146,6 +154,7 @@ check() { # description expected actual
 
 echo "==> target image: $TARGET_IMAGE"
 echo "    backend:      $BACKEND"
+echo "    filesystem:   $FILESYSTEM"
 [ "$BACKEND" = "bootc" ] || echo "    fisherman:    $("$FISHERMAN_BIN" version 2>/dev/null | head -1)"
 
 # ── A disk shaped like a Mac mid-install ────────────────────────────────────
@@ -226,7 +235,7 @@ cat >"$WORK/install-config.json" <<EOF
   "targetImgref": "$TARGET_IMAGE",
   "rootPartition": "/dev/null",
   "espPartition": "/dev/zero",
-  "filesystem": "ext4",
+  "filesystem": "$FILESYSTEM",
   "hostname": "install-selftest",
   "encryption": {"type": "none"}
 }
@@ -347,6 +356,8 @@ if [ "$target_canary" = "TARGET-CANARY-SHOULD-BE-DESTROYED" ]; then
 else
 	echo "ok: target was formatted (canary gone: $target_canary)"
 fi
+
+check "target filesystem" "$FILESYSTEM" "$(blkid -p -s TYPE -o value "$TARGET_DEV")"
 
 # ── Did it deploy something bootable-shaped? ────────────────────────────────
 echo

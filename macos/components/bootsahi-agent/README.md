@@ -63,16 +63,19 @@ disk-auto-partition path.
   ([`bootsahi-agent-bootc.sh`](bootsahi-agent-bootc.sh),
   [ADR 0001](../../../docs/adr/0001-replace-fisherman-recipe-path.md)): with
   composefs and systemd-boot on Apple silicon, and on bootc's ostree path on an
-  Intel Mac. It accepts only ext4 and needs `podman`, `skopeo`, `mkfs.ext4`,
+  Intel Mac. It accepts ext4 and btrfs, and does not support xfs. A btrfs root
+  has no subvolumes and no mount options, as with fisherman's `customMounts`. It
+  needs `podman`, `skopeo`, `mkfs.ext4` or `mkfs.btrfs` to match the config,
   `useradd`, `chpasswd` and `chroot`. It copies the bootstrap's Wi-Fi profiles
   into the installed system. On an Intel Mac it keeps the image store and
   scratch files on the target disk, removes them before it exits, and takes only
   a registry image. The ADR lists the fisherman steps it leaves out.
   `install-config.json` cannot set the switch, and no bootstrap image or unit
   sets it by default. The Intel bootstrap takes it from the
-  `bootsahi.backend=` kernel argument. Apple silicon passed on a stand-in image
-  (run 52881728922, not on Apple hardware). The Intel path is unproven until its
-  CI step passes.
+  `bootsahi.backend=` kernel argument. With ext4, Apple silicon passed on a
+  stand-in image (run 52881728922), and Intel passed the install and boot of
+  `yellowfin:gnome` in QEMU (run 52895085723, push to main, commit ea42ab9e).
+  Neither ran on Apple hardware. btrfs on this path is unproven until CI passes.
 - Shreds the generated recipe.json after a successful install (it carries the
   LUKS passphrase / user password in the clear); `BOOTSAHI_RUN_DIR` is
   tmpfs-backed in production, so this is belt-and-braces.

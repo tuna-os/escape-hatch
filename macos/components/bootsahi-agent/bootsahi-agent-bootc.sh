@@ -39,11 +39,14 @@ bootsahi_install_backend() {
 bootc_preflight() {
     local fs tool
     fs=$(jq -r '.filesystem' "$1")
-    if [ "$fs" != "ext4" ]; then
-        log "the bootc install backend supports ext4 only (got '$fs'); refusing"
-        return 1
-    fi
-    for tool in podman skopeo mkfs.ext4 mount umount useradd chpasswd chroot; do
+    case "$fs" in
+        ext4 | btrfs) ;;
+        *)
+            log "the bootc install backend supports ext4 and btrfs only (got '$fs'); refusing"
+            return 1
+            ;;
+    esac
+    for tool in podman skopeo "mkfs.$fs" mount umount useradd chpasswd chroot; do
         if ! command -v "$tool" >/dev/null 2>&1; then
             log "the bootc install backend needs $tool, which is missing; refusing"
             return 1
@@ -190,16 +193,25 @@ bootc_create_user() {
         >"$deploy/etc/tmpfiles.d/bootsahi-home-$user.conf" || return 1
 }
 
-# bootc_mount_target root esp: formats the root and mounts both under
+# bootc_mount_target cfg root esp: formats the root and mounts both under
 # $BOOTC_TARGET. Only the root is formatted: the ESP holds the firmware files
 # of the Mac (Apple silicon) or the running bootstrap (Intel).
 bootc_mount_target() {
-    bootc_run mkfs.ext4 -F -O verity "$1" || return 1
+    local root="$2" esp="$3" fs mkfs
+    fs=$(jq -r '.filesystem' "$1") || return 1
+    # As fisherman does for a root in customMounts: no btrfs subvolumes and no
+    # mount options. ext4 needs verity for composefs; btrfs always has it.
+    case "$fs" in
+        ext4) mkfs=(mkfs.ext4 -F -O verity) ;;
+        btrfs) mkfs=(mkfs.btrfs -f) ;;
+        *) return 1 ;;
+    esac
+    bootc_run "${mkfs[@]}" "$root" || return 1
     mkdir -p "$BOOTC_TARGET" || return 1
-    bootc_run mount -t ext4 "$1" "$BOOTC_TARGET" || return 1
+    bootc_run mount -t "$fs" "$root" "$BOOTC_TARGET" || return 1
     BOOTC_MOUNTED=1
     mkdir -p "$BOOTC_TARGET/boot/efi" || return 1
-    bootc_run mount -t vfat "$2" "$BOOTC_TARGET/boot/efi" || return 1
+    bootc_run mount -t vfat "$esp" "$BOOTC_TARGET/boot/efi" || return 1
 }
 
 # bootc_container image podman_args... -- bootc_args...: runs bootc inside the
@@ -256,7 +268,7 @@ bootc_install_composefs() {
     # 077 must not apply to it.
     umask 022
 
-    bootc_mount_target "$root" "$esp" || return 1
+    bootc_mount_target "$cfg" "$root" "$esp" || return 1
 
     bootc_container "$src" --tmpfs /var/tmp -v "$oci:/run/bootsahi/oci-cache:ro" -- \
         install to-filesystem --target-imgref "$target_ref" \
@@ -279,7 +291,7 @@ bootc_install_ostree() {
     local store="${BOOTSAHI_CONTAINERS_DIR:-/var/lib/containers}"
 
     umask 022
-    bootc_mount_target "$root" "$esp" || return 1
+    bootc_mount_target "$cfg" "$root" "$esp" || return 1
 
     # bootc wants an empty root and passes over mount points, so the scratch
     # directory is bound onto itself.
