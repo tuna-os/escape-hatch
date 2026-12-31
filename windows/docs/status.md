@@ -93,7 +93,13 @@ Run `52854859887` recorded this on a hosted `windows-latest` runner:
 The probe runs a 512-byte boot sector. It installs no Linux and shows no desktop,
 so the desktop is unproven. A second job in the same workflow has the real helper
 prepare a persistent disk under WHPX on such a runner. Its result is report
-only, and it is not run until a run id is here.
+only, and the preparation is unproven until a passing run id is here.
+
+In run `52884018335`, that job stopped with a harness error: QEMU exited before
+the guest started. The helper's arguments used `-drive serial=`, which QEMU no
+longer accepts. A Linux QEMU 10.2.2 rejects that argument and starts with the
+replacement. The run kept no QEMU stderr, so this cause is not confirmed on
+Windows.
 
 The [Windows preflight evidence](experiments/vm-first-2026-09-26.md#experiment-3-windows-hypervisor-prerequisites)
 used a disposable target and scratch disk. It did not install a distro.

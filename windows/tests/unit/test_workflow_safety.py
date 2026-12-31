@@ -123,6 +123,8 @@ class WorkflowSafety(unittest.TestCase):
         self.assertTrue(paths)
         for path in paths:
             self.assertTrue(path.endswith(('.log', 'vm-prepare-receipt.json')), path)
+            # upload-artifact fails when the paths do not share a root.
+            self.assertTrue(path.strip().startswith('${{ runner.temp }}/'), path)
         filters = block(block((WORKFLOWS / 'pr.yml').read_text(), 'filters: |'), 'windows-vm-runtime:')
         for path in ('vm_prepare*_test.go', 'vm_windows.go', 'vm_builder_result.go',
                      'vm_account.go', 'vm_image_windows.go', 'vm_storage_profile.go',

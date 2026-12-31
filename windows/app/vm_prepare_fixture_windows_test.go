@@ -112,6 +112,10 @@ func TestVMPrepareRealHelperWHPX(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("helper preparation %s after %s: %s", outcome, elapsed, data)
+	// QEMU names a rejected option here, so the job log shows the cause.
+	if stderr, err := os.ReadFile(logs + "-builder-error.log"); err == nil && len(stderr) > 0 {
+		t.Logf("QEMU stderr:\n%s", stderr[max(0, len(stderr)-4096):])
+	}
 	if outcome == "harness error" {
 		t.Fatal(runErr)
 	}

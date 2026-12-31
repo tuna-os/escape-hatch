@@ -218,14 +218,20 @@ jobs:
           if (-not (Select-String -Quiet -SimpleMatch '--- PASS: TestVMPrepareRealHelperWHPX ' "$env:RUNNER_TEMP/prepare.log")) { throw 'the helper preparation did not run' }
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '### VM helper preparation under WHPX', '```json', (Get-Content -Raw $env:WOOTC_TEST_PREPARE_RECEIPT), '```'
       # Logs and the receipt only: never a disk or the account input file.
+      # Copied to one root: upload-artifact rejects paths that share none.
+      - name: Collect the helper logs
+        if: always()
+        run: |
+          $logs = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/vm-prepare-logs"
+          if ($env:VM_ROOT) { Get-ChildItem "$env:VM_ROOT/vm/*.log" -ErrorAction SilentlyContinue | Copy-Item -Destination $logs }
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: wootc-vm-prepare-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            ${{ env.VM_ROOT }}/vm/*-builder.log
-            ${{ env.VM_ROOT }}/vm/*-serial.log
-            ${{ env.VM_ROOT }}/vm/*-builder-error.log
+            ${{ runner.temp }}/vm-prepare-logs/*-builder.log
+            ${{ runner.temp }}/vm-prepare-logs/*-serial.log
+            ${{ runner.temp }}/vm-prepare-logs/*-builder-error.log
             ${{ runner.temp }}/vm-prepare-receipt.json
           if-no-files-found: warn
           retention-days: 14
