@@ -38,6 +38,9 @@ param(
     # catalog entries with mokEnroll, so the deployer queues the image's
     # Secure Boot key exactly as it does on the GUI path.
     [switch]$MokEnroll,
+    # "Switch and keep" (#948): adds wootc.switch=keep, as the engine option
+    # -switch-keep does, so Linux becomes the default start after a good boot.
+    [switch]$SwitchKeep,
     # ADR 0007, test only: the SHA-256 of stage1-initramfs.img in the payload.
     [string]$Stage1Sha256 = "",
     # In the E2E image, Dockur copies /oem to C:\OEM. Supplying this path
@@ -196,6 +199,7 @@ $WootcKargs = "wootc.bootloader=$Bootloader"
 if ($ComposeFs) { $WootcKargs += " wootc.composefs=1" }
 if ($Filesystem -ne "auto") { $WootcKargs += " wootc.filesystem=$Filesystem" }
 if ($MokEnroll) { $WootcKargs += " wootc.mok=enroll" }
+if ($SwitchKeep) { $WootcKargs += " wootc.switch=keep" }
 if ($Stage1Sha256) { $WootcKargs += " wootc.stage1_sha256=$Stage1Sha256" }
 # The deployer-side fault. Without it the matrix's deploy-failure cell was
 # refused by the ValidateSet above before any setup ran (run 48867596147).

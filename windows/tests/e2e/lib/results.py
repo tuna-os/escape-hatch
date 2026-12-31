@@ -58,11 +58,15 @@ REQUIRED = {
 # (lib/stage1.sh, WOOTC_E2E_STAGE1=1, #715).
 # stage1-changed-file: the same run then changes one byte of the staged
 # initramfs, and the stage must stop.
+# switch-keep-default and switch-keep-restart: Linux is the default start with
+# Windows kept, and a restart proves it (lib/switch-keep.sh,
+# WOOTC_E2E_SWITCH_KEEP=1, #948).
 # luks-unlock-prompt and luks-root: an install with a disk passphrase asks for
 # it at boot and runs from a root on LUKS (lib/luks-passphrase.sh,
 # run-e2e.sh --luks-passphrase, #604).
 OPTIONAL = {'gui-install', 'native-shell', 'native-shell-unelevated', 'native-engine-elevated',
-            'user-data-second-boot', 'own-kernel-boot', 'stage1-boot', 'stage1-changed-file',
+            'user-data-second-boot', 'own-kernel-boot', 'stage1-boot',
+            'switch-keep-default', 'switch-keep-restart', 'stage1-changed-file',
             'linux-room-made', 'linux-room-returned',
             'linux-graduated', 'linux-graduated-windows-return', 'linux-native-boot', 'linux-room-kept',
             'linux-uninstall-kept',
