@@ -7,9 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -96,15 +94,10 @@ func TestVMPrepareRealHelperWHPX(t *testing.T) {
 	close(stop)
 	used := <-peak
 
-	// QEMU that never ran says nothing about the guest.
-	_, logErr := os.Stat(filepath.Join(previewDir(), state.RunID+"-builder.log"))
-	var exit *exec.ExitError
-	outcome, detail := "passed", ""
+	logs := filepath.Join(previewDir(), state.RunID)
+	outcome, detail := vmPrepareOutcome(runErr, logs+"-builder.log", logs+"-serial.log"), ""
 	if runErr != nil {
-		outcome, detail = "failed", runErr.Error()
-		if !errors.As(runErr, &exit) && logErr != nil && ctx.Err() == nil {
-			outcome = "harness error"
-		}
+		detail = runErr.Error()
 	}
 	data, err := json.MarshalIndent(map[string]any{
 		"outcome": outcome, "detail": detail, "accelerator": vmWHPXAccelerator, "image": state.Image,

@@ -124,7 +124,12 @@ class WorkflowSafety(unittest.TestCase):
         for path in paths:
             self.assertTrue(path.endswith(('.log', 'vm-prepare-receipt.json')), path)
         filters = block(block((WORKFLOWS / 'pr.yml').read_text(), 'filters: |'), 'windows-vm-runtime:')
-        for path in ('vm_prepare*_test.go', 'vm_windows.go', 'vm_builder_result.go'):
+        for path in ('vm_prepare*_test.go', 'vm_windows.go', 'vm_builder_result.go',
+                     'vm_account.go', 'vm_image_windows.go', 'vm_storage_profile.go',
+                     'vm_job_windows.go', 'vm_environment_windows.go', 'vm_contract.go',
+                     'vm_lifecycle.go', 'vm_space.go', 'vm_runtime.go', 'vm_resources.go',
+                     'vm_managed_windows.go', 'vault_windows.go', 'winexec_windows.go',
+                     'artifact_manifest.go', 'internal/artifactauth/**', 'go.mod', 'go.sum'):
             self.assertIn(f"- 'windows/app/{path}'", filters)
 
     def test_write_permissions_are_scoped_to_publishing_and_retry(self):
