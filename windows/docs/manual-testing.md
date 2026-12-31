@@ -44,7 +44,9 @@ Keep a backup before you test alpha boot software.
    the install. Some results show as warnings, and the install continues.
    A warning shows for degraded graphics (for example, NVIDIA on nouveau or
    simpledrm). A warning also shows for an incomplete list of image or device
-   data. Write the exact result in the test report.
+   data. Some images do not list which hardware their built-in drivers support.
+   On such an image, a device with no known Linux driver and no matching module
+   shows a warning, because support could not be checked. Write the exact result in the test report.
 7. **Let it manage Fast Startup and hibernation.** The app turns them off
    during install (and the uninstaller restores your original setting) —
    don't re-enable them mid-test.
