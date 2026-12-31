@@ -65,6 +65,16 @@ modules:
       - type: dir
         path: ../iso-builder/safedrives
         dest: iso-builder/safedrives
+      # The same for the Move catalog that the helper embeds (../catalog).
+      - type: file
+        path: ../catalog/go.mod
+        dest: catalog
+      - type: file
+        path: ../catalog/embed.go
+        dest: catalog
+      - type: file
+        path: ../catalog/catalog.json
+        dest: catalog
 
   # bootc-rebase (bootc-migrate/ in this repository) for "Move this computer
   # to a new system". It runs on the host (flatpak-spawn --host pkexec <app-path>/
