@@ -2,7 +2,8 @@
   "runs": {
     "windows-gate": {"repo": "tuna-os/wootc", "id": "44911373316", "date": "2026-11-21"},
     "windows-remove": {"repo": "tuna-os/escape-hatch", "id": "49196929194", "date": "2026-12-14"},
-    "linux-nightly": {"repo": "tuna-os/escape-hatch", "id": "51034481926", "date": "2026-12-22"}
+    "linux-nightly": {"repo": "tuna-os/escape-hatch", "id": "51034481926", "date": "2026-12-22"},
+    "linux-replace-app": {"repo": "tuna-os/escape-hatch", "id": "52837909269", "date": "2026-12-30"}
   },
   "paths": [
     {
@@ -18,12 +19,12 @@
     {
       "id": "linux-keep",
       "label": "Linux, keep",
-      "note": "Evidence is for Bluefin to Dakota (btrfs on LUKS), where the old system stays for rollback. Other routes are unproven."
+      "note": "Evidence in this column is for Bluefin to Dakota (btrfs on LUKS), where the old system stays for rollback. Other routes have separate evidence in the [support matrix](../bootc-migrate/docs/support-matrix.md), which this table does not show."
     },
     {
       "id": "linux-replace",
       "label": "Linux, replace",
-      "note": "You remove the old system after the move (`bootc-rebase commit`)."
+      "note": "You remove the old system after the move (`bootc-rebase commit`). The carried cell is for Fedora Cloud to Bonito, moved from the Linux app. Other routes are unproven."
     },
     {
       "id": "macos-usb",
@@ -49,18 +50,78 @@
   ],
   "cells": {
     "windows-keep": {
-      "files": {"status": "carried", "note": "Documents, Desktop, Pictures, Downloads, Music and Videos. They are shared with Windows, not copied. With BitLocker, only a copy of Documents, and this run did not check it.", "evidence": {"run": "windows-gate", "file": "windows/tests/e2e/migration-check.py", "assertion": "\"folders\""}},
-      "account": {"status": "carried", "note": "A new administrator account with your name and full name.", "evidence": {"run": "windows-gate", "file": "windows/tests/e2e/migration-check.py", "assertion": "\"account-fullname\""}},
+      "files": {"status": "carried", "note": "Documents, Desktop, Pictures, Downloads, Music and Videos. They are shared with Windows, not copied. With BitLocker, only a copy of Documents, and this run did not check it.",
+        "evidence": {"run": "windows-gate", "checks": {
+          "windows/tests/e2e/migration-check.py": [
+            "(\"folders\", lambda: check_folders(header, rows, account)),",
+            "check_rows(\"folders\", files, account, destination, check_mtime=True, owner=owner, label=\"known-folder \")",
+            "unbound.append(folder)",
+            "emit(\"FAIL\", \"folders-bridge\", \"not bridged from Windows: \" + \", \".join(unbound))"
+          ]
+        }}},
+      "account": {"status": "carried", "note": "A new administrator account with your Windows full name.",
+        "evidence": {"run": "windows-gate", "checks": {
+          "windows/tests/e2e/migration-check.py": [
+            "for name, check in ((\"account\", lambda: check_account(header, account)),",
+            "problems.append(f\"not an administrator (groups: {sorted(groups)})\")",
+            "check_fullname(header, account)",
+            "emit(\"PASS\" if actual == wanted else \"FAIL\", \"account-fullname\","
+          ]
+        }}},
       "password": {"status": "not-carried", "note": "You set a new password in the app."},
-      "wifi": {"status": "carried", "note": "Personal networks. Enterprise networks are not carried. The VM has no radio: the fixture planted the Windows exports, and no connection was tried.", "evidence": {"run": "windows-gate", "file": "windows/tests/e2e/migration-check.py", "assertion": "\"wifi\""}},
-      "wallpaper": {"status": "carried", "note": "The current wallpaper, only with Windows-Style Mode on. Other wallpapers that you added are unproven.", "evidence": {"run": "windows-gate", "file": "windows/tests/e2e/migration-check.py", "assertion": "\"look-applied\""}},
-      "browser": {"status": "unproven", "note": "The fixture checked bookmarks and history after it ran the importer itself. No run checked the import at first start."},
-      "apps": {"status": "carried", "note": "Linux apps that you confirm, from Flathub. Windows programs and most of their settings are not carried.", "evidence": {"run": "windows-gate", "file": "windows/tests/e2e/migration-check.py", "assertion": "\"apps-flatpak-install\""}},
-      "dotfiles": {"status": "carried", "note": "Only your Git name, email, signature key and default branch from .gitconfig.", "evidence": {"run": "windows-gate", "file": "windows/tests/e2e/migration-check.py", "assertion": "\"dev-git\""}},
-      "ssh": {"status": "carried", "note": "Public keys, config and known hosts. Private keys are not carried: they stay on Windows.", "evidence": {"run": "windows-gate", "file": "windows/tests/e2e/migration-check.py", "assertion": "\"dev-ssh\""}}
+      "wifi": {"status": "carried", "note": "Personal networks. Enterprise networks are not carried. The VM has no radio: the fixture planted the Windows exports, and no connection was tried.",
+        "evidence": {"run": "windows-gate", "checks": {
+          "windows/tests/e2e/migration-check.py": [
+            "(\"wifi\", lambda: check_wifi(header, raw_header)),",
+            "problems.append(f\"{ssid!r} not imported\")",
+            "problems.append(f\"{ssid!r} passphrase differs\")",
+            "problems.append(f\"{ssid!r} ({profile['auth']}) should need a fresh sign-in but was imported\")",
+            "emit(\"FAIL\" if problems else \"PASS\", \"wifi\","
+          ]
+        }}},
+      "wallpaper": {"status": "unproven", "note": "With Windows-Style Mode on, the fixture started the first-login step itself and read the setting back. No real first login was checked."},
+      "browser": {"status": "unproven", "note": "The fixture checks bookmarks and history. The coverage table says that it ran the importer by hand first, and the fixture says that the first boot ran it. Unproven until a run log settles this."},
+      "apps": {"status": "carried", "note": "Linux apps that you confirm, from Flathub. Windows programs and most of their settings are not carried.",
+        "evidence": {"run": "windows-gate", "checks": {
+          "windows/tests/e2e/migration-check.py": [
+            "(\"apps\", lambda: check_apps(header, rows, account)),",
+            "check_flatpaks(header, account)",
+            "problems.append(f\"{app} not installed system-wide ({info.stderr.strip()[-120:]})\")",
+            "emit(\"FAIL\" if problems else \"PASS\", \"apps-flatpak-install\","
+          ]
+        }}},
+      "dotfiles": {"status": "carried", "note": "Only your Git name and email from .gitconfig. The signature key, default branch and other dotfiles are unproven.",
+        "evidence": {"run": "windows-gate", "checks": {
+          "windows/tests/e2e/migration-check.py": [
+            "(\"developer\", lambda: check_developer(header, rows, account)),",
+            "for key, want in ((\"user.name\", header.get(\"gitName\", \"\")), (\"user.email\", header.get(\"gitEmail\", \"\"))):",
+            "problems = judge_git(seen[\"gitconfig\"], header)",
+            "emit(\"FAIL\" if problems else \"PASS\", \"dev-git\","
+          ]
+        }}},
+      "ssh": {"status": "carried", "note": "Public keys, config and known hosts. Private keys are not carried: they stay on Windows.",
+        "evidence": {"run": "windows-gate", "checks": {
+          "windows/tests/e2e/migration-check.py": [
+            "(\"developer\", lambda: check_developer(header, rows, account)),",
+            "check_rows(\"dev-ssh-files\", ssh_rows, account, lambda r: os.path.join(home, r[\"path\"]),",
+            "problems.append(f\"the private key {header.get('sshPrivate')} was copied (SPEC §4.6: never)\")",
+            "emit(\"FAIL\" if problems else \"PASS\", \"dev-ssh\","
+          ]
+        }}}
     },
     "windows-replace": {
-      "files": {"status": "carried", "note": "One file in Documents, on yellowfin:gnome with C: not encrypted. Other folders are unproven.", "evidence": {"run": "windows-remove", "file": "windows/tests/e2e/lib/remove-windows.sh", "assertion": "windows-removed-files"}},
+      "files": {"status": "carried", "note": "One file in Documents, on yellowfin:gnome with C: not encrypted. Other folders are unproven.",
+        "evidence": {"run": "windows-remove", "checks": {
+          "windows/tests/e2e/remove-windows-check.py": [
+            "if run_id not in values.get('userdata', ''):",
+            "problems.append('the Windows Documents file is not in the Linux home folder')",
+            "problems = check(observed, state, room, argv[4])"
+          ],
+          "windows/tests/e2e/lib/remove-windows.sh": [
+            "if out=$(python3 \"$SCRIPT_DIR/remove-windows-check.py\" \"$ARTIFACT_DIR/remove-windows-observed.txt\" \\",
+            "product_pass windows-removed-files \"Remove Windows: the Windows Documents file is in the Linux home folder\""
+          ]
+        }}},
       "account": {"status": "unproven"},
       "password": {"status": "not-carried", "note": "You set a new password in the app."},
       "wifi": {"status": "unproven"},
@@ -71,31 +132,83 @@
       "ssh": {"status": "unproven", "note": "Private keys are not copied to Linux. Removing Windows deletes them: copy them first."}
     },
     "linux-keep": {
-      "files": {"status": "carried", "note": "Files in /home stay in place.", "evidence": {"run": "linux-nightly", "file": "bootc-migrate/tests/run-e2e.sh", "assertion": "HOME_DATA"}},
-      "account": {"status": "carried", "note": "The same accounts, user ids and administrator groups.", "evidence": {"run": "linux-nightly", "file": "bootc-migrate/tests/lived-in.sh", "assertion": "admin_uid"}},
-      "password": {"status": "carried", "note": "The stored password hash does not change.", "evidence": {"run": "linux-nightly", "file": "bootc-migrate/tests/lived-in.sh", "assertion": "admin_hash"}},
-      "wifi": {"status": "carried", "note": "Saved Wi-Fi and VPN profiles stay. No connection was tried.", "evidence": {"run": "linux-nightly", "file": "bootc-migrate/tests/lived-in.sh", "assertion": "nm_profiles"}},
+      "files": {"status": "carried", "note": "Files in /home stay in place. The fixture checked one file.",
+        "evidence": {"run": "linux-nightly", "checks": {
+          "bootc-migrate/tests/run-e2e.sh": [
+            "if [ \"$HOME_DATA\" != \"real-home-data\" ]; then",
+            "echo \"FAIL: /home/<user> data was not accessible after migration! (Found: $HOME_DATA)\""
+          ]
+        }}},
+      "account": {"status": "carried", "note": "A second administrator account keeps its user id, wheel group and sudo.",
+        "evidence": {"run": "linux-nightly", "checks": {
+          "bootc-migrate/tests/lived-in.sh": [
+            "[ \"$(id -u \"$ADMIN\")\" = \"$(expected admin_uid)\" ] || fail \"$ADMIN has uid $(id -u \"$ADMIN\")\"",
+            "id -nG \"$ADMIN\" | tr ' ' '\\n' | grep -qx wheel || fail \"$ADMIN is not in wheel: $(id -nG \"$ADMIN\")\"",
+            "sudo -l -U \"$ADMIN\" | grep -q '(ALL.*) ALL' || fail \"$ADMIN cannot use sudo: $(sudo -l -U \"$ADMIN\" 2>&1)\"",
+            "assert) assert_lived_in ;;"
+          ],
+          "bootc-migrate/tests/run-e2e.sh": [
+            "ssh $SSH_OPTS root@localhost \"bash -s -- assert\" < \"$SCRIPT_DIR/lived-in.sh\""
+          ]
+        }}},
+      "password": {"status": "carried", "note": "The stored password hash does not change.",
+        "evidence": {"run": "linux-nightly", "checks": {
+          "bootc-migrate/tests/lived-in.sh": [
+            "[ \"$(getent shadow \"$ADMIN\" | cut -d: -f2)\" = \"$(expected admin_hash)\" ] || fail \"$ADMIN's password hash changed\"",
+            "assert) assert_lived_in ;;"
+          ],
+          "bootc-migrate/tests/run-e2e.sh": [
+            "ssh $SSH_OPTS root@localhost \"bash -s -- assert\" < \"$SCRIPT_DIR/lived-in.sh\""
+          ]
+        }}},
+      "wifi": {"status": "carried", "note": "Saved Wi-Fi and VPN profiles stay. No connection was tried.",
+        "evidence": {"run": "linux-nightly", "checks": {
+          "bootc-migrate/tests/lived-in.sh": [
+            "for name in $(expected nm_profiles); do",
+            "|| fail \"$name.nmconnection is missing or not mode 600\"",
+            "nmcli -t -f NAME connection show | grep -qx \"$name\" || fail \"NetworkManager has no $name profile\"",
+            "assert) assert_lived_in ;;"
+          ],
+          "bootc-migrate/tests/run-e2e.sh": [
+            "ssh $SSH_OPTS root@localhost \"bash -s -- assert\" < \"$SCRIPT_DIR/lived-in.sh\""
+          ]
+        }}},
       "wallpaper": {"status": "unproven", "note": "The fixture checked a picture file and a stand-in settings file, not the wallpaper on the screen."},
       "browser": {"status": "unproven"},
-      "apps": {"status": "unproven", "note": "A run kept Homebrew and podman containers. Layered rpm-ostree packages are not carried. Flatpak apps were not checked there."},
-      "dotfiles": {"status": "carried", "note": "Files under .config and .local in your home stay.", "evidence": {"run": "linux-nightly", "file": "bootc-migrate/tests/run-e2e.sh", "assertion": "LEGACY_HOME_LINK"}},
-      "ssh": {"status": "unproven", "note": "The run checked the SSH host keys of the computer, not the keys in your home."}
+      "apps": {"status": "unproven", "note": "A run kept Homebrew and podman containers. Layered rpm-ostree packages are not carried. Stand-in Flatpak files stayed, and no real Flatpak app was started."},
+      "dotfiles": {"status": "carried", "note": "Files under .config and .local in your home stay. The fixture checked a link and a script there.",
+        "evidence": {"run": "linux-nightly", "checks": {
+          "bootc-migrate/tests/run-e2e.sh": [
+            "if [ \"$LEGACY_HOME_LINK\" != \"real-home-data\" ]; then",
+            "if [ \"$LEGACY_HOME_EXEC\" != \"legacy-home-exec\" ]; then"
+          ]
+        }}},
+      "ssh": {"status": "unproven", "note": "The run checked the SSH host keys of the computer, not the keys in your home. A package-host run, which this column does not cover, checked authorized_keys."}
     },
     "linux-replace": {
-      "files": {"status": "unproven", "note": "Removing the old system can delete data outside /home, such as /srv. Back it up first."},
-      "account": {"status": "unproven"},
-      "password": {"status": "unproven"},
-      "wifi": {"status": "unproven"},
+      "files": {"status": "carried", "note": "One file in /home, after the removal and after the next restart. Removing the old system can delete data outside /home, such as /srv. Back it up first.",
+        "evidence": {"run": "linux-replace-app", "checks": {
+          "bootc-migrate/tests/run-e2e.sh": [
+            "assert_package_install",
+            "check_committed \"after commit\"",
+            "check_committed \"after the restart\"",
+            "[ \"$marker\" = \"package-home-data\" ] || {",
+            "soft_fail \"$when: the user home fixture is gone\"; }"
+          ]
+        }}},
+      "account": {"status": "unproven", "note": "The same run checked this before the removal only."},
+      "password": {"status": "unproven", "note": "The same run checked this before the removal only. It checked that the password is usable, not that it logs in."},
+      "wifi": {"status": "unproven", "note": "The same run checked a wired network profile, before the removal only. No Wi-Fi profile was checked."},
       "wallpaper": {"status": "unproven"},
       "browser": {"status": "unproven"},
-      "apps": {"status": "unproven"},
+      "apps": {"status": "unproven", "note": "The same run checked stand-in Flatpak files and a podman image, before the removal only."},
       "dotfiles": {"status": "unproven"},
-      "ssh": {"status": "unproven"}
+      "ssh": {"status": "unproven", "note": "The same run checked this before the removal only. It checked authorized_keys."}
     },
     "macos-usb": {
       "files": {"status": "unproven"},
       "account": {"status": "unproven"},
-      "password": {"status": "not-carried", "note": "You set a new password. The design never reads the macOS password."},
+      "password": {"status": "not-carried", "note": "You set a new password during the installation from the stick. The design never reads the macOS password."},
       "wifi": {"status": "unproven"},
       "wallpaper": {"status": "unproven"},
       "browser": {"status": "unproven"},
@@ -116,21 +229,19 @@
     }
   },
   "firstLogin": {
-    "windows-keep": {
-      "status": "proven",
-      "note": "The password that you set in the app. A wrong one is refused.",
-      "evidence": {"run": "windows-gate", "file": "windows/tests/e2e/migration-check.py", "assertion": "def check_account"}
-    },
-    "windows-replace": {
-      "status": "unproven",
-      "note": "The password that you set in the app. No login was checked after the removal."
-    },
-    "linux-keep": {
-      "status": "unproven",
-      "note": "Your old password. The hash is unchanged, but no login was typed."
-    },
+    "windows-keep": {"status": "proven", "note": "The password that you set in the app. A wrong one is refused. Checked with `su`, not at the login screen.",
+      "evidence": {"run": "windows-gate", "checks": {
+        "windows/tests/e2e/migration-check.py": [
+          "for name, check in ((\"account\", lambda: check_account(header, account)),",
+          "ok, transcript = su_login(account.pw_name, password, nonce, caller=account)",
+          "problems.append(\"PAM login with the chosen password failed: \" + transcript)",
+          "problems.append(\"PAM accepted a WRONG password: the login check proves nothing\")"
+        ]
+      }}},
+    "windows-replace": {"status": "unproven", "note": "The password that you set in the app. No login was checked after the removal."},
+    "linux-keep": {"status": "unproven", "note": "Your old password. The hash is unchanged, but no login was typed."},
     "linux-replace": {"status": "unproven", "note": "Your old password."},
-    "macos-usb": {"status": "unproven", "note": "The password that you set in the app."},
+    "macos-usb": {"status": "unproven", "note": "The password that you set during the installation from the stick."},
     "macos-beside": {"status": "unproven", "note": "The password that you set in the app."}
   }
 }

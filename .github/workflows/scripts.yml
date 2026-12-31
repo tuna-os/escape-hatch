@@ -11,6 +11,7 @@ on:
       - 'docs/data-contract.*'
       - 'windows/tests/e2e/migration-check.py'
       - 'windows/tests/e2e/lib/remove-windows.sh'
+      - 'windows/tests/e2e/remove-windows-check.py'
       - 'bootc-migrate/tests/lived-in.sh'
       - 'bootc-migrate/tests/run-e2e.sh'
       - '.github/workflows/scripts.yml'

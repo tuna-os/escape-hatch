@@ -5,19 +5,19 @@ This page is the contract for what a move keeps. Other pages and apps must not c
 
 - **Carried**: a recorded fixture run checked it. The run proves only the cell that the note describes.
 - **Not carried**: the move does not bring it. Keep your own copy.
-- **Unproven**: no recorded run checked it. Do not count on it.
+- **Unproven**: no recorded run proves it. The note says what a run did check, when one did. Do not count on it.
 
 If a fixture fails, change its cell to unproven until it passes again. All runs are in VMs. No cell is proven on real hardware.
 
-To change a cell, edit [`data-contract.json`](data-contract.json) and run `node scripts/data-contract.mjs`.
+To change a cell, edit [`data-contract.json`](data-contract.json) and run `node scripts/data-contract.mjs`. That file also lists the fixture lines behind each run.
 
 | Data | Windows, keep | Windows, replace | Linux, keep | Linux, replace | macOS, USB stick | macOS, beside |
 | --- | --- | --- | --- | --- | --- | --- |
-| Files | Carried | Carried | Carried | Unproven | Unproven | Unproven |
+| Files | Carried | Carried | Carried | Carried | Unproven | Unproven |
 | User account | Carried | Unproven | Carried | Unproven | Unproven | Unproven |
 | Your old password | Not carried | Not carried | Carried | Unproven | Not carried | Not carried |
 | Wi-Fi networks | Carried | Unproven | Carried | Unproven | Unproven | Unproven |
-| Wallpaper | Carried | Unproven | Unproven | Unproven | Unproven | Unproven |
+| Wallpaper | Unproven | Unproven | Unproven | Unproven | Unproven | Unproven |
 | Browser data | Unproven | Unproven | Unproven | Unproven | Unproven | Unproven |
 | Apps | Carried | Not carried | Unproven | Unproven | Unproven | Unproven |
 | Dotfiles | Carried | Unproven | Carried | Unproven | Unproven | Unproven |
@@ -27,11 +27,11 @@ To change a cell, edit [`data-contract.json`](data-contract.json) and run `node 
 
 | Path | Outcome | Password | Evidence |
 | --- | --- | --- | --- |
-| Windows, keep | Proven | The password that you set in the app. A wrong one is refused. | [44911373316](https://github.com/tuna-os/wootc/actions/runs/44911373316) (2026-11-21), `def check_account` in [`windows/tests/e2e/migration-check.py`](../windows/tests/e2e/migration-check.py) |
+| Windows, keep | Proven | The password that you set in the app. A wrong one is refused. Checked with `su`, not at the login screen. | [44911373316](https://github.com/tuna-os/wootc/actions/runs/44911373316) (2026-11-21), [`migration-check.py`](../windows/tests/e2e/migration-check.py) |
 | Windows, replace | Unproven | The password that you set in the app. No login was checked after the removal. |  |
 | Linux, keep | Unproven | Your old password. The hash is unchanged, but no login was typed. |  |
 | Linux, replace | Unproven | Your old password. |  |
-| macOS, USB stick | Unproven | The password that you set in the app. |  |
+| macOS, USB stick | Unproven | The password that you set during the installation from the stick. |  |
 | macOS, beside | Unproven | The password that you set in the app. |  |
 
 ## Windows, keep
@@ -40,15 +40,15 @@ Evidence is for bluefin:stable with Windows still installed. Other images are un
 
 | Data | Status | Note | Evidence |
 | --- | --- | --- | --- |
-| Files | Carried | Documents, Desktop, Pictures, Downloads, Music and Videos. They are shared with Windows, not copied. With BitLocker, only a copy of Documents, and this run did not check it. | [44911373316](https://github.com/tuna-os/wootc/actions/runs/44911373316) (2026-11-21), `"folders"` in [`windows/tests/e2e/migration-check.py`](../windows/tests/e2e/migration-check.py) |
-| User account | Carried | A new administrator account with your name and full name. | [44911373316](https://github.com/tuna-os/wootc/actions/runs/44911373316) (2026-11-21), `"account-fullname"` in [`windows/tests/e2e/migration-check.py`](../windows/tests/e2e/migration-check.py) |
+| Files | Carried | Documents, Desktop, Pictures, Downloads, Music and Videos. They are shared with Windows, not copied. With BitLocker, only a copy of Documents, and this run did not check it. | [44911373316](https://github.com/tuna-os/wootc/actions/runs/44911373316) (2026-11-21), [`migration-check.py`](../windows/tests/e2e/migration-check.py) |
+| User account | Carried | A new administrator account with your Windows full name. | [44911373316](https://github.com/tuna-os/wootc/actions/runs/44911373316) (2026-11-21), [`migration-check.py`](../windows/tests/e2e/migration-check.py) |
 | Your old password | Not carried | You set a new password in the app. |  |
-| Wi-Fi networks | Carried | Personal networks. Enterprise networks are not carried. The VM has no radio: the fixture planted the Windows exports, and no connection was tried. | [44911373316](https://github.com/tuna-os/wootc/actions/runs/44911373316) (2026-11-21), `"wifi"` in [`windows/tests/e2e/migration-check.py`](../windows/tests/e2e/migration-check.py) |
-| Wallpaper | Carried | The current wallpaper, only with Windows-Style Mode on. Other wallpapers that you added are unproven. | [44911373316](https://github.com/tuna-os/wootc/actions/runs/44911373316) (2026-11-21), `"look-applied"` in [`windows/tests/e2e/migration-check.py`](../windows/tests/e2e/migration-check.py) |
-| Browser data | Unproven | The fixture checked bookmarks and history after it ran the importer itself. No run checked the import at first start. |  |
-| Apps | Carried | Linux apps that you confirm, from Flathub. Windows programs and most of their settings are not carried. | [44911373316](https://github.com/tuna-os/wootc/actions/runs/44911373316) (2026-11-21), `"apps-flatpak-install"` in [`windows/tests/e2e/migration-check.py`](../windows/tests/e2e/migration-check.py) |
-| Dotfiles | Carried | Only your Git name, email, signature key and default branch from .gitconfig. | [44911373316](https://github.com/tuna-os/wootc/actions/runs/44911373316) (2026-11-21), `"dev-git"` in [`windows/tests/e2e/migration-check.py`](../windows/tests/e2e/migration-check.py) |
-| SSH keys | Carried | Public keys, config and known hosts. Private keys are not carried: they stay on Windows. | [44911373316](https://github.com/tuna-os/wootc/actions/runs/44911373316) (2026-11-21), `"dev-ssh"` in [`windows/tests/e2e/migration-check.py`](../windows/tests/e2e/migration-check.py) |
+| Wi-Fi networks | Carried | Personal networks. Enterprise networks are not carried. The VM has no radio: the fixture planted the Windows exports, and no connection was tried. | [44911373316](https://github.com/tuna-os/wootc/actions/runs/44911373316) (2026-11-21), [`migration-check.py`](../windows/tests/e2e/migration-check.py) |
+| Wallpaper | Unproven | With Windows-Style Mode on, the fixture started the first-login step itself and read the setting back. No real first login was checked. |  |
+| Browser data | Unproven | The fixture checks bookmarks and history. The coverage table says that it ran the importer by hand first, and the fixture says that the first boot ran it. Unproven until a run log settles this. |  |
+| Apps | Carried | Linux apps that you confirm, from Flathub. Windows programs and most of their settings are not carried. | [44911373316](https://github.com/tuna-os/wootc/actions/runs/44911373316) (2026-11-21), [`migration-check.py`](../windows/tests/e2e/migration-check.py) |
+| Dotfiles | Carried | Only your Git name and email from .gitconfig. The signature key, default branch and other dotfiles are unproven. | [44911373316](https://github.com/tuna-os/wootc/actions/runs/44911373316) (2026-11-21), [`migration-check.py`](../windows/tests/e2e/migration-check.py) |
+| SSH keys | Carried | Public keys, config and known hosts. Private keys are not carried: they stay on Windows. | [44911373316](https://github.com/tuna-os/wootc/actions/runs/44911373316) (2026-11-21), [`migration-check.py`](../windows/tests/e2e/migration-check.py) |
 
 ## Windows, replace
 
@@ -56,7 +56,7 @@ Linux moves to its own partitions, and you later remove Windows from Linux.
 
 | Data | Status | Note | Evidence |
 | --- | --- | --- | --- |
-| Files | Carried | One file in Documents, on yellowfin:gnome with C: not encrypted. Other folders are unproven. | [49196929194](https://github.com/tuna-os/escape-hatch/actions/runs/49196929194) (2026-12-14), `windows-removed-files` in [`windows/tests/e2e/lib/remove-windows.sh`](../windows/tests/e2e/lib/remove-windows.sh) |
+| Files | Carried | One file in Documents, on yellowfin:gnome with C: not encrypted. Other folders are unproven. | [49196929194](https://github.com/tuna-os/escape-hatch/actions/runs/49196929194) (2026-12-14), [`remove-windows-check.py`](../windows/tests/e2e/remove-windows-check.py), [`remove-windows.sh`](../windows/tests/e2e/lib/remove-windows.sh) |
 | User account | Unproven |  |  |
 | Your old password | Not carried | You set a new password in the app. |  |
 | Wi-Fi networks | Unproven |  |  |
@@ -68,35 +68,35 @@ Linux moves to its own partitions, and you later remove Windows from Linux.
 
 ## Linux, keep
 
-Evidence is for Bluefin to Dakota (btrfs on LUKS), where the old system stays for rollback. Other routes are unproven.
+Evidence in this column is for Bluefin to Dakota (btrfs on LUKS), where the old system stays for rollback. Other routes have separate evidence in the [support matrix](../bootc-migrate/docs/support-matrix.md), which this table does not show.
 
 | Data | Status | Note | Evidence |
 | --- | --- | --- | --- |
-| Files | Carried | Files in /home stay in place. | [51034481926](https://github.com/tuna-os/escape-hatch/actions/runs/51034481926) (2026-12-22), `HOME_DATA` in [`bootc-migrate/tests/run-e2e.sh`](../bootc-migrate/tests/run-e2e.sh) |
-| User account | Carried | The same accounts, user ids and administrator groups. | [51034481926](https://github.com/tuna-os/escape-hatch/actions/runs/51034481926) (2026-12-22), `admin_uid` in [`bootc-migrate/tests/lived-in.sh`](../bootc-migrate/tests/lived-in.sh) |
-| Your old password | Carried | The stored password hash does not change. | [51034481926](https://github.com/tuna-os/escape-hatch/actions/runs/51034481926) (2026-12-22), `admin_hash` in [`bootc-migrate/tests/lived-in.sh`](../bootc-migrate/tests/lived-in.sh) |
-| Wi-Fi networks | Carried | Saved Wi-Fi and VPN profiles stay. No connection was tried. | [51034481926](https://github.com/tuna-os/escape-hatch/actions/runs/51034481926) (2026-12-22), `nm_profiles` in [`bootc-migrate/tests/lived-in.sh`](../bootc-migrate/tests/lived-in.sh) |
+| Files | Carried | Files in /home stay in place. The fixture checked one file. | [51034481926](https://github.com/tuna-os/escape-hatch/actions/runs/51034481926) (2026-12-22), [`run-e2e.sh`](../bootc-migrate/tests/run-e2e.sh) |
+| User account | Carried | A second administrator account keeps its user id, wheel group and sudo. | [51034481926](https://github.com/tuna-os/escape-hatch/actions/runs/51034481926) (2026-12-22), [`lived-in.sh`](../bootc-migrate/tests/lived-in.sh), [`run-e2e.sh`](../bootc-migrate/tests/run-e2e.sh) |
+| Your old password | Carried | The stored password hash does not change. | [51034481926](https://github.com/tuna-os/escape-hatch/actions/runs/51034481926) (2026-12-22), [`lived-in.sh`](../bootc-migrate/tests/lived-in.sh), [`run-e2e.sh`](../bootc-migrate/tests/run-e2e.sh) |
+| Wi-Fi networks | Carried | Saved Wi-Fi and VPN profiles stay. No connection was tried. | [51034481926](https://github.com/tuna-os/escape-hatch/actions/runs/51034481926) (2026-12-22), [`lived-in.sh`](../bootc-migrate/tests/lived-in.sh), [`run-e2e.sh`](../bootc-migrate/tests/run-e2e.sh) |
 | Wallpaper | Unproven | The fixture checked a picture file and a stand-in settings file, not the wallpaper on the screen. |  |
 | Browser data | Unproven |  |  |
-| Apps | Unproven | A run kept Homebrew and podman containers. Layered rpm-ostree packages are not carried. Flatpak apps were not checked there. |  |
-| Dotfiles | Carried | Files under .config and .local in your home stay. | [51034481926](https://github.com/tuna-os/escape-hatch/actions/runs/51034481926) (2026-12-22), `LEGACY_HOME_LINK` in [`bootc-migrate/tests/run-e2e.sh`](../bootc-migrate/tests/run-e2e.sh) |
-| SSH keys | Unproven | The run checked the SSH host keys of the computer, not the keys in your home. |  |
+| Apps | Unproven | A run kept Homebrew and podman containers. Layered rpm-ostree packages are not carried. Stand-in Flatpak files stayed, and no real Flatpak app was started. |  |
+| Dotfiles | Carried | Files under .config and .local in your home stay. The fixture checked a link and a script there. | [51034481926](https://github.com/tuna-os/escape-hatch/actions/runs/51034481926) (2026-12-22), [`run-e2e.sh`](../bootc-migrate/tests/run-e2e.sh) |
+| SSH keys | Unproven | The run checked the SSH host keys of the computer, not the keys in your home. A package-host run, which this column does not cover, checked authorized_keys. |  |
 
 ## Linux, replace
 
-You remove the old system after the move (`bootc-rebase commit`).
+You remove the old system after the move (`bootc-rebase commit`). The carried cell is for Fedora Cloud to Bonito, moved from the Linux app. Other routes are unproven.
 
 | Data | Status | Note | Evidence |
 | --- | --- | --- | --- |
-| Files | Unproven | Removing the old system can delete data outside /home, such as /srv. Back it up first. |  |
-| User account | Unproven |  |  |
-| Your old password | Unproven |  |  |
-| Wi-Fi networks | Unproven |  |  |
+| Files | Carried | One file in /home, after the removal and after the next restart. Removing the old system can delete data outside /home, such as /srv. Back it up first. | [52837909269](https://github.com/tuna-os/escape-hatch/actions/runs/52837909269) (2026-12-30), [`run-e2e.sh`](../bootc-migrate/tests/run-e2e.sh) |
+| User account | Unproven | The same run checked this before the removal only. |  |
+| Your old password | Unproven | The same run checked this before the removal only. It checked that the password is usable, not that it logs in. |  |
+| Wi-Fi networks | Unproven | The same run checked a wired network profile, before the removal only. No Wi-Fi profile was checked. |  |
 | Wallpaper | Unproven |  |  |
 | Browser data | Unproven |  |  |
-| Apps | Unproven |  |  |
+| Apps | Unproven | The same run checked stand-in Flatpak files and a podman image, before the removal only. |  |
 | Dotfiles | Unproven |  |  |
-| SSH keys | Unproven |  |  |
+| SSH keys | Unproven | The same run checked this before the removal only. It checked authorized_keys. |  |
 
 ## macOS, USB stick
 
@@ -106,7 +106,7 @@ You write a USB stick and install from it. No run on a Mac yet.
 | --- | --- | --- | --- |
 | Files | Unproven |  |  |
 | User account | Unproven |  |  |
-| Your old password | Not carried | You set a new password. The design never reads the macOS password. |  |
+| Your old password | Not carried | You set a new password during the installation from the stick. The design never reads the macOS password. |  |
 | Wi-Fi networks | Unproven |  |  |
 | Wallpaper | Unproven |  |  |
 | Browser data | Unproven |  |  |
