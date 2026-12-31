@@ -321,6 +321,8 @@ public sealed class GalleryTests
                 // The page stands alone, without the stick step above it.
                 foreach (string hidden in new[] { "WriterImageChoice", "WriterDriveChoice", "WriterContinue", "WriterMove", "WriterSystemSearch" })
                     Assert.Null(usb.Maybe(hidden));
+                // The page's own Back is the only one.
+                Assert.Null(usb.Maybe("ModeBack"));
                 await Capture(usb, "usb-system", "WriterSystemContinue", await usb.Reach("WriterSystemBack", "WriterSystemScreenshots", "WriterSystemContinue"));
                 await usb.Press("WriterSystemBack");
                 await usb.WaitFor("WriterSystemSearch");

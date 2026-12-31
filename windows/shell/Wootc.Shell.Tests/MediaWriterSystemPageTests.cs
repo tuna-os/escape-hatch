@@ -27,8 +27,6 @@ public sealed class MediaWriterSystemPageTests
             var look = ImageLook.PageLook(color, dark, highContrast: false)!.Value;
             Assert.True(BrandColor.Contrast(look.Link, dark ? DarkSurface : LightSurface) >= BrandTheme.BodyContrast, $"link {color} dark={dark}");
             Assert.True(BrandColor.Contrast(look.Button.Fill, look.Button.Label) >= BrandTheme.BodyContrast, $"button {color} dark={dark}");
-            // The letter on the tile is white in both themes.
-            Assert.True(BrandColor.Contrast(look.Tile, White) >= BrandTheme.BodyContrast, $"tile {color} dark={dark}");
         }
     }
 
@@ -41,6 +39,19 @@ public sealed class MediaWriterSystemPageTests
     {
         Assert.Null(ImageLook.PageLook(color, dark: false, highContrast));
         Assert.Null(ImageLook.PageLook(color, dark: true, highContrast));
+    }
+
+    // As on the Mac: a system with no usable colour has a grey tile, not a
+    // bare letter. High contrast keeps the window's colours.
+    [Theory]
+    [InlineData("#6841ea")]
+    [InlineData("#ffff00")]
+    [InlineData("")]
+    [InlineData("blue")]
+    public void EveryLetterHasATileThatItReadsOn(string color)
+    {
+        Assert.True(BrandColor.Contrast(ImageLook.LetterTile(color, highContrast: false)!.Value, White) >= BrandTheme.BodyContrast);
+        Assert.Null(ImageLook.LetterTile(color, highContrast: true));
     }
 
     [Fact]

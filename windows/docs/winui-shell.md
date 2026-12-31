@@ -303,17 +303,59 @@ screenshots. The computer type is always **Intel or AMD PC** (#946). The
 system's colour from its listing is on **Continue**, on the screenshots link and
 on the tile behind the letter (`ImageLook.PageLook`). In light and dark, the
 button label and the letter read at 4.5:1 on their shade. The link reads at 4.5:1
-on the page's card, also while the pointer is over it. With no colour, a refused value or high contrast, the page
-keeps the window's colours. These colours and this layout are not yet proven on
-Windows. **Continue** checks who signed it, and only then makes it the installer
+on the page's card, also while the pointer is over it. With no colour or a refused value, the button and the
+link keep the window's colours and the letter's tile is grey. In high contrast,
+the page keeps the window's colours and has no tile. Each row of the list has
+the same tile behind its letter. **Good First Desktop** is green and **Preview**
+is in the caution colour, as on the Mac. The page's **Back** is the only one:
+the window's **Back** is hidden while the page is open. **Continue** checks who signed it, and only then makes it the installer
 image. An organization or a brand that limits the systems gets no list. An ARM
 PC gets no list either and refuses a `bootables` link. Some of these systems
 have an `arm64` build, but the Windows writer cannot make a stick from it yet
 (#946).
-The list and the page are not yet proven on Windows: the CI pictures
-(`usb-systems`, `usb-systems-rows`, `usb-system`) are still to be opened and
-compared with the Mac app. If the Windows writer pictures in the tuna-os/docs
-install guide change, take them again from the CI screenshots.
+If the Windows writer pictures in the tuna-os/docs install guide change, take
+them again from the CI screenshots.
+
+### Comparison with the Mac app (#945)
+
+These pictures were opened and compared:
+
+- Windows run 52980559203, `winui-native-gallery`: `usb-systems`,
+  `usb-systems-rows`, `usb-system`, `usb-this-computer`, `system` (the Move list
+  with **Show untested systems** off), `writer` and `writer-untested`.
+- Mac run 52956783077, `gui-screenshots`: `writer-1-choose`, `writer-2-system`,
+  `writer-9-untested-choose` and `writer-10-untested-destination`, with
+  `SystemPickerView.swift` and `Brand.swift` for what they do not show.
+
+**Proven** by these pictures: the list has the Mac's title, subtitle, search
+words, desktop filter and project groups. Bazzite has the same name, desktop,
+base and **Good First Desktop** tag in both lists, and **Preview** is the same
+word. The page shows the project, name, summary, **For a Different Computer**,
+the computer type, desktop, base and screenshots link, with the system's colour.
+No text is cut off except where the window is scrolled. The fixtures differ, so
+the summaries differ, and Bazzite has a logo only in the Mac pictures.
+
+The pictures showed three differences, now changed. The look of each change is
+**unproven**, because the pictures are older:
+
+- The page had two **Back** buttons.
+- A list row drew a bare letter, not a coloured tile.
+- The tags had no colour, on the list, the page and the Move list.
+
+Accepted platform differences: native control styling, button placement, tag
+shape, no icon beside **For a Different Computer**, a status line instead of a
+spinner, the list below the stick step, and the fixed computer type (#946).
+
+Not in any picture, so **unproven**: **Show untested systems** turned on, the
+version picker on the page, and a logo on Windows (the gallery loads none).
+
+### A stick from a Bootables listing (#945)
+
+**Proven**: `helper.yml` run 52976446925, job "Intel/AMD stick (Bootables
+listing)", passed on `main` at 0c1b52c4 with the default listing
+`almalinux/atomic-desktop-gnome`. It builds the installer, writes it to a
+file-backed device and verifies the write. It does **not** boot the stick, and
+it runs the helper on Linux, not through the Windows app.
 
 The writer never writes anything itself. It runs `tunaos-media-helper.exe`
 from beside `Wootc.Shell.exe` as [`helper/PROTOCOL.md`](../../helper/PROTOCOL.md) specifies, always

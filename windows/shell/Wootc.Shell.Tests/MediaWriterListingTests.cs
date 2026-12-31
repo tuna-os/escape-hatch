@@ -456,6 +456,11 @@ public sealed class MediaWriterListingTests : IDisposable
         Assert.False(flow.PageShown);
         flow.SelectListing("ublue-os/bluefin");
         Assert.True(flow.PageShown);
+        // The page has its own Back: the window's Back button goes.
+        Assert.False(flow.OffersLeave);
+        flow.SelectListing(null);
+        Assert.True(flow.OffersLeave);
+        flow.SelectListing("ublue-os/bluefin");
         flow.Continue();
         Assert.False(flow.PageShown);
     }
