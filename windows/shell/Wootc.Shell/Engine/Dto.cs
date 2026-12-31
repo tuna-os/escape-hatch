@@ -321,7 +321,7 @@ public class InstallSpace
 
     /// <summary>
     /// BundleGiB is the offline copy of the image still to be downloaded to
-    /// the drive before the reboot (0 when preload is off or already staged).
+    /// the drive before the reboot (0 when it is already staged, or when nothing downloads it here).
     /// </summary>
     [JsonPropertyName("bundleGiB")]
     public int BundleGiB { get; set; }
@@ -882,6 +882,15 @@ public class InstallConfig
     /// </summary>
     [JsonPropertyName("replaceWindows")]
     public bool ReplaceWindows { get; set; }
+
+    /// <summary>
+    /// SwitchKeep is "switch and keep the old system" (#948): after its first
+    /// good boot, the installed Linux puts its firmware entry first in
+    /// BootOrder. Windows stays in the list. Default false: Windows stays the
+    /// default. The app does not offer it yet, and no VM run has proven it.
+    /// </summary>
+    [JsonPropertyName("switchKeep")]
+    public bool SwitchKeep { get; set; }
 
     /// <summary>
     /// AllowExperimental is the person's "Show untested systems" choice (#313).
@@ -1636,6 +1645,14 @@ public class LifecycleState
 
     [JsonPropertyName("error")]
     public string? Error { get; set; }
+
+    /// <summary>
+    /// RetryBlocked: the deployer could not put its boot files back on the
+    /// ESP after a failed staging, so arming it again would start nothing
+    /// (#716). Repair boot stages them again and clears this.
+    /// </summary>
+    [JsonPropertyName("retryBlocked")]
+    public bool RetryBlocked { get; set; }
 
     [JsonPropertyName("updatedAt")]
     public string UpdatedAt { get; set; } = string.Empty;

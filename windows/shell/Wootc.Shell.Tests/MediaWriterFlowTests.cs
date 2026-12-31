@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Wootc.Shell.Core.MediaWriter;
 using Xunit;
@@ -55,6 +56,21 @@ public sealed class MediaWriterFlowTests : IDisposable
         flow.Preselect("ghcr.io/tuna-os/bonito:gnome");
         await flow.LoadAsync();
         Assert.Equal("bonito:gnome:linux/amd64", flow.SelectedImage!.TargetId);
+    }
+
+    // A person tells sticks apart by name, size and drive letter. Sticks
+    // that match in all three are numbered.
+    [Fact]
+    public async Task SticksAreListedByNameSizeAndDriveLetter()
+    {
+        static object Drive(int n, string name, params string[] mounted) => new
+        {
+            id = $"usb-{n}", path = $@"\\.\PhysicalDrive{n}", name, sizeBytes = 32_000_000_000, bus = "usb", removable = true, mounted, systemDisk = false,
+        };
+        string drives = JsonSerializer.Serialize(new { @event = "drives", drives = new[] { Drive(1, "SanDisk Ultra", @"E:\", @"F:\"), Drive(2, "Kingston"), Drive(3, "Kingston") } });
+        var flow = Flow(Helper(drives: drives));
+        await flow.LoadAsync();
+        Assert.Equal(["SanDisk Ultra — 32 GB (E:, F:)", "Kingston — 32 GB, number 1", "Kingston — 32 GB, number 2"], flow.Drives.Select(drive => drive.Label));
     }
 
     private const string Unlisted = "ghcr.io/example/unlisted:stable";

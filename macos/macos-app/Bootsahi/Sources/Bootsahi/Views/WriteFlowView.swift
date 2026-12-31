@@ -266,10 +266,12 @@ private struct WriteDestinationView: View {
 
     private var state: FlowState { writer.state }
 
+    private var medium: MediumText { state.source?.mediumText ?? .installer }
+
     /// Under "USB Sticks": the warning, or where the system comes from when
     /// that is not TunaOS. The erase question repeats the warning.
     private var drivesDescription: String {
-        let about = sourceDescription
+        let about = [medium.note, sourceDescription].filter { !$0.isEmpty }.joined(separator: " ")
         return state.isUntestedSource ? "\(Strings.untestedWarning) \(about)" : about
     }
 
@@ -330,7 +332,7 @@ private struct WriteDestinationView: View {
                 }
                 if state.canSaveISO {
                     RowGroup(title: Text(Strings.saveGroup)) {
-                        NavigationRow(title: Text(Strings.saveISOButton), lines: [Strings.saveISOSubtitle],
+                        NavigationRow(title: Text(medium.save), lines: [Strings.saveISOSubtitle, medium.note],
                                       action: saveISO) { RowIcon(symbol: "square.and.arrow.down") }
                     }
                 }
@@ -385,6 +387,7 @@ private struct WriteDestinationView: View {
         case .bootables(_, _, let signer, _)?: parts.append(Strings.bootablesImage(signer: signer))
         default: break
         }
+        if !medium.note.isEmpty { parts.append(medium.note) }
         return parts.joined(separator: " ")
     }
 
@@ -395,7 +398,7 @@ private struct WriteDestinationView: View {
 
     private func saveISO() {
         let panel = NSSavePanel()
-        panel.message = Strings.savePanelMessage
+        panel.message = medium.savePanel
         panel.nameFieldStringValue = state.defaultISOFilename
         panel.allowedContentTypes = [UTType(filenameExtension: "iso") ?? .diskImage]
         panel.canCreateDirectories = true
@@ -471,6 +474,7 @@ private struct WriteProgressView: View {
         if state.stage == .downloading, let name = state.systemName(of: state.job?.source) {
             return Strings.phaseDownloading(name: name)
         }
+        if state.stage == .building, let source = state.job?.source { return source.mediumText.building }
         return state.stage.label
     }
 
@@ -522,8 +526,8 @@ private struct WriteDoneView: View {
                 startOver
             }
         case .savedISO(let url)?:
-            StatusPage(branded: true, symbol: "checkmark", tint: .green, title: Text(Strings.doneTitleISO),
-                       message: Text(Strings.doneMessageISO(path: url.path))) {
+            StatusPage(branded: true, symbol: "checkmark", tint: .green, title: Text(medium.doneFile),
+                       message: Text(withNote(Strings.doneMessageISO(path: url.path)))) {
                 Button(Strings.showInFinder) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                     .secondaryAction()
                 startOver
@@ -548,22 +552,27 @@ private struct WriteDoneView: View {
 
     private var systemName: String? { state.systemName(of: state.job?.source) }
 
+    private var medium: MediumText { state.job?.source.mediumText ?? .installer }
+
+    private func withNote(_ body: String) -> String {
+        [body, medium.note].filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+
     private var isTunaOS: Bool {
         switch state.job?.source {
         case .target?, .cell?: return true
-        case .bootables(let listing, _, _, _)?: return listing.hasPrefix("tuna-os/")
         default: return false
         }
     }
 
     private var usbMessage: String {
-        let body = systemName.map(Strings.doneMessageUSB(name:)) ?? Strings.doneMessageUSB
+        let body = withNote(medium.doneDrive(systemName))
         let note = state.job?.source.otherSystem?.note ?? ""
         return note.isEmpty ? body : "\(body)\n\n\(note)"
     }
 
     private var failedTitle: String {
         Strings.failedTitle(kind: state.failureKind, name: systemName,
-                            downloading: state.failureStage == .downloading)
+                            downloading: state.failureStage == .downloading, medium: medium)
     }
 }

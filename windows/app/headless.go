@@ -157,6 +157,7 @@ func headlessInstall(args []string) int {
 	fs.StringVar(&cfg.SignedByKey, "signed-by-key", "", "custom image only: the repository key (owner/name@branch:path) that must have signed -image")
 	fs.StringVar(&cfg.KeySHA256, "key-sha256", "", "SHA-256 (hex) of the -signed-by-key public key file")
 	fs.StringVar(&cfg.FaultInject, "fault-inject", "", "inject simulated fault at boundary (root-disk|image-pull|efi-staging|bcd-arming|pre-reboot)")
+	fs.BoolVar(&cfg.SwitchKeep, "switch-keep", false, "after its first good boot, make Linux the default start and keep Windows (unproven)")
 	noReboot := fs.Bool("no-reboot", true, "do not reboot after arming (default true; pass -no-reboot=false to reboot)")
 	flatpaks := fs.String("flatpaks", "", "comma-separated Flathub IDs of detected Windows apps to pre-install (default none)")
 	managed := fs.Bool("managed", false, "take every choice from the ManagedInstall Group Policy (docs/group-policy.md)")

@@ -202,11 +202,11 @@ Error kinds with extra fields:
      change.
    - **Free space** (`storage` error, see above). The model is
      `helper/internal/engine/space.go` `Requirement`: the ISO is about
-     8 × the catalog's `compressedSize`. The work folder needs the ISO size
-     plus 1 GiB, and the ISO folder needs the ISO size plus 256 MiB. When
-     both are on the same disk, the sum applies: 16 × `compressedSize` plus
-     1.25 GiB. Downloads kept from an earlier try are already on the disk,
-     so the helper subtracts them. The website shows the same number.
+     8 × the catalog's `compressedSize` for the first 2 GiB and 4 × the rest.
+     The work folder needs the ISO size plus 1 GiB, and the ISO folder needs
+     the ISO size plus 256 MiB. When both are on the same disk, the sum
+     applies. Downloads kept from an earlier try are already on the disk, so
+     the helper subtracts them. The website shows the same number.
 
    `--image REF [SIGNER]` builds a custom image, one that is not in the
    catalog. `REF` and `SIGNER` are as for `check-image` (item 7). First the
@@ -226,8 +226,8 @@ Error kinds with extra fields:
    the registry of `REF`, `https://ghcr.io` or `https://quay.io`.
    The live overlay carries the installer. Thus the result starts the system
    to try it, and has an installer only if the image has its own. An app must
-   not call it an installer (#1000; the Linux app follows this, the macOS and
-   Windows apps do not yet).
+   not call it an installer (#1000; the Linux and macOS apps follow this, the
+   Windows app does not yet).
 
    `--bootables OWNER/ID` builds the image of a Bootables listing (item 8).
    The helper emits the `bootables` event, and then does the same steps as
@@ -516,6 +516,45 @@ Error kinds with extra fields:
    `raw.githubusercontent.com`; an app still checks what it downloads. `color`
    is `#rrggbb` or `""`. The list only shows what there is: when the user
    picks a listing, run `check-image --bootables` before step 2.
+
+   `moves` emits the Move catalog (`../catalog/catalog.json`, built into
+   the helper) joined with the Bootables catalog. It takes no filter for an
+   app or a computer, so every app gets the same list. No app reads it yet.
+
+   ```
+   {"event":"moves","moves":[{"id":"bluefin","listing":"ublue-os/bluefin","noListing":"",
+    "name":"Bluefin Classic","desktopName":"GNOME","distinguisher":"","base":"Universal Blue (Fedora)",
+    "description":"...",
+    "platforms":{"windows-x86_64":{"imageRef":"...","status":"green","evidence":{"ref":"https://...","date":"2026-08-22"}},
+     "macos-arm64":{"imageRef":"...","verified":false},
+     "linux":{"imageRef":"...","proven":[{"host":"bootc","ref":"https://..."}]}},
+    "listed":{"displayName":"Bluefin","logo":"https://raw.githubusercontent.com/...","logoDark":"",
+     "color":"#3550ec","signer":"ublue-os/bluefin","architectures":["amd64","arm64"],"preview":false}}]}
+   ```
+
+   There is one item for each entry that is not `held`, in the order of the
+   catalog. The catalog gets the same check as for `listings`, with the same
+   errors.
+
+   - `id`, `listing`, `noListing`, `name`, `desktopName`, `distinguisher`,
+     `base` and `description` come from the Move catalog. A field that the
+     entry does not have is `""`.
+   - `platforms` has only the platforms of the entry, each with its
+     `imageRef` and its test result as recorded: `status` and `evidence`
+     (Windows), `verified` and `evidence` (macOS), and `proven` for each
+     kind of host (Linux). `evidence` and `proven` are absent when nothing
+     is recorded. The helper does not merge or rank results.
+   - `listed` comes from the Bootables catalog. It is `null` when the entry
+     has no listing, the catalog has no such listing, or has it two times. A
+     listing that this item refuses is still described. `displayName`,
+     `logo`, `logoDark` and `color` follow the rules of `listings`. `signer`
+     is written as for `--signed-by` (`OWNER/REPO[@BRANCH]`), or
+     `OWNER/REPO@BRANCH:PATH` for a key. It is `""` when the catalog names
+     no signer that the helper accepts. `architectures` are the processor
+     types. `preview` is the listing's `experimental`.
+
+   `listed` is for display only. It does not change which signer a build or
+   a move trusts.
 
 9. `systems` and `system --id ID [--out PATH]`: systems of the Bootables
    catalog that are not bootc images, such as Ubuntu Core Desktop and

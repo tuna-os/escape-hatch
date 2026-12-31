@@ -110,6 +110,10 @@ on:
         description: "DIAGNOSTIC ONLY: let the named only= cell build a target the catalog gate marks unqualified. Result is labelled diagnostic-unqualified, never a qualification. Requires only=."
         type: boolean
         default: false
+      tpm_autounlock:
+        description: "Install the ONE only= TunaOS cell with disk encryption by its own installer (--luks, virtual TPM), then start it with no passphrase. Red when the disk does not unlock. Requires run_full; no pair or strict_roundtrip_test."
+        type: boolean
+        default: false
   schedule:
     # Weekly: the app talks to live infra (relay, GHCR) that can drift.
     - cron: "33 10 * * 1"
@@ -794,6 +798,7 @@ jobs:
           STRICT_ROUNDTRIP_TEST: ${{ github.event.inputs.strict_roundtrip_test }}
           STRICT_INSTALL_MODE: ${{ github.event.inputs.strict_install_mode }}
           RETAIN_ISO_ARTIFACT_DAYS: ${{ github.event.inputs.retain_iso_artifact_days }}
+          TPM_AUTOUNLOCK: ${{ github.event.inputs.tpm_autounlock }}
         # No --quiet: just's --quiet also discards the recipe's stdout.
         run: just full-plan >> "$GITHUB_OUTPUT"
       - run: echo "Building ${COUNT} edition(s)"
@@ -1066,8 +1071,8 @@ jobs:
     # Without the strict guest test, retained-ISO runs need 330 min for the
     # same setup, browser, 25-minute guest check, artifact transfer, and uploads.
     # Cold/warm pairs run six browser builds (300-minute build step) plus the
-    # default 30 min.
-    timeout-minutes: ${{ github.event.inputs.strict_roundtrip_test == 'true' && 360 || github.event.inputs.pair == 'true' && 330 || github.event.inputs.retain_iso_artifact == 'true' && 330 || 125 }}
+    # default 30 min. A tpm_autounlock run has a 60-minute guest step: 180.
+    timeout-minutes: ${{ github.event.inputs.strict_roundtrip_test == 'true' && 360 || github.event.inputs.pair == 'true' && 330 || github.event.inputs.retain_iso_artifact == 'true' && 330 || github.event.inputs.tpm_autounlock == 'true' && 180 || 125 }}
     strategy:
       # A coverage sweep is worthless if the first red cell cancels the
       # rest — the whole point is learning which bases are broken.
@@ -1232,9 +1237,11 @@ jobs:
       - name: verify guest under QEMU (${{ matrix.edition.slug }})
         id: verify-guest
         if: github.event.inputs.strict_roundtrip_test != 'true' && github.event.inputs.pair != 'true'
-        timeout-minutes: 25
+        timeout-minutes: ${{ github.event.inputs.tpm_autounlock == 'true' && 60 || 25 }}
         env:
           QUALIFY: ${{ matrix.edition.qualify }}
+          TPM_AUTOUNLOCK: ${{ github.event.inputs.tpm_autounlock }}
+          EDITION_REF: ${{ matrix.edition.ref }}
           SLUG: ${{ matrix.edition.slug }}
           # Same resolution as the build step above. The harness needs the
           # image ref for its generic (no-fisherman) install path: reference

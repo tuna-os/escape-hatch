@@ -339,10 +339,10 @@ func (a *App) runBuilderVM(ctx context.Context, cap VMCapability, state *VMState
 		"-kernel", builderKernel(), "-initrd", builderInitrd(),
 		"-append", "console=ttyS0 quiet wootc.image=" + state.Image + " wootc.run_id=" + state.RunID + " wootc.install_id=" + state.InstallID + " wootc.account_mode=create",
 		"-fw_cfg", "name=opt/wootc/install,file=" + qemuEscape(accountPath),
-		"-drive", vmDiskDrive(state.DiskPath) + ",serial=wootc-root",
-		"-drive", vmDiskDrive(filepath.Join(previewDir(), "scratch.disk")) + ",serial=wootc-scratch",
 		"-nic", "user", "-chardev", "file,id=ipc,path=" + qemuEscape(logPath), "-device", "virtio-serial",
 		"-device", "virtserialport,chardev=ipc,name=wootc.ipc", "-serial", "file:" + serialPath}
+	args = append(args, vmSerialDiskArgs("root", state.DiskPath, "wootc-root", false)...)
+	args = append(args, vmSerialDiskArgs("scratch", filepath.Join(previewDir(), "scratch.disk"), "wootc-scratch", false)...)
 	cmd := exec.CommandContext(ctx, cap.QEMUPath, args...)
 	cmd.Dir = filepath.Dir(cap.QEMUPath)
 	cmd.Env = vmProcessEnvironment(cmd.Dir, previewDir())

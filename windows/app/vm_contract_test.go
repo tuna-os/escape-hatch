@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -33,5 +34,21 @@ func TestVMDiskUsesRawAndEscapesKeyval(t *testing.T) {
 	got := vmDiskDrive(`C:\Users\A,B\root.disk`)
 	if got != `file=C:\Users\A,,B\root.disk,format=raw,if=virtio` {
 		t.Fatal(got)
+	}
+}
+
+// QEMU removed `-drive serial=` in 3.0 and exits at startup on it. The serial
+// belongs to the device.
+func TestVMSerialDiskArgsPutTheSerialOnTheDevice(t *testing.T) {
+	for _, readOnly := range []bool{false, true} {
+		got := vmSerialDiskArgs("root", `C:\A,B\root.disk`, "wootc-root", readOnly)
+		drive := `file=C:\A,,B\root.disk,format=raw,if=none,id=root`
+		if readOnly {
+			drive += ",readonly=on"
+		}
+		want := []string{"-drive", drive, "-device", "virtio-blk-pci,drive=root,serial=wootc-root"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("readOnly=%v: args = %q, want %q", readOnly, got, want)
+		}
 	}
 }

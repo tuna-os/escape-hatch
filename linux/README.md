@@ -131,9 +131,11 @@ host's polkit agent asks for the administrator password.
 2. **Choose**: every entry of `tunaos_media_writer/data/catalog.json` with a
    `linux` platform block and no `held` field, minus the one whose
    `imageRef` is the booted image.
-   The best-proven entries come first: green on Windows, then verified on
-   macOS, then the rest. The rest are in a separate "Experimental" group at
-   the end, and each one has an "Experimental" tag. A package host sees the
+   The entries that a run from this app proved for this kind of computer
+   (bootc or package, `platforms.linux.proven`) come first. Results on Windows
+   or macOS do not count. The rest are in a separate group at the end, and
+   each one has a "Not tested" tag: no move from this app to it is proven for
+   this kind of computer. A package host sees the
    entries with `"backend": "ostree"` only: the engine has no direct route
    from a package host to composefs. On a computer with an NVIDIA card (read
    from `/sys/bus/pci/devices`), Ohio has a warning, here and on the next

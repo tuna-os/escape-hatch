@@ -347,7 +347,7 @@ def test_guest_check_passes_a_deadline_inside_the_step_cap(tmp_path, qualify):
     deadline = int(seen['E2E_WALL_CLOCK_DEADLINE'])
     assert before + 22 * 60 <= deadline <= after + 22 * 60
     cap = STEPS[index('verify guest under QEMU')]['timeout-minutes']
-    assert cap == 25, 'the budget is not to be raised'
+    assert cap == "${{ github.event.inputs.tpm_autounlock == 'true' && 60 || 25 }}", 'the normal budget is not to be raised'
     args = (tmp_path / 'args.txt').read_text()
     if qualify == 'true':
         assert '--published' in args and 'TBOX_E2E_IMAGE' not in seen

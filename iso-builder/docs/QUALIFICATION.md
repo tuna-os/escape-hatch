@@ -175,6 +175,65 @@ apps show the date of the results.
 
 A diagnostic or strict run still reaches a target that is not offered.
 
+## Automatic TPM disk unlock
+
+Status: **unproven** (not run). The live overlays of the systems on the old
+hold list were rebuilt on 2026-12-26 with a newer installer
+(tuna-os/escape-hatch#1007). No run shows that the disk then unlocks by itself.
+
+This dispatch tests one TunaOS cell:
+
+```sh
+gh workflow run iso-builder-ci.yml -R tuna-os/escape-hatch -f run_full=true \
+  -f only=skipjack-gnome -f tpm_autounlock=true
+```
+
+Add `-f diagnostic_unqualified=true` when the catalog gate refuses the target.
+The run builds the ISO in the browser. It installs with the `fisherman` of that
+ISO, from the ISO's own source (`media-input.json` and the embedded OCI layout),
+with `tpm2-luks-passphrase` and a virtual TPM. It starts the disk once with
+the passphrase, and then again with the same TPM state and no passphrase. It
+does not drive the installer's windows. The desktop and pixel gates are
+advisory in this run.
+
+The ISO has no TCP `sshd`, so the harness reaches the live system over vsock
+(`systemd-ssh-generator`). This is unproven on TunaOS browser-built ISOs. If it
+fails, the result is "not run".
+
+The `full-<slug>-diag` artifact holds the result:
+
+| Line in the harness evidence | Result |
+| --- | --- |
+| `TUNAOS_LUKS_E2E_TPM_AUTOUNLOCK_CONFIRMED` | proven: the disk unlocked |
+| `TUNAOS_LUKS_E2E_TPM_AUTOUNLOCK_FAILED reason=qemu-launch` | not run: the last start never ran |
+| `TUNAOS_LUKS_E2E_TPM_AUTOUNLOCK_FAILED reason=passphrase-still-required` | proven: the disk did not unlock (a red run, and a valid result) |
+| `TUNAOS_LUKS_E2E_TPM_AUTOUNLOCK_FAILED reason=timeout` | unproven: inconclusive, see below |
+| neither line | unproven: the run stopped without a result |
+
+`reason=timeout` means that the harness saw no login and no passphrase prompt
+that it knows. QEMU can exit, or the guest can hang or be too slow, before or
+after the unlock. Read `installed-tpm-autounlock-serial.log` in the same
+artifact. Record "did not unlock" only if it shows that the disk asked for a
+passphrase.
+
+With neither line, the last start did not run, or the run stopped during it.
+
+Record the run id, the image and installer digests from the
+`browser-evidence-<slug>-*` artifact, and the result here.
+
+| Systems (`linux/amd64`) | Automatic unlock |
+| --- | --- |
+| `albacore:gnome`, `albacore:gnome-hwe`, `albacore:gnome-nvidia` | unproven |
+| `bonito:gnome`, `bonito:gnome-hwe`, `bonito-rawhide:gnome` | unproven |
+| `flounder-sid:gnome`, `flounder-sid:gnome-nvidia` | unproven |
+| `grouper:gnome`, `sailfin:gnome` | unproven |
+| `marlin:gnome`, `marlin:gnome-nvidia` | unproven |
+| `skipjack:gnome`, `skipjack:gnome-hwe`, `skipjack:gnome-nvidia` | unproven |
+| `yellowfin:gnome`, `yellowfin:gnome-hwe`, `yellowfin:gnome-nvidia` | unproven |
+
+`flounder-sid:gnome-nvidia` has no cell in `e2e/editions.json`. This dispatch
+cannot test it, so it stays unproven.
+
 ## Cold/warm pair protocol
 
 The existing `ci.yml` route accepts `run_full=true`, `pair=true` and one
