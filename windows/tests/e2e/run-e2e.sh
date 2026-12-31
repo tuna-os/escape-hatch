@@ -165,6 +165,12 @@ case "${WOOTC_E2E_STAGE1:-0}" in
     1) STAGE1=true ;;
     *) echo "[FAIL] WOOTC_E2E_STAGE1 must be 0 or 1 (got '$WOOTC_E2E_STAGE1')" >&2; exit 2 ;;
 esac
+# "Switch and keep" (#948), the script path: see lib/switch-keep.sh.
+case "${WOOTC_E2E_SWITCH_KEEP:-0}" in
+    0) SWITCH_KEEP=false ;;
+    1) SWITCH_KEEP=true ;;
+    *) echo "[FAIL] WOOTC_E2E_SWITCH_KEEP must be 0 or 1 (got '$WOOTC_E2E_SWITCH_KEEP')" >&2; exit 2 ;;
+esac
 # Your Games Case A GUI acceptance gate (issue #842): see lib/gui-games.sh.
 case "${WOOTC_E2E_GUI_GAMES:-0}" in
     0) GUI_GAMES=false ;;
@@ -211,6 +217,9 @@ stage1_options_valid || exit 2
 # shellcheck source=tests/e2e/lib/gui-games.sh
 source "$SCRIPT_DIR/lib/gui-games.sh"
 gui_games_options_valid || exit 2
+# shellcheck source=tests/e2e/lib/switch-keep.sh
+source "$SCRIPT_DIR/lib/switch-keep.sh"
+switch_keep_options_valid || exit 2
 if [ "$OWN_KERNEL" = true ] || [ "$STAGE1" = true ]; then
     # The ESP mount (and, for the own kernel, the size of the ESP).
     # shellcheck source=tests/e2e/lib/engine-install.sh
@@ -573,6 +582,14 @@ if [ "${OWN_KERNEL:-false}" = true ]; then
         RESULT_REQUIRED="$RESULT_REQUIRED,own-kernel-boot"
     else
         RESULT_REQUIRED="own-kernel-boot"
+    fi
+fi
+# "Switch and keep" (#948): both halves must be observed.
+if [ "${SWITCH_KEEP:-false}" = true ]; then
+    if [ -n "$RESULT_REQUIRED" ]; then
+        RESULT_REQUIRED="$RESULT_REQUIRED,switch-keep-default,switch-keep-restart"
+    else
+        RESULT_REQUIRED="switch-keep-default,switch-keep-restart"
     fi
 fi
 # The same for the boot through the small startup stage (ADR 0007).
@@ -1939,6 +1956,7 @@ fi
 {
     printf 'ImageRef=%s\n'   "$IMAGE_REF"
     [ -n "$E2E_MOK_ENROLL" ] && printf 'MokEnroll=1\n'
+    [ "$SWITCH_KEEP" = true ] && printf 'SwitchKeep=1\n'
     printf 'Bootloader=%s\n' "$E2E_BOOTLOADER"
     printf 'ComposeFs=%s\n'  "$E2E_COMPOSEFS"
     printf 'Filesystem=%s\n' "$E2E_FILESYSTEM"
@@ -6273,6 +6291,11 @@ else
     # it comes after every check of the first boot, also when one of them failed.
     if [ "${WOOTC_E2E_ANTICHEAT:-0}" = 1 ]; then
         anticheat_set_kargs_observe "$IMAGE_REF" "$FIRSTBOOT_SETTLED" phase2_monitor_reset
+    fi
+    # "Switch and keep" (#948): it restarts Linux once, then arms BootNext for
+    # Windows, so the return below goes on as usual.
+    if [ "$SWITCH_KEEP" = true ]; then
+        switch_keep_check phase2_monitor_reset || { capture_vm_diagnostics; exit 1; }
     fi
     step "Rebooting Phase 2 Linux and verifying return to Windows..."
     # A guest-exec RPC accepting the request only proves a process SPAWNED —
