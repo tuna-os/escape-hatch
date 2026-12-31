@@ -155,6 +155,20 @@ This guide asserts no RC SHA for the retained image.*
 *Historical Wails/mock progress illustration; current native controls and RC
 screenshots need their own retained evidence.*
 
+If the app warns you about BitLocker when you confirm the install, save your recovery key first.
+Then check **I have saved my BitLocker recovery key**. The install button stays unavailable until you do.
+
+Before **Restart now**, the final screen tells you what to expect:
+
+- **At the restart:** the PC starts the installer by itself. Keep the PC plugged in and do not turn it off.
+  After the installation, the PC restarts again, into Linux or into Windows.
+- **To go back to Windows:** Windows stays the default system. Restart the PC.
+  If a startup menu appears, choose **Windows**. It waits only a few seconds.
+  During the first setup, Linux can restart and start Linux again.
+- **If Linux does not appear:** if Windows starts, open the app and follow what it shows.
+  If the PC stops on a black or frozen screen, turn it off and on again.
+  If Windows does not start, open your PC's boot menu and choose **Windows Boot Manager**.
+
 Restart when you are ready. The one-time boot starts the deployer.
 Windows remains the default after that entry expires.
 If the install fails, the app names the step that stopped and what it changed outside the installation folder.
