@@ -1,9 +1,11 @@
 # shellcheck shell=bash
 # The fisherman-free install path of the deployer: `bootc install
 # to-filesystem` (docs/adr/0001). Off unless wootc.backend=bootc, which nothing
-# in the product sets. UNPROVEN: no run has installed with it.
+# in the product sets. Run 52993141789 (a PR head, not main) passed it on
+# ostree, grub2, no LUKS with the default root filesystem. A btrfs root is
+# UNPROVEN until the PR cell fedora-gnome-win11pro-btrfs-bootc-backend passes.
 #
-# One case only: ostree, grub2, an xfs or ext4 root, no LUKS. The sequence
+# One case only: ostree, grub2, an xfs, ext4 or btrfs root, no LUKS. The sequence
 # follows fisherman at the revision of the windows/fisherman submodule.
 #
 # Sourced by deploy.sh, which defines log(), err() and acquire_image() and
@@ -32,10 +34,10 @@ bootc_preflight() {
         why="the bootloader '$BOOTLOADER'"
     elif [[ "$LUKS_TYPE" != none ]]; then
         why="disk encryption ($LUKS_TYPE)"
-    elif [[ "$FILESYSTEM" != xfs && "$FILESYSTEM" != ext4 ]]; then
+    elif [[ "$FILESYSTEM" != xfs && "$FILESYSTEM" != ext4 && "$FILESYSTEM" != btrfs ]]; then
         why="the filesystem '$FILESYSTEM'"
-    elif [[ "${ROOTFS_SEALED:-0}" == 1 && "$FILESYSTEM" != ext4 ]]; then
-        why="a sealed rootfs without ext4"
+    elif [[ "${ROOTFS_SEALED:-0}" == 1 && "$FILESYSTEM" == xfs ]]; then
+        why="a sealed rootfs on xfs, which has no fs-verity"
     fi
     [[ -z "$why" ]] && return 0
     err "  [FAIL] wootc.backend=bootc does not support ${why}; refusing"
@@ -57,6 +59,9 @@ bootc_partition() {
     case "$FILESYSTEM" in
         xfs) mkfs.xfs -f -L root "${LOOP_DEV}p3" ;;
         ext4) mkfs.ext4 -F -L root -O verity "${LOOP_DEV}p3" ;;
+        # No subvolumes: deploy.sh reads the deployment at the top of the
+        # filesystem and adds no rootflags.
+        btrfs) mkfs.btrfs -f -L root "${LOOP_DEV}p3" ;;
     esac
 }
 

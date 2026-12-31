@@ -54,6 +54,7 @@ smoke	el10-gnome-win11pro-offline	ghcr.io/tuna-os/yellowfin:gnome	11	pro	W269N-W
 smoke	fedora-gnome-win11pro-btrfs	ghcr.io/tuna-os/bonito:gnome	11	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX	filesystem=btrfs
 # The fisherman-free install path (docs/adr/0001), test only.
 smoke	el10-gnome-win11pro-bootc-backend	ghcr.io/tuna-os/yellowfin:gnome	11	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX	backend=bootc
+smoke	fedora-gnome-win11pro-btrfs-bootc-backend	ghcr.io/tuna-os/bonito:gnome	11	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX	filesystem=btrfs,backend=bootc
 smoke	el10-gnome-win10pro	ghcr.io/tuna-os/yellowfin:gnome	10	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX
 # ── backend axis — the three deployment flavors × Windows versions ──
 # ostree backend (yellowfin/bonito/bluefin — bluefin has a sealed rootfs,

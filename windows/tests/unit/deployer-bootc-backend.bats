@@ -139,7 +139,7 @@ dispatch() {
 
 @test "each unsupported case is refused before anything touches the disk" {
     local case
-    for case in COMPOSEFS=1 BOOTLOADER=systemd FILESYSTEM=btrfs LUKS_TYPE=luks-passphrase \
+    for case in COMPOSEFS=1 BOOTLOADER=systemd FILESYSTEM=f2fs LUKS_TYPE=luks-passphrase \
         LUKS_TYPE=tpm2-luks LUKS_TYPE=tpm2-luks-passphrase ROOTFS_SEALED=1; do
         : >"$CALLS"
         export "${case?}"
@@ -186,6 +186,37 @@ type=linux, name="root"' ]
     [ "$status" -eq 0 ]
     grep -qxF 'mkfs.ext4 -F -L root -O verity /dev/loop7p3' "$CALLS"
     grep -qxF "mount -t ext4 /dev/loop7p3 $T/target" "$CALLS"
+}
+
+@test "a btrfs root is formatted and mounted by name, and /boot stays ext4" {
+    export FILESYSTEM=btrfs
+    install_bootc
+    [ "$status" -eq 0 ]
+    grep -qxF 'mkfs.btrfs -f -L root /dev/loop7p3' "$CALLS"
+    grep -qxF 'mkfs.ext4 -F -L boot /dev/loop7p2' "$CALLS"
+    grep -qxF "mount -t btrfs /dev/loop7p3 $T/target" "$CALLS"
+    absent '^mkfs\.(xfs|ext4) .*p3'
+}
+
+@test "a sealed rootfs installs on btrfs, which has fs-verity" {
+    export FILESYSTEM=btrfs ROOTFS_SEALED=1
+    install_bootc
+    [ "$status" -eq 0 ]
+    grep -qxF 'mkfs.btrfs -f -L root /dev/loop7p3' "$CALLS"
+}
+
+@test "btrfs does not lift the other refusals" {
+    export FILESYSTEM=btrfs
+    local case
+    for case in COMPOSEFS=1 BOOTLOADER=systemd LUKS_TYPE=luks-passphrase; do
+        : >"$CALLS"
+        export "${case?}"
+        install_bootc
+        [ "$status" -ne 0 ]
+        [[ "$output" == *"wootc.backend=bootc"*refusing* ]]
+        absent '^(sfdisk|mkfs|mount|podman)'
+        export COMPOSEFS=0 BOOTLOADER=grub2 LUKS_TYPE=none
+    done
 }
 
 @test "/boot and the ESP mountpoint get fisherman's boot_t label" {
@@ -275,6 +306,11 @@ type=linux, name="root"' ]
 @test "the initramfs has getfattr for the labels" {
     grep -q 'setfattr getfattr ' "$REPO_ROOT/payload/deployer/Containerfile"
     grep -q 'setfattr getfattr ' "$REPO_ROOT/payload/deployer/module-setup.sh"
+}
+
+@test "the initramfs build fails without mkfs.btrfs" {
+    sed -n '/^RUN for bin in wootc-json-check/,/; do/p' "$REPO_ROOT/payload/deployer/Containerfile" |
+        grep -q ' mkfs\.btrfs '
 }
 
 @test "an image without a wheel group still gets the user, with a warning" {
