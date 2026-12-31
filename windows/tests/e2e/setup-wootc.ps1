@@ -34,6 +34,9 @@ param(
     # wootc.filesystem= so the matrix can exercise btrfs.
     [ValidateSet("xfs", "ext4", "btrfs", "auto")]
     [string]$Filesystem = "auto",
+    # Who installs (docs/adr/0001), test only: "bootc" adds wootc.backend=bootc.
+    [ValidateSet("bootc", "auto")]
+    [string]$Backend = "auto",
     # MOK axis (#248): adds wootc.mok=enroll, the flag the app sets for
     # catalog entries with mokEnroll, so the deployer queues the image's
     # Secure Boot key exactly as it does on the GUI path.
@@ -198,6 +201,7 @@ if ($SetupExe) {
 $WootcKargs = "wootc.bootloader=$Bootloader"
 if ($ComposeFs) { $WootcKargs += " wootc.composefs=1" }
 if ($Filesystem -ne "auto") { $WootcKargs += " wootc.filesystem=$Filesystem" }
+if ($Backend -eq "bootc") { $WootcKargs += " wootc.backend=bootc" }
 if ($MokEnroll) { $WootcKargs += " wootc.mok=enroll" }
 if ($SwitchKeep) { $WootcKargs += " wootc.switch=keep" }
 if ($Stage1Sha256) { $WootcKargs += " wootc.stage1_sha256=$Stage1Sha256" }

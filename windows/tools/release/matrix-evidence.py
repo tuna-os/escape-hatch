@@ -63,6 +63,10 @@ def parse_matrix(text, include_phase3=False):
         if len(f) < 6:
             continue
         opts = [o for o in (f[6] if len(f) > 6 else '').split(',') if o]
+        # A backend= cell tries a path the product does not use: it is no
+        # evidence for the release.
+        if any(o.startswith('backend=') for o in opts):
+            continue
         cell = {
             'name': f[1],
             'image': f[2],
