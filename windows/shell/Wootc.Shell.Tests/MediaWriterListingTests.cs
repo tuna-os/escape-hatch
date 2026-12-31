@@ -358,4 +358,134 @@ public sealed class MediaWriterListingTests : IDisposable
         Assert.True(flow.CanContinue);
         Assert.Equal("", flow.Problem);
     }
+
+    private const string BazziteLink = "tunaos-media-writer://build?bootables=ublue-os%2Fbazzite";
+    private const string TargetLink = "tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64";
+
+    [Fact]
+    public async Task ABootablesLinkOpensThePageOfItsSystem()
+    {
+        var launcher = Helper();
+        var flow = Flow(launcher);
+        await flow.LoadAsync();
+        flow.OpenLink(LaunchLink.Parse(BazziteLink));
+        Assert.Null(flow.PickedListing);
+        await flow.LinkCheck;
+        Assert.Equal("ublue-os/bazzite", flow.PickedListing?.Id);
+        Assert.Equal("bootables:ublue-os/bazzite", flow.SelectedImage!.TargetId);
+        Assert.DoesNotContain(launcher.Runs, run => run.Subcommand[0] is "build" or "write");
+    }
+
+    // LoadAsync applies a waiting link before it reads the list, so either
+    // the check or the list can answer first.
+    [Theory]
+    [InlineData("check")]
+    [InlineData("list")]
+    public async Task ALinkOpenedBeforeTheListOpensItsPage(string first)
+    {
+        var (flow, load, release) = await LinkedBeforeTheList(first);
+        release.SetResult();
+        await load;
+        await flow.LinkCheck;
+        Assert.Equal("ublue-os/bazzite", flow.PickedListing?.Id);
+    }
+
+    [Theory]
+    [InlineData("image")]
+    [InlineData("image and back")]
+    [InlineData("link")]
+    [InlineData("offer")]
+    public async Task AChoiceMadeBeforeTheListArrivesOpensNoPage(string choice)
+    {
+        var (flow, load, release) = await LinkedBeforeTheList("check");
+        if (choice.StartsWith("image", StringComparison.Ordinal)) flow.SelectImage("yellowfin:gnome:linux/amd64");
+        if (choice == "image and back") flow.SelectImage("bootables:ublue-os/bazzite");
+        if (choice == "link") flow.OpenLink(LaunchLink.Parse(TargetLink));
+        if (choice == "offer") flow.Preselect("ghcr.io/tuna-os/yellowfin:gnome");
+        release.SetResult();
+        await load;
+        Assert.Null(flow.PickedListing);
+    }
+
+    // Holds back the answer that is not `first` until `release` is set.
+    private async Task<(MediaWriterFlow, Task, TaskCompletionSource)> LinkedBeforeTheList(string first)
+    {
+        var release = new TaskCompletionSource();
+        var listed = new TaskCompletionSource();
+        var flow = Flow(Helper(async run =>
+        {
+            if (run.Subcommand[0] == (first == "check" ? "listings" : "check-image")) await release.Task;
+            if (run.Subcommand[0] == "listings") listed.TrySetResult();
+            return null;
+        }));
+        flow.OpenLink(LaunchLink.Parse(BazziteLink));
+        var load = flow.LoadAsync();
+        if (first == "check")
+        {
+            while (flow.LinkCheck.IsCompleted && flow.SelectedImage?.Bootables is null) await Task.Delay(10);
+            await flow.LinkCheck.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        else await listed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        return (flow, load, release);
+    }
+
+    [Theory]
+    [InlineData("failed")]
+    [InlineData("superseded")]
+    public async Task ACheckThatDoesNotSelectOpensNoPage(string how)
+    {
+        var started = new TaskCompletionSource();
+        var flow = Flow(Helper(async run =>
+        {
+            if (run.Subcommand[0] != "check-image") return null;
+            started.TrySetResult();
+            if (how == "failed") return 1;
+            Assert.True(await run.WaitForCancelFileAsync(TimeSpan.FromSeconds(10)));
+            Check(run);
+            return 130;
+        }));
+        await flow.LoadAsync();
+        flow.OpenLink(LaunchLink.Parse(BazziteLink));
+        var check = flow.LinkCheck;
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        if (how == "superseded") flow.OpenLink(LaunchLink.Parse(TargetLink));
+        await check.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Null(flow.PickedListing);
+    }
+
+    [Theory]
+    [InlineData("target")]
+    [InlineData("system")]
+    [InlineData("bootables")]
+    [InlineData("offer")]
+    [InlineData("image")]
+    public async Task ANewerChoiceClosesThePageOfAnOlderLink(string choice)
+    {
+        int checks = 0;
+        var flow = Flow(Helper(run => Task.FromResult<int?>(
+            run.Subcommand[0] == "check-image" && ++checks > 1 ? 1 : null)));
+        await flow.LoadAsync();
+        flow.OpenLink(LaunchLink.Parse(BazziteLink));
+        await flow.LinkCheck;
+        Assert.NotNull(flow.PickedListing);
+        if (choice == "target") flow.OpenLink(LaunchLink.Parse(TargetLink));
+        else if (choice == "system") flow.OpenLink(LaunchLink.Parse("tunaos-media-writer://build?system=vanilla-os"));
+        else if (choice == "bootables") flow.OpenLink(LaunchLink.Parse("tunaos-media-writer://build?bootables=ublue-os%2Fbluefin"));
+        else if (choice == "offer") flow.Preselect("ghcr.io/tuna-os/yellowfin:gnome");
+        else flow.SelectImage("yellowfin:gnome:linux/amd64");
+        await flow.LinkCheck;
+        Assert.Null(flow.PickedListing);
+    }
+
+    [Fact]
+    public async Task APageThePersonOpenedStaysThroughANewerChoice()
+    {
+        var flow = Flow(Helper());
+        await flow.LoadAsync();
+        flow.OpenLink(LaunchLink.Parse(BazziteLink));
+        await flow.LinkCheck;
+        flow.SelectListing("ublue-os/bluefin");
+        flow.OpenLink(LaunchLink.Parse(TargetLink));
+        Assert.Equal("ublue-os/bluefin", flow.PickedListing?.Id);
+    }
 }

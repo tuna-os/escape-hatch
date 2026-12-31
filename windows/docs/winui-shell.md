@@ -329,6 +329,11 @@ and `build-msix.ps1` refuse the same package.
 `check-image --bootables OWNER/ID` first. When the check passes, the window
 selects the listing and names the repository that signed it. The build is
 `build --bootables OWNER/ID`.
+It also opens the system page that a pick in the list opens. If the check passes
+before the list arrives, the page opens with the list, unless the person picked
+another system first. A failed or replaced check opens no page. A newer link,
+USB stick offer or image choice closes the page that a link opened. Without a
+list, there is no page.
 
 The image list ends with the systems that are not bootc images, such as
 Vanilla OS (`systems`). `tunaos-media-writer://build?system=ID` selects one of
