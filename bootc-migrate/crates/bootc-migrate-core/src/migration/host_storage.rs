@@ -208,6 +208,26 @@ pub fn check_free_space(
 /// and cfsctl; our hand-built XFS-loopback repo must carry it.
 const COMPOSEFS_REPO_META_JSON: &str = "{\n  \"version\": 1,\n  \"algorithm\": \"fsverity-sha512-12\",\n  \"features\": {\n    \"compatible\": [],\n    \"read-only-compatible\": [],\n    \"incompatible\": []\n  }\n}\n";
 
+/// Whether the loopback image of an earlier run is still mounted, and so is
+/// the store to use. An image that is not mounted (a power cut unmounts it) is
+/// removed, so nothing half written in it stays in the way.
+fn reuse_mounted_loopback(
+    img_path: &Path,
+    mounted_source: impl FnOnce() -> Option<String>,
+) -> bool {
+    if !img_path.exists() {
+        return false;
+    }
+    if let Some(src) = mounted_source()
+        && src.contains("composefs-loopback")
+    {
+        println!("ComposeFS loopback already active (source: {src}).");
+        return true;
+    }
+    let _ = fs::remove_file(img_path);
+    false
+}
+
 pub(crate) fn prepare_composefs_storage(
     report: &PreflightReport,
     dry_run: bool,
@@ -227,21 +247,14 @@ pub(crate) fn prepare_composefs_storage(
         let img_path = "/sysroot/composefs-loopback.ext4";
 
         // Don't recreate if already set up (e.g. re-run after crash).
-        if Path::new(img_path).exists() {
-            // Check if already mounted at target.
-            let mount_out = Command::new("findmnt")
+        if reuse_mounted_loopback(Path::new(img_path), || {
+            let out = Command::new("findmnt")
                 .args(["-n", "-o", "SOURCE", target])
                 .output()
-                .ok();
-            if let Some(out) = mount_out {
-                let src = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                if src.contains("composefs-loopback") {
-                    println!("ComposeFS loopback already active at {target} (source: {src}).");
-                    return Ok(None);
-                }
-            }
-            // Image exists but not mounted — remove stale and recreate.
-            let _ = fs::remove_file(img_path);
+                .ok()?;
+            Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+        }) {
+            return Ok(None);
         }
 
         // Sizing this off the *source* ostree repo alone badly undersizes it:
@@ -337,6 +350,26 @@ mod tests {
     }
 
     use super::*;
+
+    /// A power cut during the download leaves the loopback image unmounted,
+    /// with part of a store in it. The next run removes it and starts anew.
+    #[test]
+    fn a_loopback_left_by_a_power_cut_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let img = dir.path().join("composefs-loopback.ext4");
+        let other = dir.path().join("old-system-file");
+        fs::write(&img, "half a store").unwrap();
+        fs::write(&other, "kept").unwrap();
+
+        assert!(!reuse_mounted_loopback(&img, || Some(String::new())));
+        assert!(!img.exists());
+        assert_eq!(fs::read_to_string(&other).unwrap(), "kept");
+
+        fs::write(&img, "live store").unwrap();
+        let mounted = || Some("/sysroot/composefs-loopback.ext4".into());
+        assert!(reuse_mounted_loopback(&img, mounted));
+        assert!(img.exists());
+    }
 
     #[test]
     fn loopback_store_for_xfs_and_every_btrfs() {

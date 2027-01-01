@@ -196,6 +196,54 @@ prepare_native_initramfs
             self.assertIn(reason, result.stdout)
             self.assertNotIn('MOUNTED', result.stdout)
 
+    def native_export_dracut(self, ntfs3_module):
+        """Run the export up to dracut, for an image without a userspace NTFS driver."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            tree = root / 'deployment/usr/lib/modules/6.1'
+            tree.mkdir(parents=True)
+            (tree / 'vmlinuz').write_bytes(b'kernel')
+            (root / 'kernel').write_bytes(b'kernel')
+            closure = root / 'closure'
+            closure.mkdir()
+            for name in ('ntfs-3g', 'ld-musl-x86_64.so.1', 'libntfs-3g.so.89'):
+                (closure / name).write_bytes(b'binary')
+            source = '. "' + str(ROOT / 'payload/builder/wootc-export.sh') + '"\n'
+            script = source + f'''
+deployment="{root / 'deployment'}"
+boot_root="{root}"
+export_root="{root / 'export'}"
+kernel=/kernel
+NTFS3G_CLOSURE="{closure}"
+mount() {{ :; }}
+cp() {{ [[ $2 == /lib/wootc-native-boot/. ]] || command cp "$@"; }}
+timeout() {{ shift; "$@"; }}
+chroot() {{
+    if [[ $2 == modinfo ]]; then {'echo /usr/lib/modules/6.1/ntfs3.ko' if ntfs3_module else 'return 1'}; return; fi
+    echo "DRACUT: ${{*:3}}"
+    (cd "$1/usr" && find . -path "*ntfs*" | sort)
+    exit 92
+}}
+prepare_native_initramfs
+'''
+            result = self.run_helper(script)
+            self.assertEqual(result.returncode, 92, result.stdout + result.stderr)
+            return result.stdout
+
+    def test_native_export_brings_its_own_ntfs_driver_when_the_image_has_none(self):
+        # Yellowfin has no ntfs3 module and no ntfs-3g (run 53101491067).
+        output = self.native_export_dracut(ntfs3_module=False)
+        self.assertIn('--install /usr/bin/ntfs-3g ', output)
+        self.assertIn('--include /usr/lib/wootc/ntfs3g /usr/lib/wootc/ntfs3g ', output)
+        for path in ('bin/ntfs-3g', 'lib/wootc/ntfs3g/ntfs-3g', 'lib/wootc/ntfs3g/libntfs-3g.so.89',
+                     'lib/wootc/ntfs3g/ld-musl-x86_64.so.1', 'lib/wootc/ntfs3g/argv0/@ntfs-3g'):
+            self.assertIn(f'./{path}\n', output)
+
+    def test_native_export_adds_no_driver_when_the_kernel_has_ntfs3(self):
+        output = self.native_export_dracut(ntfs3_module=True)
+        self.assertNotIn('--include', output)
+        self.assertNotIn('./bin/ntfs-3g', output)
+
     def test_no_deployment_cannot_be_verified(self):
         with tempfile.TemporaryDirectory() as temporary:
             result = self.run_helper(f'''

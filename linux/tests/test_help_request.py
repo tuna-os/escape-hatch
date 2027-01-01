@@ -13,7 +13,7 @@ from test_migrate import BLUEFIN
 
 from tunaos_media_writer import help_request, strings
 from tunaos_media_writer.migrate import CONFIRM_WORD, BackupState, Failure
-from tunaos_media_writer.window import Gio, GLib, Gtk, MigratePages
+from tunaos_media_writer.window import Gio, GLib, Gtk, MainWindow, MigratePages
 
 FORM = Path(__file__).resolve().parents[2] / ".github" / "ISSUE_TEMPLATE" / help_request.TEMPLATE
 CUSTOM = "ghcr.io/somebody/private-build:latest"
@@ -142,3 +142,53 @@ def test_a_file_chooser_error_shows_where_the_caller_says(monkeypatch):
     MigratePages._ask_where(pages, "title", "name", write, toasts)
     assert said(pages, toasts) == strings.HELP_SAVE_FAILED
     write.assert_not_called()
+
+
+def test_the_help_action_previews_the_report_of_the_failed_move():
+    pages = MagicMock()
+    MigratePages.help_make_report(pages)
+    pages.window.show_report.assert_called_once_with(pages.controller.details)
+
+
+def test_the_instructions_name_the_file_that_the_save_dialog_offers(monkeypatch):
+    chooser = MagicMock()
+    monkeypatch.setattr(Gtk, "FileDialog", chooser)
+    MainWindow._choose_report_path(MagicMock(), "report", MagicMock())
+    assert chooser.call_args.kwargs["initial_name"] == strings.REPORT_FILE_NAME
+    assert strings.REPORT_FILE_NAME in help_request.build(failed()).file_text
+
+
+def choosing(monkeypatch, path):
+    """Save the report to `path` in the file chooser; the window and the overlay."""
+    chooser = MagicMock()
+    request = chooser.return_value
+    request.save_finish.return_value = Gio.File.new_for_path(str(path))
+    request.save.side_effect = lambda _parent, _cancel, done: done(request, None)
+    monkeypatch.setattr(Gtk, "FileDialog", chooser)
+    window, toasts = MagicMock(), MagicMock()
+    MainWindow._choose_report_path(window, "the report", toasts)
+    window.toasts.add_toast.assert_not_called()
+    toasts.add_toast.assert_called_once()
+    return toasts.add_toast.call_args.args[0].get_title()
+
+
+def test_a_saved_report_says_so_in_its_dialog(monkeypatch, tmp_path):
+    assert choosing(monkeypatch, tmp_path / "report.txt") == strings.REPORT_SAVED
+    assert (tmp_path / "report.txt").read_text(encoding="utf-8") == "the report"
+
+
+def test_a_failed_save_of_the_report_says_so_in_its_dialog(monkeypatch, tmp_path):
+    assert choosing(monkeypatch, tmp_path / "no-such-folder" / "report.txt") == strings.REPORT_SAVE_FAILED
+
+
+@pytest.mark.parametrize("code, message", [(Gtk.DialogError.FAILED, strings.REPORT_SAVE_FAILED),
+                                           (Gtk.DialogError.DISMISSED, None)])
+def test_a_report_chooser_error_shows_in_its_dialog(monkeypatch, code, message):
+    failing(monkeypatch, "FileDialog", "save", "save_finish", code)
+    window, toasts = MagicMock(), MagicMock()
+    MainWindow._choose_report_path(window, "the report", toasts)
+    window.toasts.add_toast.assert_not_called()
+    if message:
+        assert toasts.add_toast.call_args.args[0].get_title() == message
+    else:
+        toasts.add_toast.assert_not_called()

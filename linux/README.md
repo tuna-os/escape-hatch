@@ -35,7 +35,7 @@ has the newest set from `main`.
 | `tunaos_media_writer/catalog.py` | `catalog` event model, host-arch standard/generic defaults |
 | `tunaos_media_writer/flow.py` | the four-step write flow as a pure state machine |
 | `tunaos_media_writer/kvm.py` | can this computer run the "Try first" VM; no screen uses it yet ([ADR 0004](../docs/adr/0004-linux-try-vm.md)) |
-| `tunaos_media_writer/try_vm.py` | the "Try first" VM's sparse disk, its list of shared folders, and the `virtiofsd` and QEMU command lines; starts no process, and no screen uses it yet |
+| `tunaos_media_writer/try_vm.py` | the "Try first" VM's sparse disk, its list of shared folders, and the `virtiofsd` and QEMU command lines; starts no process, and no screen uses it yet; CI boots its plan (see [Tests](#tests)) |
 | `tunaos_media_writer/listing.py` | the Bootables list: grouping, order, search and filter, as in the macOS app |
 | `tunaos_media_writer/launch.py` | `--target ID` / `tunaos-media-writer://build?target=ID` / `?bootables=OWNER/ID` / `?system=ID` parsing |
 | `tunaos_media_writer/custom_image.py` | the form of a typed image and of the repository that must have signed it |
@@ -143,7 +143,8 @@ not rebuild; it is deleted on quit or when a different system is built.
 
 ## Diagnostic report
 
-"Show Details" on a failure page has **Make a Report**. It shows one text, and
+"Show Details" on a failure page has **Make a Report**, and so has "Get Help"
+after a failed move. It shows one text, and
 **Save…** writes exactly that text to a file that you choose. The app sends
 nothing.
 
@@ -175,12 +176,14 @@ old system, and the old and new system. **Open on GitHub** opens the
 [issue form](../.github/ISSUE_TEMPLATE/newcomer-help.yml) with these fields
 filled in; nothing is published until the person submits it. **Save Draft…**
 writes the draft to a file, to send later or from another device. The dialog
-also says how to make a GitHub account.
+also says how to make a GitHub account. Its **Make a Report** opens the
+diagnostic report of this move; **Save…** there writes the file, and the dialog
+says how to attach it to the issue.
 
 The draft holds no log, error text, computer or user name, path or image
-reference. A system that is not in the catalog is "a custom image". The person
-can attach or paste the Technical Details after removing private information;
-the app does not attach them or the diagnostic report. No newcomer has used it.
+reference. A system that is not in the catalog is "a custom image". The app
+does not attach the diagnostic report or the Technical Details: the person does.
+No newcomer has used it, and attaching the file on GitHub is unproven.
 
 ## How moving this computer works
 
@@ -471,7 +474,18 @@ cd linux
 python3 -m pytest                      # protocol, catalog, flow, controller (fake helper), migrate (fake host), real GLib loop
 xvfb-run -a dbus-run-session -- python3 tests/ui_smoke.py --out /tmp/shots   # walks all steps of both modes, PNG per step
 sudo python3 tests/loop_e2e.py         # udisks2 loop device: unmount → OpenDevice → write --fd → verify
+python3 tests/try_vm_boot_e2e.py       # needs KVM: boot the "Try first" plan, check its shared folders
 ```
+
+`try_vm_boot_e2e.py` downloads a Fedora Cloud image as a test guest and uses
+temporary `HOME` and data folders. It needs `/dev/kvm`, QEMU, `qemu-img`,
+`virtiofsd`, OVMF and `genisoimage`, and fails when one is missing. It can run
+as an ordinary user with access to `/dev/kvm`. As root in a container it also
+needs `--cap-add=DAC_READ_SEARCH`, or `virtiofsd` does not start. The
+`try-vm-boot` CI job runs it with system programs and no window. It does not
+check QEMU or `virtiofsd` inside the Flatpak, portal folders, the GTK window, a
+person's own host or the direct start
+([ADR 0004](../docs/adr/0004-linux-try-vm.md#the-boot-check-in-ci)).
 
 `loop_e2e.py` never touches a real disk: it creates a file-backed loop
 device, mounts a FAT filesystem on it, and runs the controller's write step.

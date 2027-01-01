@@ -19,7 +19,12 @@ You need a GitHub account.
 
 In the Linux app, the page of a failed move has a "Get Help" button. It shows a
 draft of the issue. "Open on GitHub" fills the form with it in your browser.
-Nothing is published until you submit the form. The app adds no logs.
+Nothing is published until you submit the form. The app attaches nothing.
+
+The same dialog has "Make a Report". Save the report
+(`escape-hatch-report.txt`), read all of it, then drag the file into the
+Diagnostics box of the issue, or use the attach control there. From a phone,
+copy the file to the phone first.
 
 No response time is promised.
 
@@ -33,8 +38,9 @@ You can do these steps on a phone.
 
 ## To send it later or from another device
 
-Use "Get Help", then "Save Draft…". Copy the file to a phone or another drive.
-Open the link in the file, sign in, and copy the text into the form.
+Use "Get Help", then "Save Draft…". Also choose "Make a Report", then "Save…".
+Copy both files to a phone or another drive. Open the link in the draft, sign
+in, copy the text into the form and attach the report.
 
 ## Make a report
 
@@ -42,6 +48,9 @@ A report is a file that you attach to the issue. Nothing is sent for you.
 **Read the report before you post it.**
 
 ### Linux app
+
+After a failed move, choose **Get Help**, then **Make a Report**. On other
+failure pages:
 
 1. On the failure page, choose **Show Details**.
 2. Choose **Make a Report**.
@@ -91,4 +100,6 @@ Issues are public. Before you post text, a file or a photo, remove:
 - recovery keys;
 - names of people and of the computer;
 - Wi-Fi network names and email addresses;
-- serial numbers.
+- serial numbers;
+- lists of installed or chosen apps, for example in the text that **Show
+  Details** shows in the Linux app.

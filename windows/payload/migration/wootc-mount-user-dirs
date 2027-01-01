@@ -232,6 +232,8 @@ find_bitlocker_profiles() {
         # Exit status is public; the recovery password and tool input are not.
         # Do not label a validated key stale without decryptor evidence.
         warn "cryptsetup bitlkOpen failed for ${bl_vol} (exit $unlock_rc; password format validated)"
+        warn "your Windows files are still on the Windows drive, and Windows still starts"
+        warn "to reach them from Linux, get the current 48-digit BitLocker recovery key in Windows, save it as ${WOOTC_ETC}/bitlocker-key (readable by root only) and restart"
         rmdir "$mnt" 2>/dev/null || true
         return 0
     fi

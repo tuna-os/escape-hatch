@@ -591,3 +591,19 @@ for key, entry in report["recovery"].items():
     run_check
     [ "$(result files)" = "ok -" ]
 }
+
+# The app menu entry is the way back that does not depend on the boot default.
+@test "going back names the app entry, and after Remove Windows nothing does" {
+    local entry
+    entry="$(sed -n 's/^Name=//p' \
+        "$BATS_TEST_DIRNAME/../../payload/migration/wootc-go-back-windows.desktop")"
+    [ -n "$entry" ]
+    run_check
+    names "$(steps go-back)" "$entry" "Windows Boot Manager"
+    names "$(steps windows-entry-unknown)" "$entry" "Windows Boot Manager"
+    removal "done"
+    run_check
+    python3 -c 'import json,sys
+for key, item in json.loads(sys.argv[1])["recovery"].items():
+    assert not any(sys.argv[2] in step for step in item["steps"]), key' "$output" "$entry"
+}

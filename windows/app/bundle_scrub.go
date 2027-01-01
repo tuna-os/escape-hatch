@@ -14,8 +14,9 @@ import (
 )
 
 // Scrubbing of the repair bundle (#1136). People attach it to public issues,
-// so it removes secrets and personal data from the copies. When in doubt it
-// removes too much. The source files are never written.
+// so it removes secrets and personal data from the copies, and the IDs of
+// apps, which say what the person has (#1162). When in doubt it removes too
+// much. The source files are never written.
 
 const redacted = "<redacted>"
 
@@ -90,6 +91,14 @@ var (
 		{re: regexp.MustCompile(`(?i)(\b(?:user|account) \\*')([^\r\n<]+?)\\*'(?:[^\pL\pN]|$)`), redactOnly: true},
 	}
 
+	// The deployer's lines about one app (flatpak-install.sh). Group 2 is
+	// the ID. It need not be in the app table, or even be a valid ID.
+	appLineRules = []*regexp.Regexp{
+		regexp.MustCompile(`(flatpak installed: )([^\s"'\\,]+)`),
+		regexp.MustCompile(`(flatpak )([^\s:"'\\]+): attempt `),
+		regexp.MustCompile(`(flatpak FAILED: )([^\r\n:"\\]+)`),
+	}
+
 	emailRe = regexp.MustCompile(`[\pL\pN_.%+'-]+@[\pL\pN.-]+\.\pL{2,}`)
 	// getty@tty1.service is a systemd unit, not an address.
 	unitRe = regexp.MustCompile(`\.(?:service|socket|target|timer|mount|device|slice|scope|path|swap)$`)
@@ -124,12 +133,14 @@ func replaceNames(text string, re *regexp.Regexp, learn func(name string, end in
 type bundleScrubber struct {
 	known map[string]bool // lower case
 	names *regexp.Regexp  // one pattern for all of known, or nil
+	apps  *regexp.Regexp  // one pattern for all app IDs, or nil
 }
 
 // newBundleScrubber learns names from the environment and from every source:
 // the lines that carry a name, profile paths, and the values below a secret
 // name in JSON (vault.json, armed.json, the preflight record). extra are
-// values that are known to be secret.
+// values that are known to be secret. App IDs come from the app table, from
+// the selection in apps.json and from the deployer's lines in any source.
 func newBundleScrubber(sources map[string]string, extra ...string) *bundleScrubber {
 	s := &bundleScrubber{known: map[string]bool{}}
 	host, _ := os.Hostname()
@@ -140,6 +151,7 @@ func newBundleScrubber(sources map[string]string, extra ...string) *bundleScrubb
 	if profile := os.Getenv("USERPROFILE"); profile != "" {
 		s.learn(profile[strings.LastIndexAny(profile, `\/`)+1:], false)
 	}
+	s.apps = appIDPattern(sources)
 	for name, content := range sources {
 		if v, ok := decodeBundleJSON(name, content); ok {
 			s.learnValue(v, false, false)
@@ -160,6 +172,42 @@ func newBundleScrubber(sources map[string]string, extra ...string) *bundleScrubb
 		s.names = regexp.MustCompile(`(?i)(^|[^\pL\pN])(?:` + strings.Join(names, "|") + `)($|[^\pL\pN])`)
 	}
 	return s
+}
+
+// appIDPattern matches every known app ID, also inside a longer ref such as
+// app/<id>/x86_64/stable or <id>.Locale. It is nil when none is known.
+func appIDPattern(sources map[string]string) *regexp.Regexp {
+	var ids []string
+	add := func(id string) {
+		// Only a real ID is removed everywhere: a stray word would take
+		// much of the log with it.
+		if flatpakIDPattern.MatchString(id) {
+			ids = append(ids, regexp.QuoteMeta(id))
+		}
+	}
+	// The embedded table always parses; a test reads it.
+	table, _ := embeddedAppFlatpaks()
+	for _, app := range table.Apps {
+		add(app.Flatpak)
+	}
+	var selection AppsHandoff
+	if json.Unmarshal([]byte(sources["apps.json"]), &selection) == nil {
+		for _, id := range selection.Flatpaks {
+			add(id)
+		}
+	}
+	for _, content := range sources {
+		for _, re := range appLineRules {
+			replaceNames(content, re, func(id string, _ int) { add(id) })
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	// Longest first: an ID that extends another goes whole.
+	slices.SortFunc(ids, func(a, b string) int { return cmp.Or(len(b)-len(a), strings.Compare(a, b)) })
+	// \n, \r and \t stand before an ID in JSON that does not parse.
+	return regexp.MustCompile(`(?i)(^|[^A-Za-z0-9]|\\[nrt])(?:` + strings.Join(slices.Compact(ids), "|") + `)($|[^A-Za-z0-9])`)
 }
 
 func (s *bundleScrubber) learn(name string, parts bool) {
@@ -245,6 +293,17 @@ func decodeBundleJSON(name, content string) (any, bool) {
 }
 
 func (s *bundleScrubber) text(in string) string {
+	// App IDs go first: a later rule that changes a part of one would leave
+	// the rest, and one that reads "…token: " would take the failure reason.
+	for _, re := range appLineRules {
+		in = replaceNames(in, re, nil)
+	}
+	if s.apps != nil {
+		// Twice, as for the names below.
+		for range 2 {
+			in = s.apps.ReplaceAllString(in, "${1}"+redacted+"${2}")
+		}
+	}
 	for _, rule := range scrubRules {
 		in = rule.re.ReplaceAllString(in, rule.with)
 	}

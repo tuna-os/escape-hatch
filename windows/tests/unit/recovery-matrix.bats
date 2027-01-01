@@ -164,7 +164,11 @@ recover() {
         product_pass() { echo "product_pass $1"; }
         product_fail() { echo "product_fail $*"; }
         recovery_evidence() { :; }
-        qga_restart_windows() { echo restart >> "$CALLS"; }
+        qga_restart_windows() {
+            echo restart >> "$CALLS"
+            [ "$(grep -c "^restart" "$CALLS")" != "${RESTART_FAILS:-0}" ]
+        }
+        qga_classify_reboot_failure() { WOOTC_QGA_REBOOT_VERDICT=same-boot; }
         qga_powershell() {
             case "$1" in
                 *setup-wootc.ps1*)
@@ -188,6 +192,12 @@ recover() {
     [ "$(sed -n 1,3p "$BATS_TEST_TMPDIR/calls" | cut -d' ' -f1 | paste -sd,)" = restart,wait-recovery-tasks,setup ]
     [[ "$output" == *"product_pass recovery-retry"* ]]
     [[ "$output" != *product_fail* ]]
+}
+
+@test "a failed restart after uninstall carries what the harness could see" {
+    RESTART_FAILS=2 recover
+    [ "$status" -eq 1 ]
+    printf '%s\n' "$output" | grep '^product_fail' | grep -q 'same-boot'
 }
 
 @test "the retry of the setup gets more than the 60 s default of one guest call" {

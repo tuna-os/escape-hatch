@@ -56,6 +56,23 @@
       "enabled": false
     },
     {
+      "description": "The pre-Tahoe jobs of these workflows select an installed Xcode 16.x, and the macos-26 image has only Xcode 26.x, so a newer runner fails them (PR #384, issue #1197). Remove only when these jobs no longer need Xcode 16 or a newer image has it.",
+      "matchDatasources": [
+        "github-runners"
+      ],
+      "matchPackageNames": [
+        "macos"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "matchFileNames": [
+        ".github/workflows/macos-bootsahi-app-build.yml",
+        ".github/workflows/macos-move.yml"
+      ],
+      "enabled": false
+    },
+    {
       "description": "composefs, composefs-boot and composefs-oci are released in lockstep; a bump of one does not compile without the others. Carried over from bootc-migrate/renovate.json.",
       "matchManagers": [
         "cargo"

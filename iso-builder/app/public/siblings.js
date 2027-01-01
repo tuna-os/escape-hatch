@@ -6,7 +6,7 @@
 (function (root) {
   'use strict';
 
-  const DIGEST = 'sha256:a886d4719f2a6384989471762e52c4cebaa63d3c1d4ab47085bbebd99ec8a7ed';
+  const DIGEST = 'sha256:6bf13ca6d8fa67c28746edac3820e482916d57221e7090a80e3ada1036cc205c';
   const SIBLINGS = [{
     base: { id: 'ohio', label: 'GNOME OS (alpha)', description: 'Code name: Ohio' },
     desktop: { id: 'tuna', label: 'Tuna Desktop', description: 'The TunaOS desktop, laid out like GNOME.' },
@@ -16,16 +16,16 @@
       target: { variant: 'ohio', flavor: 'tuna', platform: 'linux/amd64', cpuBaseline: 'x86-64', hardwareScope: 'generic' },
       availability: { available: true },
       publication: { ref: 'ghcr.io/tuna-os/ohio:stable', repository: 'ghcr.io/tuna-os/ohio', tag: 'stable' },
-      facts: { compressedSize: 5658914817, desktop: 'tuna' },
+      facts: { compressedSize: 6191566214, desktop: 'tuna' },
       qualification: { status: 'unqualified', reason: 'untested-snapshot' },
       resolvedInputs: {},
       installer: {
         ref: `ghcr.io/tuna-os/ohio-installer@${DIGEST}`,
         manifestDigest: DIGEST,
-        sha256: 'sha256:327cabd40d2e7fac48affaad686b49639bcfbfb0547bbae4c1a573e070dc9921',
-        sizeBytes: 22579003904,
-        receiptDigest: 'sha256:111da880268b37131ffcff2c08de15b66c895ce835e00670c0b59b428ad964f6',
-        cosignIdentity: 'https://github.com/tuna-os/tunaOS/.github/workflows/image-installer.yml@c8eb42170503ea21e9f3d93e373df78ec612906f',
+        sha256: 'sha256:3d0475f7251e9f42b5ba3d2c0afc84e7401a5b315d22260e7546dc0cd618cd1c',
+        sizeBytes: 26754435072,
+        receiptDigest: 'sha256:a0441fd18e7a178435b782eebfb7fc9f03538a1acde07975a1cea08ca96c84bc',
+        cosignIdentity: 'https://github.com/tuna-os/tunaOS/.github/workflows/image-installer.yml@7427d75c9ecf5edb0fb10bfe11d237a070b166a8',
       },
     },
   }];

@@ -71,11 +71,13 @@ These rules keep the way back to Windows:
 - After three boots that do not complete, the hold stops. The next boot is Windows.
 - The GRUB menu on the Windows ESP keeps its Windows entry.
 
-One exception is unproven (unit tests only, no VM run): for an install made with `-switch-keep`, `wootc-keep-default.service` puts Linux first in `BootOrder` after a good boot, so from then on a boot without `BootNext` starts Linux, not Windows.
+One exception: for an install made with "switch and keep", `wootc-keep-default.service` puts Linux first in `BootOrder` after a good boot, so from then on a boot without `BootNext` starts Linux, not Windows.
+This restart is proven in E2E drive mode (run 53074825523).
 
 At shutdown, `wootc-esp-sync-shutdown.service` copies the new boot entry to the Windows ESP.
 It runs after ostree or bootc writes a staged deployment.
 A kernel argument change moves the ostree boot path, so the old entry on the ESP cannot boot.
+The new menu keeps two arguments that only the deployer set: the guest agent request and the serial console (unit test only, no VM run).
 The record of the ESP contents is in `/var/lib/wootc/esp-chain.json`, because all deployments share `/var`.
 Each deployment has its own `/etc`, so a record there does not show a change made at shutdown.
 
@@ -96,7 +98,11 @@ When no version or more than one version is installed, the sync does not guess: 
 When the E2E check finds a failed `wootc-` unit, it saves the journal of the ESP sync in `esp-sync-refusal.log` and shows the refusals in an annotation.
 
 The deployer puts its own files in front of the initramfs on the ESP.
-Thus that initramfs is not identical to the one in `/boot` until one normal sync completes.
+Thus that initramfs is not identical to the one in `/boot`.
+The files of the deployer stay there after a normal sync.
+A restart with "switch and keep" passed in run 53074825523.
+An OS update replaces only the part after them.
+No VM run has proven that an update keeps them (unproven).
 The menu update accepts that form: the files of the deployer, then the exact bytes of the initramfs in `/boot`.
 It refuses all other differences.
 

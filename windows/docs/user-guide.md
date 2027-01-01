@@ -158,13 +158,19 @@ screenshots need their own retained evidence.*
 If the app warns you about BitLocker when you confirm the install, save your recovery key first.
 Then check **I have saved my BitLocker recovery key**. The install button stays unavailable until you do.
 
+The confirmation also asks about a backup. Choose **I have a copy** or **Continue without a backup**.
+A backup is highly recommended, but not required. For a copy, say where it is and check that a file from it opens.
+The install button stays unavailable until you answer.
+
 Before **Restart now**, the final screen tells you what to expect:
 
 - **At the restart:** the PC starts the installer by itself. Keep the PC plugged in and do not turn it off.
   After the installation, the PC restarts again, into Linux or into Windows.
-- **To go back to Windows:** Windows stays the default system. Restart the PC.
-  If a startup menu appears, choose **Windows**. It waits only a few seconds.
+- **To go back to Windows:** Windows stays the default system, unless you chose to keep Linux first.
+  Restart the PC. If a startup menu appears, choose **Windows**. It waits only a few seconds.
   During the first setup, Linux can restart and start Linux again.
+  If Linux starts instead, restart, open your PC's boot menu and choose **Windows Boot Manager**.
+  After Linux is set up, you can also open **Go Back to Windows** from your apps there.
 - **If Linux does not appear:** if Windows starts, open the app and follow what it shows.
   If the PC stops on a black or frozen screen, turn it off and on again.
   If Windows does not start, open your PC's boot menu and choose **Windows Boot Manager**.
@@ -216,7 +222,8 @@ It works without the internet, keeps its result on your PC and sends nothing.
   and apps in Linux stay. It does not restart if it finds no Windows drive or no working startup
   entry for Windows, or cannot set the restart. It then tells you what to do. It goes away when **Remove Windows** deletes Windows. The round trip is unproven:
   it has not run on a real PC or a test VM.
-  You can also restart. If a menu shows, choose **Windows**.
+  If that does not work, or the entry is not there, restart, press your PC's boot menu key
+  while it starts (often F12, F11, F9 or Esc) and choose **Windows Boot Manager**.
 - **Come back to Linux:** Windows stays the default, unless you chose to keep Linux first.
   So each restart below can start Windows. Open wootc there and choose **Continue** if it shows.
   If not, choose **Read installation details**, allow the administrator prompt, then **Restart into &lt;distro&gt; →**.
@@ -236,8 +243,8 @@ It works without the internet, keeps its result on your PC and sends nothing.
 - **Password refused:** check Caps Lock and the keyboard language on the sign-in screen.
   Your Windows files are not affected, and you can go back to Windows.
 - **Windows is not on the startup list:** do not erase any drive.
-  Restart: Windows may start by itself, or a menu may show **Windows**.
-  If not, try **Windows Boot Manager** in the boot menu of the PC.
+  Restart. If a menu shows, choose **Windows**.
+  If Windows does not start, try **Windows Boot Manager** in the boot menu of the PC.
   If neither is there, ask for help before you change anything.
 - **Updates fail:** connect to the internet, leave the PC on for a while, restart and check again.
 
@@ -510,6 +517,13 @@ storage remnants or backups remain.
 If the sealed copy fails, for example after a TPM clear, Linux writes a message to the system log.
 Your Windows folders stay on the Windows drive.
 To show them again, save your recovery key as `/etc/wootc/bitlocker-key`, readable only by root, and restart.
+
+The saved key can also stop opening the Windows drive, for example if the key changes after the installation.
+Linux then starts without the linked Windows folders, and the system log says that the unlock failed.
+A failed unlock does not prove that the key is wrong.
+Your files stay on the Windows drive, and Windows still starts.
+To reach them from Linux, get the current 48-digit recovery key in Windows.
+Save it as `/etc/wootc/bitlocker-key`, readable only by root, and restart.
 
 Linux disk encryption is a separate choice:
 

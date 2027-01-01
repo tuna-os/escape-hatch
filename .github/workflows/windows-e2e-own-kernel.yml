@@ -8,7 +8,9 @@ name: E2E own kernel (weekly)
 #
 # It runs once a week (Wednesday), with the default image and Windows 11, and a
 # person or the control plane can dispatch it. The nightly and the release gate
-# do not call it, and it is not a required check. A VM has no NVIDIA GPU, so a
+# do not call it, and it is not a required check. A dispatch with
+# replace_windows also moves Linux off root.disk and boots the native system's
+# own-kernel entry. A VM has no NVIDIA GPU, so a
 # pass says nothing about the NVIDIA driver. No secret is used.
 
 on:
@@ -18,6 +20,7 @@ on:
     inputs:
       image:       { description: bootc composefs image, default: 'ghcr.io/projectbluefin/dakota:stable' }
       win_version: { description: 'Dockur version (11, 10, 11e, 11l)', default: '11' }
+      replace_windows: { description: 'Also Replace Windows, and test the native own-kernel entry', type: boolean, default: false }
 
 permissions:
   contents: read
@@ -25,7 +28,7 @@ permissions:
   actions: read                  # e2e-hosted's native jobs list this run's artifacts
 
 concurrency:
-  group: e2e-own-kernel-${{ github.event.inputs.image || 'default' }}
+  group: e2e-own-kernel-${{ github.event.inputs.image || 'default' }}${{ inputs.replace_windows && '-replace' || '' }}
   cancel-in-progress: false
 
 defaults:
@@ -38,5 +41,8 @@ jobs:
     with:
       image:       ${{ inputs.image || 'ghcr.io/projectbluefin/dakota:stable' }}
       win_version: ${{ inputs.win_version || '11' }}
-      case_name: own-kernel
+      case_name: ${{ inputs.replace_windows && 'own-kernel-replace' || 'own-kernel' }}
       own_kernel: true
+      # Only the native shell install makes the room for Replace Windows.
+      replace_windows: ${{ inputs.replace_windows || false }}
+      gui_install: ${{ inputs.replace_windows || false }}

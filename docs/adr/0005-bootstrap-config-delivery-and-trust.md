@@ -1,8 +1,10 @@
 # ADR 0005: delivery and trust for the bootstrap config
 
-- Status: proposed (2027-01-01). Version 1 only checks a file and shows the plan.
+- Status: proposed (2027-01-01). The engine only checks a file and shows the plan.
+  The `match` check of "Machine matching" is accepted and built (unit tests only).
 - Issue: [#1159](https://github.com/tuna-os/escape-hatch/issues/1159)
-- Schema: [`bootstrap.v1.schema.json`](../../catalog/schema/bootstrap.v1.schema.json),
+- Schema: [`bootstrap.v1.schema.json`](../../catalog/schema/bootstrap.v1.schema.json)
+  and [`bootstrap.v2.schema.json`](../../catalog/schema/bootstrap.v2.schema.json),
   described in [`bootstrap-config.md`](../../windows/docs/bootstrap-config.md)
 
 ## Context
@@ -49,10 +51,10 @@ record. Each proposal below is **unproven** and needs its own change and tests.
 
 ### Order of delivery
 
-1. **Next slice:** a `match` block, checked and reported by `assess --config`.
-   It writes nothing and needs no key, and one revert removes it. A new field
-   needs `schemaVersion` 2, because a version 1 reader refuses unknown keys.
-2. Signature verification, reported by `assess --config`.
+1. **Done (unit tests only):** a `match` block, checked and reported by
+   `assess --config`. It writes nothing and needs no key. It has `schemaVersion`
+   2, because a version 1 reader refuses unknown keys.
+2. **Next slice:** signature verification, reported by `assess --config`.
 3. `install --config` for `try` with `confirm-each`, on a running Windows.
 4. `switch-keep`, after a VM run shows that Linux becomes the default.
 5. Discovery on a USB stick.
@@ -89,7 +91,12 @@ record. Each proposal below is **unproven** and needs its own change and tests.
 - Key creation, custody, rotation and revocation are not decided. This record
   creates no key.
 
-### Machine matching (proposal)
+### Machine matching
+
+Only the `match` check in `assess --config` is built. It prevents mistakes, it is
+not a security check, and it is unproven on real hardware. `install` still does
+not accept `--config`. The rules for a move, a replace and timeouts below are
+proposals.
 
 - `match` can list serial numbers, MAC addresses, hostname patterns and asset
   tags. Each kind that the file gives must match. Inside one kind, one value is
@@ -171,5 +178,5 @@ controller that signs a plan for each device can add the stronger binding.
 
 ## Not done
 
-All of the proposals above. No VM run, no hardware run and no fleet run was made.
+All of the proposals above, except the `match` check. No VM run, no hardware run and no fleet run was made.
 [#1159](https://github.com/tuna-os/escape-hatch/issues/1159) stays open.

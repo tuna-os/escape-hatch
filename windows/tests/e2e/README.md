@@ -207,8 +207,27 @@ is off by default. A tester turns it on with the file
 ([steps](../../docs/systemd-boot.md#the-own-kernel-entry-experimental)), with
 Secure Boot off. It can be selected and is not the default. It has unit tests
 only, and no VM run has booted it. A VM run is necessary before it can be on by
-default. This check cannot run it, because the knob does not work with
-`--replace-windows`.
+default.
+
+`WOOTC_E2E_OWN_KERNEL=1` with `--gui-install --replace-windows` can test this
+entry (not run). To start it in CI, dispatch `windows-e2e-own-kernel.yml` with
+`replace_windows`. The weekly run does not do this. After the checks of the
+native boot:
+
+1. The harness creates the marker on the native system and runs
+   `wootc-esp-sync`.
+2. From Windows, each wootc menu must have one `wootc-own-kernel` entry, and the
+   default must be the native entry.
+3. The harness makes the entry the default for one boot.
+4. That Linux must run the kernel file of the image, load one of its modules,
+   and have the native root partition with no `root.disk`.
+5. From Windows, the harness removes the marker, the kernel copy and the entry.
+   The later stages then run as before.
+
+The required result is `native-own-kernel-boot`. The records are the
+`own-kernel-native-*` and `own-kernel-esp-native-*` files. They do not replace
+those of the earlier Phase 2 boot. If Windows cannot read the ESP after the
+native boot, the diagnosis says so and shows no older menu.
 
 Still open: Secure Boot on (not run), the native own-kernel entry (not run) and
 the check on an NVIDIA PC (not run). Run 51674103839 passed only with the selected,
@@ -256,9 +275,9 @@ a boot-time sync that ran is a good boot.
   In CI, read them in the small artifact
   `own-kernel-logs-<case>-<run id>-<attempt>`. It also has `results.jsonl`, the
   serial log, the console log and the failure ledger. A failed boot check also
-  gives one error annotation.
-- The knob does not work with a `db` cell, BitLocker, `--offline`,
-  `--replace-windows`, `--msix-package`, `--engine-install`, `--phase3`,
+  gives one error annotation, which names the boot: Phase 2 or native.
+- The knob does not work with `--remove-windows`, a `db` cell, BitLocker, `--offline`,
+  `--msix-package`, `--engine-install`, `--phase3`,
   `--mok-miss-first`, `--small-esp-refusal` (it needs a 200 MiB ESP), a recovery
   check or a base image build.
 - The VM has no NVIDIA GPU. A pass does not prove the NVIDIA driver.
