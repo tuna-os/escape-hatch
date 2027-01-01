@@ -116,6 +116,28 @@ PLANTED = [
     # The drive that replaced the chosen one.
     ('error: The USB drive changed. Choose it again.: identity "NEW5300012345" != "OLDSER99"', "NEW5300012345"),
     (r'identity "NEW\"QUOTE777" != "OLD\"QUOTE888"', "QUOTE777"),
+    # The paths that the move tool prints while it copies /var.
+    ("copying file /var/srv/share/Divorce.pdf: No space left on device (os error 28)", "Divorce"),
+    ('  Warning: skipping special file at "/var/srv/Jane Roe/app.sock"', "Jane Roe"),
+    ('Warning: skipping special file at "/var/data/a \\"b\\": Roe.sock"', "Roe"),
+    ("copying directory /var/srv/Jane Roe: Permission denied (os error 13)", "Jane Roe"),
+    ("copying symlink /var/opt/Divorce: File exists (os error 17)", "Divorce"),
+    ("reading directory /var/Divorce papers: Input/output error (os error 5)", "Divorce"),
+    ("reading the type of /var/srv/a; Divorce: x.pdf: Input/output error (os error 5)", "Divorce"),
+    ("failed to open src for xattr copy: /var/srv/Divorce.pdf: it is not a regular file", "Divorce"),
+    ("failed to create dst for xattr copy: /ostree/deploy/default/var/srv/Divorce.pdf: denied", "Divorce"),
+    ("failed to set ownership on the copy of /var/srv/Divorce.pdf", "Divorce"),
+    ("    1: failed to set times on the copy of /var/srv/Divorce.pdf", "Divorce"),
+    ("Warning: failed to set xattr 'user.a' on the copy of /var/srv/Divorce.pdf: denied (os error 1)", "Divorce"),
+    ("Warning: failed to set xattr 'user.a' on /sysroot/var/srv/Divorce.pdf: denied (os error 1)", "Divorce"),
+    ("reading /var/srv/Divorce: Permission denied (os error 13)", "Divorce"),
+    ("deleting /sysroot/state/os/default/var/srv/Divorce: Directory not empty (os error 39)", "Divorce"),
+    ("measuring /sysroot/state/os/default/var/srv/Divorce", "Divorce"),
+    # Several failed copies share one line.
+    ("1 more error(s) in the same copy: copying file /var/srv/a: Full (os error 28); "
+     "copying file /var/srv/Divorce: Full (os error 28): copying file /var/srv/b: Full (os error 28)", "Divorce"),
+    ("1 more error(s) in the same copy: copying file /var/srv/a: Full (os error 28): "
+     "copying file /var/srv/Divorce: Full (os error 28)", "Divorce"),
 ]
 
 
@@ -220,6 +242,24 @@ def test_system_accounts_of_a_list_are_not_learned():
     text = report(lines=["Source-only accounts carried verbatim: disk, docker, systemd-oom, maria",
                          "the disk is full; docker stopped"])
     assert "the disk is full; docker stopped" in text and "maria" not in text
+
+
+@pytest.mark.parametrize("line,kept", [
+    ("Error: copying /var into the OSTree stateroot: copying file /var/srv/share/Divorce: x.pdf: "
+     "No space left on device (os error 28)",
+     "Error: copying /var into the OSTree stateroot: copying file /var/srv/<redacted>: "
+     "No space left on device (os error 28)"),
+    ("1 more error(s) in the same copy: copying file /var/lib/a b: Full (os error 28); "
+     "copying symlink /var/c: it is not a regular file: copying file /var/srv/d: Full (os error 28)",
+     "1 more error(s) in the same copy: copying file /var/lib/<redacted>: Full (os error 28); "
+     "copying symlink /var/<redacted>: it is not a regular file: copying file /var/srv/<redacted>: "
+     "Full (os error 28)"),
+    ('Warning: skipping special file at "/var/srv/Jane Roe/app.sock"',
+     'Warning: skipping special file at "/var/srv/<redacted>'),
+    ("[phase4] copying /var with 4 workers", "[phase4] copying /var with 4 workers"),
+])
+def test_a_failed_copy_keeps_the_top_folder_and_the_cause(line, kept):
+    assert f"\n{kept}\n" in report(lines=[line])
 
 
 def test_the_var_listing_keeps_its_counts_and_top_folders():

@@ -52,6 +52,21 @@ _ACCOUNT_LIST = (r"(?:Source-only accounts carried verbatim|added account\(s\) u
 _ACCOUNT_FILES = r"(?:AccountsService/(?:users|icons)|spool/(?:mail|cron)|systemd/linger|sudo/lectured)/"
 
 
+# The top folders of /var that may stay: they say enough.
+_VAR_TOPS = r"(?:home|lib|log|mnt|opt|roothome|spool|srv|usrlocal)/"
+# What the move tool prints before a full path, mostly while it copies /var
+# (bootc-migrate-core/src/xattr.rs). The plain verbs count only before a path
+# into a var folder.
+_PATH_MESSAGE = (r"(?:(?:copying (?:file|directory|symlink)|reading (?:directory|the type of)|"
+                 r"failed to (?:open src|create dst) for xattr copy:|failed to set (?:ownership|times) on the copy of|"
+                 r"failed to set xattr '[^\r\n]*?' on(?: the copy of)?|skipping special file at) (?=\"?/)|"
+                 r"(?:reading|copying|deleting|measuring) (?=(?:/[\w.-]+)*/var/))")
+# Where such a path ends: before the cause, and before the next such message
+# of the same line. Names hold colons and semicolons, so only those count.
+_PATH_END = (r"(?=(?:: (?:[^:/\r\n]+ \(os error \d+\)|it is not a regular file))?"
+             rf"(?:$|[:;] {_PATH_MESSAGE}))")
+
+
 def _rule(pattern: str, keep: str = "", flags: int = re.IGNORECASE):
     return re.compile(pattern, flags), keep + REDACTED
 
@@ -65,6 +80,9 @@ _RULES = (
     _rule(r"^(request:\n).*?(?:^\}$|\Z)", r"\1", re.MULTILINE | re.DOTALL),
     _rule(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", flags=re.DOTALL),
     _rule(r"(<keyMaterial>).*?(?=</keyMaterial>|\Z)", r"\1", re.IGNORECASE | re.DOTALL),
+    # Before the rules that take the rest of a line, which would hide the end.
+    _rule(rf"""({_PATH_MESSAGE}"?(?:/var/(?:{_VAR_TOPS})?)?)(?!<redacted>)[^\r\n]+?{_PATH_END}""", r"\1",
+          re.IGNORECASE | re.MULTILINE),
     _rule(r"\b(bearer|basic) +[A-Za-z0-9._~+/=-]{8,}", r"\1 "),
     _rule(r"""\$(?:1|2[abxy]?|5|6|7|y|gy|argon2(?:id|i|d))\$[^\s"':]+"""),
     _rule(r"\b\d{6}(?:-\d{6}){7}\b"),
@@ -159,7 +177,7 @@ _SYSTEM_ACCOUNTS = frozenset(
 _VAR_LISTING = re.compile(
     r"(path\(s\) (?:missing from the live /var|different (?:size|file type) \(informational\)):\r?\n)"
     r"((?: {4}[^\n]*(?:\n|$))+)")
-_LISTED = re.compile(r"^( {4}(?:(?:home|lib|log|mnt|opt|roothome|spool|srv|usrlocal)/)?)(?!… and \d)[^\r\n]+", re.MULTILINE)
+_LISTED = re.compile(rf"^( {{4}}(?:{_VAR_TOPS})?)(?!… and \d)[^\r\n]+", re.MULTILINE)
 
 
 # Folders that say nothing about the person. Removing them everywhere would
