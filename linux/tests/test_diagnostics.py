@@ -80,6 +80,34 @@ PLANTED = [
     ("[var] dedicated (ext4, UUID=abcd-ef01, options=rw)", "abcd-ef01"),
     ("grub: search --fs-uuid --set=root ABCD-1234", "ABCD-1234"),
     (r"dev-disk-by\x2duuid-ABCD\x2d1234.device: timed out", "1234.device"),
+    # The account lists of the move tool; the names go everywhere.
+    ("Source-only accounts carried verbatim: maria, pedro\nmaria again", "maria"),
+    ("Source-only accounts carried verbatim: maria, pedro\npedro again", "pedro"),
+    ("[etc] 2 added account(s) use this system's id for their group: maria, pedro", "maria"),
+    ("[etc] 2 added account(s) use this system's id for their group: maria, pedro\npedro again", "pedro"),
+    # Paths relative to /var, and files in hidden folders.
+    ("    home/maria/Documents/Divorce.pdf", "maria"),
+    ("    home/maria/Documents/Divorce.pdf", "Divorce"),
+    ("    home/jdoe-local/Documents/Divorce.pdf", "Divorce"),
+    ("error: copying 'home/maria/Divorce.pdf'", "Divorce"),
+    ("reading /home/maria/.local/share/Trash/files/Divorce.pdf", "Divorce"),
+    ("reading /var/roothome/Divorce.pdf", "Divorce"),
+    ("reading /root/Divorce.pdf", "Divorce"),
+    # Every listing of the /var verification.
+    ("  1 path(s) missing from the live /var:\n    srv/share/Divorce.pdf", "Divorce"),
+    ("  2 path(s) different size (informational):\n    lib/a\n    mnt/disk/Divorce.pdf", "Divorce"),
+    ("  41 path(s) different file type (informational):\n    Divorce\n    … and 40 more", "Divorce"),
+    # Wi-Fi names in file names.
+    ("failed to preserve carried path /etc/NetworkManager/system-connections/Smiths.nmconnection", "Smiths"),
+    ("    /etc/NetworkManager/system-connections/Xavier's: Family.nmconnection", "Family"),
+    ("    NetworkManager/system-connections/Smiths.nmconnection\njoined Smiths", "Smiths"),
+    ("    /etc/sysconfig/network-scripts/ifcfg-Smiths", "Smiths"),
+    ("    lib/iwd/Smiths.psk", "Smiths"),
+    # Files named after an account.
+    ("    /etc/sudoers.d/maria", "maria"),
+    ("open /var/lib/AccountsService/users/maria: denied", "maria"),
+    ("open /var/spool/cron/maria: denied", "maria"),
+    ("open /var/lib/systemd/linger/maria: denied", "maria"),
     # A token that is a value, not the cause of a failure.
     ("token: s3cr3t", "s3cr3t"),
     ("auth token:s3cr3t", "s3cr3t"),
@@ -174,8 +202,9 @@ def test_the_cause_survives_when_the_url_query_goes():
 ])
 def test_a_chosen_file_is_removed_and_the_rest_of_its_line_stays(path):
     flow = write_failure("")
-    flow.source = Source(label="x", save_name="Jane Roe.iso", request_path=path)
-    flow.destination = FileDestination(path + ".iso")
+    flow.step, flow.source = Step.DESTINATION, Source(label="x", save_name="x.iso", target_id="t")
+    flow.remember_request(path, "Jane Roe.iso")
+    flow.start(FileDestination(path + ".iso"))
     command = shlex.join(["helper", "build", "--request", path, "--out", path + ".iso", "--resume"])
     text = report(flow, lines=[f"$ {command}", f"open {path}: permission denied",
                                "cache /home/someone/.cache/tunaos-media-writer/Jane Roe.iso"])
@@ -184,9 +213,45 @@ def test_a_chosen_file_is_removed_and_the_rest_of_its_line_stays(path):
     assert ": permission denied" in text
 
 
+def test_system_accounts_of_a_list_are_not_learned():
+    text = report(lines=["Source-only accounts carried verbatim: disk, docker, systemd-oom, maria",
+                         "the disk is full; docker stopped"])
+    assert "the disk is full; docker stopped" in text and "maria" not in text
+
+
+def test_the_var_listing_keeps_its_counts_and_top_folders():
+    text = report(lines=["  41 path(s) missing from the live /var:", "    lib/app/Divorce", "    … and 40 more",
+                         "=== Kept ==="])
+    for useful in ("41 path(s) missing", "    lib/<redacted>\n", "… and 40 more", "=== Kept ==="):
+        assert useful in text
+
+
+@pytest.mark.parametrize("path", ["/mnt/data/Jane Roe.json", "/mnt/data/Jane's \"Roe\".json"])
+def test_a_request_file_that_was_rejected_is_removed(path):
+    flow = Flow()
+    flow.remember_request(path)
+    error = OSError(2, "No such file or directory", path)
+    text = report(flow, lines=[f"{path}: bad JSON", f"{path}: {error}"])
+    assert "Jane" not in text and "Roe" not in text
+    assert ": bad JSON" in text
+
+
+def test_the_files_and_drives_of_earlier_attempts_are_removed():
+    flow = Flow()
+    source = Source(label="x", save_name="x.iso", target_id="t")
+    drive = Drive("/dev/sdb|320|SER'777", "/dev/sdb", "Stick", 320)
+    for destination in (FileDestination("/mnt/data/Jane Roe.iso"), DriveDestination(drive, "Stick"),
+                        FileDestination("/mnt/data/other.iso")):
+        flow.step, flow.source = Step.DESTINATION, source
+        flow.start(destination)
+    text = report(flow, lines=["--out '/mnt/data/Jane Roe.iso'", "drive SER'777 is gone"])
+    assert "Jane" not in text and "SER" not in text
+
+
 def test_the_serial_of_the_chosen_drive_is_removed():
     flow = write_failure("")
-    flow.destination = DriveDestination(Drive("/dev/sdb|320|SER'777", "/dev/sdb", "Stick", 320), "Stick")
+    flow.step, flow.source = Step.DESTINATION, Source(label="x", save_name="x.iso", target_id="t")
+    flow.start(DriveDestination(Drive("/dev/sdb|320|SER'777", "/dev/sdb", "Stick", 320), "Stick"))
     assert "SER" not in report(flow, lines=["drive SER'777 is gone"])
 
 

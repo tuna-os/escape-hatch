@@ -1153,6 +1153,7 @@ class MainWindow(Adw.ApplicationWindow):
         try:
             if not path:
                 raise ValueError("no local path")
+            self.flow.remember_request(path)
             source = load_request(path)
         except (OSError, ValueError) as exc:
             self.controller.details.append(f"{path}: {exc}")

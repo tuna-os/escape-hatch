@@ -147,6 +147,7 @@ the error, the results of the checks, and the Details log. The app removes
 passwords, keys, tokens, Wi-Fi names, email addresses, user and computer names,
 file names and drive labels, serial numbers, network addresses and disk ids.
 Where it cannot know where a file name ends, it removes the rest of the line.
+In the lists of files that the move tool compares, only the top folder stays.
 
 The scrubber can miss things. Read the whole report before you attach it to an
 issue at [tuna-os/escape-hatch](https://github.com/tuna-os/escape-hatch/issues).

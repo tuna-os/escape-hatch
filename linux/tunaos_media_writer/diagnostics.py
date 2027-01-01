@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from gi.repository import Gio
 
 from . import VERSION
-from .flow import DriveDestination, FileDestination, Flow
+from .flow import Flow
 from .host import FLATPAK_INFO
 from .migrate import MigrateFlow
 from .modes import Mode
@@ -40,6 +40,18 @@ _CAUSE = (r"""(?!(?<=Requesting bearer )token:|(?<=/)token":[ \t]+(?:dial |net/h
           r"""token:[ \t]+(?:(?:Get|Post|Head) "|invalid username/password:))""")
 
 
+# "home/" also without a slash before it: the move tool lists paths
+# relative to /var.
+_HOME = r"""(?:/home/|(?<![^\s"'`(\[=,:])home/)"""
+# Hidden folders of a home stay only when they are this app's own.
+_OWN_FILES = r"\.cache/tunaos-media-writer/|\.var/app/org\.tunaos\."
+# Lists of the computer's accounts, as the move tool prints them.
+_ACCOUNT_LIST = (r"(?:Source-only accounts carried verbatim|added account\(s\) use this system's id for their group)"
+                 r": ")
+# Folders and files that are named after an account.
+_ACCOUNT_FILES = r"(?:AccountsService/(?:users|icons)|spool/(?:mail|cron)|systemd/linger|sudo/lectured)/"
+
+
 def _rule(pattern: str, keep: str = "", flags: int = re.IGNORECASE):
     return re.compile(pattern, flags), keep + REDACTED
 
@@ -59,16 +71,23 @@ _RULES = (
     _rule(r"((?:^|[^\w-])--?[\w-]*(?:password|passwd|passphrase|secret|token|api-?key|private-key|access-key|psk)"
           r"[ \t]+)[^\r\n]+", r"\1", re.IGNORECASE | re.MULTILINE),
     _rule(rf"({_CAUSE}(?:{_SECRET_WORDS}|{_ACCOUNT_WORDS}|{_SERIAL_WORDS}){_SEP})[^\r\n]+", r"\1"),
+    _rule(rf"({_ACCOUNT_LIST})[^\r\n]+", r"\1"),
+    # NetworkManager and iwd name a file after the Wi-Fi network, and a
+    # sudoers file is often named after a person. Names hold spaces.
+    _rule(r"""((?:system-connections|network-scripts|lib/iwd|sudoers\.d)/)[^\r\n]+""", r"\1"),
+    _rule(rf"({_ACCOUNT_FILES})(?!<redacted>)[^\r\n]+", r"\1"),
     # The helper's drive id is path|size|serial.
     _rule(r"""(\|\d+\|)(?:'"'"'|'(?=\w)|[^\r\n"'])+""", r"\1"),
     _rule(r"""(/dev/disk/by-[\w-]+/)[^\s"',]+""", r"\1"),
     # Names of files and volumes can hold quotes and colons, so the rest of
     # the line goes. Mounted volumes: the user name and the volume label.
     _rule(r"""(?<![\w.])((?:/run)?/media/)[^\r\n]+""", r"\1"),
-    # A file of the person. Hidden folders (the app's cache) stay.
+    # A file of the person.
     _rule(r"""(/run/user/\d+/doc/)[^\r\n]+""", r"\1"),
-    _rule(r"""(/home/[^/\s"':]+/)(?!\.|<redacted>)[^\r\n]+""", r"\1"),
-    _rule(r"""(/home/)[^/\s"':<]+""", r"\1"),
+    _rule(rf"""({_HOME}[^/\s"':]+/)(?!{_OWN_FILES}|<redacted>)[^\r\n]+""", r"\1"),
+    _rule(rf"""({_HOME})[^/\s"':<]+""", r"\1"),
+    # The home of root.
+    _rule(r"""((?:(?<![\w.])/root|\broothome)/)(?!\.cache/|<redacted>)[^\r\n]+""", r"\1"),
     _rule(r"""([\\/]+users[\\/]+)[^\\/"<>|:*?\r\n\t]+""", r"\1"),
     _rule(r"\b(?:[0-9A-F]{2}[:-]){5}[0-9A-F]{2}\b"),
     _rule(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"),
@@ -97,7 +116,11 @@ _NAME_RULES = tuple(re.compile(pattern, flags) for pattern, flags in (
     # The host in a journal line.
     (r"\b[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d ([\w.-]+) [\w./@-]+(?:\[\d+\])?:", 0),
     (r"""(?<![\w.])(?:/run)?/media/([^/\s"'<>]+)/[^\s"']""", 0),
-    (r"""/home/([^/\s"':<>]+)""", 0),
+    (_HOME + r"""([^/\s"':<>]+)""", 0),
+    (_ACCOUNT_FILES + r"""([^/\s"':<>]+)""", 0),
+    # The Wi-Fi network of a profile file.
+    (r"system-connections/([^/\r\n]+?)\.nmconnection", 0),
+    (r"""(?:network-scripts/(?:ifcfg|keys)-|lib/iwd/)([^/\r\n]+?)(?:\.(?:psk|8021x|open))?(?=[\r\n]|$)""", 0),
     # Every account of the computer, as a move with --de-migrate prints them.
     ((r"""(?<![^\s:'"<>/])([^\s:'"<>/]+): (?:no [^\r\n:]*?config to stash|stashed \d+ path|"""
      r"""no previous [^\r\n:]*?stash|restored \d+ previously)"""), 0),
@@ -115,6 +138,20 @@ _UNIT = re.compile(r"\.(?:service|socket|target|timer|mount|device|slice|scope|p
 _GENERIC = frozenset({"root", "system", "public", "default", "localhost", "localhost-live", "unknown", "user",
                       "linux", "fedora", "ubuntu", "debian", "arch", "archlinux", "bazzite", "bluefin", "aurora",
                       "tunaos", REDACTED})
+
+# The same for the accounts of a list, which holds system ones too.
+_SYSTEM_ACCOUNTS = frozenset(
+    "adm audio avahi bin brlapi cdrom chrony clevis cockpit-ws colord daemon dbus dialout dip disk dnsmasq docker "
+    "flatpak floppy ftp games gdm geoclue gnome-initial-setup input kmem kvm libvirt lock lp mail man messagebus "
+    "nfsnobody nm-openconnect nm-openvpn nobody nogroup openvpn pipewire polkitd power qemu render rpc rpcuser "
+    "saslauth sddm shutdown sshd sssd sudo sync sys tape tcpdump tss tty usbmuxd users utempter utmp video wheel "
+    "wsdd".split())  # noqa: SIM905
+# The listings of the /var verification: file names of the person. The top
+# folder says enough.
+_VAR_LISTING = re.compile(
+    r"(path\(s\) (?:missing from the live /var|different (?:size|file type) \(informational\)):\r?\n)"
+    r"((?: {4}[^\n]*(?:\n|$))+)")
+_LISTED = re.compile(r"^( {4}(?:(?:home|lib|log|mnt|opt|roothome|spool|srv|usrlocal)/)?)(?!… and \d)[^\r\n]+", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -151,12 +188,18 @@ def scrub(text: str, names: Names, private: tuple[str, ...] = ()) -> str:
         known += [name, *(part for part in name.split() if len(part) > 2)]
     for rule in _NAME_RULES:
         known += rule.findall(text)
+    for listed in re.findall(_ACCOUNT_LIST + r"([^\r\n]+)", text):
+        known += [name for name in listed.split(", ")
+                  if name not in _SYSTEM_ACCOUNTS and not name.startswith(("_", "systemd-"))]
 
     # Before the rules, which would take the rest of the line with a path.
     # The second form is the inside of a shlex-quoted word.
-    exact = {form for value in private if len(value) > 3 for form in (value, value.replace("'", """'"'"'"""))}
+    # The third is how Python's own errors show a path.
+    exact = {form for value in private if len(value) > 3
+             for form in (value, value.replace("'", """'"'"'"""), repr(value)[1:-1])}
     for form in sorted(exact, key=len, reverse=True):
         text = text.replace(form, REDACTED)
+    text = _VAR_LISTING.sub(lambda m: m[1] + _LISTED.sub(lambda p: p[1] + REDACTED, m[2]), text)
     for rule, replacement in _RULES:
         text = rule.sub(replacement, text)
     text = _EMAIL.sub(lambda m: m[0] if _UNIT.search(m[0]) else REDACTED, text)
@@ -222,20 +265,6 @@ def _move_lines(flow: MigrateFlow) -> list[str]:
     return lines + _fields(("Error kind", flow.failure and flow.failure.value), ("Error", flow.error))
 
 
-def _private(flow: Flow) -> tuple[str, ...]:
-    """What the person chose: the request file, the file or the drive."""
-    source, destination = flow.source, flow.destination
-    values = []
-    if source is not None and source.request_path:
-        # The image's file name can come from the request file's name.
-        values += [source.request_path, os.path.basename(source.request_path), source.save_name]
-    if isinstance(destination, FileDestination):
-        values.append(destination.path)
-    elif isinstance(destination, DriveDestination):
-        values += destination.drive.id.split("|", 2)[2:]  # path|size|serial
-    return tuple(values)
-
-
 def report(mode: Mode, flow: Flow, migrate: MigrateFlow, log: list[str], names: Names | None = None,
            root: str = "/") -> str:
     """The scrubbed report of `mode`. log is what "Show details" shows."""
@@ -247,7 +276,8 @@ def report(mode: Mode, flow: Flow, migrate: MigrateFlow, log: list[str], names: 
     # A NUL would hide text from the rules and end the preview early.
     text = "\n".join(lines).replace("\x00", "")
     text = text.encode("utf-8", "replace").decode("utf-8")
-    return scrub(text, names or local_names(), _private(flow))
+    picked = tuple(value.encode("utf-8", "replace").decode("utf-8") for value in flow.picked)
+    return scrub(text, names or local_names(), picked)
 
 
 def save(file: Gio.File, text: str) -> None:
