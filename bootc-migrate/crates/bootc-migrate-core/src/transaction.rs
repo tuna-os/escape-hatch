@@ -156,7 +156,10 @@ pub fn commit(dry_run: bool) -> Result<()> {
                 anyhow::bail!("failed to set GRUB default");
             }
             // Drop GRUB2-side OSTree fallback artifacts too.
-            let _ = std::fs::remove_file("/boot/loader/entries/ostree-fallback-0.conf");
+            // An entry that stays must not lose the system it boots.
+            let entry = Path::new("/boot/loader/entries/ostree-fallback-0.conf");
+            crate::package_commit::remove_boot_entry(entry)
+                .with_context(|| format!("failed to remove {}", entry.display()))?;
             let _ = std::fs::remove_dir_all("/boot/ostree-fallback");
         }
         println!(
@@ -321,7 +324,8 @@ fn finalize_systemd_boot_commit(
                 fallback_entry.display()
             );
         } else {
-            std::fs::remove_file(&fallback_entry)
+            // Synced: off the disk before what it boots is deleted.
+            crate::package_commit::remove_boot_entry(&fallback_entry)
                 .with_context(|| format!("failed to remove {}", fallback_entry.display()))?;
             println!("Removed OSTree fallback BLS entry from ESP.");
         }
@@ -1239,5 +1243,36 @@ mod tests {
         );
         assert!(boot.join("loader").is_symlink());
         assert!(entries.join("custom-kernel.conf").exists());
+    }
+
+    #[test]
+    fn a_second_commit_finishes_a_stopped_cleanup() {
+        let temp = tempdir().unwrap();
+        let esp = temp.path().join("esp");
+        let entries = esp.join("loader/entries");
+        let fallback_dir = esp.join("EFI/Linux/ostree-fallback");
+        std::fs::create_dir_all(&entries).unwrap();
+        std::fs::create_dir_all(&fallback_dir).unwrap();
+        // Stopped after the entry was removed, with loader.conf cut short.
+        std::fs::write(esp.join("loader/loader.conf"), "def").unwrap();
+        finalize_systemd_boot_commit(&esp, &entries, "bootc_target", false).unwrap();
+        assert!(!fallback_dir.exists());
+        assert!(
+            std::fs::read_to_string(esp.join("loader/loader.conf"))
+                .unwrap()
+                .starts_with("default bootc_target\n")
+        );
+
+        // Stopped with the repo gone and the deployments half deleted.
+        let ostree = temp.path().join("ostree");
+        std::fs::create_dir_all(ostree.join("bootc/storage")).unwrap();
+        std::fs::create_dir_all(ostree.join("deploy/default")).unwrap();
+        remove_legacy_ostree_content(&ostree, "legacy", false).unwrap();
+        assert!(!has_legacy_ostree_content(&ostree).unwrap());
+        assert_eq!(
+            remove_legacy_ostree_content(&ostree, "legacy", false).unwrap(),
+            0
+        );
+        assert!(ostree.join("bootc/storage").is_dir());
     }
 }
