@@ -35,7 +35,7 @@ pub enum Devicetree {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Power {
-    /// On mains power, or no battery.
+    /// On external power (mains, USB or wireless), or no battery.
     Mains,
     /// On battery, at this percentage.
     Battery(u8),
@@ -43,10 +43,19 @@ pub enum Power {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct FsSize {
-    /// The least the root filesystem can hold.
+    /// The least the root filesystem can hold: its used space, or the share
+    /// of it that its used inodes need, whichever is larger.
     pub bytes: u64,
-    /// `bytes` comes from used space, not from `resize2fs -P`.
+    /// `bytes` comes from `statvfs`, not from `resize2fs -P`.
     pub estimate: bool,
+}
+
+/// What `statvfs` says about `/`.
+#[derive(Debug, Clone, Copy)]
+struct Space {
+    free_bytes: u64,
+    inodes: u64,
+    free_inodes: u64,
 }
 
 /// What the check knows about the computer.
@@ -63,7 +72,8 @@ pub struct Facts {
     /// The LUKS version is 2.
     pub luks2: Option<bool>,
     pub lvm: Option<bool>,
-    /// The LUKS mapping sits directly on a partition.
+    /// The root filesystem is on a LUKS mapping that sits directly on a
+    /// partition.
     pub plain_partition: Option<bool>,
     pub partition_bytes: Option<u64>,
     /// The size of the unlocked LUKS mapping.
@@ -220,17 +230,20 @@ pub fn assess(facts: Facts) -> Report {
     let plan = f
         .fs_size
         .and_then(|size| shrink_plan(size.bytes, HEADROOM_MIB));
-    need(
-        plan.map(|plan| {
-            f.partition_bytes
-                .is_none_or(|part| check_room(part / 512, plan.partition_sectors))
-        }),
-        "the space used on the root filesystem",
-        format!(
-            "not enough free space: shrinking the root must free at least {} MiB",
-            NEW_ESP_MIB + NEW_ROOT_MIN_MIB
-        ),
-    );
+    // Only a LUKS root is shrunk, and only its size is read.
+    if f.luks == Some(true) {
+        need(
+            plan.map(|plan| {
+                f.partition_bytes
+                    .is_none_or(|part| check_room(part / 512, plan.partition_sectors))
+            }),
+            "the space used on the root filesystem",
+            format!(
+                "not enough free space: shrinking the root must free at least {} MiB",
+                NEW_ESP_MIB + NEW_ROOT_MIN_MIB
+            ),
+        );
+    }
     let ready = no.is_empty();
     Report {
         decision: if ready {
@@ -290,7 +303,10 @@ impl Report {
                 "Smallest filesystem",
                 match f.fs_size {
                     Some(size) if size.estimate => {
-                        format!("{} (estimate from used space)", mib(Some(size.bytes)))
+                        format!(
+                            "{} (estimate from used space and inodes)",
+                            mib(Some(size.bytes))
+                        )
                     }
                     size => mib(size.map(|size| size.bytes)),
                 },
@@ -316,20 +332,24 @@ impl Report {
 /// Read the live system.
 pub fn gather() -> Facts {
     let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
-    let free = rustix::fs::statvfs("/")
-        .ok()
-        .and_then(|v| v.f_bfree.checked_mul(v.f_frsize));
+    let space = rustix::fs::statvfs("/").ok().and_then(|v| {
+        Some(Space {
+            free_bytes: v.f_bfree.checked_mul(v.f_frsize)?,
+            inodes: v.f_files,
+            free_inodes: v.f_ffree,
+        })
+    });
     let uname = rustix::system::uname();
     gather_at(
         Path::new("/"),
         &mountinfo,
         &uname.machine().to_string_lossy(),
-        free,
+        space,
     )
 }
 
-/// Read the system under `root`. `free_bytes` is the free space of `/`.
-fn gather_at(root: &Path, mountinfo: &str, arch: &str, free_bytes: Option<u64>) -> Facts {
+/// Read the system under `root`. `space` is that of `/`.
+fn gather_at(root: &Path, mountinfo: &str, arch: &str, space: Option<Space>) -> Facts {
     let sys = root.join("sys");
     let mut facts = Facts {
         arch: Some(arch.to_string()).filter(|a| !a.is_empty()),
@@ -354,14 +374,18 @@ fn gather_at(root: &Path, mountinfo: &str, arch: &str, free_bytes: Option<u64>) 
     if !mount.on_luks {
         return facts;
     }
-    facts.luks2 = read_trimmed(&device.join("dm/uuid")).map(|u| u.starts_with("CRYPT-LUKS2-"));
-    facts.mapping_bytes = sector_bytes(&device.join("size"));
-    // Used space, metadata included: `resize2fs -P` needs root, and what it
-    // says about a mounted filesystem is not reliable.
-    facts.fs_size = facts
-        .mapping_bytes
-        .zip(free_bytes)
-        .and_then(|(size, free)| size.checked_sub(free))
+    facts.luks2 = luks2(&sys, &device, 0);
+    // LVM or another layer can sit between the filesystem and LUKS.
+    let on_mapping = read_trimmed(&device.join("dm/uuid")).map(|u| u.starts_with("CRYPT-"));
+    let device_bytes = sector_bytes(&device.join("size"));
+    if on_mapping == Some(true) {
+        facts.mapping_bytes = device_bytes;
+    }
+    // `resize2fs -P` needs root, and what it says about a mounted filesystem
+    // is not reliable.
+    facts.fs_size = device_bytes
+        .zip(space)
+        .and_then(|(size, space)| smallest_size(size, space))
         .map(|bytes| FsSize {
             bytes,
             estimate: true,
@@ -374,7 +398,8 @@ fn gather_at(root: &Path, mountinfo: &str, arch: &str, free_bytes: Option<u64>) 
         facts.plain_partition = (!slaves.is_empty()).then_some(false);
         return facts;
     };
-    let plain = below.join("partition").exists() && !below.join("dm").exists();
+    let plain =
+        on_mapping == Some(true) && below.join("partition").exists() && !below.join("dm").exists();
     facts.plain_partition = Some(plain);
     if plain {
         facts.partition_bytes = sector_bytes(&below.join("size"));
@@ -390,6 +415,38 @@ fn gather_at(root: &Path, mountinfo: &str, arch: &str, free_bytes: Option<u64>) 
         });
     }
     facts
+}
+
+/// Whether the first dm-crypt layer at or under `device` is LUKS2.
+fn luks2(sys: &Path, device: &Path, depth: u8) -> Option<bool> {
+    if let Some(uuid) = read_trimmed(&device.join("dm/uuid"))
+        && uuid.starts_with("CRYPT-")
+    {
+        return Some(uuid.starts_with("CRYPT-LUKS2-"));
+    }
+    if depth > 8 {
+        return None;
+    }
+    std::fs::read_dir(device.join("slaves"))
+        .ok()?
+        .flatten()
+        .find_map(|slave| {
+            let majmin = read_trimmed(&slave.path().join("dev"))?;
+            luks2(sys, &sys.join("dev/block").join(majmin), depth + 1)
+        })
+}
+
+/// The used space of a filesystem on `size` bytes, metadata included. ext4 has
+/// a fixed number of inodes per block group, so the used inodes also set how
+/// many groups, and so what share of `size`, it must keep.
+fn smallest_size(size: u64, space: Space) -> Option<u64> {
+    let used = size.checked_sub(space.free_bytes)?;
+    let used_inodes = space.inodes.checked_sub(space.free_inodes)?;
+    // A filesystem with no fixed inodes (btrfs) reports zero of them.
+    let for_inodes = (u128::from(size) * u128::from(used_inodes))
+        .checked_div(u128::from(space.inodes))
+        .unwrap_or(0);
+    Some(used.max(u64::try_from(for_inodes).ok()?))
 }
 
 fn read_trimmed(path: &Path) -> Option<String> {
@@ -413,9 +470,28 @@ fn devicetree(model: &Path) -> Option<Devicetree> {
     }
 }
 
+fn read_number(path: &Path) -> Option<u64> {
+    read_trimmed(path)?.parse().ok()
+}
+
+/// `capacity`, which some drivers do not have (`qcom_battmgr` on the X13s in
+/// Linux 6.12), or else the energy or the charge as a share of the full value.
+fn battery_percent(dir: &Path) -> Option<u8> {
+    if let Some(percent) = read_number(&dir.join("capacity")) {
+        return u8::try_from(percent).ok();
+    }
+    ["energy", "charge"].into_iter().find_map(|kind| {
+        let now = read_number(&dir.join(format!("{kind}_now")))?;
+        let full = read_number(&dir.join(format!("{kind}_full")))?;
+        let percent = now.checked_mul(100)?.checked_div(full)?;
+        // A worn or new battery can hold more than its `full` value.
+        u8::try_from(percent.min(100)).ok()
+    })
+}
+
 /// From `/sys/class/power_supply`. No battery at all means mains.
 fn power(class: &Path) -> Option<Power> {
-    let mut mains_online = false;
+    let mut external = false;
     let mut mains_seen = false;
     let mut batteries: Vec<Option<u8>> = Vec::new();
     for entry in std::fs::read_dir(class).ok()? {
@@ -424,18 +500,23 @@ fn power(class: &Path) -> Option<Power> {
         if read_trimmed(&dir.join("scope")).as_deref() == Some("Device") {
             continue;
         }
+        // `online` is 1, or 2 for a programmable USB supply.
+        let online = || read_number(&dir.join("online")).is_some_and(|v| v > 0);
         match read_trimmed(&dir.join("type"))?.as_str() {
             "Mains" => {
                 mains_seen = true;
-                mains_online |= read_trimmed(&dir.join("online")).as_deref() == Some("1");
+                external |= online();
             }
+            // A charger on USB (`USB`, `USB_PD`, ...) or wireless. An unused
+            // port says nothing about whether the computer has mains.
+            kind if kind.starts_with("USB") || kind == "Wireless" => external |= online(),
             "Battery" if read_trimmed(&dir.join("present")).as_deref() != Some("0") => {
-                batteries.push(read_trimmed(&dir.join("capacity")).and_then(|c| c.parse().ok()));
+                batteries.push(battery_percent(&dir));
             }
             _ => {}
         }
     }
-    if mains_online || (batteries.is_empty() && !mains_seen) {
+    if external || (batteries.is_empty() && !mains_seen) {
         return Some(Power::Mains);
     }
     // The emptiest battery; an adapter that is off with no battery is unknown.
@@ -565,7 +646,7 @@ mod tests {
             ("fs size", |f| f.fs_size = None),
         ]);
         let r = assess(Facts::default());
-        assert!(r.refusals.len() >= 8, "{:?}", r.refusals);
+        assert_eq!(r.refusals.len(), 7, "{:?}", r.refusals);
     }
 
     fn write(root: &Path, path: &str, text: &str) {
@@ -612,7 +693,131 @@ mod tests {
     }
 
     fn read(root: &Path) -> Facts {
-        gather_at(root, MOUNTINFO, "aarch64", Some(90 * GIB))
+        gather_at(root, MOUNTINFO, "aarch64", Some(space(1000, 950)))
+    }
+
+    /// 90 GiB free.
+    fn space(inodes: u64, free_inodes: u64) -> Space {
+        Space {
+            free_bytes: 90 * GIB,
+            inodes,
+            free_inodes,
+        }
+    }
+
+    const SUPPLY: &str = "sys/class/power_supply";
+
+    #[test]
+    fn a_root_without_luks_has_one_refusal() {
+        let dir = fixture();
+        let dm = format!("sys/dev/block/{}", majmin("/dev/null"));
+        std::fs::remove_dir_all(dir.path().join(&dm)).unwrap();
+        write(dir.path(), &format!("{dm}/partition"), "3\n");
+        let r = assess(read(dir.path()));
+        assert_eq!(r.facts.luks, Some(false));
+        assert_eq!(r.refusals.len(), 1, "{:?}", r.refusals);
+    }
+
+    /// The root's device is a layer with `uuid` over an unlocked `crypt`.
+    fn stacked(uuid: &str, crypt: &str) -> Report {
+        let dir = fixture();
+        let root = dir.path();
+        let top = format!("sys/dev/block/{}", majmin("/dev/null"));
+        std::fs::remove_dir_all(root.join(&top)).unwrap();
+        write(root, &format!("{top}/dm/uuid"), uuid);
+        write(root, &format!("{top}/size"), "209715168\n");
+        write(root, &format!("{top}/slaves/dm-0/dev"), "253:0\n");
+        write(root, "sys/dev/block/253:0/dm/uuid", crypt);
+        write(root, "sys/dev/block/253:0/slaves/sda3/dev", "8:3\n");
+        assess(read(root))
+    }
+
+    #[test]
+    fn a_layer_above_luks_does_not_change_the_luks_version() {
+        for (uuid, lvm, refusals) in [("LVM-x", true, 2), ("mpath-x", false, 1)] {
+            let r = stacked(uuid, "CRYPT-LUKS2-x\n");
+            let f = &r.facts;
+            assert_eq!(
+                (f.luks, f.luks2, f.lvm, f.mapping_bytes),
+                (Some(true), Some(true), Some(lvm), None),
+                "{uuid}"
+            );
+            assert_eq!(r.refusals.len(), refusals, "{uuid}: {:?}", r.refusals);
+
+            let r = stacked(uuid, "CRYPT-LUKS1-x\n");
+            assert_eq!(r.facts.luks2, Some(false), "{uuid}");
+        }
+    }
+
+    #[test]
+    fn a_usb_or_wireless_charger_is_external_power() {
+        for (kind, online, want) in [
+            ("USB", "1", Power::Mains),
+            ("USB_PD", "1", Power::Mains),
+            // A programmable USB PD supply.
+            ("USB", "2", Power::Mains),
+            ("Wireless", "1", Power::Mains),
+            ("USB", "0", Power::Battery(80)),
+        ] {
+            let dir = fixture();
+            write(dir.path(), &format!("{SUPPLY}/other/type"), kind);
+            write(dir.path(), &format!("{SUPPLY}/other/online"), online);
+            assert_eq!(read(dir.path()).power, Some(want), "{kind} {online}");
+
+            write(dir.path(), &format!("{SUPPLY}/other/scope"), "Device\n");
+            assert_eq!(read(dir.path()).power, Some(Power::Battery(80)), "{kind}");
+        }
+        // A computer with no battery and an unused USB port is on mains.
+        let dir = fixture();
+        for name in ["ac", "bat"] {
+            std::fs::remove_dir_all(dir.path().join(SUPPLY).join(name)).unwrap();
+        }
+        write(dir.path(), &format!("{SUPPLY}/port/type"), "USB\n");
+        write(dir.path(), &format!("{SUPPLY}/port/online"), "0\n");
+        assert_eq!(read(dir.path()).power, Some(Power::Mains));
+    }
+
+    #[test]
+    fn a_battery_without_capacity_gives_its_level_from_energy_or_charge() {
+        type Files = &'static [(&'static str, &'static str)];
+        let cases: [(Files, Option<Power>); 5] = [
+            (
+                &[("energy_now", "30"), ("energy_full", "40")],
+                Some(Power::Battery(75)),
+            ),
+            (
+                &[("charge_now", "1"), ("charge_full", "4")],
+                Some(Power::Battery(25)),
+            ),
+            (
+                &[
+                    ("energy_now", "1"),
+                    ("energy_full", "0"),
+                    ("charge_now", "41"),
+                    ("charge_full", "40"),
+                ],
+                Some(Power::Battery(100)),
+            ),
+            (&[("energy_now", "1"), ("energy_full", "0")], None),
+            (&[("charge_now", "1")], None),
+        ];
+        for (files, want) in cases {
+            let dir = fixture();
+            let bat = format!("{SUPPLY}/bat");
+            std::fs::remove_file(dir.path().join(&bat).join("capacity")).unwrap();
+            for (name, value) in files {
+                write(dir.path(), &format!("{bat}/{name}"), value);
+            }
+            assert_eq!(read(dir.path()).power, want, "{files:?}");
+        }
+    }
+
+    #[test]
+    fn used_inodes_limit_how_far_the_root_shrinks() {
+        let dir = fixture();
+        let facts = gather_at(dir.path(), MOUNTINFO, "aarch64", Some(space(1000, 400)));
+        let mapping = 100 * GIB - 16 * MIB;
+        assert_eq!(facts.fs_size.unwrap().bytes, mapping * 600 / 1000);
     }
 
     #[test]
@@ -649,7 +854,7 @@ mod tests {
             (None, None, None, None)
         );
 
-        let f = gather_at(root, "", "aarch64", Some(1));
+        let f = gather_at(root, "", "aarch64", Some(space(1, 1)));
         assert_eq!(
             (
                 f.root_fs,

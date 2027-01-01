@@ -36,8 +36,12 @@ The old system stays complete until step 5. Its root becomes smaller.
 
 UEFI, GPT and ext4 on LUKS2 on a plain partition, without LVM, on x86_64 or
 aarch64. It needs mains power or 50% battery, and a shrink that frees 8704 MiB.
-It refuses a fact that it cannot read. The smallest filesystem size is an
-estimate from used space.
+A charger on USB or wireless counts as mains power. It refuses a fact that it
+cannot read.
+
+The smallest filesystem size is an estimate: the used space, or the share of the
+root that the used inodes need, whichever is larger. It is not compared with
+`resize2fs` yet, so step 3 must ask `resize2fs -P` before it shrinks.
 
 ## Open questions
 
