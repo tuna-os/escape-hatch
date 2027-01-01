@@ -41,8 +41,8 @@ It changes no ESP and no firmware entry.
   runtime check (`%SystemDrive%/…/cversions.2.db` was in the runtime folder).
   Run `53101491067` passed that check and stopped in the helper: the image has
   no `ntfs3` module and no `ntfs-3g`. The helper now adds its own `ntfs-3g`;
-  unproven until a run. Step A needed a `passed` export, which run `53171617429` gave; Step A is in the
-  fixture and not run.
+  unproven until a run. Step A needed a `passed` export, which run `53171617429` gave. Run
+  `53198823022` then passed Step A (below).
 - Nothing puts `native-entry.conf`, the kernel or the native initramfs on the ESP.
 - No decision for the Secure Boot chain of the installed kernel on this path.
 - No preflight of the ESP space, BitLocker, Fast Startup or the volume state for
@@ -127,10 +127,40 @@ start.
    `present`), `native_disk_detail`, `marker_native_disk`,
    `native_disk_elapsed_seconds`, `native_disk_pictures` and
    `native_disk_shutdown`; the serial log and pictures are in the artifact as
-   `*-native-boot-*`. It is **not run** until a run of this change. **Step A is
-   not a direct start**: no ESP, firmware entry, Secure Boot or BCD is involved,
-   and nothing of the runner is written beyond the temporary VHD. Unproven: that
-   QEMU's VHD reader and the sparse copy behave as expected.
+   `*-native-boot-*`. **Step A is not a direct start**: no ESP, firmware entry,
+   Secure Boot or BCD is involved, and nothing of the runner is written beyond
+   the temporary VHD. Run `53198823022` ran it (next section): it passed, so the
+   VHD from DiskPart, QEMU's `vpc` reader and the sparse copy worked for this
+   image.
+
+Run `53198823022` (head `b23c56aa`; `windows-vm-runtime / windows-prepare`
+green), read from its receipt, logs and pictures, on the same `yellowfin` digest
+`c979412420c8…` and the same CPU and accelerator as above:
+
+| Field | Value |
+|---|---|
+| `outcome` (preparation) | `passed`, 546 seconds |
+| `marker_first_boot`, `marker_second_boot` | `written`, `present` (both boots ended with a clean shutdown) |
+| `window_outcome`, `window_detail` | `opened`, `gdkWindowToplevel, 1296x839` |
+| `export_outcome`, `export_detail` | `passed`, empty |
+| `native_disk_outcome`, `native_disk_detail` | `passed`, empty |
+| `marker_native_disk` | `present` |
+| `native_disk_elapsed_seconds`, `native_disk_shutdown` | 145, `clean` |
+
+No code change followed from this run. The second-boot and window-boot pictures
+show the GNOME overview again. The two native-boot pictures show only the
+SeaBIOS line "Booting from ROM..." on a black screen, so they do not show the
+desktop. The evidence for Step A is the serial log: the native initramfs found
+the host NTFS on `/dev/vda1`, mounted it with `ntfs-3g` (`ntfs3` unknown to that
+kernel), attached `root.disk` as `/dev/loop0`, confirmed the root UUID, booted to
+`TUNAOS_DESKTOP_CONTRACT_OK` with `WOOTC_MARKER=present`, unmounted the host NTFS
+and powered off. It is not a direct start, and the direct start (Step B and the
+ESP work) is **not run**.
+
+The job's wall-clock time is not in the artifact, so it is not recorded. The
+receipt's timers add up to about 30 minutes (546 + 600 + 300 + 180 + 145 s),
+without the export and the VHD copy; the limit is 165 minutes. Unproven: that
+the whole job stays inside it.
 
 The job's `go test` limit is 140m and its `timeout-minutes` is 165, for the 20
 minutes of the export and up to 20 more for Step A.
