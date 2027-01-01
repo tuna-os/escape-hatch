@@ -9,6 +9,11 @@ Version 1 only checks a file and shows the plan. It cannot start a move.
   [unattended fleet](../../catalog/tests/fixtures/bootstrap/unattended-fleet.json),
   [PXE-delivered](../../catalog/tests/fixtures/bootstrap/pxe-delivered.json)
 
+No move from these files is proven, because version 1 cannot start one.
+Two of them, side-by-side keep and unattended fleet, use `switch-keep`, which is
+unproven (see [the modes](#fields)).
+The unattended fleet example does not run unattended yet.
+
 PXE and HTTP Boot delivery do not exist yet.
 The PXE-delivered example shows only the file.
 It names a custom image that does not exist. Use your own image and repository.
@@ -32,7 +37,7 @@ Group Policy limits win over the file.
 | `schemaVersion` | Required. `1`. |
 | `image` | Required. A catalog ID, a listing or an image reference. See [Image rules](#image-rules). |
 | `signedBy` | `owner/name[@branch]`, the GitHub repository that must sign the image. `assess` shows it and does not check the signature. |
-| `mode` | Required. `try`, `switch-keep` or `switch-replace`. This release cannot do `switch-replace`. |
+| `mode` | Required. `try`, `switch-keep` or `switch-replace`. `switch-keep` is unproven: no VM run has shown that Linux becomes the default. A config file cannot use `switch-replace` in this release. |
 | `interaction` | `confirm-each` (default), `confirm-once` or `unattended`. Nothing acts on it yet. |
 | `backup` | `recommended` (default) or `required`. Nothing acts on it yet. |
 | `diskSizeGB` | 20 to 2048. Without it, the engine uses its default. |
@@ -45,8 +50,10 @@ A default applies only when the key is absent.
 The modes:
 
 - `try`: Linux starts one time. The next restart returns to Windows.
-- `switch-keep`: Linux is the default, and Windows stays on the computer.
-- `switch-replace`: Linux is the default, and Windows is removed.
+- `switch-keep`: Linux is to be the default, and Windows stays on the computer.
+  Unproven (unit tests only): no VM run has shown that Linux becomes the default.
+- `switch-replace`: Linux is to be the default, and Windows is to be removed.
+  `assess --config` refuses this mode.
 
 ## Image rules
 
