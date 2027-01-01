@@ -51,7 +51,7 @@ final class MoveWelcomeTests: XCTestCase {
         }
         for code in MoveNote.allCases {
             let step = MoveCopy.step(code)
-            let note = MoveCopy.note(code)
+            let note = MoveCopy.note(code, generation: .unknown)
             XCTAssertTrue((step == nil) != (note == nil), "\(code.rawValue) must be one step or one note")
             XCTAssertFalse((step ?? note ?? "").isEmpty, code.rawValue)
         }
@@ -73,6 +73,43 @@ final class MoveWelcomeTests: XCTestCase {
         let refused = MoveEligibility.evaluate(Self.generations[3].profile, driveMode: false)
         XCTAssertFalse(refused.isEligible)
         XCTAssertNil(seen[MoveCopy.headline(refused)])
+    }
+
+    /// No install engine exists for Intel Macs, so an eligible one stops here.
+    func testAnEligibleIntelMacCannotContinue() {
+        for (index, canContinue) in [(0, false), (1, false), (2, true), (4, false)] {
+            let (name, profile) = Self.generations[index]
+            let eligibility = MoveEligibility.evaluate(profile, driveMode: true)
+            XCTAssertTrue(eligibility.isEligible, name)
+            XCTAssertEqual(eligibility.canContinue, canContinue, name)
+        }
+        let refused = MoveEligibility.evaluate(Self.generations[3].profile, driveMode: true)
+        XCTAssertFalse(refused.canContinue)
+    }
+
+    /// A Mac that can't continue shows no note about the move itself.
+    func testNotesAboutTheMoveNeedAMacThatCanContinue() {
+        let refusedM3 = Self.profile(arch: "arm64", model: "Mac15,3", brand: "Apple M3", bridge: .none,
+                                     fileVault: true, snapshots: 2)
+        let movingM1 = Self.profile(arch: "arm64", model: "MacBookAir10,1", brand: "Apple M1", bridge: .none,
+                                    fileVault: true, snapshots: 2)
+        let expected: [(String, MacProfile, [MoveNote])] = [
+            ("intel-no-t2", Self.generations[0].profile, [.broadcomWifi]),
+            ("intel-t2", Self.generations[1].profile, [.broadcomWifi]),
+            ("virtual", Self.generations[4].profile, [.virtualDriveMode]),
+            ("m3-refused", refusedM3, []),
+            ("m1", movingM1, [.fileVaultOn, .localSnapshots]),
+        ]
+        for (name, profile, notes) in expected {
+            XCTAssertEqual(MoveEligibility.evaluate(profile, driveMode: true).shownNotes, notes, name)
+        }
+    }
+
+    /// A T2 Mac needs firmware, not the driver that an older Intel Mac can need.
+    func testTheWifiNoteDiffersOnAT2Mac() {
+        let t2 = MoveCopy.note(.broadcomWifi, generation: .intelT2)
+        XCTAssertFalse((t2 ?? "").isEmpty)
+        XCTAssertNotEqual(t2, MoveCopy.note(.broadcomWifi, generation: .intelNoT2))
     }
 
     // ── Drive mode is the only way in ─────────────────────────────────────

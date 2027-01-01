@@ -45,6 +45,7 @@ has the newest set from `main`.
 | `tunaos_media_writer/modes.py` | the start page's choice: write or migrate |
 | `tunaos_media_writer/migrate.py` | the migrate flow as a pure state machine, catalog offers, `bootc status`/`scan`/`--plan` parsers |
 | `tunaos_media_writer/help_request.py` | the "Get Help" draft of a failed move and the link to the GitHub issue form |
+| `tunaos_media_writer/funnel.py` | the opt-in counts of the steps that people reach ([`../docs/funnel.md`](../docs/funnel.md)) |
 | `tunaos_media_writer/host.py` | host command lines: `flatpak-spawn --host`, `pkexec`, the bundled `bootc-rebase` path |
 | `tunaos_media_writer/diagnostics.py` | the scrubbed diagnostic report that the person previews and saves |
 | `tunaos_media_writer/policy.py` | reads an organization's settings from the root-owned `/etc/tunaos-media-writer/policy.json` on the host ([`docs/managed-preferences.md`](docs/managed-preferences.md)) |
@@ -167,6 +168,12 @@ Beside the report, say:
 - what you wanted to do, and what happened instead;
 - the computer model, and for a USB stick its make and size;
 - whether the failure repeats.
+
+## Step counts
+
+The app asks at the first start whether it may count the steps that the person
+reaches. It is off until they say yes, and a switch on the start page turns it
+off again. [`../docs/funnel.md`](../docs/funnel.md) lists what is sent.
 
 ## Get Help
 

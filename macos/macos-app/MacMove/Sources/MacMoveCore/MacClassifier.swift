@@ -123,8 +123,8 @@ public enum MoveRefusal: String, Codable, Equatable, CaseIterable {
 public enum MoveNote: String, Codable, Equatable, CaseIterable {
     /// A Broadcom Wi-Fi chip: some images need the closed `wl` driver (D12).
     case broadcomWifi = "broadcom-wifi"
-    /// FileVault is on: LUKS for the Linux root is on by default, and the
-    /// moving box is not encrypted (D10).
+    /// FileVault is on: the installer can't encrypt the new system (LUKS is
+    /// planned, not built), and the moving box is not encrypted (D10).
     case fileVaultOn = "filevault-on"
     /// Intel T2: the Startup Security Utility step in macOS Recovery.
     case t2SecurityStep = "t2-security-step"
