@@ -58,6 +58,20 @@ final class MacCompatibilityTests: XCTestCase {
         XCTAssertEqual(result.alternatives, [.writeForAnotherComputer, .keepMacOS])
     }
 
+    func testAChipThatCouldNotBeReadIsNotCalledUnsupported() throws {
+        var profile = try Fixtures.profile("apple-m1-macbookair10-1")
+        profile.hardware.cpuBrand = nil
+        let result = MacCompatibility.evaluate(profile, modelListed: true)
+        XCTAssertEqual(result.beside, .init(.noGo, reasons: [.move(.chipUnknown)]))
+    }
+
+    func testAModelThatCouldNotBeReadIsNotCalledUnlisted() throws {
+        var profile = try Fixtures.profile("apple-m1-macbookair10-1")
+        profile.hardware.model = ""
+        let result = MacCompatibility.evaluate(profile, modelListed: false)
+        XCTAssertEqual(result.beside, .init(.noGo, reasons: [.modelUnknown]))
+    }
+
     func testAppleM3AndM4HaveNoRoute() throws {
         for (name, refusal, gpu) in [("apple-m3-mac15-3", MoveRefusal.chipNotYet, MacCompatibility.HardwareSupport.unfinished),
                                      ("apple-m4-mac16-1", .chipUnsupported, .notTested)] {

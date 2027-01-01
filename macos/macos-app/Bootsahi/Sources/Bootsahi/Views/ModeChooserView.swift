@@ -79,17 +79,10 @@ struct InstallCheckView: View {
         case (_, .unsupported(_, let reason)):
             // The reason alone: a model identifier such as "Mac15,3" means
             // nothing to the person reading it.
-            unavailable(Self.subtitle(gateReason: reason, check: check))
+            unavailable(reason)
         case (.unsupportedHardware, .supported):
             unavailable(nil)
         }
-    }
-
-    /// The hardware gate's reason, over the check of a refused Mac. nil when
-    /// the check could not tell what kind of Mac this is: the gate must not
-    /// then say that this Mac is not a supported one.
-    static func subtitle(gateReason: String, check: MacCompatibility?) -> String? {
-        check?.beside.reasons.contains(.move(.generationUnknown)) == true ? nil : gateReason
     }
 
     private func unavailable(_ reason: String?) -> some View {

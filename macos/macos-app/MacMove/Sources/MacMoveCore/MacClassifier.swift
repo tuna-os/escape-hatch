@@ -96,8 +96,10 @@ public enum MoveRefusal: String, Codable, Equatable, CaseIterable {
     case generationUnknown = "generation-unknown"
     /// Apple silicon M3: Asahi support is initial work only.
     case chipNotYet = "chip-not-yet"
-    /// Apple silicon M4 or later, or a chip this code does not know.
+    /// Apple silicon M4 or later.
     case chipUnsupported = "chip-unsupported"
+    /// Apple silicon, and the chip could not be read from the brand string.
+    case chipUnknown = "chip-unknown"
     /// Asahi needs macOS 13.5 or later on Apple silicon.
     case macOSTooOld = "macos-too-old"
     case bootDiskNotAPFS = "boot-disk-not-apfs"
@@ -162,7 +164,8 @@ public struct MoveEligibility: Codable, Equatable {
             switch macClass.chip ?? .unknown {
             case .m1, .m2: break
             case .m3: refusals.append(.chipNotYet)
-            case .m4OrLater, .unknown: refusals.append(.chipUnsupported)
+            case .m4OrLater: refusals.append(.chipUnsupported)
+            case .unknown: refusals.append(.chipUnknown)
             }
             if !versionAtLeast(profile.os.productVersion, appleSiliconMinimumMacOS) {
                 refusals.append(.macOSTooOld)

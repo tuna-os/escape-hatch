@@ -51,6 +51,8 @@ enum MoveCopy {
             return String(localized: "Linux on the M3 chip is not ready yet.")
         case .chipUnsupported:
             return String(localized: "Linux does not support this chip yet.")
+        case .chipUnknown:
+            return String(localized: "The app can't tell which chip this Mac has.")
         case .macOSTooOld:
             return String(localized: "Update macOS to version 13.5 or later first.")
         case .bootDiskNotAPFS:
