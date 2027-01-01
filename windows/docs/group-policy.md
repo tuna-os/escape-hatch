@@ -85,6 +85,7 @@ A branded single-file build, such as `Bazzite-Installer.exe`, takes the same com
 `assess [--image ID|LISTING|REF] [--json]` checks if this PC can move now.
 It only reads; it never writes, arms or restarts anything.
 Without `--image`, it uses the `ManagedInstall` image, then `DefaultImage`.
+`assess --config FILE` checks a [bootstrap config](bootstrap-config.md) file and shows its plan.
 
 With `--json`, it writes one JSON object to standard output:
 

@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "image": "ghcr.io/tuna-os/bonito:gnome",
+  "mode": "switch-replace",
+  "interaction": "confirm-each",
+  "backup": "recommended",
+  "account": {"username": "alice", "hostname": "alice-pc"}
+}
