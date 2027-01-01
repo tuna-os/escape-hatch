@@ -36,6 +36,7 @@ from .policy import Policy
 from .rules import CATALOG_PATH, Rules
 
 CONFIRM_WORD = "migrate"
+PREFLIGHT_FILE = "preflight.json"  # beside the state file
 
 # The "linux-keep" column of docs/data-contract.json (tests/test_migrate.py
 # fails when they differ). Its evidence covers one case only: see keep_proven.
@@ -730,6 +731,67 @@ def last_line(lines: list[str]) -> str:
 
 
 # -- the flow --------------------------------------------------------
+def _check(check_id: str, status: str, reason: str = "", action: str = "stop", text: str = "", **extra) -> dict:
+    check: dict = {"id": check_id, "status": status}
+    if reason:
+        check["reason"] = reason
+    if status in ("block", "unknown"):
+        check["alternative"] = {"action": action, "text": text or strings.PREFLIGHT_STOP}
+    return {**check, **extra}
+
+
+def preflight_result(report: HostReport | None, scan: ScanResult | None, gpu_warning: str,
+                     accepted_hardware: bool, backup: dict, summary: dict) -> dict:
+    """The preflight result (catalog/schema/preflight.v1.schema.json, docs/adr/0003)
+    from what this app holds. A check that the app cannot read is `unknown`, never
+    a pass. Report only: nothing in the app follows the verdict yet."""
+    unread = strings.PREFLIGHT_UNREAD
+    checks = []
+    # The report has no free-space figure, so esp-space stays unknown; its
+    # refusals are about the host and belong to system-state.
+    checks.append(_check("esp-space", "unknown", strings.PREFLIGHT_NO_REPORT if report is None
+                         else strings.PREFLIGHT_ESP_NOT_MEASURED))
+    if report is None:
+        checks.append(_check("encryption", "unknown", strings.PREFLIGHT_NO_REPORT))
+        checks.append(_check("system-state", "unknown", strings.PREFLIGHT_NO_REPORT))
+    else:
+        if report.luks is None:
+            checks.append(_check("encryption", "unknown", strings.PREFLIGHT_NO_REPORT))
+        elif report.luks:
+            checks.append(_check("encryption", "warn", strings.PREFLIGHT_ENCRYPTED))
+        else:
+            checks.append(_check("encryption", "pass"))
+        if report.decision == "refused" or report.refusals:
+            checks.append(_check("system-state", "block", "\n".join(report.refusals) or report.decision,
+                                 "usb-try", strings.PREFLIGHT_USB_TRY))
+        elif report.decision == "warning":
+            checks.append(_check("system-state", "warn", "\n".join(report.warnings) or report.decision))
+        elif report.decision == "ready" and report.host != "unknown":
+            checks.append(_check("system-state", "pass"))
+        else:
+            checks.append(_check("system-state", "unknown", strings.PREFLIGHT_NO_REPORT))
+    for check_id in ("disk-space", "secure-boot", "architecture", "ram", "network"):
+        checks.append(_check(check_id, "unknown", unread))
+    # A blocking hardware finding is not typed as Wi-Fi or GPU, so it holds both.
+    if scan is None or scan.compatible is None:
+        for check_id in ("wifi", "gpu"):
+            checks.append(_check(check_id, "unknown", strings.PREFLIGHT_SCAN_MISSING, acknowledged=False))
+    elif scan.hardware:
+        for check_id in ("wifi", "gpu"):
+            checks.append(_check(check_id, "unknown", "\n".join(scan.hardware), acknowledged=accepted_hardware))
+    else:
+        checks.append(_check("wifi", "pass"))
+        checks.append(_check("gpu", "warn", gpu_warning) if gpu_warning else _check("gpu", "pass"))
+
+    def open_check(check: dict) -> bool:
+        return check["status"] == "block" or (
+            check["status"] == "unknown" and not (check["id"] in ("wifi", "gpu") and check.get("acknowledged")))
+
+    blocked = any(open_check(check) for check in checks) or backup["state"] == BackupState.NOT_ANSWERED.value
+    return {"schemaVersion": 1, "platform": "linux", "checks": checks, "backup": backup, "summary": summary,
+            "verdict": "blocked" if blocked else "ready"}
+
+
 class MigrateFlow:
     def __init__(self, rules: Rules | None = None, state_path: str | None = None,
                  boot_id: str | None = None) -> None:
@@ -1274,6 +1336,28 @@ class MigrateFlow:
                     self.effective_image_ref(self.selected)}
         return typed in {word.casefold() for word in accepted}
 
+    def preflight_result(self) -> dict:
+        """What this app knows of the computer, the backup answer and the move,
+        as the preflight result. The move does not depend on it."""
+        name = self.selected.title if self.selected else ""
+        steps = self.summary
+        summary = {"willChange": [steps[2].format(name=name)], "kept": [steps[0], steps[1]],
+                   "goBack": [self.way_back], "powerLoss": strings.POWER_LOSS_BODY}
+        return preflight_result(self.preflight, self.scan, self.gpu_warning(self.selected) if self.selected else "",
+                                self.accept_hardware, self.backup(), summary)
+
+    def _write_preflight_result(self) -> None:
+        """Beside the state file. A failure is logged and stops nothing."""
+        if self._state_path is None:
+            return
+        path = os.path.join(os.path.dirname(self._state_path), PREFLIGHT_FILE)
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(self.preflight_result(), fh, indent=2)
+        except (OSError, ValueError, TypeError, KeyError, IndexError) as error:
+            self.log.append(f"Could not write the preflight result: {error}")
+
     def start(self, confirmation: str) -> bool:
         """False: the organization does not allow the move."""
         self._require(MigrateStep.CONFIRM)
@@ -1286,6 +1370,7 @@ class MigrateFlow:
         if not self.backup_answered:
             raise InvalidTransition("the backup question is not answered")
         self.log = []
+        self._write_preflight_result()
         self.run_stage = 0
         self.scan_percent = None
         self.error = ""
