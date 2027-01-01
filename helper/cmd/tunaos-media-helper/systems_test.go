@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -69,5 +70,42 @@ func TestSystems(t *testing.T) {
 		if e := last(evs); code != protocol.ExitFailure || e["kind"] != "signature" || len(evs) != 1 {
 			t.Errorf("%q: %d %v", args, code, evs)
 		}
+	}
+}
+
+func TestListings(t *testing.T) {
+	ca, _, _ := fakeCustomRegistry(t)
+	digest := "sha256:" + hex.EncodeToString(make([]byte, 32))
+	cat := bootablestest.Catalog(t, bootablestest.Entry("ublue-os", "bazzite", "ghcr.io/ublue-os/bazzite", "stable", digest,
+		map[string]any{"keyless": "ublue-os/bazzite"}))
+	site := bootablestest.NewSite(t, cat, bootablestest.Sign(t, ca, bootablestest.PublishCert(), cat))
+	saved := bootablesFetcher
+	bootablesFetcher = func() bootables.Fetcher { return site.Fetcher("tunaos-media-helper/test") }
+	defer func() { bootablesFetcher = saved }()
+
+	code, evs := call(t, "listings")
+	if items, _ := last(evs)["listings"].([]any); code != 0 || len(items) != 1 || items[0].(map[string]any)["listing"] != "ublue-os/bazzite" {
+		t.Fatalf("listings: %d %v", code, evs)
+	}
+	// A listing with only an ARM build needs --all-platforms.
+	arm := bootablestest.Entry("razorfin", "arm", "ghcr.io/razorfin/arm", "stable", digest,
+		map[string]any{"keyless": "razorfin/arm"})
+	arm["architectures"] = []string{"arm64"}
+	both := bootablestest.Catalog(t, arm)
+	site.Catalog, site.Bundle = both, bootablestest.Sign(t, ca, bootablestest.PublishCert(), both)
+	code, evs = call(t, "listings")
+	if items, _ := last(evs)["listings"].([]any); code != 0 || len(items) != 0 {
+		t.Errorf("ARM only, no flag: %d %v", code, evs)
+	}
+	code, evs = call(t, "listings", "--all-platforms")
+	items, _ := last(evs)["listings"].([]any)
+	if code != 0 || len(items) != 1 || fmt.Sprint(items[0].(map[string]any)["architectures"]) != "[arm64]" {
+		t.Errorf("ARM only, --all-platforms: %d %v", code, evs)
+	}
+	// A catalog that Bootables did not sign: nothing from it is used.
+	site.Catalog = append(cat, ' ')
+	code, evs = call(t, "listings")
+	if e := last(evs); code != protocol.ExitFailure || e["kind"] != "signature" || len(evs) != 1 {
+		t.Errorf("unsigned: %d %v", code, evs)
 	}
 }

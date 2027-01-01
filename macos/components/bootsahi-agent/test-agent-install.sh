@@ -30,8 +30,20 @@
 # This is destructive by design, but only to a loop file in a temp dir. It
 # refuses to run against anything that is not a loop device.
 #
-# Needs root, losetup, sgdisk, podman, and a real fisherman binary.
+# BOOTSAHI_INSTALL_BACKEND selects the install path, as for the agent. With
+# "bootc" (docs/adr/0001) no fisherman is used, the config also creates a user,
+# and a missing tool fails the run instead of skipping it.
+#
+# FILESYSTEM is the one that the config asks for on the target: ext4 (default)
+# or btrfs.
+#
+# A missing prerequisite is a SKIP on a developer's machine. With CI set it
+# fails the run on both paths: a skip there is a green step with no install.
+#
+# Needs root, losetup, sgdisk, podman, and a real fisherman binary (fisherman
+# path) or skopeo, useradd and chpasswd (bootc path).
 # Usage: sudo FISHERMAN_BIN=/path/to/fisherman ./test-agent-install.sh
+#        sudo BOOTSAHI_INSTALL_BACKEND=bootc ./test-agent-install.sh
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -46,31 +58,58 @@ AGENT="$HERE/bootsahi-agent.sh"
 TARGET_IMAGE="${TARGET_IMAGE:-ghcr.io/tuna-os/bonito:gnome-asahi}"
 DISK_SIZE="${DISK_SIZE:-14G}"
 
+BACKEND="${BOOTSAHI_INSTALL_BACKEND:-fisherman}"
+FILESYSTEM="${FILESYSTEM:-ext4}"
+case "$FILESYSTEM" in
+	ext4 | btrfs) ;;
+	*) echo "FAIL: unknown FILESYSTEM '$FILESYSTEM' (use ext4 or btrfs)"; exit 1 ;;
+esac
+tools="sgdisk blkid losetup jq podman mkfs.ext4 mkfs.vfat mkfs.$FILESYSTEM"
+case "$BACKEND" in
+	fisherman)
+		missing_rc=0 missing="SKIP"
+		[ -z "${CI:-}" ] || missing_rc=1 missing="FAIL"
+		;;
+	bootc)
+		missing_rc=1 missing="FAIL"
+		tools="$tools skopeo useradd chpasswd"
+		;;
+	*) echo "FAIL: unknown BOOTSAHI_INSTALL_BACKEND '$BACKEND'"; exit 1 ;;
+esac
+
 if [ "$(id -u)" -ne 0 ]; then
-	echo "SKIP: needs root for losetup + bootc install (run: sudo $0)"
-	exit 0
+	echo "$missing: needs root for losetup + bootc install (run: sudo $0)"
+	exit "$missing_rc"
 fi
-for t in sgdisk blkid losetup jq podman mkfs.ext4 mkfs.vfat; do
-	command -v "$t" >/dev/null || { echo "SKIP: $t not installed"; exit 0; }
+for t in $tools; do
+	command -v "$t" >/dev/null || { echo "$missing: $t not installed"; exit "$missing_rc"; }
 done
 
-FISHERMAN_BIN="${FISHERMAN_BIN:-$(command -v fisherman 2>/dev/null || true)}"
-if [ -z "$FISHERMAN_BIN" ] || [ ! -x "$FISHERMAN_BIN" ]; then
+if [ "$BACKEND" = "bootc" ]; then
+	# A path that does not exist: any use of fisherman fails the install.
+	FISHERMAN_BIN=/nonexistent/fisherman
+	if command -v fisherman >/dev/null; then
+		echo "FAIL: a fisherman is on PATH, so this run cannot prove the bootc path does without it"
+		exit 1
+	fi
+elif FISHERMAN_BIN="${FISHERMAN_BIN:-$(command -v fisherman 2>/dev/null || true)}" &&
+	{ [ -z "$FISHERMAN_BIN" ] || [ ! -x "$FISHERMAN_BIN" ]; }; then
 	# Loud, not silent. This is the only test in the tree that can observe what
 	# an install does to a disk; skipping it quietly would let the suite report
 	# green while the single most expensive question stays unasked.
-	echo "SKIP: no fisherman binary."
+	echo "$missing: no fisherman binary."
 	echo "      This is the ONLY test that runs a real install, so its absence means"
 	echo "      consumer semantics are unverified — the ESP-preservation and"
 	echo "      neighbour-preservation guarantees are assertions, not observations."
 	echo "      Set FISHERMAN_BIN=/path/to/fisherman to enable."
-	exit 0
+	exit "$missing_rc"
 fi
 
 # An install by another fisherman than the image ships observes the wrong
 # consumer. The macos-selftest.yml build step and bootstrap-image/fisherman.rev are
 # separate edits, so check, don't trust.
-if ! "$HERE/../../scripts/fisherman-rev.sh" --check "$FISHERMAN_BIN"; then
+if [ "$BACKEND" = "fisherman" ] &&
+	! "$HERE/../../scripts/fisherman-rev.sh" --check "$FISHERMAN_BIN"; then
 	echo "FAIL: $FISHERMAN_BIN is not the revision in bootstrap-image/fisherman.rev."
 	echo "      Build fisherman at \$(./scripts/fisherman-rev.sh) and point FISHERMAN_BIN at it."
 	exit 1
@@ -114,7 +153,9 @@ check() { # description expected actual
 }
 
 echo "==> target image: $TARGET_IMAGE"
-echo "    fisherman:    $("$FISHERMAN_BIN" version 2>/dev/null | head -1)"
+echo "    backend:      $BACKEND"
+echo "    filesystem:   $FILESYSTEM"
+[ "$BACKEND" = "bootc" ] || echo "    fisherman:    $("$FISHERMAN_BIN" version 2>/dev/null | head -1)"
 
 # ── A disk shaped like a Mac mid-install ────────────────────────────────────
 # ESP + a stand-in for the user's macOS data + the bootstrap we are running
@@ -194,7 +235,7 @@ cat >"$WORK/install-config.json" <<EOF
   "targetImgref": "$TARGET_IMAGE",
   "rootPartition": "/dev/null",
   "espPartition": "/dev/zero",
-  "filesystem": "ext4",
+  "filesystem": "$FILESYSTEM",
   "hostname": "install-selftest",
   "encryption": {"type": "none"}
 }
@@ -209,11 +250,24 @@ cat >"$WORK/stub_info.json" <<EOF
  ]}
 EOF
 
+# The bootc path also creates an account. The hash is a fixed SHA-512 crypt of
+# the throwaway password "selftest-throwaway": chpasswd refuses a malformed one.
+USER_HASH='$6$bootsahiselftest$VQVeT2MYM8/L7EMZ6N60VMjjaVcSJStBLihyiEhUvvinApgVgVnZKoeJllSEDCpKE7LU8mQTJFNIUcDX4g9Tf.'
+if [ "$BACKEND" = "bootc" ]; then
+	jq --arg h "$USER_HASH" '.user = {username: "selftest", fullname: "Self Test",
+		password: $h, groups: ["wheel"]}' "$WORK/install-config.json" >"$WORK/with-user.json"
+	mv "$WORK/with-user.json" "$WORK/install-config.json"
+fi
+
 # ── Run the real thing ──────────────────────────────────────────────────────
 echo
-echo "==> Running the agent with the REAL fisherman (this performs an install)"
+echo "==> Running the agent with the $BACKEND backend (this performs a REAL install)"
 RUNDIR="$WORK/run"
 mkdir -p "$RUNDIR"
+# A stand-in for the profile that joining a Wi-Fi network leaves in the
+# bootstrap. Only the bootc path reads this directory.
+mkdir -p "$WORK/nm-connections"
+printf '[connection]\nid=selftest\ntype=wifi\n' >"$WORK/nm-connections/selftest.nmconnection"
 cp "$WORK/install-config.json" "$RUNDIR/install-config.json"
 set +e
 # BOOTSAHI_ALLOW_UNVERIFIED is deliberate here, and the agent drops an
@@ -228,6 +282,8 @@ env BOOTSAHI_RUN_DIR="$RUNDIR" BOOTSAHI_NO_REBOOT=1 \
 	BOOTSAHI_PARTUUID_DIR="$PU" \
 	BOOTSAHI_SKIP_HW_CHECK=1 \
 	BOOTSAHI_ALLOW_UNVERIFIED=1 \
+	BOOTSAHI_INSTALL_BACKEND="$BACKEND" \
+	BOOTSAHI_NM_CONNECTIONS_DIR="$WORK/nm-connections" \
 	BOOTSAHI_FISHERMAN_BIN="$FISHERMAN_BIN" \
 	bash "$AGENT" >"$RUNDIR/stdout" 2>&1
 agent_rc=$?
@@ -241,6 +297,13 @@ if [ "$agent_rc" -ne 0 ]; then
 	echo "      ---- install.log ----"
 	sed 's/^/      | /' "$RUNDIR/install.log" 2>/dev/null | tail -80
 	fail=1
+else
+	# Show what ran. The command lines come first because bootc's own output
+	# can push them out of the tail.
+	echo "      ---- commands in install.log ----"
+	grep ': + ' "$RUNDIR/install.log" | sed 's/^/      | /' || true
+	echo "      ---- install.log ----"
+	tail -80 "$RUNDIR/install.log" | sed 's/^/      | /'
 fi
 
 # ── What survived, and what did not ─────────────────────────────────────────
@@ -293,6 +356,8 @@ if [ "$target_canary" = "TARGET-CANARY-SHOULD-BE-DESTROYED" ]; then
 else
 	echo "ok: target was formatted (canary gone: $target_canary)"
 fi
+
+check "target filesystem" "$FILESYSTEM" "$(blkid -p -s TYPE -o value "$TARGET_DEV")"
 
 # ── Did it deploy something bootable-shaped? ────────────────────────────────
 echo
@@ -388,6 +453,40 @@ if mount -o ro "$TARGET_DEV" "$WORK/mnt-target" 2>/dev/null; then
 		echo "      ---- /boot ----"
 		find "$WORK/mnt-target/boot" -maxdepth 3 2>/dev/null | head -25 | sed 's/^/      | /' || true
 		fail=1
+	fi
+	# The settings the bootc path writes itself, which fisherman wrote before.
+	if [ "$BACKEND" = "bootc" ]; then
+		t="$WORK/mnt-target"
+		# `|| true`: a failed install leaves no state/deploy or no passwd, and
+		# the checks after these must still run.
+		deploy=$(find "$t/state/deploy" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | head -1 || true)
+		# With an empty $deploy the paths below would read this host's /etc.
+		if [ -z "$deploy" ]; then
+			echo "FAIL: no composefs deployment under state/deploy"
+			fail=1
+		else
+			check "installed hostname" "install-selftest" "$(cat "$deploy/etc/hostname" 2>/dev/null)"
+			check "user has the password hash" "$USER_HASH" \
+				"$(awk -F: '$1 == "selftest" { print $2 }' "$deploy/etc/shadow" 2>/dev/null)"
+			check "user has the full name" "Self Test" \
+				"$(awk -F: '$1 == "selftest" { print $5 }' "$deploy/etc/passwd" 2>/dev/null)"
+			check "user is in wheel" "yes" \
+				"$(awk -F: '$1 == "wheel" && $4 ~ /(^|,)selftest(,|$)/ { print "yes" }' "$deploy/etc/group" 2>/dev/null)"
+			ids=$(awk -F: '$1 == "selftest" { print $3 ":" $4 }' "$deploy/etc/passwd" 2>/dev/null || true)
+			check "home directory exists and belongs to the user" "${ids:-<no such user>}" \
+				"$(stat -c '%u:%g' "$t/state/os/default/var/home/selftest" 2>/dev/null)"
+			check "Wi-Fi profile copied, for root only" "600 0:0" \
+				"$(stat -c '%a %u:%g' "$deploy/etc/NetworkManager/system-connections/selftest.nmconnection" 2>/dev/null)"
+			origin=$(cat "$deploy"/*.origin 2>/dev/null | grep '^container-image-reference' || true)
+			want="${TARGET_IMAGE#containers-storage:}"
+			case "$origin" in
+				*containers-storage:*) check "recorded update source" "$want" "$origin" ;;
+				*"$want"*) echo "ok: recorded update source is $want" ;;
+				*) check "recorded update source" "$want" "${origin:-<no .origin entry>}" ;;
+			esac
+		fi
+		check "install-config.json removed after success" "" \
+			"$(ls "$RUNDIR/install-config.json" 2>/dev/null || true)"
 	fi
 	umount "$WORK/mnt-target"
 else

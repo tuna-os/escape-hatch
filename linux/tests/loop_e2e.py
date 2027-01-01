@@ -16,8 +16,8 @@ Needs udisks2 and polkit authorization for loop-setup/mount/open-device
        TUNAOS_MEDIA_HELPER_TEST_DEVICES to the loop device)
 
 `--device /dev/loopN --iso FILE` skips the setup and uses an existing loop
-device, e.g. from inside the Flatpak sandbox (no /dev there: the read-back
-check is then left to the caller).
+device, e.g. from inside the Flatpak sandbox (no disk devices there: the
+read-back check is then left to the caller).
 """
 
 import argparse

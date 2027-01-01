@@ -101,14 +101,15 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   `image-mismatch` when the registry no longer has it. Without this, the
   engine refused the overlay only after the whole download.
 - **Free space.** Checked before anything is downloaded. Model (see
-  `internal/engine/space.go`): ISO ≈ 8 × compressed size; the work folder
-  needs ISO + 1 GiB, the ISO folder ISO + 256 MiB, both together when they
-  share a disk (16 × compressed + 1.25 GiB). Measured on 2026-11-29 with
-  `flounder:xfce:linux/amd64` (compressed 1.124 GB): live root 5.94 GB,
-  ISO 7.234 GB, peak work folder + ISO 14.52 GB, while the ISO was written
-  (the work folder then holds the live root and the layers, about the ISO
-  size). The model asks for 19.3 GB (shown as 20 GB). A UX test saw an
-  XFCE image of 1.12 GB make an 8.8 GB ISO, which the 8 × ratio also covers.
+  `internal/engine/space.go`): ISO ≈ 8 × compressed size for the first 2 GiB
+  and 4 × for the rest; the work folder needs ISO + 1 GiB, the ISO folder
+  ISO + 256 MiB, both together when they share a disk. Measured 2026-12-31
+  (peak of work folder + ISO, while the ISO is written; asked in brackets):
+  `flounder:xfce` (compressed 1.12 GB) 15.4 GB (20), `bonito:kde-nvidia`
+  (4.02 GB) 43.2 GB (51), `secureblue/kinoite-main-hardened` (4.52 GB) 31.2 GB
+  (55), `winblues/blue95` (5.35 GB) 40.0 GB (62). `space.go` has the live root
+  and ISO sizes. A UX test saw an XFCE image of 1.12 GB make an 8.8 GB ISO,
+  which the 8 × ratio also covers.
 - **Work folder and download cache.** `<workdir>/build-<key>`, one per
   target, under the OS user cache dir unless `--workdir` is given. The
   engine fetches through `internal/regcache`, a registry front on
@@ -133,7 +134,13 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   helper builds the digest that it checked (`internal/imagesig`,
   `PROTOCOL.md` item 7, tuna-os/escape-hatch#212 and #236). TunaOS did not
   build or qualify such an image; the signature says only who did.
-  `check-image` does the check alone. CI job `custom-image-ghcr` runs it
+  `check-image` does the check alone. The stick starts the image's own
+  desktop, with the TunaOS installer added, so you can try it and then
+  install it with no network. The computer then updates from the image's own
+  tag. A system with no desktop gets a stick that starts the TunaOS installer
+  instead (tuna-os/escape-hatch#1000). These sticks boot with SELinux permissive,
+  as Anaconda's installer does, or the install cannot set a password. The
+  installed system enforces its own policy. CI job `custom-image-ghcr` runs it
   against real images on ghcr.io and quay.io. CI job `custom-image-smoke`
   uses `build`. It checks that a wrong signer and an unsigned image are
   refused with nothing written. Then it builds a real ISO from
@@ -143,6 +150,23 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   It passed in run 51195327544 on 2026-12-22: the wrong signer and the
   unsigned image were refused with nothing written, then the ISO was built,
   written to the file-backed device and verified.
+  CI job `arm-listing-smoke` (by hand, `arm_listing_smoke` on) builds the
+  ARM stick of a Bootables listing, writes it and boots it in an emulated ARM
+  VM until the live system prints `TBOX_LIVE_READY`. The `arm_listing` input
+  chooses the listing. The default is `razorfinos-org/razorfin-arm`.
+  The ARM boot is proven in that VM: run 52869109083 on main built the stick
+  of `razorfinos-org/razorfin-arm`, wrote it with verification and booted it
+  to its desktop (`TBOX_LIVE_READY` after 268 seconds). A start on physical
+  ARM hardware and an install are unproven.
+  CI job `amd64-listing-smoke` (by hand, `amd64_listing_smoke` on) builds the
+  Intel/AMD stick of a Bootables listing, writes it to a file-backed device
+  and verifies it. It does not boot it. The `amd64_listing` input chooses the
+  listing. The default is `almalinux/atomic-desktop-gnome`. Not run.
+  CI job `kvm-boot-smoke` (by hand, `kvm_boot_smoke` on) builds the catalog
+  `bonito:gnome` stick, writes it and boots it as a USB stick in an x86_64
+  KVM VM until the live system prints `TUNAOS_LIVE_READY` (from the image's
+  own `tunaos-live-ready.service`) or `TBOX_LIVE_READY`. This boot is not
+  run yet (tuna-os/escape-hatch#1061).
 
 - **Bootables listings.** `check-image --bootables OWNER/ID` and
   `build --bootables OWNER/ID` take the image and its signer from the
@@ -150,6 +174,20 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   uses the catalog only when the `publish.yml` workflow of tuna-os/bootables
   on main signed it. Then it checks the image signature as for `--image`
   (`internal/bootables`, `PROTOCOL.md` item 8, tuna-os/escape-hatch#226).
+  CI job `install-proof` (by hand, `install_proof` on) boots a stick in a
+  VM with no network, installs with `--autoinstall` and the recipe that the
+  installer's own code makes, and boots the installed disk
+  (`e2e/install-proof.sh`). It does not click through the installer's pages.
+  It passed in run 53077997863 on 2027-01-01 for Silverblue, Kinoite,
+  AlmaLinux Atomic GNOME, Debian bootc and the plain Bonito GNOME stick.
+  Encrypted installs and real hardware are unproven. The helper
+  tells the apps whether the stick has the installer (`installer`,
+  `PROTOCOL.md` item 7). An ARM stick has none: TunaOS publishes no ARM
+  installer yet.
+  `--platform linux/arm64` builds the ARM version of a listing or of a
+  `--image` image (`PROTOCOL.md` item 7, tuna-os/escape-hatch#946). The macOS
+  app passes it for a listing. The Linux and Windows apps do not yet. The
+  ARM boot evidence is under `arm-listing-smoke` above.
 
 - **Other image-based systems.** `systems` and `system --id ID` read the
   systems of the Bootables catalog that are not bootc images, from the same

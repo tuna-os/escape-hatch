@@ -8,42 +8,67 @@ import (
 	"github.com/tuna-os/media-writer/helper/internal/protocol"
 )
 
-// Disk model of one build, from the engine's layout (cmd/purebuild) and a
-// measured run. The peak is while the ISO is written: the work dir still
+// Disk model of one build, from the engine's layout (cmd/purebuild) and
+// measured runs. The peak is while the ISO is written: the work dir still
 // holds the EROFS live root (S) and the compressed layers (C) that become
 // the ISO's offline install source, and the ISO itself is S + C. So
 //
-//	ISO       ≈ compressed × IsoRatio
+//	ISO       ≈ isoSize(compressed)
 //	work peak ≈ ISO + slackWork   (efi.img, initrd, trimmed tree leftovers)
 //	out       ≈ ISO + slackOut
 //
 // and both add up when the work dir and the ISO share a disk (the usual
-// case): need ≈ 2 × compressed × IsoRatio + 1.25 GiB.
+// case): need ≈ 2 × isoSize + 1.25 GiB.
 //
-// Measured 2026-11-29, flounder:xfce:linux/amd64 (compressed 1,123,773,934
-// bytes): live root 5.94 GB, ISO 7.234 GB (6.4 × compressed), peak work dir +
-// ISO 14.52 GB (12.9 × compressed). A UX test saw an XFCE image of 1.12 GB
-// make an 8.8 GB ISO (7.9 ×). IsoRatio 8 covers both; for flounder:xfce the
-// model asks for 19.3 GB where the peak was 14.5 GB.
+// ISO size is not a fixed multiple of the compressed size: small images grow
+// more than large ones. So the estimate takes IsoRatio for the first
+// isoKnee bytes and isoRatioAbove for the rest.
+//
+// Measured, linux/amd64, decimal GB; "peak" is work dir + ISO, sampled each
+// second, and every peak was during the ISO write:
+//
+//	image (manifest digest when recorded)     compressed  live root   ISO   peak   asks
+//	flounder:xfce (2026-11-29)                      1.12       5.94   7.23  14.52    20
+//	flounder:xfce (2026-12-31)                      1.12       5.94   7.23  15.36    20
+//	bonito:kde-nvidia (2026-12-31)                  4.02      15.75  20.58  43.21    51
+//	kinoite-main-hardened (2026-12-31,              4.52      10.36  15.48  31.17    55
+//	  sha256:48e2d1a4a8d5…)
+//	blue95 (2026-12-31)                             5.35      13.59  19.53  39.96    62
+//
+// A UX test saw an XFCE image of 1.12 GB make an 8.8 GB ISO (7.9 ×), which
+// IsoRatio covers. Above isoKnee the closest measurement is bonito, where
+// the model keeps 17 % to spare.
 //
 // Downloads kept from a failed try (the regcache directory) already sit on
 // the disk and become part of the work dir, so they are subtracted.
 const (
-	// IsoRatio is ISO size / compressed image size.
+	// IsoRatio is ISO size / compressed size, up to isoKnee.
 	IsoRatio = 8.0
+	// isoRatioAbove is the ISO growth per compressed byte above isoKnee.
+	isoRatioAbove = 4.0
+	isoKnee       = int64(2) << 30
 	// UnknownCompressed is assumed when a request's size is not in the catalog.
 	UnknownCompressed = int64(2500) << 20
 	slackWork         = int64(1) << 30
 	slackOut          = int64(256) << 20
 )
 
+// A payload image (the system of a custom image's stick) is not unpacked: its
+// compressed layers are kept in the work dir and copied onto the ISO.
+
 // Requirement returns the bytes needed in the work dir and for the ISO.
-func Requirement(compressed int64) (work, out int64) {
+func Requirement(compressed, payload int64) (work, out int64) {
 	if compressed <= 0 {
 		compressed = UnknownCompressed
 	}
-	iso := int64(float64(compressed) * IsoRatio)
-	return iso + slackWork, iso + slackOut
+	iso := isoSize(compressed)
+	return iso + payload + slackWork, iso + payload + slackOut
+}
+
+// isoSize is the estimated size of the ISO, on the high side.
+func isoSize(compressed int64) int64 {
+	below := min(compressed, isoKnee)
+	return int64(float64(below)*IsoRatio + float64(compressed-below)*isoRatioAbove)
 }
 
 // SpaceCheck is the free-space preflight Build runs; tests of callers that
@@ -53,8 +78,8 @@ var SpaceCheck = CheckSpace
 // CheckSpace fails with a `storage` error when the work and output
 // locations cannot hold the build. cached is the bytes of downloads kept in
 // the work dir from an earlier try.
-func CheckSpace(workDir, outDir string, compressed, cached int64) error {
-	work, out := Requirement(compressed)
+func CheckSpace(workDir, outDir string, compressed, payload, cached int64) error {
+	work, out := Requirement(compressed, payload)
 	work = max(work-cached, 0)
 	if sameVolume(workDir, outDir) {
 		return CheckFree(workDir, work+out)

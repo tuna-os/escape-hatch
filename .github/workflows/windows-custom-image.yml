@@ -36,10 +36,16 @@ jobs:
           $env:WOOTC_MEDIA_HELPER = Join-Path $env:RUNNER_TEMP 'tunaos-media-helper.exe'
           & go build -C helper -trimpath -o $env:WOOTC_MEDIA_HELPER ./cmd/tunaos-media-helper
           if ($LASTEXITCODE -ne 0) { throw 'helper build failed' }
+          # The helper's test binary, with a Bootables catalog that names wrong signers.
+          $env:WOOTC_STAND_IN_HELPER = Join-Path $env:RUNNER_TEMP 'stand-in-helper.exe'
+          & go test -C helper -c -o $env:WOOTC_STAND_IN_HELPER ./cmd/tunaos-media-helper
+          if ($LASTEXITCODE -ne 0) { throw 'stand-in helper build failed' }
           $logFile = Join-Path $env:RUNNER_TEMP 'custom-image.log'
-          & go test -C windows/app -count=1 -v -timeout 25m -run '^TestCustomImageLive$' . 2>&1 | Tee-Object -FilePath $logFile
+          & go test -C windows/app -count=1 -v -timeout 25m -run '^Test(CustomImage|CatalogImage|CatalogRefusal)Live$' . 2>&1 | Tee-Object -FilePath $logFile
           if ($LASTEXITCODE -ne 0) { throw 'custom image check failed' }
           $log = Get-Content $logFile
-          if (-not ($log | Select-String -SimpleMatch '--- PASS: TestCustomImageLive')) { throw 'the live test did not run' }
+          foreach ($test in @('TestCustomImageLive', 'TestCatalogImageLive', 'TestCatalogRefusalLive')) {
+            if (-not ($log | Select-String -SimpleMatch "--- PASS: $test")) { throw "$test did not run" }
+          }
           '### Custom image on Windows' | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           $log | Select-String -Pattern '(REFUSED|CHECKED|STAGED) ' | ForEach-Object { "- $($_.Line.Trim())" } | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8

@@ -1,9 +1,11 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Wootc.Shell.Core.MediaWriter;
 using Xunit;
 
 namespace Wootc.Shell.Tests;
 
-// The "Write a USB installer" mode end to end over the real helper client
+// The "Write a USB Installer" mode end to end over the real helper client
 // and a fake helper process: what is selected, what runs, and what the
 // person is told.
 public sealed class MediaWriterFlowTests : IDisposable
@@ -41,6 +43,154 @@ public sealed class MediaWriterFlowTests : IDisposable
 
     private MediaWriterFlow Flow(FakeHelperLauncher launcher, string bootablesRefusal = "") =>
         new(new MediaHelperClient("tunaos-media-helper.exe", launcher, Path.Combine(cache, "runs"), pollInterval: TimeSpan.FromMilliseconds(10)), cache, "linux/amd64", bootablesRefusal);
+
+    // The move page's USB offer (#945): the writer selects that system when
+    // it lists it, before or after its catalog is read.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheStickOfferPreselectsAListedSystem(bool loaded)
+    {
+        var flow = Flow(Helper());
+        if (loaded) await flow.LoadAsync();
+        flow.Preselect("ghcr.io/tuna-os/bonito:gnome");
+        await flow.LoadAsync();
+        Assert.Equal("bonito:gnome:linux/amd64", flow.SelectedImage!.TargetId);
+    }
+
+    // A person tells sticks apart by name, size and drive letter. Sticks
+    // that match in all three are numbered.
+    [Fact]
+    public async Task SticksAreListedByNameSizeAndDriveLetter()
+    {
+        static object Drive(int n, string name, params string[] mounted) => new
+        {
+            id = $"usb-{n}", path = $@"\\.\PhysicalDrive{n}", name, sizeBytes = 32_000_000_000, bus = "usb", removable = true, mounted, systemDisk = false,
+        };
+        string drives = JsonSerializer.Serialize(new { @event = "drives", drives = new[] { Drive(1, "SanDisk Ultra", @"E:\", @"F:\"), Drive(2, "Kingston"), Drive(3, "Kingston") } });
+        var flow = Flow(Helper(drives: drives));
+        await flow.LoadAsync();
+        Assert.Equal(["SanDisk Ultra — 32 GB (E:, F:)", "Kingston — 32 GB, number 1", "Kingston — 32 GB, number 2"], flow.Drives.Select(drive => drive.Label));
+    }
+
+    private const string Unlisted = "ghcr.io/example/unlisted:stable";
+
+    private static void AssertNothingIsOffered(MediaWriterFlow flow)
+    {
+        Assert.Equal(WriterScreen.Choose, flow.Screen);
+        Assert.Null(flow.SelectedImage);
+        Assert.True(flow.LinkRefused);
+        Assert.NotEqual("", flow.LinkMessage);
+        Assert.False(flow.CanContinue);
+    }
+
+    // No other system may stay selected under an offer for this one.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheStickOfferSelectsNothingForAnUnlistedSystem(bool loaded)
+    {
+        var flow = Flow(Helper());
+        if (loaded) await flow.LoadAsync();
+        flow.Preselect(Unlisted);
+        await flow.LoadAsync();
+        AssertNothingIsOffered(flow);
+    }
+
+    [Fact]
+    public async Task TheStickOfferForAnUnlistedSystemLeavesTheEraseConfirmation()
+    {
+        var flow = Flow(Helper());
+        await flow.LoadAsync();
+        flow.SelectDrive("usb-SanDisk_Ultra_4C53");
+        flow.Continue();
+        Assert.Equal(WriterScreen.Confirm, flow.Screen);
+        flow.Preselect(Unlisted);
+        AssertNothingIsOffered(flow);
+    }
+
+    [Fact]
+    public async Task TheStickOfferDropsTheCellOfAnEarlierLink()
+    {
+        var flow = Flow(Helper());
+        await flow.LoadAsync();
+        flow.OpenLink(LaunchLink.Parse($"tunaos-media-writer://build?target=bonito%3Agnome%3Alinux%2Famd64&cell={Uri.EscapeDataString(Cell)}&digest={Digest}"));
+        Assert.Equal(Cell, flow.SourceCell);
+        flow.Preselect("ghcr.io/tuna-os/bonito:gnome");
+        Assert.Equal("bonito:gnome:linux/amd64", flow.SelectedImage!.TargetId);
+        Assert.Equal("", flow.SourceCell);
+    }
+
+    [Fact]
+    public async Task ALinkNewerThanAPendingStickOfferWins()
+    {
+        var flow = Flow(Helper());
+        flow.Preselect("ghcr.io/tuna-os/yellowfin:gnome");
+        flow.OpenLink(LaunchLink.Parse("tunaos-media-writer://build?target=bonito%3Agnome%3Alinux%2Famd64"));
+        await flow.LoadAsync();
+        Assert.Equal("bonito:gnome:linux/amd64", flow.SelectedImage!.TargetId);
+    }
+
+    // What was said about an earlier choice goes once the person picks a system.
+    [Theory]
+    [InlineData(Unlisted)]
+    [InlineData(null)]
+    public async Task ChoosingASystemClearsWhatWasSaidAboutTheLastOne(string? offered)
+    {
+        var flow = Flow(Helper());
+        await flow.LoadAsync();
+        if (offered is null) flow.OpenLink(LaunchLink.Parse("tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64"));
+        else flow.Preselect(offered);
+        Assert.NotEqual("", flow.LinkMessage);
+        flow.SelectImage("bonito:gnome:linux/amd64");
+
+        Assert.Equal("", flow.LinkMessage);
+        Assert.False(flow.LinkRefused);
+    }
+
+    // A write that ended, then another choice: the sticks are read again, as
+    // after Back, whether the choice is a stick offer or a link.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AChoiceAfterAWriteReadsTheSticksAgain(bool offer)
+    {
+        string drives = Stick;
+        var launcher = Helper(run =>
+        {
+            if (run.Subcommand[0] != "drives") return null;
+            run.Emit(drives);
+            return 0;
+        });
+        var flow = Flow(launcher);
+        await flow.LoadAsync();
+        await ChooseStickAndWrite(flow);
+        Assert.Equal(WriterScreen.Done, flow.Screen);
+        drives = """{"event":"drives","drives":[]}""";
+        if (offer) flow.Preselect("ghcr.io/tuna-os/bonito:gnome");
+        else flow.OpenLink(LaunchLink.Parse("tunaos-media-writer://build?target=bonito%3Agnome%3Alinux%2Famd64"));
+
+        Assert.Equal(WriterScreen.Choose, flow.Screen);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (flow.ReadingDrives) await Task.Delay(10, timeout.Token);
+        Assert.Equal(2, launcher.Runs.Count(run => run.Subcommand[0] == "drives"));
+        Assert.Null(flow.SelectedDrive);
+        Assert.False(flow.CanContinue);
+    }
+
+    [Fact]
+    public async Task AStickOfferNewerThanAPendingLinkDropsTheLink()
+    {
+        var launcher = BootablesHelper();
+        var flow = Flow(launcher);
+        flow.OpenLink(LaunchLink.Parse(BazziteLink));
+        flow.Preselect("ghcr.io/tuna-os/bonito:gnome");
+        Assert.Equal("", flow.LinkMessage);
+        await flow.LoadAsync();
+
+        Assert.Equal("bonito:gnome:linux/amd64", flow.SelectedImage!.TargetId);
+        Assert.DoesNotContain(launcher.Runs, run => run.Subcommand[0] == "check-image");
+    }
 
     private const string Listing = "ublue-os/bazzite";
     private const string BazziteLink = "tunaos-media-writer://build?bootables=ublue-os%2Fbazzite";
@@ -203,6 +353,74 @@ public sealed class MediaWriterFlowTests : IDisposable
         Assert.Contains(flow.Images, image => image.TargetId == "bonito:gnome:linux/amd64/nvidia");
     }
 
+    private const string FailedNote = "It failed its installation test on 21 December 2026.";
+    private const string NvidiaNote = "No test has installed this system with the NVIDIA driver.";
+    // The same catalog with test results: Kitten passed, the NVIDIA and the
+    // ARM image have no test, bonito:gnome failed.
+    private static readonly string TestedCatalog = WithTestResults();
+
+    private static string WithTestResults()
+    {
+        var catalog = JsonNode.Parse(Catalog)!.AsObject();
+        var targets = catalog["targets"]!.AsArray();
+        JsonNode Target(string id) => targets.Single(target => (string?)target!["id"] == id)!;
+        Target("yellowfin:gnome:linux/amd64")["tested"] = "passed";
+        Target("bonito:gnome:linux/amd64/nvidia")["tested"] = "untested";
+        Target("bonito:gnome:linux/amd64/nvidia")["testNote"] = NvidiaNote;
+        Target("bonito:gnome:linux/amd64/nvidia")["variant"] = "NVIDIA";
+        // A result that this app does not know is not a pass.
+        Target("yellowfin:gnome:linux/arm64")["tested"] = "a new word";
+        targets.Remove(Target("bonito:gnome:linux/amd64"));
+        catalog["withheld"] = new JsonArray(new JsonObject { ["id"] = "bonito:gnome:linux/amd64", ["note"] = FailedNote });
+        catalog["generatedAt"] = "2026-12-22T06:00:00Z";
+        return catalog.ToJsonString();
+    }
+
+    private MediaWriterFlow TestedFlow(out FakeHelperLauncher launcher)
+    {
+        launcher = Helper(run =>
+        {
+            if (run.Subcommand[0] != "catalog") return null;
+            run.Emit(TestedCatalog);
+            return 0;
+        });
+        return Flow(launcher);
+    }
+
+    [Fact]
+    public async Task UntestedImagesAreListedWithALabelAndATestedOneIsChosen()
+    {
+        const string kitten = "yellowfin:gnome:linux/amd64", nvidia = "bonito:gnome:linux/amd64/nvidia";
+        var flow = TestedFlow(out var launcher);
+        await flow.LoadAsync();
+        Assert.NotEqual("", flow.TestedOn);
+        Assert.Equal(kitten, flow.SelectedImage!.TargetId);
+        Assert.False(flow.SelectedUntested);
+        Assert.DoesNotContain(MediaWriterText.NotTested, flow.SelectedImage.Label);
+
+        flow.OpenLink(LaunchLink.FromArguments(["--target", nvidia])!);
+        Assert.False(flow.LinkRefused);
+        Assert.True(flow.SelectedUntested);
+        Assert.Equal(NvidiaNote, flow.SelectedImage!.Target.TestNote);
+        Assert.Contains("nvidia", flow.SelectedImage.Label);
+        Assert.Contains(MediaWriterText.NotTested, flow.SelectedImage.Label);
+        flow.SelectDrive("usb-SanDisk_Ultra_4C53");
+        Assert.StartsWith(MediaWriterText.UntestedWarning, MediaWriterText.EraseWarning(flow.SelectedImage, flow.SelectedDrive!, flow.SelectedUntested));
+        await ChooseStickAndWrite(flow);
+        Assert.Equal(["build", "--target", nvidia], launcher.Runs.Single(run => run.Subcommand[0] == "build").Subcommand.Take(3));
+    }
+
+    [Fact]
+    public async Task ALinkToAFailedImageIsRefusedWithTheReason()
+    {
+        var flow = TestedFlow(out _);
+        await flow.LoadAsync();
+        flow.OpenLink(LaunchLink.Parse($"tunaos-media-writer://build?target=bonito%3Agnome%3Alinux%2Famd64&cell={Uri.EscapeDataString(Cell)}&digest={Digest}"));
+        Assert.True(flow.LinkRefused);
+        Assert.Contains(FailedNote, flow.LinkMessage);
+        Assert.Equal("yellowfin:gnome:linux/amd64", flow.SelectedImage!.TargetId);
+    }
+
     [Fact]
     public async Task ALinkWhileAWriteRunsIsRefused()
     {
@@ -215,7 +433,7 @@ public sealed class MediaWriterFlowTests : IDisposable
                 case "catalog": run.Emit(Catalog); return 0;
                 case "drives": run.Emit(Stick); return 0;
                 case "build": run.Emit("""{"event":"done","path":"staged.iso","bytes":1,"sha256":"ab"}"""); return 0;
-                case "systems": return 2;
+                case "systems" or "listings": return 2;
             }
             writing.TrySetResult();
             await release.Task;
@@ -231,6 +449,43 @@ public sealed class MediaWriterFlowTests : IDisposable
         flow.OpenLink(LaunchLink.Parse("tunaos-media-writer://build?target=bonito%3Agnome%3Alinux%2Famd64"));
 
         Assert.True(flow.LinkRefused);
+        Assert.Equal(WriterScreen.Working, flow.Screen);
+        Assert.Equal("yellowfin:gnome:linux/amd64", flow.SelectedImage!.TargetId);
+        release.SetResult();
+        await write;
+        Assert.Equal(WriterScreen.Done, flow.Screen);
+    }
+
+    // The person must not take the stick being written for the one they chose.
+    [Fact]
+    public async Task AStickOfferWhileAWriteRunsSaysItWasNotTaken()
+    {
+        var release = new TaskCompletionSource();
+        var writing = new TaskCompletionSource();
+        var launcher = new FakeHelperLauncher(async run =>
+        {
+            switch (run.Subcommand[0])
+            {
+                case "catalog": run.Emit(Catalog); return 0;
+                case "drives": run.Emit(Stick); return 0;
+                case "build": run.Emit("""{"event":"done","path":"staged.iso","bytes":1,"sha256":"ab"}"""); return 0;
+                case "systems" or "listings": return 2;
+            }
+            writing.TrySetResult();
+            await release.Task;
+            run.Emit("""{"event":"done","device":"usb-SanDisk_Ultra_4C53","bytes":1,"verified":true}""");
+            return 0;
+        });
+        var flow = Flow(launcher);
+        await flow.LoadAsync();
+        flow.SelectDrive("usb-SanDisk_Ultra_4C53");
+        flow.Continue();
+        var write = flow.WriteAsync();
+        await writing.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        flow.Preselect("ghcr.io/tuna-os/bonito:gnome");
+
+        Assert.True(flow.LinkRefused);
+        Assert.NotEqual("", flow.LinkMessage);
         Assert.Equal(WriterScreen.Working, flow.Screen);
         Assert.Equal("yellowfin:gnome:linux/amd64", flow.SelectedImage!.TargetId);
         release.SetResult();
@@ -311,6 +566,56 @@ public sealed class MediaWriterFlowTests : IDisposable
 
         Assert.Equal(WriterScreen.Cancelled, flow.Screen);
         Assert.DoesNotContain(launcher.Runs, run => run.Subcommand[0] == "write");
+    }
+
+    // The helper adds no live overlay, so no installer, to an image that is not
+    // in the catalog (helper/PROTOCOL.md, `build`).
+    [Fact]
+    public async Task OnlyABootablesImageMayHaveNoInstaller()
+    {
+        var flow = Flow(BootablesHelper());
+        flow.OpenLink(LaunchLink.Parse(BazziteLink));
+        await flow.LoadAsync();
+        await flow.LinkCheck.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.True(flow.SelectedImage!.MayLackInstaller);
+        Assert.All(flow.Images.Where(image => image.Bootables is null), image => Assert.False(image.MayLackInstaller));
+        var system = new HelperSystem("vanilla-os", "Vanilla OS", "", "github.com/Vanilla-OS", "vanilla.iso", 1);
+        Assert.False((flow.SelectedImage with { Bootables = null, System = system }).MayLackInstaller);
+    }
+
+    // The listing as the helper reports it: with `installer` true or false, or
+    // without the field.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [InlineData(null)]
+    public async Task AListingIsAnInstallerOnlyWhenTheHelperSaysSo(bool? installer)
+    {
+        string listedLine = installer is { } value ? Listed[..^1] + $",\"installer\":{(value ? "true" : "false")}}}" : Listed;
+        var launcher = Helper(run =>
+        {
+            if (run.Subcommand[0] != "check-image") return null;
+            run.Emit(listedLine);
+            run.Emit(Signed());
+            return 0;
+        });
+        var flow = Flow(launcher);
+        await flow.LoadAsync();
+        flow.OpenLink(LaunchLink.Parse(BazziteLink));
+        await flow.LinkCheck.WaitAsync(TimeSpan.FromSeconds(10));
+
+        var image = flow.SelectedImage!;
+        bool mayLack = installer != true;
+        Assert.Equal(mayLack, image.MayLackInstaller);
+        var drive = new WriterDrive("usb", "Stick", new HelperDrive("usb", "", "Stick", 1, "usb", true, [], false));
+        string signer = MediaWriterText.BootablesSigner(image.Bootables!);
+        foreach (string text in new[] { MediaWriterText.SourceAbout(image.Bootables!), MediaWriterText.EraseWarning(image, drive) })
+        {
+            Assert.Contains(signer, text);
+            Assert.Equal(mayLack, text.Contains(MediaWriterText.TryOnly, StringComparison.Ordinal));
+        }
+        Assert.Equal(mayLack, MediaWriterText.DoneBody(image, new HelperDone(null, null, 1, null, null, true)).Contains(MediaWriterText.TryOnly, StringComparison.Ordinal));
     }
 
     [Fact]

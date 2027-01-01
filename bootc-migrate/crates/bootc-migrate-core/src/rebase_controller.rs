@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use crate::cross_base::{self, CrossBaseVerdict, EtcPolicy};
 use crate::cross_family::{self, CrossFamilyPlan};
 use crate::de_controller::DesktopMigrationController;
+use crate::image_signature::{VerifiedTarget, verify_target};
 use crate::migration;
 use crate::ostree_install;
 use crate::preflight::{self, readiness};
@@ -58,13 +59,13 @@ fn cross_family_remap_plan(staged_root: &Path, target_vendor_etc: &Path) -> rema
 }
 
 fn write_cross_family_report(
-    staged_root: &Path,
+    report_dir: &Path,
     report: cross_family::CrossFamilyReport,
 ) -> Result<()> {
-    let remap_report = staged_root.join("bootc-migrate-remap-report.json");
+    let remap_report = report_dir.join("bootc-migrate-remap-report.json");
     std::fs::write(&remap_report, report.remap.to_json())
         .with_context(|| format!("failed to write {}", remap_report.display()))?;
-    let report_path = staged_root.join(cross_family::REPORT_FILE);
+    let report_path = report_dir.join(cross_family::REPORT_FILE);
     std::fs::write(
         &report_path,
         serde_json::to_string_pretty(&report).expect("CrossFamilyReport serialization cannot fail"),
@@ -72,6 +73,19 @@ fn write_cross_family_report(
     .with_context(|| format!("failed to write {}", report_path.display()))?;
     println!("Cross-family report written to {}", report_path.display());
     Ok(())
+}
+
+/// The OstreeDeploy route writes its reports after finalization, when ostree
+/// has made the deployment root immutable. They go to the stateroot's `/var`,
+/// as on the OstreeInstall route.
+fn write_ostree_cross_family_report(
+    staged_root: &Path,
+    report: cross_family::CrossFamilyReport,
+) -> Result<()> {
+    let report_dir = cross_base::shared_var_dir(staged_root)?.join("lib/bootc-rebase");
+    std::fs::create_dir_all(&report_dir)
+        .with_context(|| format!("failed to create {}", report_dir.display()))?;
+    write_cross_family_report(&report_dir, report)
 }
 
 /// Best-effort SELinux labels for first-boot units, their wants links,
@@ -339,12 +353,17 @@ impl CoreMigrationConfig<'_> {
     }
 }
 
-/// Stage `target_image` with `bootc switch` and verify via `bootc status
-/// --json` that the staged deployment is exactly the requested image. Shared
-/// by the OstreeDeploy and ImageSwap strategies — on both backends, `bootc
-/// switch` performs the native staging (3-way /etc merge, shared /var) and
-/// leaves the previous deployment as the rollback entry.
-pub fn stage_via_bootc_switch(target_image: &str) -> Result<()> {
+/// Stage the checked build of `target` with `bootc switch` and verify via
+/// `bootc status --json` that the staged deployment is exactly that build.
+/// Shared by the OstreeDeploy and ImageSwap strategies — on both backends,
+/// `bootc switch` performs the native staging (3-way /etc merge, shared /var)
+/// and leaves the previous deployment as the rollback entry.
+///
+/// `bootc switch` gets the digest, so a tag that moved after the signature
+/// check cannot bring in another build. It records that digest as what the
+/// system follows; the caller then calls [`follow_target`].
+fn stage_via_bootc_switch(target: &VerifiedTarget) -> Result<()> {
+    let target_image = target.pinned.as_str();
     println!("Staging deployment of {target_image} via `bootc switch`...");
     let mut child = std::process::Command::new("bootc")
         .args(["switch", target_image])
@@ -388,6 +407,117 @@ pub fn stage_via_bootc_switch(target_image: &str) -> Result<()> {
         eprintln!("Warning: the new system may remove apps that this one preinstalled: {e:#}");
     }
     Ok(())
+}
+
+/// Make the staged deployment at `deployment` follow the reference that the
+/// person named, not the digest that was staged: a system that follows a
+/// digest never finds an update.
+///
+/// `bootc install --target-imgref` leaves the same state, an image pulled by
+/// one reference and followed by another.
+fn follow_target(origin: &Path, target: &VerifiedTarget) -> Result<()> {
+    let set = || -> Result<()> {
+        let text = std::fs::read_to_string(origin)
+            .with_context(|| format!("reading {}", origin.display()))?;
+        let Some(updated) = origin_following(&text, target)? else {
+            return Ok(());
+        };
+        replace_origin(origin, &updated)
+    };
+    set().with_context(|| {
+        format!(
+            "the new system is installed, but it would get no updates. After you restart into \
+             it, run `bootc switch {}`",
+            target.follow
+        )
+    })
+}
+
+/// [`follow_target`] right after staging, so that a run which stops halfway
+/// still leaves a system that updates. The call at the end of the run decides
+/// whether it worked.
+fn follow_target_early(origin: &Path, target: &VerifiedTarget) {
+    if let Err(e) = follow_target(origin, target) {
+        eprintln!("Warning: will try again at the end of this run: {e:#}");
+    }
+}
+
+/// The section and key of an `.origin` file that name the followed image.
+const ORIGIN_SECTION: &str = "[origin]";
+const ORIGIN_IMAGE_KEY: &str = "container-image-reference";
+
+/// The `.origin` file `text` with the followed image changed from
+/// `target.pinned` to `target.follow`, or `None` when it follows that already.
+/// Only that value changes, and its transport prefix stays. The other lines
+/// belong to bootc and ostree.
+fn origin_following(text: &str, target: &VerifiedTarget) -> Result<Option<String>> {
+    let mut section = "";
+    let mut lines: Vec<String> = Vec::new();
+    let mut found = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            section = trimmed;
+        }
+        if section == ORIGIN_SECTION
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim() == ORIGIN_IMAGE_KEY
+        {
+            let value = value.trim_end();
+            // The reference follows its transport directly.
+            let prefix_of = |image: &str| {
+                value
+                    .strip_suffix(image)
+                    .filter(|p| p.trim().is_empty() || p.ends_with([':', '/']))
+            };
+            if prefix_of(&target.follow).is_some() {
+                return Ok(None);
+            }
+            let Some(prefix) = prefix_of(&target.pinned) else {
+                bail!("its origin names {}, not {}", value.trim(), target.pinned);
+            };
+            lines.push(format!("{key}={prefix}{}", target.follow));
+            found = true;
+            continue;
+        }
+        lines.push(line.to_string());
+    }
+    if !found {
+        bail!("its origin names no image");
+    }
+    Ok(Some(lines.join("\n") + "\n"))
+}
+
+/// Replace `origin` in one step, with the mode and the SELinux label it has.
+fn replace_origin(origin: &Path, text: &str) -> Result<()> {
+    use std::io::Write;
+    let dir = origin.parent().context("the origin has no directory")?;
+    let mut file = tempfile::Builder::new()
+        .prefix(".origin-")
+        .tempfile_in(dir)
+        .with_context(|| format!("writing in {}", dir.display()))?;
+    file.write_all(text.as_bytes())?;
+    file.as_file()
+        .set_permissions(std::fs::metadata(origin)?.permissions())?;
+    crate::xattr::copy_xattrs(origin, file.path())?;
+    file.as_file().sync_all()?;
+    file.persist(origin)
+        .with_context(|| format!("replacing {}", origin.display()))?;
+    Ok(())
+}
+
+/// The `.origin` file of an OSTree deployment: beside its root.
+fn ostree_origin(deployment_root: &Path) -> std::path::PathBuf {
+    let mut path = deployment_root.as_os_str().to_owned();
+    path.push(".origin");
+    path.into()
+}
+
+/// The `.origin` file of a composefs deployment: in its state directory.
+fn composefs_origin(deployment: &Path) -> std::path::PathBuf {
+    let mut name = deployment.file_name().unwrap_or_default().to_owned();
+    name.push(".origin");
+    deployment.join(name)
 }
 
 /// Where a composefs host keeps each deployment's `/etc` and `.origin`.
@@ -512,11 +642,12 @@ fn relabel_staged_composefs_etc(
 ///
 /// The unit runs before `sysinit.target`. Its own files are labelled here
 /// so the booting system can read them.
-fn schedule_image_swap_firstboot(target_image: &str) -> Result<()> {
+fn schedule_image_swap_firstboot(target: &VerifiedTarget) -> Result<()> {
+    let target_image = target.follow.as_str();
     let deploy = staged_composefs_deployment()?;
     let host = selinux::read_host_selinux_config();
-    let target = selinux::read_deployment_selinux_config(&deploy);
-    let relabel = cross_family::relabel_needed(host.as_ref(), target.as_ref());
+    let target_selinux = selinux::read_deployment_selinux_config(&deploy);
+    let relabel = cross_family::relabel_needed(host.as_ref(), target_selinux.as_ref());
     let unit = cross_family::render_image_swap_firstboot_unit(relabel);
     let etc = deploy.join("etc");
     cross_family::install_firstboot_unit(&etc, &unit)?;
@@ -544,20 +675,15 @@ fn schedule_image_swap_firstboot(target_image: &str) -> Result<()> {
         // are swapped, so a missing podman or registry fails here with the
         // old deployment still the default.
         println!("[selinux] pulling {target_image} with podman for its setfiles and policy...");
-        let pulled = std::process::Command::new("podman")
-            .args(["pull", target_image])
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if !pulled {
+        if let Err(e) = ostree_install::pull_target(target) {
             bail!(
-                "could not pull {target_image} with podman to label the merged /etc for the \
+                "could not pull {target_image} with podman ({e:#}) to label the merged /etc for the \
                  target's SELinux policy. The deployment is staged but would boot unlabelled: \
                  run `bootc rollback` before you reboot, or fix podman and run again."
             );
         }
         finalize_composefs_staged_now()?;
-        relabel_staged_composefs_etc(target_image, &deploy, target.as_ref()).context(
+        relabel_staged_composefs_etc(target_image, &deploy, target_selinux.as_ref()).context(
             "labelling the merged /etc failed after finalization; the new deployment boots \
              next and its first-boot unit relabels /etc, but early services can fail. Run \
              `bootc rollback` to keep the current deployment.",
@@ -571,10 +697,11 @@ fn schedule_image_swap_firstboot(target_image: &str) -> Result<()> {
 /// writable state; `/var` remains live until the target boots, so its remap
 /// steps are deferred to the combined first-boot unit.
 fn apply_cross_family_image_swap_policy(
-    target_image: &str,
+    target: &VerifiedTarget,
     deploy: &Path,
     plan: &cross_family::CrossFamilyPlan,
 ) -> Result<()> {
+    let target_image = target.follow.as_str();
     let source_defaults = source_vendor_etc_dir(Path::new("/"));
     let target_defaults = target_vendor_etc_dir(deploy);
     let staged_etc = deploy.join("etc");
@@ -608,14 +735,9 @@ fn apply_cross_family_image_swap_policy(
         cross_family::relabel_needed(host_selinux.as_ref(), target_selinux.as_ref());
     if relabel_scheduled {
         println!("[selinux] pulling {target_image} with podman for its setfiles and policy...");
-        let pulled = std::process::Command::new("podman")
-            .args(["pull", target_image])
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if !pulled {
+        if let Err(e) = ostree_install::pull_target(target) {
             bail!(
-                "could not pull {target_image} with podman to label the merged /etc for the \
+                "could not pull {target_image} with podman ({e:#}) to label the merged /etc for the \
                  target's SELinux policy. The deployment is finalized but would boot \
                  unlabelled: run `bootc rollback` to keep the current deployment, or fix \
                  podman and run again."
@@ -662,6 +784,31 @@ fn apply_cross_family_image_swap_policy(
     )
 }
 
+/// Schedule the cross-family `/.autorelabel`, then finalize, and return whether
+/// the marker was scheduled. Finalization leaves the deployment root immutable,
+/// so the marker cannot be written after it (#912).
+fn relabel_then_finalize(
+    schedule: impl FnOnce() -> Result<bool>,
+    finalize: impl FnOnce() -> Result<()>,
+) -> Result<bool> {
+    let relabel_scheduled = match schedule() {
+        Ok(true) => {
+            println!(
+                "SELinux policy type changed for the cross-family target; \
+                 scheduled /.autorelabel in the staged deployment."
+            );
+            true
+        }
+        Ok(false) => false,
+        Err(e) => {
+            eprintln!("Warning: failed to check SELinux policy compatibility: {e:#}");
+            false
+        }
+    };
+    finalize()?;
+    Ok(relabel_scheduled)
+}
+
 /// Apply the cross-family policy after OSTree finalization has completed the
 /// native merge. Re-running the policy before finalization is unsafe: the
 /// finalization service can recreate `/etc` from the live tree afterwards.
@@ -669,6 +816,7 @@ fn apply_cross_family_ostree_policy(
     staged_root: &Path,
     booted_root: &Path,
     plan: &cross_family::CrossFamilyPlan,
+    relabel_scheduled: bool,
 ) -> Result<()> {
     let source_defaults = source_vendor_etc_dir(booted_root);
     let target_defaults = target_vendor_etc_dir(staged_root);
@@ -690,21 +838,7 @@ fn apply_cross_family_ostree_policy(
         );
     }
 
-    let relabel_scheduled = match selinux::check_and_schedule_autorelabel(staged_root) {
-        Ok(true) => {
-            println!(
-                "SELinux policy type changed for the cross-family target; \
-                 scheduled /.autorelabel in the staged deployment."
-            );
-            true
-        }
-        Ok(false) => false,
-        Err(e) => {
-            eprintln!("Warning: failed to check SELinux policy compatibility: {e:#}");
-            false
-        }
-    };
-    write_cross_family_report(
+    write_ostree_cross_family_report(
         staged_root,
         cross_family::CrossFamilyReport {
             host: plan.host.clone(),
@@ -1046,6 +1180,9 @@ impl ImageSwapConfig<'_> {
             return Ok(());
         }
 
+        // Before any change, and in a dry run too: who signed the image?
+        let target = verify_target(self.target_image)?;
+
         // #256/#259: the early registry scan is a courtesy gate. The
         // authoritative decision is repeated from the staged image's own
         // `/usr/lib/os-release` after `bootc switch`.
@@ -1059,7 +1196,7 @@ impl ImageSwapConfig<'_> {
             if let Some(plan) = &de_plan {
                 de.preview(plan)?;
             }
-            println!("[DRY RUN] Would run: bootc switch {}", self.target_image);
+            println!("[DRY RUN] Would run: bootc switch {}", target.pinned);
             return Ok(());
         }
 
@@ -1069,7 +1206,7 @@ impl ImageSwapConfig<'_> {
             de.run_pre_switch(plan, false)?;
         }
 
-        stage_via_bootc_switch(self.target_image)?;
+        stage_via_bootc_switch(&target)?;
         let _sysroot =
             SysrootWritable::acquire(SYSROOT).context("cannot write into the staged deployment")?;
 
@@ -1078,6 +1215,8 @@ impl ImageSwapConfig<'_> {
         }
 
         let deploy = staged_composefs_deployment()?;
+        let origin = composefs_origin(&deploy);
+        follow_target_early(&origin, &target);
         let cross_family_plan = cross_family::decide(
             scan::read_host_base_info(),
             scan::read_base_info_from_root(&deploy),
@@ -1096,9 +1235,9 @@ impl ImageSwapConfig<'_> {
             // after it has completed, otherwise shutdown finalization replaces
             // the policy with its same-lineage result.
             finalize_composefs_staged_now()?;
-            apply_cross_family_image_swap_policy(self.target_image, &deploy, plan)?;
+            apply_cross_family_image_swap_policy(&target, &deploy, plan)?;
         } else {
-            schedule_image_swap_firstboot(self.target_image)?;
+            schedule_image_swap_firstboot(&target)?;
         }
 
         crate::status::write_report(
@@ -1109,6 +1248,8 @@ impl ImageSwapConfig<'_> {
         .context("failed to write the migration report")?;
 
         finalize_staged_now()?;
+        // Finalization must not have put the digest back.
+        follow_target(&origin, &target)?;
 
         println!(
             "Image swap staged. Reboot to enter the new deployment; the previous \
@@ -1179,6 +1320,9 @@ impl OstreeDeployConfig<'_> {
                  Keeping the current bootloader for this re-base."
             );
         }
+        // Before any change, and in a dry run too: who signed the image?
+        let target = verify_target(self.target_image)?;
+
         // #256/#259: the early family scan is a courtesy gate. The staged
         // image is checked again authoritatively after `bootc switch`.
         cross_family::gate_for_switch(self.target_image, self.accept_cross_base)?;
@@ -1200,7 +1344,7 @@ impl OstreeDeployConfig<'_> {
             if let Some(plan) = &de_plan {
                 de.preview(plan)?;
             }
-            println!("[DRY RUN] Would run: bootc switch {}", self.target_image);
+            println!("[DRY RUN] Would run: bootc switch {}", target.pinned);
             return Ok(());
         }
 
@@ -1211,11 +1355,13 @@ impl OstreeDeployConfig<'_> {
         if let Some(plan) = &de_plan {
             de.run_pre_switch(plan, false)?;
         }
-        stage_via_bootc_switch(self.target_image)?;
+        stage_via_bootc_switch(&target)?;
         let _sysroot =
             SysrootWritable::acquire(SYSROOT).context("cannot write into the staged deployment")?;
         let staged_root = cross_base::staged_deployment_root()
             .context("failed to locate the staged deployment for post-processing")?;
+        let origin = ostree_origin(&staged_root);
+        follow_target_early(&origin, &target);
         let booted_root = cross_base::booted_deployment_root()
             .context("failed to locate the booted deployment for post-processing")?;
 
@@ -1239,8 +1385,13 @@ impl OstreeDeployConfig<'_> {
         if let Some(plan) = &cross_family_plan {
             // libostree performs its native /etc merge while finalizing. The
             // cross-family policy must see that result and run afterwards.
-            finalize_staged_now()?;
-            apply_cross_family_ostree_policy(&staged_root, &booted_root, plan)?;
+            // The relabel marker goes into the deployment root, so it has to
+            // be written before that.
+            let relabel_scheduled = relabel_then_finalize(
+                || selinux::check_and_schedule_autorelabel(&staged_root),
+                finalize_staged_now,
+            )?;
+            apply_cross_family_ostree_policy(&staged_root, &booted_root, plan, relabel_scheduled)?;
         } else {
             if let Some(plan) = cross_base_verdict.plan() {
                 cross_base::apply_cross_base_remap(&staged_root, plan)?;
@@ -1276,6 +1427,8 @@ impl OstreeDeployConfig<'_> {
             cross_family_plan.as_ref(),
             etc_policy.as_ref(),
         )?;
+        // Finalization must not have put the digest back.
+        follow_target(&origin, &target)?;
 
         println!(
             "Re-base staged. Reboot to enter the new deployment; the previous \
@@ -1314,6 +1467,60 @@ fn is_same_lineage(cross_base: &CrossBaseVerdict, cross_family: Option<&CrossFam
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cross_family_autorelabel_is_scheduled_before_finalization() {
+        // The finalized root refuses the marker, as on a real system (#912).
+        let finalized = std::cell::Cell::new(false);
+        let scheduled = relabel_then_finalize(
+            || {
+                anyhow::ensure!(!finalized.get(), "Operation not permitted");
+                Ok(true)
+            },
+            || {
+                finalized.set(true);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(scheduled);
+        assert!(finalized.get());
+    }
+
+    /// #912: ostree marks a finalized deployment root immutable, and the
+    /// OstreeDeploy reports are written after finalization. They must go to
+    /// the stateroot's /var.
+    #[test]
+    fn ostree_cross_family_reports_stay_out_of_the_deployment_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let stateroot = tmp.path().join("ostree/deploy/default");
+        let staged_root = stateroot.join("deploy/abc.0");
+        std::fs::create_dir_all(&staged_root).unwrap();
+        let base = || scan::BaseInfo {
+            id: "os".to_string(),
+            id_like: None,
+            version_id: None,
+            pkg_family: None,
+        };
+        let report = cross_family::CrossFamilyReport {
+            host: base(),
+            target: base(),
+            etc: Default::default(),
+            remap: Default::default(),
+            rechowned_now: 0,
+            var_remap_deferred: false,
+            relabel_scheduled: false,
+            firstboot_unit_installed: false,
+            flatpak_preinstalls_kept: Vec::new(),
+        };
+
+        write_ostree_cross_family_report(&staged_root, report).unwrap();
+
+        assert_eq!(std::fs::read_dir(&staged_root).unwrap().count(), 0);
+        let state = stateroot.join("var/lib/bootc-rebase");
+        assert!(state.join(cross_family::REPORT_FILE).is_file());
+        assert!(state.join("bootc-migrate-remap-report.json").is_file());
+    }
+
     /// #531: only a checked, shared lineage gets the target's missing
     /// accounts. The files show that the step ran, not only the decision.
     #[test]
@@ -1376,6 +1583,84 @@ mod tests {
 
     /// #167 E4: a second run with the booted image is a no-op, and any
     /// other image, or a staged deployment, still goes through the swap.
+    fn checked_target() -> VerifiedTarget {
+        VerifiedTarget {
+            follow: "ghcr.io/a/b:stable".into(),
+            pinned: "ghcr.io/a/b@sha256:aa".into(),
+        }
+    }
+
+    #[test]
+    fn the_staged_system_follows_the_tag_again() {
+        let target = checked_target();
+        // What bootc writes on ostree, and on composefs.
+        for (staged, want) in [
+            (
+                "[origin]\ncontainer-image-reference=ostree-unverified-registry:ghcr.io/a/b@sha256:aa\n",
+                "[origin]\ncontainer-image-reference=ostree-unverified-registry:ghcr.io/a/b:stable\n",
+            ),
+            (
+                "[origin]\ncontainer-image-reference = ostree-unverified-image:docker://ghcr.io/a/b@sha256:aa\n\n\
+                 [boot]\nboot_type = bls\n[image]\nmanifest_digest = sha256:aa\n",
+                "[origin]\ncontainer-image-reference = ostree-unverified-image:docker://ghcr.io/a/b:stable\n\n\
+                 [boot]\nboot_type = bls\n[image]\nmanifest_digest = sha256:aa\n",
+            ),
+        ] {
+            assert_eq!(
+                origin_following(staged, &target).unwrap().as_deref(),
+                Some(want)
+            );
+            assert_eq!(origin_following(want, &target).unwrap(), None);
+        }
+    }
+
+    #[test]
+    fn an_origin_of_another_image_is_not_changed() {
+        for text in [
+            "",
+            "[origin]\nrefspec=fedora:fedora/x\n",
+            "[boot]\ncontainer-image-reference=x:ghcr.io/a/b@sha256:aa\n",
+            "[origin]\ncontainer-image-reference=x:ghcr.io/a/b@sha256:bb\n",
+            "[origin]\ncontainer-image-reference=x:evil-ghcr.io/a/b@sha256:aa\n",
+            "[origin]\ncontainer-image-reference=x:ghcr.io/a/b:stable-2\n",
+        ] {
+            assert!(
+                origin_following(text, &checked_target()).is_err(),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn follow_target_replaces_the_file_and_keeps_its_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("abc.0");
+        let origin = ostree_origin(&root);
+        assert_eq!(origin, dir.path().join("abc.0.origin"));
+        assert_eq!(
+            composefs_origin(Path::new("/state/deploy/ff")),
+            Path::new("/state/deploy/ff/ff.origin")
+        );
+        std::fs::write(
+            &origin,
+            "[origin]\ncontainer-image-reference=r:ghcr.io/a/b@sha256:aa\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&origin, std::fs::Permissions::from_mode(0o644)).unwrap();
+        for _ in 0..2 {
+            follow_target(&origin, &checked_target()).unwrap();
+            assert_eq!(
+                std::fs::read_to_string(&origin).unwrap(),
+                "[origin]\ncontainer-image-reference=r:ghcr.io/a/b:stable\n"
+            );
+        }
+        let mode = std::fs::metadata(&origin).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o644);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        assert!(follow_target(&dir.path().join("gone.origin"), &checked_target()).is_err());
+    }
+
     #[test]
     fn already_on_target_only_for_the_booted_image_with_nothing_staged() {
         let booted = |img: &str, staged: serde_json::Value| {
@@ -1671,7 +1956,9 @@ mod tests {
             let cmd = composefs_relabel_command(img, deploy, policy);
             let joined = cmd.join(" ");
             assert!(
-                joined.starts_with("podman run --rm --privileged --security-opt label=disable"),
+                joined.starts_with(
+                    "podman run --pull=never --rm --privileged --security-opt label=disable"
+                ),
                 "unexpected command prefix for {img}: {joined}"
             );
             assert!(

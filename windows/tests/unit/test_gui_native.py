@@ -267,6 +267,17 @@ class MsixReportingTests(unittest.TestCase):
             msix_shell('msix_not_run_items', WOOTC_MSIX_CHECKLIST=str(record), MSIX_USB_WRITE='false', MSIX_UPDATE='true')
             self.assertEqual(record.read_text().split(), ['3=NOT_RUN', '6=NOT_RUN'])
 
+    def test_each_reason_is_kept_beside_the_checklist(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            record = Path(tmp) / 'msix-checklist.txt'
+            msix_shell('msix_item NOT_RUN "1 gui" $\'why-one\\nsecond-line\'; msix_not_run_items',
+                       WOOTC_MSIX_CHECKLIST=str(record))
+            reasons = (Path(tmp) / 'msix-checklist-reasons.txt').read_text().splitlines()
+            self.assertEqual(reasons[0], '1 gui=NOT_RUN why-one second-line')
+            self.assertEqual([line.split()[0] for line in reasons[1:]],
+                             ['3=NOT_RUN', '6=NOT_RUN', '8=NOT_RUN'])
+            self.assertEqual(record.read_text().splitlines(), ['1 gui=NOT_RUN', '3=NOT_RUN', '6=NOT_RUN', '8=NOT_RUN'])
+
     def test_an_unwritable_record_changes_nothing(self):
         call = 'set -Eeuo pipefail; trap "echo ABORTED" ERR; msix_item PASS 5 "a"; msix_not_run_items; echo DONE'
         plain = msix_shell(call)
@@ -319,10 +330,13 @@ class FailureReportingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             old = Path(tmp) / 'msix-checklist.txt'
             old.write_text('6=PASS\n')
+            reasons = Path(tmp) / 'msix-checklist-reasons.txt'
+            reasons.write_text('6=PASS from another run\n')
             result = subprocess.run(['bash', '-euc', '\n'.join([*lines, 'echo "$WOOTC_MSIX_CHECKLIST"'])],
                                     env=dict(os.environ, ARTIFACT_DIR=tmp), text=True, capture_output=True)
             self.assertEqual(result.stdout.strip(), str(old), result.stderr)
             self.assertFalse(old.exists())
+            self.assertFalse(reasons.exists())
 
     def test_nonzero_run_annotation_names_the_step_and_first_ledger_entry(self):
         reporter = ROOT / 'tests/e2e/lib/result-runner.sh'
@@ -908,6 +922,293 @@ class MsixChecklistTests(unittest.TestCase):
         self.assertIn('PRODUCT:', result.stdout)
 
 
+class MsixGuiCheckTests(unittest.TestCase):
+    """Items 1 to 3 on the VM desktop: a PASS needs an observed result."""
+    LINK = 'tunaos-media-writer://build/?target=yellowfin%3Agnome%3Alinux%2Famd64'
+
+    def verdict(self, name, out):
+        result = msix_shell(f'set -euo pipefail; msix_gui_{name}_verdict "$OUT"', OUT=out.replace('\n', '\r\n'))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.split()[0]
+
+    def test_the_settings_entry_needs_a_searched_settings_window(self):
+        seen = 'settings-window: found\nsettings-search: done\n'
+        self.assertEqual(self.verdict('settings', seen + 'settings-entry: present\nsettings-done'), 'PASS')
+        absent = seen + 'settings-entry: absent\n'
+        self.assertEqual(self.verdict('settings', absent + 'settings-list: readable\nsettings-done'), 'FAIL')
+        # Absent from a list in which no entry at all can be read proves nothing.
+        self.assertEqual(self.verdict('settings', absent + 'settings-done'), 'NOT_RUN')
+        for out in ('', 'settings-done', 'settings-window: found\nsettings-done', seen):
+            self.assertEqual(self.verdict('settings', out), 'NOT_RUN', out)
+
+    def test_a_settings_check_that_is_not_run_names_the_step_that_failed(self):
+        window = 'settings-window: found\n'
+        searched = window + 'settings-search: done\n'
+        for out, step in (
+                ('', 'window'), ('settings-done', 'window'),
+                (window + 'settings-done', 'search-box'),
+                (window + 'settings-failed: set-text\nsettings-done', 'set-text'),
+                (searched + 'settings-entry: absent\nsettings-failed: set-text\nsettings-done', 'set-text'),
+                (searched + 'settings-entry: absent\nsettings-done', 'list-not-readable'),
+                (searched + 'settings-failed: read-list\nsettings-done', 'list-not-readable'),
+                (searched, 'list-not-readable')):
+            with self.subTest(out=out):
+                result = msix_shell('set -euo pipefail; msix_gui_settings_verdict "$OUT"', OUT=out)
+                self.assertEqual(result.stdout.split()[:2], ['NOT_RUN', f'step={step}:'], result.stderr)
+
+    # Stands in for UI Automation, which only Windows has. $env:FAULT says what
+    # breaks. An element tree that changes under a read throws.
+    SETTINGS_FAKES = r'''
+function El($type, $name) { [pscustomobject]@{ Current = [pscustomobject]@{ ControlType = [pscustomobject]@{ ProgrammaticName = "ControlType.$type" }; Name = $name; AutomationId = "" } } }
+$tree = [pscustomobject]@{}
+$tree | Add-Member ScriptMethod FindAll { El "Button" "Back"; El "Text" ""; El "Text" "Apps heading"; El "ListItem" "Some App, 1.0"; El "Edit" "Search apps" }
+$Automation = [pscustomobject]@{ RootElement = $tree }
+$script:calls = @{}
+function Test-Fault([string]$step) {
+    $script:calls[$step]++
+    if ($env:FAULT -eq "$step-throws" -or ($env:FAULT -eq "$step-flaky" -and $script:calls[$step] -le 2)) { throw "gone: $step" }
+}
+function Start-Sleep { }
+function Start-Process { Test-Fault "start" }
+function Find-Window { Test-Fault "window"; $tree }
+function Find-SearchBox { $tree }
+function Set-Search($box, [string]$text) { if ($text -eq "Microsoft Edge") { Test-Fault "set-edge" } else { Test-Fault "set" } }
+function Find-Entry($window, [string]$name) {
+    if ($name -eq "Microsoft Edge") { Test-Fault "edge"; if ($env:FAULT -ne "edge-missing") { $true } }
+    else { Test-Fault "entry"; if ($env:FAULT -notlike "*edge*" -and $env:FAULT -ne "entry-flaky") { $true } }
+}
+'''
+
+    def settings_run(self, fault):
+        script = msix_shell('msix_gui_settings_ps').stdout
+        script = re.sub(r'(?m)^(Add-Type|\$Automation =).*\n', '', script)
+        script = script.replace('[System.Windows.Automation.Condition]::TrueCondition', '$null')
+        script = script.replace('$Automation::RootElement', '$Automation.RootElement')
+        head, start, flow = script.partition('Start-Process "ms-settings:appsfeatures"')
+        self.assertTrue(start)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'settings.ps1'
+            path.write_text(head + self.SETTINGS_FAKES + start + flow)
+            result = subprocess.run(['pwsh', '-NoProfile', '-File', str(path)], text=True, capture_output=True,
+                                    env=dict(os.environ, FAULT=fault), timeout=120)
+        verdict = msix_shell('set -euo pipefail; msix_gui_settings_verdict "$OUT"', OUT=result.stdout)
+        return ' '.join(verdict.stdout.split()[:2]), result.stdout
+
+    @unittest.skipUnless(shutil.which('pwsh'), 'pwsh not installed')
+    def test_each_settings_failure_names_its_step_and_keeps_its_cause(self):
+        for fault, step, cause in (
+                ('start-throws', 'window', 'gone: start'),
+                ('window-throws', 'window', 'gone: window'),
+                ('set-throws', 'set-text', 'gone: set'),
+                ('entry-throws', 'list-not-readable', 'gone: entry'),
+                ('set-edge-throws', 'set-text', 'gone: set-edge'),
+                ('edge-throws', 'list-not-readable', 'gone: edge'),
+                ('edge-missing', 'list-not-readable', None)):
+            with self.subTest(fault):
+                verdict, out = self.settings_run(fault)
+                self.assertEqual(verdict, f'NOT_RUN step={step}:', out)
+                # Before a window there is no tree to list.
+                if fault != 'start-throws':
+                    self.assertIn('settings-diag: candidates=', out)
+                if cause:
+                    self.assertRegex(out, rf'(?m)^settings-diag: error=.*{cause}')
+
+    @unittest.skipUnless(shutil.which('pwsh'), 'pwsh not installed')
+    def test_a_list_that_cannot_be_read_shows_what_the_page_has(self):
+        _, out = self.settings_run('edge-missing')
+        entries = [line for line in out.splitlines() if line.startswith('settings-diag: type=')]
+        # The list entries first, so that the limit of 30 does not cut them off.
+        self.assertIn('type=ControlType.ListItem name=Some App, 1.0 ', entries[0])
+        self.assertIn('name=Apps heading ', out)
+        self.assertNotIn('type=ControlType.Text name= ', out)
+
+    @unittest.skipUnless(shutil.which('pwsh'), 'pwsh not installed')
+    def test_a_settings_tree_that_settles_is_read_again(self):
+        for fault, verdict in (('', 'PASS'), ('window-flaky', 'PASS'),
+                               # Read cleanly after the errors, and not there.
+                               ('entry-flaky', 'FAIL'), ('edge-flaky', 'FAIL')):
+            with self.subTest(fault=fault):
+                seen, out = self.settings_run(fault)
+                self.assertEqual(seen.split()[0], verdict, out)
+
+    # The Installed apps page as run 52806910813 listed it. The search box is an
+    # Edit named only "Search", and the text typed into it shows inside it.
+    INSTALLED_APPS_FAKES = r'''
+Add-Type -TypeDefinition @"
+namespace System.Windows.Automation {
+    public class ControlType {
+        public string ProgrammaticName;
+        ControlType(string name) { ProgrammaticName = "ControlType." + name; }
+        public static readonly ControlType Edit = new ControlType("Edit");
+        public static readonly ControlType Text = new ControlType("Text");
+        public static readonly ControlType ComboBox = new ControlType("ComboBox");
+        public static readonly ControlType ListItem = new ControlType("ListItem");
+    }
+}
+"@
+function El([string]$type, [string]$name, [string]$id = "", $children = @()) {
+    $e = [pscustomobject]@{ Current = [pscustomobject]@{ ControlType = [System.Windows.Automation.ControlType]::$type; Name = $name; AutomationId = $id }; Children = @($children) }
+    $e | Add-Member ScriptMethod FindAll { foreach ($c in $this.Children) { $c; $c.FindAll($null, $null) } } -PassThru
+}
+$typed = El "Text" ""
+$find = El "Edit" "Search box, Find a setting" "CommandSearchTextBox"
+$other = El "Edit" "Search" "SomeOtherBox"
+$apps = El "Edit" "Search" "SystemSettings_StorageSense_AppSizesListFilter_DisplayStringValue" @($typed)
+$entry = @(if ($env:FAULT -eq "installed") { El "ListItem" "$product, TunaOS" })
+$children = @($find; $other; if ($env:FAULT -ne "no-box") { $apps }; El "ComboBox" "Sort options"; $entry)
+$tree = El "Text" "Settings" "" $children
+function Start-Sleep { }
+function Start-Process { }
+function Find-Window { $tree }
+function Set-Search($box, [string]$text) {
+    Write-Output ("fake-set: id=" + $box.Current.AutomationId)
+    $typed.Current.Name = $text
+}
+'''
+
+    def installed_apps_run(self, fault):
+        script = msix_shell('msix_gui_settings_ps').stdout
+        script = re.sub(r'(?m)^(Add-Type|\$Automation =).*\n', '', script)
+        script = script.replace('[System.Windows.Automation.Condition]::TrueCondition', '$null')
+        head, start, flow = script.partition('Start-Process "ms-settings:appsfeatures"')
+        self.assertTrue(start)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'settings.ps1'
+            path.write_text(head + self.INSTALLED_APPS_FAKES + start + flow)
+            result = subprocess.run(['pwsh', '-NoProfile', '-File', str(path)], text=True, capture_output=True,
+                                    env=dict(os.environ, FAULT=fault), timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    @unittest.skipUnless(shutil.which('pwsh'), 'pwsh not installed')
+    def test_the_search_box_of_installed_apps_is_found_by_its_automation_id(self):
+        out = self.installed_apps_run('installed')
+        self.assertIn('fake-set: id=SystemSettings_StorageSense_AppSizesListFilter_DisplayStringValue\n', out)
+        self.assertIn('settings-entry: present\n', out)
+        # A box that is only named "Search" is not the one.
+        out = self.installed_apps_run('no-box')
+        self.assertNotIn('fake-set:', out)
+        self.assertNotIn('settings-search: done', out)
+
+    @unittest.skipUnless(shutil.which('pwsh'), 'pwsh not installed')
+    def test_the_text_typed_into_the_search_box_is_not_an_entry(self):
+        out = self.installed_apps_run('')
+        self.assertIn('settings-entry: absent\n', out)
+        self.assertNotIn('settings-list: readable', out)
+
+    def test_the_settings_diagnostics_are_kept_and_bounded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = ''.join(f'settings-diag: type=Edit name=n{i} id=i\r\n' for i in range(100))
+            result = self.checks(
+                qga_powershell='printf "msix-gui-closed\\napp-observed\\n"',
+                msix_user_run='MSIX_USER_OUT=""; [ "$1" != settings ] || MSIX_USER_OUT="$DIAG"',
+                env={'DIAG': out, 'WOOTC_MSIX_CHECKLIST': str(Path(tmp) / 'msix-checklist.txt')})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            kept = (Path(tmp) / 'msix-checklist-reasons.txt').read_text()
+            self.assertIn('settings-diag: type=Edit name=n0 id=i\n', kept)
+            self.assertNotIn('name=n99 ', kept)
+            self.assertNotIn('\r', kept)
+
+    def test_the_start_menu_needs_a_new_packaged_process_with_a_window(self):
+        process = 'app-process: pid=41 cmd="Wootc.Shell.exe"\napp-observed\n'
+        self.assertEqual(self.verdict('start', process + 'app-window: pid=41 handle=66\nwindow-observed'), 'PASS')
+        self.assertEqual(self.verdict('start', 'start-search: shows-app\napp-observed'), 'FAIL')
+        self.assertEqual(self.verdict('start', 'app-observed'), 'NOT_RUN')
+        for window in ('app-window: pid=41 handle=0', 'app-window: pid=4 handle=66'):
+            self.assertEqual(self.verdict('start', process + window + '\nwindow-observed'), 'FAIL', window)
+        for out in ('', process, 'app-process: pid=41 cmd=x'):
+            self.assertEqual(self.verdict('start', out), 'NOT_RUN', out)
+
+    def test_the_browser_link_needs_the_link_on_the_app_command_line(self):
+        page = 'edge-page: shown\nedge-link: clicked\nedge-prompt: accepted\n'
+        app = lambda cmd: f'app-process: pid=41 cmd="Wootc.Shell.exe" {cmd}\napp-observed'
+        self.assertEqual(self.verdict('link', page + app(self.LINK)), 'PASS')
+        self.assertEqual(self.verdict('link', page + app('')), 'FAIL')
+        self.assertEqual(self.verdict('link', page + app(self.LINK.replace('yellowfin', 'bonito'))), 'FAIL')
+        self.assertEqual(self.verdict('link', page + 'app-observed'), 'FAIL')
+        unaccepted = page.replace('edge-prompt: accepted\n', '')
+        self.assertEqual(self.verdict('link', unaccepted + 'app-observed'), 'NOT_RUN')
+        self.assertEqual(self.verdict('link', unaccepted + app(self.LINK)), 'PASS')
+        for out in ('', app(self.LINK), 'edge-page: shown\n' + app(self.LINK), page):
+            self.assertEqual(self.verdict('link', out), 'NOT_RUN', out)
+
+    def checks(self, env=None, **stubs):
+        body = {'qga_powershell': 'printf "app-observed\\n"', 'msix_user_run': 'MSIX_USER_OUT=""; return 1',
+                'demo_sendkeys': 'return 1', 'vm_screendump': ':', 'step': ':', 'sleep': ':',
+                'product_fail': 'printf "PRODUCT: %s\\n" "$*"',
+                'infra_fail': ':', 'info': ':', **stubs}
+        return msix_shell('set -Eeuo pipefail; trap "echo ABORTED" ERR; '
+                          + ''.join(f'{name}() {{ {code}; }}; ' for name, code in body.items())
+                          + 'msix_gui_checks; echo DONE', **(env or {}))
+
+    def test_a_guest_that_cannot_be_driven_is_not_run_and_never_passes(self):
+        result = self.checks()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for item in (1, 2, 3):
+            self.assertRegex(result.stdout, re.compile(rf'^NOT RUN: checklist item {item} gui:', re.MULTILINE))
+        self.assertNotIn('PASS', result.stdout)
+        self.assertNotIn('ABORTED', result.stdout)
+        self.assertIn('DONE', result.stdout)
+
+    def test_a_desktop_that_showed_nothing_is_not_a_product_failure(self):
+        result = self.checks(qga_powershell='printf "msix-gui-closed\\napp-observed\\n"', demo_sendkeys=':')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for item in (1, 2, 3):
+            self.assertRegex(result.stdout, re.compile(rf'^NOT RUN: checklist item {item} gui:', re.MULTILINE))
+        self.assertNotIn('PASS', result.stdout)
+        self.assertNotIn('PRODUCT:', result.stdout)
+        self.assertIn('DONE', result.stdout)
+
+    def test_a_search_that_showed_the_app_and_started_nothing_fails(self):
+        result = self.checks(qga_powershell='printf "msix-gui-closed\\napp-observed\\n"', demo_sendkeys=':',
+                             msix_user_run='MSIX_USER_OUT=""; [ "$1" != start ] || MSIX_USER_OUT="start-search: shows-app"')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, re.compile(r'^FAIL: checklist item 2 gui:', re.MULTILINE))
+        self.assertIn('PRODUCT: MSIX checklist item 2', result.stdout)
+        self.assertNotIn('ABORTED', result.stdout)
+
+    def test_keys_that_were_not_sent_are_not_run(self):
+        result = self.checks(qga_powershell='printf "msix-gui-closed\\napp-observed\\n"',
+                             msix_user_run='MSIX_USER_OUT="start-search: shows-app"')
+        self.assertRegex(result.stdout, re.compile(r'^NOT RUN: checklist item 2 gui:', re.MULTILINE))
+        self.assertNotIn('ABORTED', result.stdout + result.stderr)
+        self.assertNotIn('PRODUCT:', result.stdout)
+
+    def test_the_wait_for_the_app_fits_in_the_guest_call(self):
+        # The host ends a guest call at its limit (60 s by default), and then
+        # nothing the guest would have printed arrives.
+        stub = ('qga_powershell() { local wait=${1#*AddSeconds(}; wait=${wait%%)*}; '
+                '[ "$wait" -lt "${WOOTC_QGA_CALL_TIMEOUT:-60}" ] || return 124; echo app-observed; }; ')
+        result = msix_shell(stub + 'msix_gui_observe_app')
+        self.assertEqual(result.stdout.strip(), 'app-observed', result.stderr)
+
+    def test_the_typed_and_searched_name_is_the_brand_product_name(self):
+        product = json.loads((ROOT.parent / 'brand/brand.json').read_text())['productName']
+        result = msix_shell('printf "%s" "$MSIX_GUI_NAME"')
+        self.assertEqual(result.stdout, product)
+        keys = msix_shell('msix_gui_keys "Ab 9-c."')
+        self.assertEqual(keys.stdout.split(), ['a', 'b', 'spc', '9', 'minus', 'c', 'dot'])
+        self.assertNotEqual(msix_shell('msix_gui_keys "A&B"').returncode, 0)
+        for script in ('settings', 'search'):
+            out = msix_shell(f'MSIX_GUI_NAME="Kim\'s Disk"; msix_gui_{script}_ps').stdout
+            self.assertIn("$product = 'Kim''s Disk'", out)
+
+    def test_the_results_are_apart_from_items_1_to_3_in_the_summary(self):
+        reporter = ROOT / 'tests/e2e/lib/result-runner.sh'
+        with tempfile.TemporaryDirectory() as tmp:
+            record = Path(tmp) / 'checklist'
+            record.write_text('1=PASS\n1 gui=FAIL\n3=NOT_RUN\n3 gui=PASS\n')
+            result = subprocess.run(['bash', '-c', f"source '{reporter}'; wootc_msix_checklist_summary"],
+                                    env=dict(os.environ, WOOTC_MSIX_CHECKLIST=str(record)),
+                                    text=True, capture_output=True)
+            self.assertEqual(result.stdout, '; MSIX checklist: 1=PASS 1 gui=FAIL 3=NOT_RUN 3 gui=PASS')
+
+    def test_the_pictures_are_in_the_small_results_artifact(self):
+        upload = WORKFLOW.split('- name: Upload the MSIX checklist results', 1)[1].split('- name:', 1)[0]
+        self.assertIn('/tmp/evidence/*/msix-gui-*.png', upload)
+        self.assertIn('/tmp/evidence/*/msix-checklist-reasons.txt', upload)
+
+
 class MsixReadinessWarningTests(unittest.TestCase):
     """An MSIX run that misses readiness says what the guest shows, in one
     annotation, and the original failure stands."""
@@ -1042,7 +1343,8 @@ class MsixUpdateTests(unittest.TestCase):
               f'engine-copy: actual={HASH} armed={HASH}',
               'bcd-one-shot: armed',
               'msix-update-observed']
-    CLAIMS = ['first-version', 'one-package-at-0.0.2.0', 'one-package-machine-wide', 'startup-task', 'logon-task',
+    BEFORE = ['before-' + line for line in SYSTEM[1:3]]
+    CLAIMS = ['first-version', 'startup-task-before', 'logon-task-before', 'one-package-at-0.0.2.0', 'one-package-machine-wide', 'startup-task', 'logon-task',
               'engine-copy-hash', 'one-shot', 'done-marker']
     STUBS = ('set -euo pipefail; step() { :; }; info() { :; }; '
              'product_pass() { printf "PRODUCT-PASS: %s\n" "$1"; }; product_fail() { printf "PRODUCT-FAIL: %s\n" "$*"; }; '
@@ -1058,7 +1360,7 @@ class MsixUpdateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.split()
 
-    def check(self, closed=None, user=None, system=None, **env):
+    def check(self, closed=None, user=None, system=None, before=None, **env):
         with tempfile.TemporaryDirectory() as tmp:
             for name in ('EscapeHatch-update.msix', 'EscapeHatch-update-dev.cer'):
                 (Path(tmp) / name).write_bytes(name.encode())
@@ -1066,25 +1368,27 @@ class MsixUpdateTests(unittest.TestCase):
                 closed = '\r\n'.join([
                     'msix-digest: ' + hashlib.sha256(b'EscapeHatch-update.msix').hexdigest(),
                     'cer-digest: ' + hashlib.sha256(b'EscapeHatch-update-dev.cer').hexdigest(),
-                    'trusted: ' + 'A1' * 20, 'msix-app-closed'])
+                    'trusted: ' + 'A1' * 20, 'msix-app-closed',
+                    *(self.BEFORE if before is None else before)])
             return msix_shell(self.STUBS + 'msix_update_check', MSIX_DIR=tmp, CLOSED=closed,
                               USER_OUT='\n'.join(user or self.USER), SYS_OUT='\r\n'.join(system or self.SYSTEM), **env)
 
     def test_a_complete_update_proves_every_claim(self):
-        self.assertEqual(self.failures(self.USER + self.SYSTEM), [])
+        self.assertEqual(self.failures(self.USER + self.BEFORE + self.SYSTEM), [])
 
     def test_nothing_observed_proves_nothing(self):
         self.assertEqual(self.failures([]), self.CLAIMS)
 
     def test_each_wrong_observation_fails_its_own_claim(self):
-        good = '\n'.join(self.USER + self.SYSTEM)
+        good = '\n'.join(self.USER + self.BEFORE + self.SYSTEM)
         for old, new, claim in (
                 ('update-from: 0.0.1.0', 'update-from: 0.0.2.0', 'first-version'),
                 ('registered=1', 'registered=2', 'one-package-at-0.0.2.0'),
                 ('version=0.0.2.0', 'version=0.0.1.0', 'one-package-at-0.0.2.0'),
-                (r'wootc-recovery actions=1 execute=C:\wootc\install', r'wootc-recovery actions=1 execute=C:\Program Files\WindowsApps', 'startup-task'),
-                ('recover --prompt', 'recover --startup', 'logon-task'),
-                ('wootc-recovery-prompt actions=1', 'wootc-recovery-prompt actions=2', 'logon-task'),
+                ('\nrecovery-task: wootc-recovery actions=1', '\nrecovery-task: wootc-recovery actions=2', 'startup-task'),
+                ('\nrecovery-task: wootc-recovery-prompt actions=1', '\nrecovery-task: wootc-recovery-prompt actions=2', 'logon-task'),
+                ('before-recovery-task: wootc-recovery actions=1', 'before-recovery-task: wootc-recovery actions=2', 'startup-task-before'),
+                ('before-recovery-task: wootc-recovery-prompt actions=1', 'before-recovery-task-missing: wootc-recovery-prompt', 'logon-task-before'),
                 ('armed=ab', 'armed=cd', 'engine-copy-hash'),
                 (f'actual={self.HASH} armed={self.HASH}', 'actual= armed=', 'engine-copy-hash'),
                 ('bcd-one-shot: armed', 'bcd-one-shot: absent', 'one-shot')):
@@ -1101,7 +1405,7 @@ class MsixUpdateTests(unittest.TestCase):
                             ('second architecture', [self.ALL_USERS, self.ALL_USERS.replace('_x64_', '_arm64_')]),
                             ('other publisher', [self.ALL_USERS.replace('fjygz19jrdjsa', 'aaaaaaaaaaaaa')])):
             with self.subTest(name):
-                self.assertEqual(self.failures(self.USER + lines + self.SYSTEM[1:]), ['one-package-machine-wide'])
+                self.assertEqual(self.failures(self.USER + self.BEFORE + lines + self.SYSTEM[1:]), ['one-package-machine-wide'])
                 result = self.check(system=lines + self.SYSTEM[1:])
                 self.assertRegex(result.stdout, r'(?m)^FAIL: checklist item 8:.*one-package-machine-wide')
                 self.assertNotIn('PRODUCT-PASS', result.stdout)
@@ -1128,6 +1432,32 @@ class MsixUpdateTests(unittest.TestCase):
                 result = self.check(closed=closed)
                 self.assertRegex(result.stdout, r'(?m)^FAIL: checklist item 8:')
                 self.assertNotIn('USER-RUN', result.stdout)
+
+    def test_item_eight_needs_the_tasks_read_before_the_update(self):
+        result = self.check(before=[])
+        self.assertRegex(result.stdout, r'(?m)^FAIL: checklist item 8:.*startup-task-before logon-task-before')
+        self.assertNotIn('PRODUCT-PASS', result.stdout)
+        script = msix_shell('msix_update_prepare_ps').stdout
+        self.assertIn('before-recovery-task: ', script)
+        self.assertIn('"wootc-recovery","wootc-recovery-prompt"', script)
+
+    @unittest.skipUnless(shutil.which('pwsh'), 'pwsh not installed')
+    def test_a_task_that_cannot_be_read_leaves_its_error_in_the_task_lines(self):
+        script = msix_shell('msix_recovery_tasks_ps before-').stdout
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'tasks.ps1'
+            path.write_text('$ErrorActionPreference = "Stop"\nfunction Get-ScheduledTask { throw "access`ndenied" }\n' + script)
+            out = subprocess.run(['pwsh', '-NoProfile', '-File', str(path)], text=True, capture_output=True,
+                                 timeout=120).stdout.splitlines()
+        self.assertEqual(out, [f'before-recovery-task-error: {name} access denied'
+                               for name in ('wootc-recovery', 'wootc-recovery-prompt')])
+
+    def test_the_task_lines_of_before_and_after_are_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.check(WOOTC_MSIX_CHECKLIST=str(Path(tmp) / 'msix-checklist.txt'))
+            kept = (Path(tmp) / 'msix-checklist-reasons.txt').read_text().splitlines()
+            for line in self.BEFORE + self.SYSTEM[1:3]:
+                self.assertIn(line, kept)
 
     def test_the_restart_needs_its_acknowledgment(self):
         call = self.STUBS + 'infra_fail() { :; }; msix_update_restart'

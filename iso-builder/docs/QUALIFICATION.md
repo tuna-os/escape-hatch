@@ -149,22 +149,123 @@ receipt.
 
 ## Targets on hold
 
-`scripts/held-targets.json` lists targets that must have no browser download
-although they have a valid receipt, with the reason and the issue.
-`scripts/hold-targets.py` marks them unqualified in a snapshot, and the refresh
-workflow runs it before the import. So a refresh cannot offer them again. The
-page shows such a target as "No download yet" and offers no other way to build
-it.
+No list in this repository holds a target back. tunaOS computes a status for
+each target from its test results (`scripts/lib/catalog_offer.py` there), and
+the snapshot carries it as `offer.app`:
 
-To bring one target back:
+| `state` | Escape Hatch | iso.tunaos.org |
+| --- | --- | --- |
+| `offered`: its last test that counts passed | listed; "Not tested" if the test used another installer | the same label, and a link to the app; a browser download needs its own receipt |
+| `untested`: no test, a result that is too old, or a pass that does not cover this image | listed as "Not tested" | the same |
+| `withheld`: the last test failed, or the installer has a known defect | never listed | "No download yet" |
 
-1. Its live overlay is rebuilt with an installer that has the fix.
-2. The strict browser build qualifies it again, and tunaOS commits the receipt.
-3. Delete its line from `held-targets.json`. The next refresh takes the new
-   receipt.
+A pass counts only for the installer that was tested. The nightly test uses a
+prepared installer image, so it counts only for a target with an `installer`
+pin. For the other targets the app builds the installer, and only the target's
+own browser receipt counts, not one that an NVIDIA target inherits.
 
-A diagnostic or strict run still reaches a target on hold. The hold is for the
-website only: Escape Hatch offers each available image, qualified or not.
+A target that is withheld comes back by itself: the next refresh after a passed test offers it.
+A receipt from an overlay whose installer has the known defect does not count
+(`--drop-pre-fix-installers`).
+
+If the test results cannot be read, the refresh stops and the last snapshot
+stays. It also stops when many targets lose their offer at once. A person
+checks the cause and starts it again with `accept_offer_drop`. The page and the
+apps show the date of the results.
+
+A diagnostic or strict run still reaches a target that is not offered.
+
+## Automatic TPM disk unlock
+
+Status: **proven** for `skipjack:gnome` only (run 52942330363). The other 17
+systems are **unproven**. The live overlays of the systems on the old hold list
+were rebuilt on 2026-12-26 with a newer installer (tuna-os/escape-hatch#1007).
+
+Run 52942330363 (`skipjack:gnome`, `main` at
+`c3d0e7dc24fb8a6e02e08a64ac2d6dc08a900543`, 2026-12-31): **proven: the disk
+unlocked**. The harness recorded `TUNAOS_LUKS_E2E_TPM_AUTOUNLOCK_CONFIRMED`.
+`installed-tpm-autounlock-serial.log` shows no passphrase prompt, and
+`installed-tpm-autounlock.png` shows the desktop.
+
+The build was **diagnostic-unqualified** (gate reason
+`installer-predates-tpm-fix`). It is not a qualification. The run annotations
+report 2 live-image smoke check failures (`/usr is read-only`,
+`ssh daemon is active`) and 2 screen checkpoint failures (`live-desktop`,
+`installed-login`: keyword missing). Those gates did not pass.
+
+The installer enrolls the TPM on the first installed start
+(`fisherman-tpm2-enroll.service`). That start still asks for the passphrase.
+Thus `luks-evidence.log` also holds
+`not ok - LUKS header has a systemd-tpm2 enrollment token`, from the check
+directly after the install.
+
+Digests from `browser-evidence-skipjack-gnome-run52942330363-a1`:
+
+| Input | Digest |
+| --- | --- |
+| Image (`linux/amd64` manifest) | `sha256:46a3c92a265f9cd218de0bafd42bcd3a1e27e2a5dc0df8c60eb4e8140166595a` |
+| Live overlay | `sha256:16dcfdff4d798c22c812b4568cf4ebc4d7f8b14d6a325b64afd6518f017cfd74` |
+| Installer (Flatpak commit) | `sha256:32170f9777c098028a9dadee84e03e06572236a14831ae8047c650619c3d67bb` |
+| `fisherman` | `sha256:65f6a3e5af07829a13d7024c93da949bb1ebdbf9d2c0ebba9de56d3a2af85ddb` |
+| ISO | `sha256:67badfd8d6fdd205db84bf09d60c33464b68a787ba3b639629b85133399c5bc6` |
+
+Run 52900336533 (`skipjack:gnome`): **not run**. The installer refused the 32 GiB
+target disk (`disk_too_small`, minimum 50 GiB), so the run never reached the TPM
+question. The harness now makes a 64G disk.
+
+This dispatch tests one TunaOS cell:
+
+```sh
+gh workflow run iso-builder-ci.yml -R tuna-os/escape-hatch -f run_full=true \
+  -f only=skipjack-gnome -f tpm_autounlock=true
+```
+
+Add `-f diagnostic_unqualified=true` when the catalog gate refuses the target.
+The run builds the ISO in the browser. It installs with the `fisherman` of that
+ISO, from the ISO's own source (`media-input.json` and the embedded OCI layout),
+with `tpm2-luks-passphrase` and a virtual TPM. It starts the disk once with
+the passphrase, and then again with the same TPM state and no passphrase. It
+does not drive the installer's windows. The desktop and pixel gates are
+advisory in this run.
+
+The ISO has no TCP `sshd`, so the harness reaches the live system over vsock
+(`systemd-ssh-generator`). This worked in run 52942330363. It is unproven on the
+other TunaOS browser-built ISOs. If it fails, the result is "not run".
+
+The `full-<slug>-diag` artifact holds the result:
+
+| Line in the harness evidence | Result |
+| --- | --- |
+| `TUNAOS_LUKS_E2E_TPM_AUTOUNLOCK_CONFIRMED` | proven: the disk unlocked |
+| `TUNAOS_LUKS_E2E_TPM_AUTOUNLOCK_FAILED reason=qemu-launch` | not run: the last start never ran |
+| `TUNAOS_LUKS_E2E_TPM_AUTOUNLOCK_FAILED reason=passphrase-still-required` | proven: the disk did not unlock (a red run, and a valid result) |
+| `TUNAOS_LUKS_E2E_TPM_AUTOUNLOCK_FAILED reason=timeout` | unproven: inconclusive, see below |
+| neither line | unproven: the run stopped without a result |
+
+`reason=timeout` means that the harness saw no login and no passphrase prompt
+that it knows. QEMU can exit, or the guest can hang or be too slow, before or
+after the unlock. Read `installed-tpm-autounlock-serial.log` in the same
+artifact. Record "did not unlock" only if it shows that the disk asked for a
+passphrase.
+
+With neither line, the last start did not run, or the run stopped during it.
+
+Record the run id, the image and installer digests from the
+`browser-evidence-<slug>-*` artifact, and the result here.
+
+| Systems (`linux/amd64`) | Automatic unlock |
+| --- | --- |
+| `albacore:gnome`, `albacore:gnome-hwe`, `albacore:gnome-nvidia` | unproven |
+| `bonito:gnome`, `bonito:gnome-hwe`, `bonito-rawhide:gnome` | unproven |
+| `flounder-sid:gnome`, `flounder-sid:gnome-nvidia` | unproven |
+| `grouper:gnome`, `sailfin:gnome` | unproven |
+| `marlin:gnome`, `marlin:gnome-nvidia` | unproven |
+| `skipjack:gnome` | proven: unlocked (run 52942330363, diagnostic build) |
+| `skipjack:gnome-hwe`, `skipjack:gnome-nvidia` | unproven |
+| `yellowfin:gnome`, `yellowfin:gnome-hwe`, `yellowfin:gnome-nvidia` | unproven |
+
+`flounder-sid:gnome-nvidia` has no cell in `e2e/editions.json`. This dispatch
+cannot test it, so it stays unproven.
 
 ## Cold/warm pair protocol
 

@@ -27,6 +27,9 @@ import (
 // With FAKE_ENGINE set the test binary stands in for tunaos-media-engine:
 // it copies the request it was given and writes a tiny ISO.
 func TestMain(m *testing.M) {
+	if os.Getenv(standInEnv) != "" {
+		os.Exit(runStandIn(m))
+	}
 	if os.Getenv("FAKE_WRITE_MEDIUM") != "" {
 		os.Exit(fakeWriteMedium())
 	}
@@ -36,12 +39,14 @@ func TestMain(m *testing.M) {
 		out := fs.String("out", "", "")
 		_ = fs.String("workdir", "", "")
 		_ = fs.String("registry", "", "")
+		platform := fs.String("platform", "", "")
 		_ = fs.Parse(os.Args[1:])
 		b, err := os.ReadFile(*req)
 		if err != nil {
 			os.Exit(3)
 		}
 		_ = os.WriteFile(os.Getenv("FAKE_ENGINE"), b, 0o644)
+		_ = os.WriteFile(os.Getenv("FAKE_ENGINE")+".platform", []byte(*platform), 0o644)
 		if err := os.WriteFile(*out, []byte("CD001"), 0o644); err != nil {
 			os.Exit(4)
 		}
@@ -160,10 +165,20 @@ func fakeEngine(t *testing.T) string {
 	}
 	t.Setenv(engine.EnvEngine, exe)
 	saved := engine.SpaceCheck
-	engine.SpaceCheck = func(string, string, int64, int64) error { return nil }
+	engine.SpaceCheck = func(string, string, int64, int64, int64) error { return nil }
 	savedPin := pinOverlay
 	pinOverlay = func(_ context.Context, _ string, doc []byte) ([]byte, buildreq.OverlayPin, error) {
-		return doc, buildreq.OverlayPin{}, nil
+		// The installer's live image has a published overlay.
+		if !strings.Contains(string(doc), "tuna-os/bonito") {
+			return doc, buildreq.OverlayPin{}, nil
+		}
+		var m map[string]any
+		_ = json.Unmarshal(doc, &m)
+		ri, _ := m["resolvedInputs"].(map[string]any)
+		ri["liveOverlayDigest"] = "sha256:" + strings.Repeat("a", 64)
+		ri["liveOverlayBaseDigest"] = "sha256:" + strings.Repeat("b", 64)
+		b, err := json.Marshal(m)
+		return b, buildreq.OverlayPin{}, err
 	}
 	savedVerify := catalogVerify
 	catalogVerify = func(_ context.Context, _, digest, _ string, _ imagesig.Signer) (string, error) {
@@ -555,7 +570,7 @@ func TestCheckImageReportsRegistryFaultsByCause(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = checkImage(context.Background(), io.Discard, customRef, "", signer)
+			_, err = checkImage(context.Background(), io.Discard, customRef, "", "", signer)
 			var pe *protocol.Error
 			if !errors.As(err, &pe) || pe.Kind != tc.kind {
 				t.Fatalf("%v, want kind %s", err, tc.kind)

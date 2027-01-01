@@ -31,7 +31,7 @@ E2E=tests/e2e/run-e2e.sh
     # mokEnroll field triggers the queue. Every Universal Blue image that
     # ships akmods certs carries the field (bluefin and aurora included: their
     # akmods modules need the key even though their kernel does not).
-    grep -q 'wootc.mok=enroll' app/installer_esp.go
+    grep -q 'wootc.mok=enroll' app/*.go
     # Search the package, not one file: which file in package main holds this
     # is a layout choice, and pinning it makes a pure move look like a
     # behavior regression.
@@ -174,7 +174,7 @@ E2E=tests/e2e/run-e2e.sh
     run python3 -I -c '
 import json, sys
 want = {"bluefin", "aurora", "bazzite", "bazzite-deck", "bazzite-nvidia", "bazzite-nvidia-open",
-        "bluefin-lts", "bluefin-nvidia-open", "aurora-dx", "razorfin", "razorfin-dx"}
+        "bluefin-lts", "bluefin-nvidia-open", "aurora-dx", "razorfin", "razorfin-dx", "bluefin-dx"}
 got = {i["id"] for i in json.load(open("app/data/images.json")) if i.get("mokEnroll") == "universalblue"}
 sys.exit(0 if got == want else "mokEnroll set on %s, want %s" % (sorted(got), sorted(want)))
 '

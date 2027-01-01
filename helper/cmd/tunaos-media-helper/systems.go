@@ -17,6 +17,7 @@ func systemFields(s bootables.System) map[string]any {
 	return map[string]any{
 		"id": s.ID, "name": s.Name, "summary": s.Summary, "desktop": s.Desktop, "base": s.Base,
 		"experimental": s.Experimental, "note": s.Note, "from": s.From, "file": s.File, "bytes": s.Bytes,
+		"logo": s.Logo, "logoDark": s.LogoDark,
 	}
 }
 
@@ -36,6 +37,33 @@ func listSystems(ctx context.Context, em *protocol.Emitter) error {
 		items = append(items, systemFields(s))
 	}
 	em.Emit(map[string]any{"event": "systems", "systems": items})
+	return nil
+}
+
+// listListings emits the listings of the signed Bootables catalog that
+// `build --bootables` takes: without allPlatforms, those with an amd64 build.
+func listListings(ctx context.Context, em *protocol.Emitter, allPlatforms bool) error {
+	raw, err := bootablesCatalog(ctx, "")
+	if err != nil {
+		return err
+	}
+	list, err := bootables.Offers(raw, allPlatforms)
+	if err != nil {
+		return unreadableCatalog(err, "")
+	}
+	items := make([]map[string]any, 0, len(list))
+	for _, o := range list {
+		items = append(items, map[string]any{
+			"listing": o.Listing.String(), "name": o.Name, "variant": o.Variant, "displayName": o.DisplayName(),
+			"summary": o.Summary, "variantNote": o.VariantNote,
+			"desktop": o.Desktop, "desktopName": o.DesktopName, "base": o.Base,
+			"family": o.FamilyID, "familyName": o.FamilyName, "familySummary": o.FamilySummary,
+			"experimental": o.Experimental, "recommended": o.Recommended,
+			"logo": o.Logo, "logoDark": o.LogoDark, "color": o.Color,
+			"architectures": o.Architectures,
+		})
+	}
+	em.Emit(map[string]any{"event": "listings", "listings": items})
 	return nil
 }
 

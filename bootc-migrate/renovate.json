@@ -6,9 +6,9 @@
   ],
   "packageRules": [
     {
-      "description": "composefs and composefs-oci are released in lockstep; a bump of one does not compile without the other.",
+      "description": "composefs, composefs-boot and composefs-oci are released in lockstep; a bump of one does not compile without the others.",
       "matchManagers": ["cargo"],
-      "matchPackageNames": ["composefs", "composefs-oci"],
+      "matchPackageNames": ["composefs", "composefs-boot", "composefs-oci"],
       "groupName": "composefs crates"
     }
   ]

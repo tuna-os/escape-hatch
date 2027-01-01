@@ -54,7 +54,7 @@ public static partial class LaunchLink
 
     public static string BadTarget(string id) => $"This link cannot be opened. \"{id}\" is not a catalog target such as yellowfin:gnome:linux/amd64.";
 
-    public static string BadMigrate(string image) => $"This link cannot be opened. \"{image}\" is not a migrate-catalog entry id or an image reference such as ghcr.io/tuna-os/ohio:stable.";
+    public static string BadMigrate(string image) => $"This link cannot be opened. \"{image}\" is not a migrate-catalog entry id, a listing or an image reference such as ghcr.io/tuna-os/ohio:stable.";
 
     // The launch request in the process arguments, or null when there is
     // none. The first link or --target/--migrate wins.
@@ -178,12 +178,13 @@ public static partial class LaunchLink
     // The id of a system that is not a bootc image, as in the Bootables catalog.
     public static bool IsSystemId(string id) => SystemIdPattern().IsMatch(id);
 
-    // A migrate-catalog entry id ([a-z0-9][a-z0-9._-]*) or an OCI ref with a
+    // A migrate-catalog entry id ([a-z0-9][a-z0-9._-]*), its Bootables
+    // listing (IsListing) or an OCI ref with a
     // tag (registry host, /org/name path, :tag), at most 1024 characters, no
     // "..", no local path. A ref with @sha256: is refused: the catalogue, not
     // the link, decides which build is installed.
     public static bool IsMigrateImage(string image) =>
-        image.Length is > 0 and <= 1024 && !image.Contains('@') && (EntryIdPattern().IsMatch(image) || CellRefPattern().IsMatch(image));
+        image.Length is > 0 and <= 1024 && !image.Contains('@') && (EntryIdPattern().IsMatch(image) || IsListing(image) || CellRefPattern().IsMatch(image));
 
     [GeneratedRegex(@"\A[a-z0-9][a-z0-9-]{1,62}\z")]
     private static partial Regex SystemIdPattern();

@@ -17,6 +17,7 @@
 //! checks; these functions assume root.
 
 use crate::migration;
+use crate::migration::phase5_mark;
 use crate::motd;
 use anyhow::{Context, Result};
 use std::path::{Component, Path, PathBuf};
@@ -155,7 +156,10 @@ pub fn commit(dry_run: bool) -> Result<()> {
                 anyhow::bail!("failed to set GRUB default");
             }
             // Drop GRUB2-side OSTree fallback artifacts too.
-            let _ = std::fs::remove_file("/boot/loader/entries/ostree-fallback-0.conf");
+            // An entry that stays must not lose the system it boots.
+            let entry = Path::new("/boot/loader/entries/ostree-fallback-0.conf");
+            crate::package_commit::remove_boot_entry(entry)
+                .with_context(|| format!("failed to remove {}", entry.display()))?;
             let _ = std::fs::remove_dir_all("/boot/ostree-fallback");
         }
         println!(
@@ -320,7 +324,8 @@ fn finalize_systemd_boot_commit(
                 fallback_entry.display()
             );
         } else {
-            std::fs::remove_file(&fallback_entry)
+            // Synced: off the disk before what it boots is deleted.
+            crate::package_commit::remove_boot_entry(&fallback_entry)
                 .with_context(|| format!("failed to remove {}", fallback_entry.display()))?;
             println!("Removed OSTree fallback BLS entry from ESP.");
         }
@@ -782,6 +787,17 @@ fn mount_sysroot_for_cleanup() -> Result<SysrootCleanupMount> {
     Ok(cleanup_mount)
 }
 
+/// Remove the mark that Phase 5 finished from each of `dirs` that has one.
+fn clear_phase5_marks(dirs: &[PathBuf], dry_run: bool) -> Result<()> {
+    for dir in dirs.iter().filter(|dir| phase5_mark::exists(dir)) {
+        println!("Removing the Phase 5 completion mark in {}", dir.display());
+        if !dry_run {
+            phase5_mark::clear(dir)?;
+        }
+    }
+    Ok(())
+}
+
 /// Undo a partial or failed migration. Removes all composefs artifacts
 /// (staged deployments, boot artifacts, BLS entries, loopback images,
 /// composefs object store) while leaving the OSTree deployment intact.
@@ -810,6 +826,24 @@ pub fn undo(dry_run: bool, full: bool) -> Result<()> {
             .args(["-o", "remount,rw", "/sysroot"])
             .status();
     }
+
+    // Before the boot files go: an interrupted undo must not leave a mark
+    // that says Phase 5 is complete.
+    let mut mark_dirs = vec![PathBuf::from("/boot")];
+    mark_dirs.extend(
+        migration::boot::STANDARD_ESP_MOUNTS
+            .iter()
+            .map(PathBuf::from),
+    );
+    // Phase 5 can have used an ESP mounted elsewhere, or not mounted now. A
+    // dry run mounts nothing.
+    if !dry_run {
+        match migration::find_esp_or_mount() {
+            Ok(esp) => mark_dirs.push(esp.into()),
+            Err(e) => eprintln!("Warning: could not look for the ESP: {e:#}"),
+        }
+    }
+    clear_phase5_marks(&mark_dirs, dry_run)?;
 
     let mut removed = 0usize;
     let mut skipped = 0usize;
@@ -996,6 +1030,19 @@ pub fn undo(dry_run: bool, full: bool) -> Result<()> {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn undo_removes_the_phase5_marks_unless_it_is_a_dry_run() {
+        let (boot, esp) = (tempdir().unwrap(), tempdir().unwrap());
+        let dirs = [boot.path().to_path_buf(), esp.path().to_path_buf()];
+        for dir in &dirs {
+            std::fs::write(dir.join("bootc-migrate-phase5-complete"), "abc\n").unwrap();
+        }
+        clear_phase5_marks(&dirs, true).unwrap();
+        assert!(dirs.iter().all(|dir| phase5_mark::exists(dir)));
+        clear_phase5_marks(&dirs, false).unwrap();
+        assert!(!dirs.iter().any(|dir| phase5_mark::exists(dir)));
+    }
 
     #[test]
     fn test_format_bytes() {
@@ -1196,5 +1243,36 @@ mod tests {
         );
         assert!(boot.join("loader").is_symlink());
         assert!(entries.join("custom-kernel.conf").exists());
+    }
+
+    #[test]
+    fn a_second_commit_finishes_a_stopped_cleanup() {
+        let temp = tempdir().unwrap();
+        let esp = temp.path().join("esp");
+        let entries = esp.join("loader/entries");
+        let fallback_dir = esp.join("EFI/Linux/ostree-fallback");
+        std::fs::create_dir_all(&entries).unwrap();
+        std::fs::create_dir_all(&fallback_dir).unwrap();
+        // Stopped after the entry was removed, with loader.conf cut short.
+        std::fs::write(esp.join("loader/loader.conf"), "def").unwrap();
+        finalize_systemd_boot_commit(&esp, &entries, "bootc_target", false).unwrap();
+        assert!(!fallback_dir.exists());
+        assert!(
+            std::fs::read_to_string(esp.join("loader/loader.conf"))
+                .unwrap()
+                .starts_with("default bootc_target\n")
+        );
+
+        // Stopped with the repo gone and the deployments half deleted.
+        let ostree = temp.path().join("ostree");
+        std::fs::create_dir_all(ostree.join("bootc/storage")).unwrap();
+        std::fs::create_dir_all(ostree.join("deploy/default")).unwrap();
+        remove_legacy_ostree_content(&ostree, "legacy", false).unwrap();
+        assert!(!has_legacy_ostree_content(&ostree).unwrap());
+        assert_eq!(
+            remove_legacy_ostree_content(&ostree, "legacy", false).unwrap(),
+            0
+        );
+        assert!(ostree.join("bootc/storage").is_dir());
     }
 }

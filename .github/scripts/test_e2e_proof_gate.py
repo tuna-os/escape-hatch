@@ -75,6 +75,16 @@ def test_ref_suffix_in_path_is_ignored():
     assert g.check(["needs-e2e"], f"E2E proof: {URL}", [], REPO, run(path=NIGHTLY + "@refs/heads/main"))[0]
 
 
+def test_helper_run_needs_its_install_proof():
+    def helper(jobs):
+        info = {"path": ".github/workflows/helper.yml", "event": "workflow_dispatch",
+                "status": "completed", "conclusion": "success", "passed_jobs": jobs}
+        return g.check(["needs-e2e"], f"E2E proof: {URL}", [], REPO, lambda repo, r: info)[0]
+    assert helper(["build (linux/amd64)", "install proof (ublue-os/silverblue-main)"])
+    assert not helper(["build (linux/amd64)"])
+    assert not helper([])
+
+
 def test_wrong_event_rejected():
     assert not g.check(["needs-e2e"], f"E2E proof: {URL}", [], REPO, run(event="pull_request"))[0]
 

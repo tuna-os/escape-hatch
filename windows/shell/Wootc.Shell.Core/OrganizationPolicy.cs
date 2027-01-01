@@ -1,3 +1,4 @@
+using Wootc.Shell.Engine;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Wootc.Shell.Core.MediaWriter;
@@ -86,6 +87,21 @@ public sealed record ModeDecision(bool MigrateAvailable, bool WriteAvailable, Sh
             : !migrate || launch?.Request is not null ? ShellMode.Write
             : ShellMode.Migrate;
         return new(migrate, write, initial, launch, refusal);
+    }
+}
+
+// What a limited choice of systems leaves out. Each is "" when allowed, else
+// the message that refuses a link to such a system. AllowedImages limits both.
+// Bootables is the list and its links: a brand with its own catalog has none.
+// Systems is the other systems, which the list does not have: a brand that
+// hides the custom image field has none.
+public sealed record ChoiceRefusals(string Bootables, string Systems)
+{
+    public static ChoiceRefusals For(OrganizationPolicy policy, Branding brand)
+    {
+        bool limited = policy.AllowedImages.Count != 0;
+        return new(limited || !BrandIdentity.IsVendorNeutral(brand) ? PolicyText.BootablesRefused : "",
+            limited || brand.HideCustomImage ? PolicyText.BootablesRefused : "");
     }
 }
 

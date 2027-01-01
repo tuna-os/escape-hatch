@@ -73,11 +73,16 @@ pub const VOLATILE_VAR_PATHS: &[&str] = &[
     // the copy (at the shutdown before the reboot); the live system
     // regenerates it.
     "lib/NetworkManager/NetworkManager.state",
+    // ALSA's saved mixer state. `alsa-state`/`alsa-restore` store it when
+    // they stop, so it can first appear after the copy (#912).
+    "lib/alsa/asound.state",
     // Flatpak metadata caches, downloaded again from the remotes. A
     // metadata refresh on either side checks out a new appstream commit
     // and removes the old one, and ostree's `repo/tmp` is scratch space.
     "lib/flatpak/appstream",
     "lib/flatpak/repo/tmp",
+    // Deployments flatpak has already dropped and is about to delete.
+    "lib/flatpak/.removed",
 ];
 
 /// Where the commit record is written, beside the install report.
@@ -140,6 +145,57 @@ pub fn is_volatile(rel: &str) -> bool {
     VOLATILE_VAR_PATHS
         .iter()
         .any(|v| rel == *v || rel.strip_prefix(v).is_some_and(|r| r.starts_with('/')))
+}
+
+/// Whether a path of the old `/var` belongs to the parts of the system
+/// flatpak installation that any update replaces: repository objects and
+/// state, and under each ref the `active` link and the per-commit deploy
+/// directories. These are not compared; [`lost_flatpak_refs`] checks that
+/// every installed ref is still deployed.
+fn is_flatpak_replaceable(rel: &str) -> bool {
+    let Some(rel) = rel.strip_prefix("lib/flatpak/") else {
+        return false;
+    };
+    match rel.split('/').collect::<Vec<_>>()[..] {
+        ["repo", "objects" | "state", _, ..] => true,
+        // `<commit>`, or `<commit>-<subpaths>` for a partial deployment.
+        ["app" | "runtime", _, _, _, name, ..] => {
+            name == "active"
+                || name
+                    .split('-')
+                    .next()
+                    .is_some_and(|c| c.len() == 64 && c.bytes().all(|b| b.is_ascii_hexdigit()))
+        }
+        _ => false,
+    }
+}
+
+/// The system flatpak apps and runtimes (`<kind>/<id>/<arch>/<branch>`,
+/// relative to `/var`) deployed in the old `/var` but not in the live one.
+fn lost_flatpak_refs(old_var: &Path, live_var: &Path) -> Result<Vec<String>> {
+    let mut refs: Vec<PathBuf> = ["lib/flatpak/app", "lib/flatpak/runtime"]
+        .map(PathBuf::from)
+        .into();
+    // Three levels down: id, arch, branch. Symlinks are not followed.
+    for _ in 0..3 {
+        let mut next = Vec::new();
+        for rel in refs {
+            let dir = old_var.join(&rel);
+            if !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
+                continue;
+            }
+            for entry in fs::read_dir(&dir).with_context(|| format!("reading {}", dir.display()))? {
+                next.push(rel.join(entry?.file_name()));
+            }
+        }
+        refs = next;
+    }
+    let deployed = |var: &Path, rel: &Path| var.join(rel).join("active").is_dir();
+    Ok(refs
+        .iter()
+        .filter(|r| deployed(old_var, r) && !deployed(live_var, r))
+        .map(|r| r.to_string_lossy().into_owned())
+        .collect())
 }
 
 /// Whether a path relative to the physical root may be deleted at all:
@@ -238,6 +294,7 @@ pub struct VarDiff {
 /// Walk the old `/var` and look up every path in the live one. A missing
 /// directory is reported once, not once per child. Symlinks are compared,
 /// never followed, and the walk does not leave the old tree's filesystem.
+/// Flatpak's replaceable files are checked per installed ref instead.
 pub fn diff_var(old_var: &Path, live_var: &Path) -> Result<VarDiff> {
     let mut diff = VarDiff::default();
     if !old_var.is_dir() {
@@ -254,6 +311,9 @@ pub fn diff_var(old_var: &Path, live_var: &Path) -> Result<VarDiff> {
         for entry in names {
             let rel = rel_dir.join(entry.file_name());
             let rel_str = rel.to_string_lossy().into_owned();
+            if is_flatpak_replaceable(&rel_str) {
+                continue;
+            }
             let old_meta = entry.metadata()?;
             // The route's /var copy skips sockets, FIFOs and device nodes
             // (xattr::copy_dir_all_with_xattrs), so they can never be in the
@@ -284,6 +344,12 @@ pub fn diff_var(old_var: &Path, live_var: &Path) -> Result<VarDiff> {
             } else if old_ty.is_dir() && old_meta.dev() == root_dev {
                 stack.push(rel);
             }
+        }
+    }
+    for lost in lost_flatpak_refs(old_var, live_var)? {
+        // A missing parent directory already reports it.
+        if !diff.missing.iter().any(|m| Path::new(&lost).starts_with(m)) {
+            diff.missing.push(lost);
         }
     }
     diff.missing.sort();
@@ -739,6 +805,13 @@ pub struct CommitOutcome {
     pub forced: bool,
 }
 
+/// `path` with `.tmp` added to its name.
+pub(crate) fn tmp_beside(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".tmp");
+    name.into()
+}
+
 /// Mirror the old `/var/lib/bootc-rebase` into the live one, never
 /// overwriting a path that exists live. Returns the relative paths copied.
 pub fn mirror_forensics(layout: &Layout) -> Result<Vec<String>> {
@@ -766,7 +839,18 @@ pub fn mirror_forensics(layout: &Layout) -> Result<Vec<String>> {
             if ty.is_symlink() {
                 std::os::unix::fs::symlink(fs::read_link(entry.path())?, &to)?;
             } else if ty.is_file() {
-                fs::copy(entry.path(), &to)
+                // Renamed into place when complete: a part copy under the
+                // final name would be skipped by the next run.
+                let tmp = tmp_beside(&to);
+                fs::copy(entry.path(), &tmp)
+                    .and_then(|_| fs::File::open(&tmp)?.sync_all())
+                    .and_then(|()| fs::rename(&tmp, &to))
+                    // On disk before the originals are deleted.
+                    .and_then(|()| fs::File::open(dst.join(&rel_dir))?.sync_all())
+                    .inspect_err(|_| {
+                        // A part file would keep the last free space.
+                        let _ = fs::remove_file(&tmp);
+                    })
                     .with_context(|| format!("copying {}", entry.path().display()))?;
             } else {
                 continue;
@@ -1089,6 +1173,21 @@ mod tests {
         assert_eq!(diff.volatile_missing, 1);
     }
 
+    /// ALSA's saved mixer state can first appear after the route copied
+    /// `/var`; anything else beside it stays checked.
+    #[test]
+    fn diff_var_ignores_late_alsa_state_only() {
+        let d = tempdir().unwrap();
+        let (old, live) = (d.path().join("old"), d.path().join("live"));
+        write(&old.join("lib/alsa/asound.state"), "x");
+        write(&old.join("lib/alsa/card0.conf"), "x");
+        fs::create_dir_all(live.join("lib/alsa")).unwrap();
+
+        let diff = diff_var(&old, &live).unwrap();
+        assert_eq!(diff.missing, vec!["lib/alsa/card0.conf".to_string()]);
+        assert_eq!(diff.volatile_missing, 1);
+    }
+
     /// A flatpak metadata refresh replaces the appstream checkout and
     /// clears ostree's scratch space; the installed apps stay checked.
     #[test]
@@ -1112,6 +1211,76 @@ mod tests {
 
         let diff = diff_var(&old, &live).unwrap();
         assert_eq!(diff.missing, ["lib/flatpak/app"]);
+    }
+
+    /// A deployed system Flatpak ref: `<branch>/active` -> `<commit>/`.
+    fn deploy_flatpak(var: &Path, reference: &str, commit: &str) {
+        let branch = var.join("lib/flatpak").join(reference);
+        write(&branch.join(commit).join("files/bin"), "x");
+        std::os::unix::fs::symlink(commit, branch.join("active")).unwrap();
+    }
+
+    /// A Flatpak update or cleanup after the move replaces objects and
+    /// builds, which is not a loss (#971).
+    #[test]
+    fn diff_var_allows_a_flatpak_update() {
+        let d = tempdir().unwrap();
+        let (old, live) = (d.path().join("old"), d.path().join("live"));
+        let (was, now) = ("a".repeat(64), "b".repeat(64));
+        let app = "app/org.example.App/x86_64/stable";
+        let locale = "runtime/org.example.Platform.Locale/x86_64/50";
+        deploy_flatpak(&old, app, &was);
+        deploy_flatpak(&live, app, &now);
+        // A partial (subpath) deployment has a suffixed directory name.
+        deploy_flatpak(&old, locale, &format!("{was}-de"));
+        deploy_flatpak(&live, locale, &format!("{now}-de"));
+        write(&old.join("lib/flatpak/repo/objects/ab/cd.filez"), "x");
+        write(&old.join("lib/flatpak/repo/state/abc.commitpartial"), "");
+        write(&old.join("lib/flatpak/.removed/abc-1/files/bin"), "x");
+        for dir in ["repo/objects", "repo/state", ".removed"] {
+            fs::create_dir_all(live.join("lib/flatpak").join(dir)).unwrap();
+        }
+
+        let diff = diff_var(&old, &live).unwrap();
+        assert!(diff.missing.is_empty(), "missing: {:?}", diff.missing);
+    }
+
+    #[test]
+    fn diff_var_refuses_a_lost_flatpak_app_or_runtime() {
+        let d = tempdir().unwrap();
+        let (old, live) = (d.path().join("old"), d.path().join("live"));
+        let commit = "a".repeat(64);
+        let gone = "app/org.example.Gone/x86_64/stable";
+        let no_active = "app/org.example.NoActive/x86_64/stable";
+        let dangling = "runtime/org.example.Dangling/x86_64/50";
+        let old_branch = "runtime/org.example.Platform/x86_64/49";
+        for r in [gone, no_active, dangling, old_branch] {
+            deploy_flatpak(&old, r, &commit);
+        }
+        deploy_flatpak(&live, "runtime/org.example.Platform/x86_64/50", &commit);
+        fs::create_dir_all(live.join("lib/flatpak/app")).unwrap();
+        // The directory is left, with a build but no `active` link.
+        write(
+            &live
+                .join("lib/flatpak")
+                .join(no_active)
+                .join(&commit)
+                .join("x"),
+            "x",
+        );
+        deploy_flatpak(&live, dangling, &commit);
+        fs::remove_dir_all(live.join("lib/flatpak").join(dangling).join(&commit)).unwrap();
+
+        let diff = diff_var(&old, &live).unwrap();
+        assert_eq!(
+            diff.missing,
+            [
+                "lib/flatpak/app/org.example.Gone".to_string(),
+                format!("lib/flatpak/{no_active}"),
+                format!("lib/flatpak/{dangling}"),
+                format!("lib/flatpak/{old_branch}"),
+            ]
+        );
     }
 
     #[test]
@@ -1371,5 +1540,55 @@ mod tests {
         plan.targets[0].path = layout.sysroot.join("ostree");
         assert!(execute(&layout, &plan, "", false).is_err());
         assert!(layout.sysroot.join("ostree/repo/config").is_file());
+    }
+
+    #[test]
+    fn a_second_run_finishes_a_half_deleted_composefs_side() {
+        let (_d, layout) = fixture("cafe.0");
+        // A stop after the report was mirrored, part way through the deletes.
+        mirror_forensics(&layout).unwrap();
+        fs::remove_dir_all(layout.old_var().join("lib")).unwrap();
+        fs::remove_dir_all(layout.sysroot.join("composefs/objects")).unwrap();
+
+        let plan = plan(&layout, &facts()).unwrap();
+        assert!(plan.blocking(false).is_empty());
+        execute(&layout, &plan, "", false).unwrap();
+        assert!(!layout.old_var().exists());
+        assert!(!layout.sysroot.join("composefs").exists());
+        assert!(layout.sysroot.join("ostree/repo/config").is_file());
+    }
+
+    #[test]
+    fn a_failed_forensics_copy_is_copied_again() {
+        let (_d, layout) = fixture("cafe.0");
+        let report = Layout::state_dir_in(&layout.live_var).join(REPORT_FILE);
+        // The temporary file cannot be written, as on a full disk.
+        let blocker = tmp_beside(&report);
+        fs::create_dir_all(&blocker).unwrap();
+        let plan = plan(&layout, &facts()).unwrap();
+        assert!(execute(&layout, &plan, "", false).is_err());
+        assert!(!report.exists());
+        assert!(layout.old_var().exists(), "nothing deleted");
+
+        fs::remove_dir(&blocker).unwrap();
+        fs::write(&blocker, "half").unwrap();
+        execute(&layout, &plan, "", false).unwrap();
+        assert!(find_report(&layout).is_some());
+        assert!(!blocker.exists());
+    }
+
+    #[test]
+    fn a_full_disk_leaves_no_part_copy_of_the_records() {
+        let (_d, layout) = fixture("cafe.0");
+        let report = Layout::state_dir_in(&layout.live_var).join(REPORT_FILE);
+        let temporary = tmp_beside(&report);
+        fs::create_dir_all(report.parent().unwrap()).unwrap();
+        // Every write to /dev/full fails with "no space left".
+        std::os::unix::fs::symlink("/dev/full", &temporary).unwrap();
+        let plan = plan(&layout, &facts()).unwrap();
+        assert!(execute(&layout, &plan, "", false).is_err());
+        assert!(layout.old_var().exists(), "nothing deleted");
+        assert!(!report.exists());
+        assert!(fs::symlink_metadata(&temporary).is_err());
     }
 }

@@ -1,6 +1,6 @@
 # Shared Migrate catalog
 
-One catalog for the "Move this computer to TunaOS" mode of every TunaOS Media
+One catalog for the "Move this computer" mode of every TunaOS Media
 Writer app: one logical image per entry, offered per platform.
 
 | Platform key | App | Consumes it through |
@@ -16,6 +16,8 @@ live here: the helper's `catalog` subcommand reads them from iso.tunaos.org.
 ## Contents
 
 - `schema/catalog.schema.json` — catalog shape.
+- `schema/preflight.v1.schema.json` — one preflight result, for every app
+  ([ADR 0003](../docs/adr/0003-unified-preflight.md)). No app writes it yet.
 - `catalog.json` — the catalog. Seeded from wootc's `app/data/images.json`,
   Bootsahi's `catalog.json` + `docs/harness-results.json`, and the published
   images of bootc-migrate `catalog/sources.json` at `8c9b551` (the `linux` blocks).
@@ -28,6 +30,31 @@ pip install -r requirements.txt
 just check        # validate + tests
 ```
 
+## Bootables listing
+
+Each entry has one of these two fields, never both:
+
+- `listing` is the system's Bootables listing, as `OWNER/ID`. No two entries
+  have the same one. The intake writes it.
+- `noListing` tells in one sentence why the entry has no listing. Replace it
+  with `listing` when Bootables lists the image.
+
+`id` stays the name of the entry. Links (`migrate?image=ID`) and policies use
+it, so never change or remove one.
+
+## The helper
+
+`tunaos-media-helper` embeds `catalog.json` (`go.mod` and `embed.go` here).
+Its `moves` command joins it with the Bootables catalog
+([`../helper/PROTOCOL.md`](../helper/PROTOCOL.md)). All three apps read
+`moves`. They take the Bootables name, logos,
+colour and Preview mark from it. Everything else comes from the Linux app's
+bundled copy of `catalog.json`, from the macOS app's generated copy, or from
+the Windows engine's list. A TunaOS system
+keeps the title of "Display names", and two systems that would get the same
+title keep their catalog names. Without the signed Bootables catalog, the list
+is as bundled.
+
 ## The offer gate
 
 An image is offered only when its platform block carries evidence:
@@ -39,7 +66,21 @@ An image is offered only when its platform block carries evidence:
 - Refs must carry an explicit tag or digest. An explicit `:latest` is fine, because many
   bootables.org projects publish no other rolling tag; a bare name is not.
 
-Never set `green` or `verified` from tag enumeration or a green build. Link the run.
+- **Linux:** no gate. Every `linux` block is offered. Its optional `proven` list
+  only ranks and labels the system in the Linux app. Without a result for the
+  kind of computer in use, the app shows the system as "Not tested".
+
+Never set `green` or `verified` or add a `proven` item from tag enumeration or a green build. Link the run.
+
+To add a Linux result:
+
+1. Move a computer to the image with the Linux app. A run of the engine alone,
+   a branch run, or a result on Windows or macOS does not count.
+2. Add `{ "host": "...", "ref": "<run URL>" }` to `platforms.linux.proven`.
+   `host` is `bootc` for a computer that ran a bootc system, and `package` for a
+   package-managed one (for example Fedora Cloud). A result counts for that
+   kind only.
+3. Copy `catalog.json` to `linux/tunaos_media_writer/data/catalog.json`.
 
 ## Hold an entry
 
@@ -186,7 +227,8 @@ because a bot can merge a green pull request before its proof runs.
    if `publish.yml` of tuna-os/bootables on `main` did not sign the catalog.
 2. It selects at most `max_candidates` listings (2 by default). A listing
    must have an amd64 image and must be available to Escape Hatch. No
-   `imageRef` in the catalog can have its `image:tag`. The workflow does not
+   `imageRef` in the catalog can have its `image:tag`, and no entry can have
+   its `OWNER/ID` as `listing`. The workflow does not
    select these listings:
    - images without an explicit tag, and images that are not on ghcr.io
    - images without a desktop, and images for Apple T2 or server hardware
@@ -226,6 +268,8 @@ The apps show entries in catalog order. Put the most proven entries first:
 entries that are `green` on Windows, then entries that are `verified` on macOS,
 then all other entries (experimental). Keep the order inside each group.
 `validate-catalog.py` fails when an entry comes after a less proven one.
+The Linux app then puts the systems that are proven for the kind of computer in
+use first, and keeps the catalog order inside each group.
 
 ## Display names
 
@@ -283,7 +327,8 @@ The command updates `catalog.json` and its generated copies.
 ## Notes
 
 - Linux blocks need no gate field: `bootc-rebase scan` checks the host
-  against the image before anything changes. A system offered on Windows is
+  against the image before anything changes. `proven` (see "The offer gate")
+  is not a gate: it only ranks and labels. A system offered on Windows is
   offered on Linux too. The bootables.org intake adds both blocks for an
   ostree image. For a composefs image it adds only the Windows block: the
   Linux engine refuses one whose signer is not in

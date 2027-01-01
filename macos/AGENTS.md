@@ -88,6 +88,7 @@ shellcheck -S warning scripts/*.sh components/*/*.sh   # exactly as CI runs it
 sudo ./scripts/selftest.sh
 ./scripts/test-backend-contract.sh                     # needs pytest
 ./components/bootsahi-agent/test-agent.sh
+./components/bootsahi-agent/test-agent-skips.sh        # no skip may pass in CI
 sudo ./components/bootsahi-agent/test-agent-disk.sh    # needs root, gdisk, a built fisherman
 ```
 

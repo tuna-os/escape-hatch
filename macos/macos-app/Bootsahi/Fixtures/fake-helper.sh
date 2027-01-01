@@ -14,7 +14,7 @@
 #
 # Knobs (environment):
 #   FAKE_HELPER_DELAY=0.01      seconds between progress events
-#   FAKE_HELPER_FAIL=build|medium|write|catalog|drives   fail that subcommand
+#   FAKE_HELPER_FAIL=build|medium|write|catalog|listings|moves|drives  fail that subcommand
 #   FAKE_HELPER_NO_DONE=CMD     CMD exits 0 without its `done` event
 #   FAKE_HELPER_INTERRUPT=CMD   CMD stops as if interrupted: `cancelled`, exit 130
 #   FAKE_HELPER_MANIFEST=sha256:…   manifest `medium` reports
@@ -23,6 +23,8 @@
 #   FAKE_HELPER_SIGNED_BY=OWNER/REPO   signer `check-image`/`build --bootables` report
 #                               (default ublue-os/bazzite; `build` uses
 #                               FAKE_HELPER_BUILD_SIGNED_BY when set)
+#   FAKE_HELPER_INSTALLER=true|false  `installer` of the `bootables` event
+#                               (default: no field, as an older helper)
 #   FAKE_HELPER_SYSTEM_BYTES=N  size of the installer `system`/`systems` report
 #   FAKE_HELPER_SYSTEM_VERIFIED=false   `system --out` ends unchecked
 #   FAKE_HELPER_FAIL=system     refuse the system with a `usage` error
@@ -34,7 +36,7 @@ cmd="${1:-}"
 [ $# -gt 0 ] && shift
 [ -n "${FAKE_HELPER_ARGS_LOG:-}" ] && echo "$cmd $*" >>"$FAKE_HELPER_ARGS_LOG"
 
-events="" cancel="" out="" iso="" device="" target="" request="" cell="" bootables="" id=""
+events="" cancel="" out="" iso="" device="" target="" request="" cell="" bootables="" id="" platform=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --events) events="$2"; shift 2 ;;
@@ -47,8 +49,9 @@ while [ $# -gt 0 ]; do
     --cell) cell="$2"; shift 2 ;;
     --bootables) bootables="$2"; shift 2 ;;
     --id) id="$2"; shift 2 ;;
+    --platform) platform="$2"; shift 2 ;;
     --exclude | --base-url | --workdir | --flatpaks | --fd | --layout-name) shift 2 ;;
-    --no-verify | --resume) shift ;;
+    --no-verify | --resume | --all-platforms) shift ;;
     *)
       echo "fake-helper: unknown argument $1" >&2
       printf '%s\n' '{"event":"error","kind":"usage","message":"Unknown argument."}'
@@ -106,7 +109,7 @@ case "$cmd" in
       exit 1
     fi
     emit '{"event":"log","level":"info","message":"fake catalog"}'
-    emit '{"event":"catalog","snapshotDigest":"sha256:fake","defaultTarget":"yellowfin:gnome:linux/amd64","desktops":[{"id":"gnome","label":"GNOME","description":"A clean, focused desktop with big, simple controls."},{"id":"kde","label":"KDE Plasma","description":"A familiar, highly customisable desktop with a taskbar and start menu."},{"id":"niri","label":"Niri","description":"A scrollable tiling desktop for keyboard-driven work."}],"bases":[{"id":"yellowfin","label":"AlmaLinux Kitten 10 (flagship)"},{"id":"albacore","label":"AlmaLinux 10"},{"id":"skipjack","label":"CentOS Stream 10"}],"targets":[{"id":"yellowfin:gnome:linux/amd64","base":"yellowfin","desktop":"gnome","platform":"linux/amd64","edition":"standard","hardware":"generic","image":"ghcr.io/tuna-os/yellowfin:gnome","compressedSize":1625549436,"browserQualified":false},{"id":"yellowfin:gnome-nvidia:linux/amd64","base":"yellowfin","desktop":"gnome","platform":"linux/amd64","edition":"standard","hardware":"nvidia","image":"ghcr.io/tuna-os/yellowfin:gnome-nvidia","compressedSize":2625549436,"browserQualified":false},{"id":"yellowfin:gnome:linux/arm64","base":"yellowfin","desktop":"gnome","platform":"linux/arm64","edition":"standard","hardware":"generic","image":"ghcr.io/tuna-os/yellowfin:gnome","compressedSize":1525549436,"browserQualified":false},{"id":"albacore:gnome:linux/amd64","base":"albacore","desktop":"gnome","platform":"linux/amd64","edition":"standard","hardware":"generic","image":"ghcr.io/tuna-os/albacore:gnome","compressedSize":1600000000,"browserQualified":true},{"id":"yellowfin:kde:linux/amd64","base":"yellowfin","desktop":"kde","platform":"linux/amd64","edition":"standard","hardware":"generic","image":"ghcr.io/tuna-os/yellowfin:kde","compressedSize":1800000000,"browserQualified":false},{"id":"skipjack:kde:linux/amd64","base":"skipjack","desktop":"kde","platform":"linux/amd64","edition":"standard","hardware":"generic","image":"ghcr.io/tuna-os/skipjack:kde","compressedSize":1700000000,"browserQualified":false},{"id":"skipjack:niri:linux/amd64","base":"skipjack","desktop":"niri","platform":"linux/amd64","edition":"standard","hardware":"generic","image":"ghcr.io/tuna-os/skipjack:niri","compressedSize":1400000000,"browserQualified":false}]}'
+    emit '{"event":"catalog","snapshotDigest":"sha256:fake","defaultTarget":"yellowfin:gnome:linux/amd64","desktops":[{"id":"gnome","label":"GNOME","description":"A clean, focused desktop with big, simple controls."},{"id":"kde","label":"KDE Plasma","description":"A familiar, highly customisable desktop with a taskbar and start menu."},{"id":"niri","label":"Niri","description":"A scrollable tiling desktop for keyboard-driven work."},{"id":"xfce","label":"XFCE","description":"A light, traditional desktop."}],"bases":[{"id":"yellowfin","label":"AlmaLinux Kitten 10 (flagship)"},{"id":"albacore","label":"AlmaLinux 10"},{"id":"skipjack","label":"CentOS Stream 10"}],"targets":[{"id":"yellowfin:gnome:linux/amd64","base":"yellowfin","desktop":"gnome","platform":"linux/amd64","edition":"standard","hardware":"generic","image":"ghcr.io/tuna-os/yellowfin:gnome","compressedSize":1625549436,"browserQualified":false,"tested":"passed","testNote":"This system passed its installation test on 21 December 2026."},{"id":"yellowfin:gnome-nvidia:linux/amd64","base":"yellowfin","desktop":"gnome","platform":"linux/amd64","edition":"standard","hardware":"nvidia","image":"ghcr.io/tuna-os/yellowfin:gnome-nvidia","compressedSize":2625549436,"browserQualified":false,"tested":"passed","testNote":"This system passed its installation test on 21 December 2026.","variant":"NVIDIA"},{"id":"yellowfin:gnome:linux/arm64","base":"yellowfin","desktop":"gnome","platform":"linux/arm64","edition":"standard","hardware":"generic","image":"ghcr.io/tuna-os/yellowfin:gnome","compressedSize":1525549436,"browserQualified":false,"tested":"passed","testNote":"This system passed its installation test on 21 December 2026.","variant":"ARM64"},{"id":"albacore:gnome:linux/amd64","base":"albacore","desktop":"gnome","platform":"linux/amd64","edition":"standard","hardware":"generic","image":"ghcr.io/tuna-os/albacore:gnome","compressedSize":1600000000,"browserQualified":true,"tested":"passed","testNote":"This system passed its installation test on 21 December 2026."},{"id":"yellowfin:kde:linux/amd64","base":"yellowfin","desktop":"kde","platform":"linux/amd64","edition":"standard","hardware":"generic","image":"ghcr.io/tuna-os/yellowfin:kde","compressedSize":1800000000,"browserQualified":false,"tested":"passed","testNote":"This system passed its installation test on 21 December 2026."},{"id":"skipjack:kde:linux/amd64","base":"skipjack","desktop":"kde","platform":"linux/amd64","edition":"standard","hardware":"generic","image":"ghcr.io/tuna-os/skipjack:kde","compressedSize":1700000000,"browserQualified":false,"tested":"passed","testNote":"This system passed its installation test on 21 December 2026."},{"id":"skipjack:niri:linux/amd64","base":"skipjack","desktop":"niri","platform":"linux/amd64","edition":"standard","hardware":"generic","image":"ghcr.io/tuna-os/skipjack:niri","compressedSize":1400000000,"browserQualified":false,"tested":"passed","testNote":"This system passed its installation test on 21 December 2026."},{"id":"albacore:gnome-nvidia:linux/amd64","base":"albacore","desktop":"gnome","platform":"linux/amd64","edition":"standard","hardware":"nvidia","image":"ghcr.io/tuna-os/albacore:gnome-nvidia","compressedSize":1500000000,"browserQualified":false,"tested":"untested","testNote":"No test has installed this system with the NVIDIA driver. The same system without the driver passed on 21 December 2026.","variant":"NVIDIA"},{"id":"albacore:gnome:linux/arm64","base":"albacore","desktop":"gnome","platform":"linux/arm64","edition":"standard","hardware":"generic","image":"ghcr.io/tuna-os/albacore:gnome","compressedSize":1500000000,"browserQualified":false,"tested":"untested","testNote":"No test has installed this system on ARM computers.","variant":"ARM64"},{"id":"skipjack:xfce:linux/amd64","base":"skipjack","desktop":"xfce","platform":"linux/amd64","edition":"standard","hardware":"generic","image":"ghcr.io/tuna-os/skipjack:xfce","compressedSize":1500000000,"browserQualified":false,"tested":"untested","testNote":"No test has installed this system."}],"generatedAt":"2026-12-22T06:00:00Z","withheld":[{"id":"skipjack:gnome:linux/amd64","note":"It failed its installation test on 21 December 2026."}]}'
     ;;
   drives)
     if [ "$fail" = drives ]; then
@@ -128,7 +131,7 @@ case "$cmd" in
       emit '{"event":"error","kind":"usage","reason":"not-listed","listing":"'"$bootables"'","message":"Bootables does not list that system."}'
       exit 2
     fi
-    emit "{\"event\":\"bootables\",\"listing\":\"$bootables\",\"name\":\"Fake\",\"displayName\":\"Fake $bootables\",\"image\":\"ghcr.io/ublue-os/bazzite:stable\",\"digest\":\"sha256:fake\"}"
+    emit "{\"event\":\"bootables\",\"listing\":\"$bootables\",\"name\":\"Fake\",\"displayName\":\"Fake $bootables\",\"image\":\"ghcr.io/ublue-os/bazzite:stable\",\"digest\":\"sha256:fake\"${FAKE_HELPER_INSTALLER:+,\"installer\":$FAKE_HELPER_INSTALLER}}"
     emit "{\"event\":\"signature\",\"image\":\"ghcr.io/ublue-os/bazzite:stable\",\"signedBy\":\"${FAKE_HELPER_SIGNED_BY:-ublue-os/bazzite}\",\"method\":\"keyless\"}"
     ;;
   build)
@@ -137,7 +140,7 @@ case "$cmd" in
       emit '{"event":"error","kind":"usage","message":"Missing arguments."}'
       exit 2
     fi
-    echo "fake-helper: building ${target:-$request} into $out" >&2
+    echo "fake-helper: building ${target:-${request:-$bootables}} ${platform} into $out" >&2
     phase download 8 bytes 1625549436
     if [ "$fail" = build ]; then
       echo "fake-helper: pretend the network dropped" >&2
@@ -151,15 +154,29 @@ case "$cmd" in
     printf 'FAKE-ISO %s\n' "${target:-${request:-$bootables}}" >"$out"
     done_event "{\"event\":\"done\",\"path\":\"$out\",\"bytes\":24,\"sha256\":\"0000\"}"
     ;;
+  listings)
+    if [ "$fail" = listings ]; then
+      emit '{"event":"error","kind":"network","message":"Could not reach the Bootables catalog."}'
+      exit 1
+    fi
+    emit '{"event":"listings","listings":[{"base":"AlmaLinux Kitten 10","color":"#2f9e8f","desktop":"gnome","desktopName":"GNOME","displayName":"Yellowfin GNOME","experimental":false,"family":"tunaos","familyName":"TunaOS","familySummary":"One set of desktops on many bases, from AlmaLinux and CentOS to Debian, Ubuntu and Arch.","listing":"tuna-os/yellowfin-gnome","logo":"https://raw.githubusercontent.com/tuna-os/tunaOS/d12a9bc6b393793ade6caffdf4616086c916cf78/installer-medium/frontends/gnome/app-icon/fish.svg","logoDark":"","name":"Yellowfin","recommended":false,"summary":"Modern GNOME desktop with long-term support. Stable and reliable.","variant":"GNOME","variantNote":"","architectures":["amd64","arm64"]},{"base":"AlmaLinux Kitten 10","color":"#2f9e8f","desktop":"kde","desktopName":"KDE Plasma","displayName":"Yellowfin KDE Plasma","experimental":false,"family":"tunaos","familyName":"TunaOS","familySummary":"One set of desktops on many bases, from AlmaLinux and CentOS to Debian, Ubuntu and Arch.","listing":"tuna-os/yellowfin-kde","logo":"https://raw.githubusercontent.com/tuna-os/tunaOS/d12a9bc6b393793ade6caffdf4616086c916cf78/installer-medium/frontends/gnome/app-icon/fish.svg","logoDark":"","name":"Yellowfin","recommended":false,"summary":"KDE Plasma desktop with long-term support.","variant":"KDE Plasma","variantNote":"","architectures":["amd64"]},{"base":"Fedora","color":"#2eb9df","desktop":"kde","desktopName":"KDE Plasma","displayName":"Aurora","experimental":false,"family":"universal-blue","familyName":"Universal Blue","familySummary":"Bluefin Classic, Aurora, Bazzite and the base images they are built from.","listing":"ublue-os/aurora","logo":"https://raw.githubusercontent.com/ublue-os/aurora-docs/deea4b76ed2bed2afecce872a242959dc5890cc1/static/img/aurora-logo.svg","logoDark":"","name":"Aurora","recommended":false,"summary":"A clean, reliable KDE Plasma desktop for everyone, from Universal Blue.","variant":"","variantNote":"","architectures":["amd64"]},{"base":"Fedora","color":"#8a2be2","desktop":"kde","desktopName":"KDE Plasma","displayName":"Bazzite","experimental":false,"family":"universal-blue","familyName":"Universal Blue","familySummary":"Bluefin Classic, Aurora, Bazzite and the base images they are built from.","listing":"ublue-os/bazzite","logo":"https://raw.githubusercontent.com/ublue-os/bazzite/90e2611e76215e414593646712c655e1b0fe5392/system_files/desktop/shared/usr/share/ublue-os/bazzite/logo.svg","logoDark":"","name":"Bazzite","recommended":true,"summary":"A gaming desktop with Steam and game-ready drivers out of the box.","variant":"","variantNote":"Start here. Works on almost any PC and has the Steam gaming setup ready; pick another version only for NVIDIA cards, a handheld, or developer tools.","architectures":["amd64","arm64"]},{"base":"Fedora","color":"#8a2be2","desktop":"gnome","desktopName":"GNOME","displayName":"Bazzite GNOME","experimental":false,"family":"universal-blue","familyName":"Universal Blue","familySummary":"Bluefin Classic, Aurora, Bazzite and the base images they are built from.","listing":"ublue-os/bazzite-gnome","logo":"https://raw.githubusercontent.com/ublue-os/bazzite/90e2611e76215e414593646712c655e1b0fe5392/system_files/desktop/shared/usr/share/ublue-os/bazzite/logo.svg","logoDark":"","name":"Bazzite","recommended":false,"summary":"The Bazzite gaming desktop with GNOME instead of KDE Plasma.","variant":"GNOME","variantNote":"Pick this if you prefer the GNOME look over KDE Plasma. Otherwise start with the standard Bazzite.","architectures":["amd64"]},{"base":"Fedora","color":"#3550ec","desktop":"gnome","desktopName":"GNOME","displayName":"Bluefin Classic","experimental":false,"family":"universal-blue","familyName":"Universal Blue","familySummary":"Bluefin Classic, Aurora, Bazzite and the base images they are built from.","listing":"ublue-os/bluefin","logo":"https://raw.githubusercontent.com/projectbluefin/common/cc74c4edd754ab269c6be49e6265a42f690e30e7/system_files/bluefin/usr/share/pixmaps/fedora-logo-icon.png","logoDark":"","name":"Bluefin Classic","recommended":false,"summary":"A GNOME workstation for developers and everyday use, from Universal Blue.","variant":"","variantNote":"","architectures":["amd64"]},{"base":"AlmaLinux 10","color":"","desktop":"cosmic","desktopName":"COSMIC","displayName":"AlmaLinux Atomic COSMIC","experimental":false,"family":"almalinux","familyName":"AlmaLinux Atomic","familySummary":"AlmaLinux 10 desktops, and a base for your own Atomic AlmaLinux image.","listing":"almalinux/atomic-desktop-cosmic","logo":"","logoDark":"","name":"AlmaLinux Atomic","recommended":false,"summary":"AlmaLinux 10 with the COSMIC desktop, and a good base for your own Atomic AlmaLinux image.","variant":"COSMIC","variantNote":"Pick this to try System76’s new COSMIC desktop; it is newer and less polished.","architectures":["amd64"]},{"base":"AlmaLinux 10","color":"","desktop":"gnome","desktopName":"GNOME","displayName":"AlmaLinux Atomic GNOME","experimental":false,"family":"almalinux","familyName":"AlmaLinux Atomic","familySummary":"AlmaLinux 10 desktops, and a base for your own Atomic AlmaLinux image.","listing":"almalinux/atomic-desktop-gnome","logo":"","logoDark":"","name":"AlmaLinux Atomic","recommended":false,"summary":"AlmaLinux 10 with the GNOME desktop, and a good base for your own Atomic AlmaLinux image.","variant":"GNOME","variantNote":"Start here if you are unsure: GNOME is the simplest, most familiar-looking desktop.","architectures":["amd64"]},{"base":"Arch Linux","color":"","desktop":"none","desktopName":"No desktop","displayName":"Arch Linux bootc","experimental":true,"family":"bootcrew","familyName":"bootcrew","familySummary":"Small bootc base images for distributions that don’t publish their own.","listing":"bootcrew/arch-bootc","logo":"","logoDark":"","name":"Arch Linux bootc","recommended":false,"summary":"A small Arch Linux base image that boots with bootc. Build your own image on top of it.","variant":"","variantNote":"","architectures":["amd64"]},{"base":"Fedora","color":"","desktop":"cosmic","desktopName":"COSMIC","displayName":"Razorfin ARM","experimental":false,"family":"razorfin","familyName":"Razorfin","familySummary":"","listing":"razorfinos-org/razorfin-arm","logo":"","logoDark":"","name":"Razorfin","recommended":false,"summary":"Razorfin for ARM computers.","variant":"ARM","variantNote":"","architectures":["arm64"]}]}'
+    ;;
+  moves)
+    if [ "$fail" = moves ]; then
+      emit '{"event":"error","kind":"network","message":"Could not reach the Bootables catalog."}'
+      exit 1
+    fi
+    emit '{"event":"moves","moves":[{"id":"bonito-gnome","listing":"tuna-os/bonito-gnome","noListing":"","platforms":{"macos-arm64":{"imageRef":"ghcr.io/tuna-os/bonito:gnome-asahi","verified":true}},"listed":{"displayName":"Bonito GNOME","logo":"","logoDark":"","color":"#2f9e8f","signer":"","architectures":["amd64","arm64"],"preview":false}},{"id":"grouper-gnome","listing":"tuna-os/grouper-gnome","noListing":"","platforms":{"macos-arm64":{"imageRef":"ghcr.io/tuna-os/grouper:gnome-asahi","verified":true}},"listed":{"displayName":"Grouper GNOME","logo":"","logoDark":"","color":"#e95420","signer":"","architectures":["amd64","arm64"],"preview":true}}]}'
+    ;;
   systems)
-    emit "{\"event\":\"systems\",\"systems\":[{\"id\":\"vanilla-os\",\"name\":\"Vanilla OS\",\"summary\":\"\",\"desktop\":\"gnome\",\"base\":\"Debian\",\"experimental\":false,\"note\":\"\",\"from\":\"github.com/Vanilla-OS/live-iso\",\"file\":\"Vanilla-OS.iso\",\"bytes\":${FAKE_HELPER_SYSTEM_BYTES:-1756446720}},{\"id\":\"shanios\",\"name\":\"Shanios\",\"summary\":\"\",\"desktop\":\"gnome\",\"base\":\"Arch Linux\",\"experimental\":false,\"note\":\"Turn off Secure Boot first.\",\"from\":\"shani.dev\",\"file\":\"shanios.iso\",\"bytes\":8303345664}]}"
+    emit "{\"event\":\"systems\",\"systems\":[{\"id\":\"vanilla-os\",\"name\":\"Vanilla OS\",\"summary\":\"\",\"desktop\":\"gnome\",\"base\":\"Debian\",\"experimental\":false,\"note\":\"\",\"from\":\"github.com/Vanilla-OS/live-iso\",\"file\":\"Vanilla-OS.iso\",\"bytes\":${FAKE_HELPER_SYSTEM_BYTES:-1756446720},\"logo\":\"\",\"logoDark\":\"\"},{\"id\":\"shanios\",\"name\":\"Shanios\",\"summary\":\"\",\"desktop\":\"gnome\",\"base\":\"Arch Linux\",\"experimental\":false,\"note\":\"Turn off Secure Boot first.\",\"from\":\"shani.dev\",\"file\":\"shanios.iso\",\"bytes\":8303345664,\"logo\":\"\",\"logoDark\":\"\"}]}"
     ;;
   system)
     if [ "$fail" = system ] || [ -z "$id" ]; then
       emit '{"event":"error","kind":"usage","reason":"unknown","listing":"'"$id"'","message":"The catalog has no such system."}'
       exit 2
     fi
-    emit "{\"event\":\"system\",\"id\":\"$id\",\"name\":\"Fake $id\",\"note\":\"\",\"from\":\"example.org/$id\",\"file\":\"$id.iso\",\"bytes\":${FAKE_HELPER_SYSTEM_BYTES:-1756446720}}"
+    emit "{\"event\":\"system\",\"id\":\"$id\",\"name\":\"Fake $id\",\"note\":\"\",\"from\":\"example.org/$id\",\"file\":\"$id.iso\",\"bytes\":${FAKE_HELPER_SYSTEM_BYTES:-1756446720},\"logo\":\"\",\"logoDark\":\"\"}"
     if [ -n "$out" ]; then
       phase download 8 bytes 1756446720
       printf 'FAKE-INSTALLER %s\n' "$id" >"$out"
@@ -201,7 +218,7 @@ case "$cmd" in
     done_event "{\"event\":\"done\",\"device\":\"$device\",\"bytes\":3221225472,\"verified\":true}"
     ;;
   *)
-    echo "usage: fake-helper version|catalog|drives|check-image|build|system|systems|medium|write" >&2
+    echo "usage: fake-helper version|catalog|drives|check-image|build|listings|moves|system|systems|medium|write" >&2
     emit '{"event":"error","kind":"usage","message":"Unknown command."}'
     exit 2
     ;;

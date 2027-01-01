@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """UI smoke run: walks all four steps of "Write a USB installer" against the
-fake helper, then every page of "Move this computer to TunaOS" against the
+fake helper, then every page of "Move this computer to a new system" against the
 fake host, and saves a PNG of the window at each one. Needs a display (CI:
 xvfb-run + dbus-run-session).
 
@@ -19,6 +19,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import tempfile
 import time
 from urllib.parse import quote
@@ -28,6 +29,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(os.path.dirname(HERE))
 
 os.environ.setdefault("GSK_RENDERER", "cairo")
+# The app keeps "a move did not finish" here; an earlier walk must not count.
+os.environ["XDG_STATE_HOME"] = tempfile.mkdtemp(prefix="mw-smoke-state-")
 os.environ["FAKE_HELPER_DELAY"] = "0.1"
 os.environ["FAKE_HELPER_ISO_BYTES"] = str(8 * 1024 * 1024)
 os.environ["FAKE_HELPER_DIR"] = tempfile.mkdtemp(prefix="mw-smoke-drives-")
@@ -50,6 +53,7 @@ from tunaos_media_writer.flow import Part, Stage, Step  # noqa: E402
 from tunaos_media_writer.host import Host  # noqa: E402
 from tunaos_media_writer.migrate import MigrateStep, WayBack  # noqa: E402
 from tunaos_media_writer.modes import Mode  # noqa: E402
+from tunaos_media_writer.policy import Policy  # noqa: E402
 from tunaos_media_writer.window import Gtk  # noqa: E402
 
 from gi.repository import Gdk, GLib, Graphene  # noqa: E402
@@ -57,6 +61,14 @@ from gi.repository import Gdk, GLib, Graphene  # noqa: E402
 TIMEOUT = 60
 LAUNCH_TARGET = "yellowfin:gnome:linux/amd64"  # the catalog default: step 1 looks as without a link
 LINK_TARGET = "yellowfin:kde:linux/amd64"
+_policy_gate = threading.Event()
+
+
+def load_policy() -> Policy:
+    """Empty, never the host's /etc, and held until the walk has looked at
+    the window without it."""
+    _policy_gate.wait(TIMEOUT)
+    return Policy()
 
 
 def launch_again(*args: str) -> subprocess.Popen:
@@ -105,31 +117,112 @@ def scenario(app: Application, out: str):
     add_toast = win.toasts.add_toast
     win.toasts.add_toast = lambda toast: (toasts.append(toast.get_title()), shown.append(toast), add_toast(toast))
 
+    # Until the policy is here, neither choice of the start page takes a click.
+    assert not flow.rules.loaded
+    assert not any(row.get_sensitive() for row in win.mode_rows.values())
+    _policy_gate.set()
+
     # Started with --target: the linked system is picked; step 2 waits for the user.
     yield lambda: flow.step is Step.DESTINATION
     assert flow.source.target_id == LAUNCH_TARGET and flow.destination is None, flow.source
     shot("0-link-destination")
     flow.back()
 
-    yield lambda: flow.step is Step.CHOOSE
-    assert win.selected_desktop() == "gnome", win.selected_desktop()
+    # Step 1 lists the systems of Bootables, the suggested ones first.
+    yield lambda: flow.step is Step.CHOOSE and flow.listings and win.listing_rows
+    pc_only = ["fake/pc-os"] if win.platform == "linux/amd64" else []
+    tunaos = ["tuna-os/yellowfin-gnome"] if pc_only else []
+    assert [i for i, _row in win.listing_rows] == ["fake/known-os", *pc_only, "fake/other-os", *tunaos]
+    assert not win.desktop_flow.get_visible() and not win.choose_view.get_reveal_bottom_bars()
+    assert win.this_computer.get_visible() and win.others_group.get_visible()
     shot("1-choose")
+    scroll = win.choose_stack.get_visible_child().get_vadjustment()
+    scroll.set_value(10000)
+    yield None
+    shot("1-choose-end")
+    scroll.set_value(0)
+    win.search_entry.set_text("kde other")
+    yield lambda: [i for i, _row in win.listing_rows] == ["fake/other-os"]
+    assert not win.this_computer.get_visible() and not win.others_group.get_visible()
+    shot("1-list-filtered")
+    win.search_entry.set_text("")
+    win.desktop_drop.set_selected(win._filter_ids.index("kde"))
+    yield lambda: [i for i, _row in win.listing_rows] == ["fake/known-os-kde", "fake/other-os"]
+    win.desktop_drop.set_selected(0)
+    yield lambda: win.listing_rows[0][0] == "fake/known-os"
+    # One system: nothing is checked or chosen until Continue.
+    win.listing_rows[0][1].emit("activated")
+    yield lambda: win.nav.get_visible_page().get_tag() == "system"
+    assert flow.selected_listing == "fake/known-os" and flow.source.target_id == LAUNCH_TARGET
+    assert win.version_row.get_visible() and win.system_continue.get_visible()
+    shot("1-system")
+    scroll = win.nav.get_visible_page().get_child().get_content().get_vadjustment()
+    scroll.set_value(10000)
+    yield None
+    shot("1-system-end")
+    scroll.set_value(0)
+    win.version_row.set_selected(1)
+    yield lambda: flow.selected_listing == "fake/known-os-kde" and win.variant_note.get_visible()
+    win.nav.pop()
+    yield lambda: win.nav.get_visible_page().get_tag() == "choose" and not flow.selected_listing
+    if tunaos:  # a TunaOS image goes on as its catalog target, and Back returns to the page
+        win.listing_rows[-1][1].emit("activated")
+        yield lambda: win.nav.get_visible_page().get_tag() == "system"
+        win.system_continue.emit("clicked")
+        yield lambda: flow.step is Step.DESTINATION and flow.source.page == tunaos[0]
+        assert flow.source.target_id == "yellowfin:gnome:linux/amd64"
+        assert strings.TRY_ONLY not in win.drives_group.get_description()
+        win.nav.pop()
+        yield lambda: win.nav.get_visible_page().get_tag() == "system"
+        win.nav.pop()
+        yield lambda: win.nav.get_visible_page().get_tag() == "choose"
+
+    # Without a list (offline, an older helper) step 1 has the desktop cards.
+    flow.listings_loaded(())
+    yield lambda: win.desktop_flow.get_visible()
+    assert win.selected_desktop() == "gnome", win.selected_desktop()
+    shot("1-cards")
     assert win.lookup_action("open-request") is not None  # "Open a File From iso.tunaos.org…" in the menu
     # The catalog default's base is preselected; a different desktop keeps the
     # chosen base when that base offers it. Bases differ per architecture
     # (no AlmaLinux Kitten on arm64), so the expectations come from the catalog.
     catalog = flow.catalog
-    selected_base = lambda: win._base_ids[win.base_row.get_selected()]  # noqa: E731
+    selected_base = lambda: win.selected_target().base  # noqa: E731
+    select_base = lambda base: win.base_row.set_selected(win._base_ids.index(base))  # noqa: E731
     default_base = catalog.default_base_for("gnome", win.platform)
     assert selected_base() == default_base, (selected_base(), default_base)
     kde_bases = {b.id for b in catalog.bases_for("kde", win.platform)}
-    other = next((b.id for b in catalog.bases_for("gnome", win.platform) if b.id in kde_bases and b.id != default_base), None)
+    other = next((b.id for b in catalog.bases_for("gnome", win.platform)
+                  if b.id in kde_bases and b.id != default_base), None)
     if other is not None:
-        win.base_row.set_selected(win._base_ids.index(other))
+        select_base(other)
         win.select_desktop("kde")
         assert selected_base() == other, selected_base()
         win.select_desktop("gnome")
-    win.base_row.set_selected(win._base_ids.index(default_base))
+    select_base(default_base)
+
+    # Untested images are listed with a label, and step 2 and the erase question repeat it.
+    assert win.base_row.get_subtitle() and not win.selected_target().untested
+    win.select_desktop("xfce")
+    index = win.base_row.get_selected()
+    assert win.selected_target().untested
+    assert strings.NOT_TESTED.lower() in win.base_row.get_model().get_string(index).lower()
+    assert win.base_row.get_subtitle() == GLib.markup_escape_text(win.selected_target().note)
+    yield None
+    shot("1-cards-untested")
+    win.continue_button.emit("clicked")
+    yield lambda: flow.step is Step.DESTINATION and win.controller.drives
+    assert strings.ERASE_UNTESTED in win.drives_group.get_description()
+    shot("2-destination-untested")
+    win.confirm_erase(win.controller.drives[0])
+    assert strings.ERASE_UNTESTED in win.confirm_dialog.get_body()
+    yield None
+    shot("2-confirm-erase-untested")
+    win.confirm_dialog.force_close()
+    flow.back()
+    yield lambda: flow.step is Step.CHOOSE
+    win.select_desktop("gnome")
+    select_base(default_base)
     win.continue_button.emit("clicked")
 
     yield lambda: flow.step is Step.DESTINATION and win.controller.drives
@@ -195,6 +288,10 @@ def scenario(app: Application, out: str):
     win.show_details()
     yield None
     shot("5-error-details")
+    win.show_report(win.controller.details)  # what "Make a Report" does
+    yield None
+    shot("5-error-report")
+    win.report_dialog.force_close()
     win.details_dialog.force_close()
 
     # "Try again" then save the ISO file only.
@@ -226,13 +323,22 @@ def scenario(app: Application, out: str):
     for toast in shown:  # keep them off the next pages' screenshots
         toast.dismiss()
 
-    # A Bootables link: the helper checks the listing and the image
-    # signature, then step 2 names who signed it and waits for the user.
+    # A Bootables link opens the system's page. Continue checks the listing
+    # and the image signature, then step 2 names who signed it and waits.
+    win.controller.load_listings()
+    yield lambda: flow.listings
     second = launch_again(f"tunaos-media-writer://build?bootables={quote('fake/known-os', safe='')}")
-    yield lambda: second.poll() is not None and flow.step is Step.DESTINATION and flow.source.bootables
+    yield lambda: second.poll() is not None and flow.selected_listing == "fake/known-os"
+    assert flow.step is Step.CHOOSE and flow.source is None and win.controller._bootables_check is None
+    yield lambda: win.nav.get_visible_page().get_tag() == "system"
+    shot("6-bootables-page")
+    win.system_continue.emit("clicked")
+    assert flow.checking_listing and not win.system_continue.get_visible()
+    yield lambda: flow.step is Step.DESTINATION and flow.source.bootables
     assert flow.source.bootables == "fake/known-os" and flow.destination is None, flow.source
-    assert strings.LINK_BOOTABLES_CHECKING in toasts
-    assert win.drives_group.get_description() == strings.BOOTABLES_IMAGE.format(signer="fake/known-os")
+    about = win.drives_group.get_description()
+    assert strings.BOOTABLES_IMAGE.format(signer="fake/known-os") in about and strings.TRY_ONLY in about, about
+    assert win.save_row.get_title() == strings.TRY_TEXT.save
     shot("6-bootables-link")
     # A listing that the helper refuses: a visible notice, nothing selected.
     third = launch_again("tunaos-media-writer://build?bootables=fake%2Funknown-os")
@@ -243,8 +349,10 @@ def scenario(app: Application, out: str):
 
     # An image that the user types, with the repository that signed it.
     assert not win.lookup_action("own-image").get_enabled()  # step 1 only
-    flow.back()
-    yield lambda: flow.step is Step.CHOOSE
+    flow.back()  # to the system's page, then to the list
+    yield lambda: flow.step is Step.CHOOSE and win.nav.get_visible_page().get_tag() == "system"
+    win.nav.pop()
+    yield lambda: win.nav.get_visible_page().get_tag() == "choose"
     win.lookup_action("own-image").activate(None)
     yield lambda: win.image_dialog is not None
     win.image_row.set_text("quay.io/fake/own-os")
@@ -274,11 +382,14 @@ def scenario(app: Application, out: str):
     win.image_check_button.emit("clicked")
     yield lambda: flow.step is Step.DESTINATION and win._drive_rows
     assert win.image_dialog is None and flow.source.image == "ghcr.io/fake/own-os:latest", flow.source
-    assert win.drives_group.get_description() == strings.BOOTABLES_IMAGE.format(signer="fake/own-os")
+    about = win.drives_group.get_description()
+    assert strings.BOOTABLES_IMAGE.format(signer="fake/own-os") in about and strings.TRY_ONLY in about, about
+    assert win.save_row.get_title() == strings.TRY_TEXT.save
     yield None
     shot("6-own-image-destination")
     win.confirm_erase(win.controller.drives[0])
     assert strings.ERASE_BOOTABLES.format(signer="fake/own-os") in win.confirm_dialog.get_body()
+    assert strings.TRY_ONLY in win.confirm_dialog.get_body()
     yield None
     shot("6-own-image-erase")
     win.confirm_dialog.force_close()
@@ -291,6 +402,20 @@ def scenario(app: Application, out: str):
     assert win.choose_another_button.get_visible() and not win.retry_button.get_visible()
     shot("6-own-image-changed")
     win.choose_another_button.emit("clicked")
+    # The same image to a file: no page of the job calls it an installer.
+    yield lambda: flow.step is Step.CHOOSE
+    win.show_own_image()
+    win.image_row.set_text("ghcr.io/fake/own-os")
+    win.image_check_button.emit("clicked")
+    yield lambda: flow.step is Step.DESTINATION
+    win.save_to(iso + ".own")
+    yield lambda: flow.stage is Stage.BUILDING
+    assert win.stage_label.get_label() == strings.TRY_TEXT.building
+    yield lambda: flow.step is Step.DONE
+    assert win.done_status.get_title() == strings.TRY_TEXT.done_file
+    assert strings.TRY_ONLY in win.done_status.get_description() and not win.docs_link.get_visible()
+    shot("6-own-image-done")
+    flow.start_over()
 
     # A system that is not a bootc image: picked from the list on step 1.
     yield lambda: flow.step is Step.CHOOSE
@@ -324,7 +449,7 @@ def scenario(app: Application, out: str):
     shot("6-system-done")
     flow.start_over()
 
-    # Move this computer to TunaOS, on the fake host. Not a bootc system:
+    # Move this computer to a new system, on the fake host. Not a bootc system:
     # the way out is the USB installer.
     migrate = win.migrate
     # No PCI devices: the pictures must not depend on this computer's card.
@@ -357,11 +482,15 @@ def scenario(app: Application, out: str):
     win.modes.set(Mode.MIGRATE)
     migrate.controller.probe()
     yield lambda: migrate.flow.step is MigrateStep.CHOOSE
+    # The helper's listings come on their own time; the fake one has a preview.
+    yield lambda: not migrate.controller.fetching_listings
+    assert [o.id for o in migrate.flow.visible_offers if o.preview] == ["aurora"]
     images = [o.image_ref for o in migrate.flow.visible_offers]
     assert fake_host.DEFAULT_BOOTED not in images and images, images
     # Desktop first for TunaOS images, the product name for any other.
     titles = [row.get_title() for row in migrate.offer_rows]
     assert titles == [GLib.markup_escape_text(o.title) for o in migrate.flow.visible_offers], titles
+    assert migrate.offers_group.get_visible()
     assert any(title.startswith("TunaOS GNOME") for title in titles) and "Bluefin" in titles, titles
     # Letters while no logo loads, then the logos.
     assert len(migrate._offer_logos) == len(titles)
@@ -373,6 +502,13 @@ def scenario(app: Application, out: str):
     yield lambda: {tile.get_visible_child_name() for tile in migrate._offer_logos} == {"logo"}
     assert migrate._brand == ""  # nothing is picked
     shot("7-migrate-choose")
+    # The end of the list leads to the systems for a different computer.
+    scroll = migrate.start_stack.get_visible_child().get_vadjustment()
+    scroll.set_value(10000)
+    yield None
+    shot("7-migrate-choose-end")
+    scroll.set_value(0)
+    yield None
     # After a package host switched: go back, or remove the old system.
     assert not migrate.go_back_group.get_visible()
     migrate.flow.way_back_to = WayBack("Ubuntu 24.04 LTS")
@@ -402,17 +538,29 @@ def scenario(app: Application, out: str):
     migrate.flow._changed()
     dakota = [o.id for o in migrate.flow.visible_offers].index("dakota")
 
+    # A refusal that also has lost hardware still says why it is refused.
     os.environ["FAKE_HOST_SCAN"] = "no"
+    os.environ["FAKE_HOST_CHANGES"] = "hardware"
     migrate.offer_rows[dakota].emit("activated")
     yield lambda: migrate.flow.step is MigrateStep.REVIEW
     assert not migrate.review_continue.get_sensitive()
+    assert migrate.flow.scan.hardware and migrate.flow.plan.ok
+    assert migrate.verdict_row.get_title() == strings.MIGRATE_INCOMPATIBLE
+    assert migrate.flow.scan.reasons[0] in migrate.verdict_row.get_subtitle()
+    assert not migrate.hardware_group.get_visible()
     # The picked system's logo and colour, until the user goes back.
     assert migrate.picked_logos[0].get_visible_child_name() == "logo"
     assert migrate._brand
     shot("7-migrate-incompatible")
+    # The way on: a USB stick. Dakota has no target in this catalog: step 1.
+    assert migrate.review_usb_button.get_visible()
+    migrate.review_usb_button.emit("clicked")
+    yield lambda: flow.step is Step.CHOOSE and win.mode_stack.get_visible_child_name() == Mode.WRITE.value
+    win.modes.set(Mode.MIGRATE)
+    yield None
     migrate.nav.pop()
     yield lambda: migrate.flow.step is MigrateStep.CHOOSE
-    del os.environ["FAKE_HOST_SCAN"]
+    del os.environ["FAKE_HOST_SCAN"], os.environ["FAKE_HOST_CHANGES"]
     assert migrate._brand == ""
 
     # Another desktop on another base, and a device without a driver: the
@@ -445,6 +593,13 @@ def scenario(app: Application, out: str):
     migrate.flow.clear_link()
     migrate.flow._changed()
     assert not migrate.linked_group.get_visible()
+    # A link puts the one proven system of a bootc host on top: no empty
+    # heading stays below it.
+    migrate.controller.open_link("dakota", "keep")
+    assert migrate.linked_group.get_visible() and not migrate.offers_group.get_visible()
+    migrate.flow.clear_link()
+    migrate.flow._changed()
+    assert migrate.offers_group.get_visible()
 
     def to_confirm():
         migrate.offer_rows[dakota].emit("activated")
@@ -459,20 +614,54 @@ def scenario(app: Application, out: str):
     migrate.offer_rows[dakota].emit("activated")
     yield lambda: migrate.flow.step is MigrateStep.REVIEW
     assert not migrate.gpu_row.get_visible()
+    assert migrate.computer_group.get_visible() and not migrate.unread_row.get_visible()
+    assert not migrate.warning_row.get_visible() and not migrate.refusal_row.get_visible()
     shot("7-migrate-review")
     migrate.technical.set_expanded(True)
     yield None
     shot("7-migrate-review-details")
     migrate.nav.pop()
     yield lambda: migrate.flow.step is MigrateStep.CHOOSE
+    # The computer check: warnings and unread values do not block, a refusal
+    # does, and a check that cannot be read only says so.
+    for mode in ("warning", "refused", "failed"):
+        os.environ["FAKE_HOST_PREFLIGHT"] = mode
+        migrate.offer_rows[dakota].emit("activated")
+        yield lambda: migrate.flow.step is MigrateStep.REVIEW
+        assert migrate.review_continue.get_sensitive() is (mode != "refused")
+        assert migrate.warning_row.get_visible() is (mode == "warning")
+        assert migrate.refusal_row.get_visible() is (mode == "refused")
+        assert migrate.unread_row.get_visible() is (mode == "failed")
+        assert migrate.summary_group.get_visible() is (mode != "refused")
+        shot(f"7-migrate-computer-{mode}")
+        migrate.review_stack.get_visible_child().get_vadjustment().set_value(220)
+        yield None
+        shot(f"7-migrate-computer-{mode}-rows")
+        migrate.nav.pop()
+        yield lambda: migrate.flow.step is MigrateStep.CHOOSE
+    del os.environ["FAKE_HOST_PREFLIGHT"]
     yield from to_confirm()
     shot("7-migrate-confirm")
+    assert migrate.sheet_button.get_mapped() and migrate.sheet_button.get_sensitive()
 
+    # A failure before anything is installed: the old system still starts. It
+    # comes first: the app remembers a later one.
+    os.environ["FAKE_HOST_REBASE"] = "unsigned"
+    migrate.start_button.emit("clicked")
+    yield lambda: migrate.flow.step is MigrateStep.FAILED
+    assert strings.MIGRATE_OLD_SYSTEM_STARTS in migrate.flow.failure_text[1]
+    shot("7-migrate-failed-unchanged")
+    del os.environ["FAKE_HOST_REBASE"]
+    migrate.controller.back()
+    yield lambda: migrate.flow.step is MigrateStep.CHOOSE
+
+    yield from to_confirm()
     os.environ["FAKE_HOST_REBASE"] = "fail"
     migrate.start_button.emit("clicked")
     yield lambda: migrate.flow.step is MigrateStep.FAILED
     assert migrate.flow.error.endswith("No space left on device (os error 28)")
     assert migrate.failed_retry.get_visible()
+    assert strings.MIGRATE_OLD_SYSTEM_UNSURE in migrate.flow.failure_text[1]
     shot("7-migrate-failed")
     del os.environ["FAKE_HOST_REBASE"]
     migrate.controller.back()
@@ -495,6 +684,24 @@ def scenario(app: Application, out: str):
     del os.environ["FAKE_HOST_DELAY"]
     assert migrate.restart_later_button.get_visible()
     shot("7-migrate-done")
+
+    # A package host and a link to a system that only a USB stick can
+    # install there: the page says why, and the button never starts a job.
+    migrate.flow.step = MigrateStep.PROBING  # the fake run is over: a new host
+    migrate.flow.set_link("dakota")
+    migrate.flow.probed(None, migrate.controller._load_offers(), package_host=True)
+    assert migrate.usb_only_group.get_visible()
+    for toast in shown:
+        toast.dismiss()
+    yield None
+    shot("8-migrate-usb-only")
+    migrate.usb_only_button.emit("clicked")
+    yield lambda: win.mode_stack.get_visible_child_name() == Mode.WRITE.value
+    assert flow.step is Step.CHOOSE and flow.destination is None, flow.step
+    win.make_usb("ghcr.io/tuna-os/yellowfin:kde")  # an image that has a target
+    yield lambda: flow.step is Step.DESTINATION
+    assert flow.source.target_id.startswith("yellowfin:kde:") and flow.destination is None, flow.source
+    shot("8-usb-preselected")
     app.quit()
 
 
@@ -506,7 +713,7 @@ def main() -> int:
     os.makedirs(out, exist_ok=True)
     print(f"testing {tunaos_media_writer.__file__}", flush=True)
 
-    app = Application()
+    app = Application(load_policy=load_policy)
     state = {"steps": None, "wait": None, "since": 0.0, "deadline": 0.0, "failed": None}
 
     def tick() -> bool:
@@ -545,16 +752,22 @@ def main() -> int:
     status = app.run([sys.argv[0], "--fake-helper", helper, "--target", LAUNCH_TARGET])
     if state["failed"] is not None:
         return 1
-    expected = {"0-link-destination", "1-choose", "2-destination", "2-confirm-erase", "3-progress-downloading",
+    expected = {"0-link-destination", "1-choose", "1-choose-end", "1-list-filtered", "1-system", "1-system-end", "1-cards", "1-cards-untested",
+                "6-bootables-page",
+                "2-destination-untested", "2-confirm-erase-untested", "2-destination", "2-confirm-erase", "3-progress-downloading",
                 "3-progress-building", "3-quit-confirm", "3-progress-writing",
-                "4-done-usb", "5-error-storage", "5-error-image-mismatch", "5-error", "5-error-details",
+                "4-done-usb", "5-error-storage", "5-error-image-mismatch", "5-error", "5-error-details", "5-error-report",
                 "4-done-file", "6-link-forwarded", "6-link-rejected",
                 "6-own-image", "6-own-image-refused", "6-own-image-destination", "6-own-image-erase",
-                "6-own-image-changed",
-                "7-start", "7-migrate-unavailable", "7-migrate-choose", "7-migrate-nvidia",
+                "6-own-image-changed", "6-own-image-done",
+                "7-start", "7-migrate-unavailable", "7-migrate-choose", "7-migrate-choose-end",
+                "7-migrate-nvidia",
                 "7-migrate-incompatible",
+                "7-migrate-computer-warning", "7-migrate-computer-refused", "7-migrate-computer-failed",
                 "7-migrate-review", "7-migrate-review-details", "7-migrate-confirm", "7-migrate-failed",
-                "7-migrate-running", "7-migrate-running-details", "7-migrate-quit-confirm", "7-migrate-done"}
+                "7-migrate-failed-unchanged",
+                "7-migrate-running", "7-migrate-running-details", "7-migrate-quit-confirm", "7-migrate-done",
+                "8-migrate-usb-only", "8-usb-preselected"}
     missing = expected - {os.path.splitext(f)[0] for f in os.listdir(out)}
     if missing:
         print(f"missing screenshots: {sorted(missing)}", file=sys.stderr)

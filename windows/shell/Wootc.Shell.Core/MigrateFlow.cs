@@ -2,7 +2,7 @@ using Wootc.Shell.Engine;
 
 namespace Wootc.Shell.Core;
 
-// The pages of "Install Linux beside Windows". Each page is one step, in
+// The pages of "Move This Computer to a New System". Each page is one step, in
 // the order of the Linux and macOS apps: choose a system, apps, account and
 // disk, review, progress, done. Mode comes first and also leads to the USB
 // writer. Status covers the automatic startup read. Manage covers an
@@ -29,12 +29,14 @@ public static class MigrateFlow
     public const string Back = "Back";
     public const string CheckAgain = "Check again";
     public const string Stable = "Stable";
-    public const string Experimental = "Experimental";
-    // "Show experimental" (#313): the switch above the list, and what it says
+    // The tag of a system that its own project calls a preview.
+    public const string Preview = "Preview";
+    public const string NotTested = SwitchStrings.NotTested;
+    // "Show untested systems" (#313): the switch above the list, and what it says
     // once it is on, and under each untested system.
-    public const string ShowExperimental = "Show experimental";
+    public const string ShowExperimental = "Show untested systems";
     public const string ExperimentalWarningTitle = "These systems have not passed an install test";
-    public const string ExperimentalWarning = "An experimental system may not install or start. Back up your files before you choose one.";
+    public const string ExperimentalWarning = "An untested system may not install or start. Back up your files before you choose one.";
     public const string ExperimentalNote = "Not tested yet: this system has not passed an install test.";
 
     public static MigratePage Page(MigrateView view)
@@ -97,7 +99,7 @@ public static class MigrateFlow
 
     public static string Title(MigratePage page) => page switch
     {
-        MigratePage.Mode => "What would you like to do?",
+        MigratePage.Mode => SwitchStrings.StartTitle,
         MigratePage.System => "Choose a system",
         MigratePage.Apps => "Apps and appearance",
         MigratePage.Account => "Your account and disk",
@@ -136,7 +138,7 @@ public static class MigrateFlow
     public static IReadOnlyList<ConfigurationImage> Ordered(IEnumerable<ConfigurationImage> images) =>
         images.OrderBy(image => image.Status == "green" ? 0 : 1).ToArray();
 
-    public static string StatusLabel(ConfigurationImage image) => image.Status == "green" ? Stable : Experimental;
+    public static string StatusLabel(ConfigurationImage image) => image.Status == "green" ? Stable : NotTested;
 
     // The display rule (catalog/README.md "Display names" in the monorepo):
     // the desktop first for a TunaOS image, the product name first for any other.
@@ -147,7 +149,7 @@ public static class MigrateFlow
     // "TunaOS GNOME (Fedora base)", or "Bluefin". The code name is never part of it.
     public static string ImageTitle(ConfigurationImage image)
     {
-        if (!IsTunaOS(image)) return image.Name;
+        if (!IsTunaOS(image)) return image.ListedName.Length != 0 ? image.ListedName : image.Name;
         string title = $"TunaOS {(image.DesktopName.Length == 0 ? image.Name : image.DesktopName)}";
         return image.Distinguisher.Length == 0 ? title : $"{title} ({image.Distinguisher} base)";
     }
@@ -172,12 +174,18 @@ public static class MigrateFlow
 
     // The accessible name of one entry in the list of systems.
     public static string ImageName(ConfigurationImage image) =>
-        $"{ImageTitle(image)}, {ImageDetail(image)}" + (image.Experimental ? $". {ExperimentalNote}" : image.Admitted ? "" : $". {image.AdmissionBlockedReason}");
+        $"{ImageTitle(image)}, {ImageDetail(image)}" + (image.Preview ? $", {Preview}" : "") + (image.Experimental ? $". {ExperimentalNote}" : image.Admitted ? "" : $". {image.AdmissionBlockedReason}");
 
     // Why Next is not available on the system page, or "".
     public static string SystemProblem(ConsumerConfiguration model) =>
         model.SelectedImage is not { } image ? "Choose a system."
         : !model.CanChoose(image) ? image.AdmissionBlockedReason : "";
+
+    // The listed system that cannot move onto this PC, for the USB stick
+    // offer (#945), or null. An untested system is not one: the switch
+    // opts into it.
+    public static string? StickImageRef(ConsumerConfiguration model) =>
+        model.SelectedImage is { Admitted: false, Experimental: false } image ? model.EffectiveImageRef(image) : null;
 
     // The review page: the plan in plain words.
     // A standard account's install runs as the administrator who typed

@@ -115,6 +115,12 @@
 #                         with `bootc install to-disk` (tpm2-luks under
 #                         --luks; the reboot gate then proves TPM auto-unlock
 #                         instead of passphrase injection).
+#   TUNAOS_E2E_INSTALL_SOURCE=media
+#                         --luks: install from the ISO's own source, as its
+#                         installer does (media-input.json and the OCI layout
+#                         or store it names), with the fisherman the ISO ships.
+#                         For media that carry no containers-storage store and
+#                         no TCP sshd, such as the browser-built ISOs.
 #   TUNAOS_E2E_VERIFY_TPM_AUTOUNLOCK=1
 #                         --luks only. After the passphrase gate passes,
 #                         reboot the fisherman-installed disk a third time
@@ -156,6 +162,8 @@
 #                         value is an error. Evidence:
 #                         strict-<mode>-<cold|warm>-branding.json and the
 #                         `branding` / `branding_ocr` keys of strict-qual-<mode>.json.
+#                         The live boot's verdict is only reported, in
+#                         strict-<mode>-live-branding.json.
 #   STRICT_BRANDING_GRACE Seconds after the desktop contract that a boot's
 #                         branding verdict may still arrive (default 180).
 #   E2E_WALL_CLOCK_LIMIT  Seconds before the whole harness gives up and
@@ -1424,8 +1432,9 @@ boot_live_iso() {
 	fi
 	# Create install disk on first call; reuse if exists (kickstart path).
 	if [[ ! -f "$INSTALL_DISK" ]]; then
-		echo "==> Creating 32G install disk: ${INSTALL_DISK}"
-		if ! qemu-img create -f qcow2 "$INSTALL_DISK" 32G; then
+		# fisherman refuses a target below 50 GiB. The qcow2 is sparse.
+		echo "==> Creating 64G install disk: ${INSTALL_DISK}"
+		if ! qemu-img create -f qcow2 "$INSTALL_DISK" 64G; then
 			echo "ERROR: qemu-img create failed" >&2
 			return 1
 		fi
@@ -1578,6 +1587,14 @@ wait_for_ready() {
 	while (($(date +%s) < deadline)); do
 		if [[ -f "$SERIAL_LOG" ]] && grep -qE -- "$LIVE_MARKER" "$SERIAL_LOG" 2>/dev/null; then
 			echo "==> Readiness marker found"
+			return 0
+		fi
+		# Such media run no TCP sshd, so the probe below never answers. A
+		# booted guest that answers over vsock is ready too.
+		if [[ "${TUNAOS_E2E_INSTALL_SOURCE:-}" == "media" && ${#VSOCK_ARGS[@]} -gt 0 ]] &&
+			check_ssh_vsock &&
+			[[ "$("${GUEST_SSH[@]}" "systemctl is-system-running" 2>/dev/null || true)" =~ ^(running|degraded)$ ]]; then
+			echo "==> Readiness assumed: booted guest answers over vsock"
 			return 0
 		fi
 		# Fallback: if SSH is available (dev ISOs), check whether the guest
@@ -2597,6 +2614,14 @@ run_install() {
 	# path instead, and recipe_image below resolves a *tunaOS* ref from
 	# VARIANT/FLAVOR — so a caller-named generic image would be silently
 	# swapped for a tunaOS one. Probe first, decide, then override.
+	# media mode: an ISO can hold fisherman only inside the installer's
+	# Flatpak deployment. Exactly one deployment, or the check below fails.
+	if [[ "${TUNAOS_E2E_INSTALL_SOURCE:-}" == "media" ]] &&
+		! "${ssh_cmd[@]}" "command -v /usr/local/bin/fisherman" &>/dev/null; then
+		# shellcheck disable=SC2016  # expands in the guest
+		"${ssh_cmd[@]}" 'set -- /var/lib/flatpak/app/*/current/active/files/bin/fisherman; [ $# -eq 1 ] && [ -x "$1" ] && sudo mkdir -p "$(readlink -m /usr/local/bin)" && sudo install -m0755 "$1" /usr/local/bin/fisherman' || true
+	fi
+
 	local image_has_fisherman=1
 	"${ssh_cmd[@]}" "command -v /usr/local/bin/fisherman" &>/dev/null || image_has_fisherman=0
 	if [[ "$image_has_fisherman" -eq 0 && -n "${TBOX_E2E_IMAGE:-}" ]]; then
@@ -2712,8 +2737,26 @@ run_install() {
 	#
 	# published-image-ref.sh is the same resolver build-variant.yml and
 	# publish-iso-groups.yml use, so there is one definition of the mapping.
-	local published_ref=""
-	if ! published_ref=$(
+	local published_ref="" media_image="" media_digest="" media_layout=""
+	if [[ "${TUNAOS_E2E_INSTALL_SOURCE:-}" == "media" ]]; then
+		# The source and target are the medium's, never names built here.
+		local media_json=""
+		media_json="$("${ssh_cmd[@]}" "cat /etc/bootc-installer/media-input.json" 2>/dev/null || true)"
+		media_image="$(jq -r '.image // empty' <<<"$media_json" 2>/dev/null || true)"
+		published_ref="$(jq -r '.targetImgref // empty' <<<"$media_json" 2>/dev/null || true)"
+		media_digest="$(jq -r '.platformManifestDigest // empty' <<<"$media_json" 2>/dev/null || true)"
+		media_layout="$(jq -r '.ociLayoutPath // empty' <<<"$media_json" 2>/dev/null || true)"
+		if [[ -z "$media_image" || -z "$published_ref" || -z "$media_digest" ]]; then
+			echo "ERROR: this ISO has no usable /etc/bootc-installer/media-input.json" >&2
+			return 3
+		fi
+		if [[ -n "$media_layout" ]] &&
+			! "${ssh_cmd[@]}" "test -f '${media_layout}/index.json'"; then
+			echo "ERROR: media-input.json names ${media_layout}, but there is no layout there" >&2
+			return 3
+		fi
+		record_luks_evidence "TUNAOS_LUKS_E2E_MEDIA_SOURCE image=${media_image} digest=${media_digest}"
+	elif ! published_ref=$(
 		"${SCRIPT_DIR}/published-image-ref.sh" "${VARIANT:-}" "${FLAVOR:-}" ghcr
 	) || [[ -z "$published_ref" ]]; then
 		echo "ERROR: cannot resolve the published image; fix the config before installation." >&2
@@ -2735,7 +2778,12 @@ run_install() {
 	# absent entirely for a variant whose Gate has been failing — probing it
 	# would answer for an artifact nobody is testing.
 	local _probe _probe_ref="$target_imgref"
-	if podman image exists "$local_ref" 2>/dev/null; then
+	if [[ -n "$media_image" ]]; then
+		# The exact manifest on the medium: repository@digest, without the tag.
+		_probe_ref="${media_image%@*}"
+		[[ "${_probe_ref##*/}" != *:* ]] || _probe_ref="${_probe_ref%:*}"
+		_probe_ref="${_probe_ref}@${media_digest}"
+	elif podman image exists "$local_ref" 2>/dev/null; then
 		_probe_ref="$local_ref"
 	fi
 	if _probe=$(probe_image_backend "$_probe_ref" 2>/dev/null); then
@@ -2861,7 +2909,9 @@ run_install() {
 	# driver / fuse-overlayfs configuration inside the VM differs from the
 	# host that packed the store (observed on Gentoo-based variants).
 	local found_local=0 found_ref=""
-	for candidate_ref in "$prod_ref" "$local_ref"; do
+	local candidates=("$prod_ref" "$local_ref")
+	[[ -z "$media_image" ]] || candidates=()
+	for candidate_ref in ${candidates[@]+"${candidates[@]}"}; do
 		echo "==> Probing for ${candidate_ref}..."
 		if [[ "$guest_has_podman" -eq 1 ]] &&
 			"${ssh_cmd[@]}" "sudo podman image exists '${candidate_ref}'" 2>/dev/null; then
@@ -2904,7 +2954,13 @@ run_install() {
 		fi
 	done
 
-	if [[ "$found_local" -eq 1 ]]; then
+	if [[ -n "$media_image" ]]; then
+		# What the builder writes into the ISO's own recipe.json: empty for
+		# ostree, the media image for composefs. fisherman binds either one to
+		# media-input.json and reads the embedded layout or store.
+		recipe_image=""
+		[[ "$composefs_backend" == "false" ]] || recipe_image="$media_image"
+	elif [[ "$found_local" -eq 1 ]]; then
 		if [[ "$composefs_backend" == "false" && "$found_ref" == "$prod_ref" ]]; then
 			echo "==> Found canonical offline image ${found_ref} — using Fisherman bootcDirect (no OCI copy)"
 			# Leave image empty. Fisherman then calls bootc directly and derives
@@ -3774,6 +3830,10 @@ run_strict_gui_install() {
 		rm -f "$CANDIDATE_CONSOLE"
 		E2E_SERIAL_ARGS=(-chardev "socket,id=e2eserial,path=${CANDIDATE_CONSOLE},server=on,wait=off,logfile=${SERIAL_LOG},logappend=on" -serial chardev:e2eserial)
 	fi
+	# SERIAL_LOG may hold the only copy of an earlier leg's failed boot, so it
+	# is never emptied here. The live branding report reads from this offset.
+	local live_from
+	live_from="$(stat -c%s "${SERIAL_LOG:-}" 2>/dev/null || echo 0)"
 	boot_live_iso || rc=$?
 	E2E_SERIAL_ARGS=("${live_diag_saved[@]}")
 	if [[ "$rc" -eq 0 && "${TUNAOS_LIVE_SERIAL_DIAG:-0}" == 1 ]]; then
@@ -3845,6 +3905,7 @@ run_strict_gui_install() {
 	[[ "$rc" -ne 0 || "$shutdown_rc" -eq 0 ]] || rc="$shutdown_rc"
 	# Keep each leg's backend/boot serial before the next VM reuses SERIAL_LOG.
 	cp -f "$SERIAL_LOG" "${OUTPUT_DIR}/strict-${mode}-live-serial.log" 2>/dev/null || true
+	strict_branding_live_report "$mode" "$live_from"
 	INSTALL_DISK="$saved_disk"
 	dur1=$(date +%s)
 	echo "$((dur1 - dur0))" >"${OUTPUT_DIR}/strict-${mode}-install-duration.txt"
@@ -4152,9 +4213,10 @@ strict_require_desktop_contract() {
 # Runtime branding contract, strict harness side. Every installed image runs
 # tunaos-branding-contract.service (after display-manager.service and
 # tunaos-desktop-contract.service on desktop images), which prints
-# TUNAOS_BRANDING_REPORT {json} then TUNAOS_BRANDING_OK|FAIL on serial. Live
-# boots are never read: only installed cold and warm boots. Images built
-# before the contract print nothing, which is recorded as `absent`.
+# TUNAOS_BRANDING_REPORT {json} then TUNAOS_BRANDING_OK|FAIL on serial. The
+# policy applies to installed cold and warm boots; the live boot's verdict is
+# only reported (strict_branding_live_report). Images built before the
+# contract print nothing, which is recorded as `absent`.
 strict_branding_mode() {
 	# report (default): a FAIL/absent verdict is a WARNING and never changes
 	# the exit status. block: it fails the strict leg. Any other value is
@@ -4251,6 +4313,26 @@ strict_branding_collect() {
 		return 1
 	fi
 	echo "WARNING: strict ${phase} boot (${mode}): installed branding ${result}, failed checks: ${failed}; reported only (TUNAOS_STRICT_BRANDING=report)" >&2
+	return 0
+}
+
+strict_branding_live_report() {
+	# $1 = plain|luks, $2 = SERIAL_LOG's size before the live boot. Reads only
+	# the live boot's serial, writes strict-<mode>-live-branding.json and
+	# records one evidence line. Report only, whatever TUNAOS_STRICT_BRANDING
+	# says: always returns 0.
+	local mode="$1" from="$2" summary result failed
+	local out="${OUTPUT_DIR}/strict-${mode}-live-branding.json"
+	summary="$(python3 "${SCRIPT_DIR}/lib/branding_marker.py" summarize \
+		--log <(tail -c "+$((from + 1))" "${SERIAL_LOG:-}" 2>/dev/null) --out "$out")" || {
+		echo "WARNING: strict live boot (${mode}): branding marker parser failed" >&2
+		return 0
+	}
+	result="$(sed -nE 's/^result=([a-z_]+) .*/\1/p' <<<"$summary")"
+	failed="$(sed -nE 's/.* failed=([^ ]+) .*/\1/p' <<<"$summary")"
+	strict_offline_evidence "live_${mode}_branding=${result} failed=${failed}"
+	[[ "$result" == ok ]] ||
+		echo "WARNING: strict live boot (${mode}): live branding ${result}, failed checks: ${failed}; reported only" >&2
 	return 0
 }
 
@@ -4999,6 +5081,7 @@ run_strict_offline_gui() {
 	for _reset_mode in plain luks; do
 		rm -f "${OUTPUT_DIR}/session-${_reset_mode}-cold.json" "${OUTPUT_DIR}/session-${_reset_mode}-warm.json" "${OUTPUT_DIR}/frontend-${_reset_mode}.json" "${OUTPUT_DIR}/walkthrough-${_reset_mode}/walkthrough-xfce.json"
 		rm -f "${OUTPUT_DIR}/strict-qual-${_reset_mode}.json" "${OUTPUT_DIR}/walkthrough-${_reset_mode}/walkthrough-gnome.json" "${OUTPUT_DIR}/walkthrough-${_reset_mode}/walkthrough-pantheon.json" "${OUTPUT_DIR}/walkthrough-${_reset_mode}/walkthrough-kde.json" "${OUTPUT_DIR}/walkthrough-${_reset_mode}/walkthrough-cosmic.json" "${OUTPUT_DIR}/walkthrough-${_reset_mode}/walkthrough-niri.json"
+		rm -f "${OUTPUT_DIR}/strict-${_reset_mode}-live-branding.json"
 		rm -f "${OUTPUT_DIR}/strict-${_reset_mode}-cold-branding.json" "${OUTPUT_DIR}/strict-${_reset_mode}-warm-branding.json"
 	done
 	local rc=0 mrc

@@ -11,6 +11,9 @@
 #                Ent:  NPPR9-FWDCX-D2C8J-H872K-2YT43   (also used by eval/LTSC)
 #   opts         Optional 7th column, comma-safe knobs:
 #                bitlocker=on  — WOOTC_E2E_BITLOCKER=on (SPEC 3.5 FDE axis)
+#                backend=bootc — WOOTC_E2E_BACKEND, adds wootc.backend=bootc
+#                              (docs/adr/0001); script path only, and no
+#                              evidence for the default path
 #                phase3=on     — pass --phase3 (rung-3 graduate onto blank disk)
 #                firmware_db=2011|2023|both|none — WOOTC_E2E_FIRMWARE_DB, the
 #                              Secure Boot db cell (#322); none forces GUI mode
@@ -49,6 +52,10 @@ smoke	el10-gnome-win11pro-offline	ghcr.io/tuna-os/yellowfin:gnome	11	pro	W269N-W
 # fsverity=yes") and is composefs-sealed, so it is the cell that actually
 # reaches the #35 mount, rather than dying one layer earlier on a signature.
 smoke	fedora-gnome-win11pro-btrfs	ghcr.io/tuna-os/bonito:gnome	11	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX	filesystem=btrfs
+# The fisherman-free install path (docs/adr/0001), test only.
+smoke	el10-gnome-win11pro-bootc-backend	ghcr.io/tuna-os/yellowfin:gnome	11	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX	backend=bootc
+smoke	fedora-gnome-win11pro-btrfs-bootc-backend	ghcr.io/tuna-os/bonito:gnome	11	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX	filesystem=btrfs,backend=bootc
+smoke	bluefin-dakota-win11pro-bootc-backend	ghcr.io/projectbluefin/dakota:stable	11	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX	backend=bootc
 smoke	el10-gnome-win10pro	ghcr.io/tuna-os/yellowfin:gnome	10	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX
 # ── backend axis — the three deployment flavors × Windows versions ──
 # ostree backend (yellowfin/bonito/bluefin — bluefin has a sealed rootfs,

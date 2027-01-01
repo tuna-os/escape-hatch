@@ -18,6 +18,9 @@ code without a passed run, and **absent** has no code.
 | 5. Settle in | The new system, with files and account | Undo works from both systems until step 6. |
 | 6. Finish | "Free the space of the old system" | One-way. A separate, explicit confirmation. |
 
+[`interruption-matrix.md`](interruption-matrix.md) says what happens when a
+step stops part way, and which of those cases are proven.
+
 ## The three switch modes
 
 | Mode | After the restart | Old system | Who picks it |
@@ -29,15 +32,23 @@ code without a passed run, and **absent** has no code.
 "Switch now, replace" is "Switch now, keep" plus step 6 right away. The
 engines therefore need two parts: a direct switch, and a finish step.
 
+The names and help texts that the apps use are in
+[`brand/strings.json`](../brand/strings.json). After a change, run
+`python3 brand/gen_strings.py`. No app shows them on a screen yet.
+
+The Windows app also has an opt-in panel, "Try first", that runs Linux in a
+window. On a PC that cannot run it, the panel says why and offers the restart
+trial. This is unproven (unit tests only, no Windows run).
+
 ## Where each app stands
 
 | Part | Windows (`windows/`) | Linux (`linux/`, `bootc-migrate/`) | macOS (`macos/`) |
 |---|---|---|---|
-| Check | Proven. Refusal codes in `app/headless_managed.go`. | Unproven in the app. `bootc-rebase scan --json` gives one verdict, the base and desktop changes, and the hardware that stops working. | Partial. Model gate only. FileVault and power checks absent. |
+| Check | Proven. Refusal codes in `app/headless_managed.go`. | Proven in the app for a computer that passes (run 52837930881); a refusal is unproven in the app. `bootc-rebase scan --json` gives one verdict, the base and desktop changes, and the hardware that stops working. | Partial. Model gate only. FileVault and power checks absent. |
 | Try first | Proven: VM, then a one-time native start. Hosted run 46935387773. | Absent in the app. For a link with `switch=try` or `switch=replace`, the app says that it keeps the old system. | Absent. |
-| Switch now, keep | Proven: the one-time deployer start. Run 38844455285 in tuna-os/wootc. The Windows default stays. | Engine proven for package hosts (run 51010625060), ostree to composefs (run 50968727538), composefs to ostree (run 50983380292), ostree to ostree and niri to COSMIC (run 50784732196), GNOME to KDE (Bluefin to Aurora, run 51062258528) and composefs to composefs (Bluefin to Ohio, runs 51031090479 and 51039441319). Started from the app: a package host (run 51075593520) and ostree to composefs (run 51095260478). XFCE to GNOME is unproven (#531). | Unproven: Bootsahi installs beside macOS. No run on a Mac yet. |
-| Switch now, replace | Absent. `wootc-go-native --reclaim` refuses. | The "Remove" row after the move runs `bootc-rebase commit`. Proven from the app for a package host: run 51049630284. The choice before the move is absent. | Absent. |
-| Undo before step 6 | Proven: the one-time start returns to Windows. Manage page in the app. | "Go back" runs `bootc-rebase undo` for a package host and `bootc-rebase rollback` after ostree to composefs. Proven for a package host, engine (run 51010625060) and app (run 51025108156). Unproven from the app after ostree to composefs. | Absent. |
+| Switch now, keep | Proven: the one-time deployer start. Run 38844455285 in tuna-os/wootc. The Windows default stays. Unproven: the engine option `-switch-keep` (off by default, not in the app) puts the Linux entry first in BootOrder after a good boot of the installed system. To prove it, run the E2E nightly workflow with `switch_keep=true` (not run). | Engine proven on `main`: Fedora Cloud and Ubuntu Cloud hosts to `fedora-bootc:43` (run 52616253091); ostree to composefs, ostree to ostree and niri to COSMIC (run 33891928677 in tuna-os/bootc-migrate); XFCE to GNOME with its system accounts (run 51270795525, #531); GNOME to KDE (Bluefin to Aurora, run 52616253091); Fedora Workstation to Bluefin, with Homebrew's SELinux mislabels allowed (run 52846261707, #972). Fails on `main`: `dakota` to `fedora-bootc` (composefs to ostree) and `dakota` to Utah (composefs to composefs), both in run 33891928677. Unproven, with green branch runs only: `dakota` to Bluefin Classic (composefs to ostree) and `dakota` to Ohio (composefs to composefs). Proven from the app, with a bootables.org link: Fedora Cloud to `bonito:gnome` (runs 52837887212 and 52837909269) and `bluefin:stable` to `dakota:stable` (run 52837930881). | Unproven: Bootsahi installs beside macOS. No run on a Mac yet. |
+| Switch now, replace | Proven on one cell: yellowfin:gnome, C: not encrypted (run 49196929194). The app offers "Replace Windows"; Windows is removed later, from Linux, after a separate confirmation. A cancelled removal and a power loss are not run. | The "Remove" row after the move runs `bootc-rebase commit`. Proven from the app for a package host (run 52837909269). The choice before the move is absent. | Absent. |
+| Undo before step 6 | Proven: the one-time start returns to Windows. Manage page in the app. | "Go back" runs `bootc-rebase undo` for a package host and `bootc-rebase rollback` after ostree to composefs. Proven from the app for a package host (run 52837887212) and after ostree to composefs (run 52837930881), also with a separate `/boot` partition (run 52845984059) and on an encrypted disk (run 52845987681). | Absent. |
 | Account | A new account, with name and full name from Windows | The existing accounts carry over | A new account |
 | Files | Folders, browsers, Wi-Fi, Office, Steam and WSL | `/home` and `/var` stay in place | Absent |
 | Secure Boot | Shim check; MOK request from Windows (run 46959737137) | Shim check; MOK absent | Apple boot policy, set by the person in recoveryOS |
@@ -55,7 +66,8 @@ systems that run a `ghcr.io/ublue-os/bluefin*` image. The engine in
 | `bluefin:stable` (btrfs) and `bluefin:lts` (ext4, or XFS on LUKS), to today's Bluefin (`dakota:stable`) | Proven for the engine: run 33891928677 in tuna-os/bootc-migrate. |
 | `bluefin:lts` with LVM on LUKS and a separate `/var` | Unproven: the cell failed in that run. |
 | `bluefin:gts`, `bluefin:latest`, `bluefin-dx`, `bluefin-nvidia-open` and `bluefin-dx-nvidia-open` | Unproven: CI has cells for them, and this page has no passed run to name. |
-| Any of these images, moved with the Linux app | Unproven: the CI cells run the engine, not the app. |
+| `bluefin:stable`, moved with the Linux app to `dakota:stable`, with "Go back" | Proven: run 52837930881. |
+| The other images, moved with the Linux app | Unproven: no run from the app. |
 
 [`bootc-migrate/docs/support-matrix.md`](../bootc-migrate/docs/support-matrix.md)
 has the proof for each route.
@@ -64,23 +76,22 @@ has the proof for each route.
 
 The list follows the order of the work. Each item is one PR.
 
-1. Linux: prove the app's own steps, "Go back" and "Remove", in a VM (the
-   `app_flatpak_run` input of `bootc-migrate-e2e-single.yml`), and the move
-   itself from a bootables.org link (the same input with the
-   `E2E_APP_MOVE=1` knob).
-2. Linux: offer "Switch now, replace" as a choice before the move.
-3. Linux: prove GNOME to KDE and composefs to composefs in the nightly run.
-4. All: one format for progress events. The Linux engine gets JSON line events with
+1. Linux: offer "Switch now, replace" as a choice before the move.
+2. Linux: prove composefs to composefs in the nightly run.
+3. All: one format for progress events. The Linux engine gets JSON line events with
    `step`, `percent` and `message`, as the macOS backend already has.
-5. All: the three mode names and their help text come from one shared file, so
-   the words match.
-6. Windows: offer "Switch now, keep" next to "Try first" in the WinUI app. The
-   deployer path already does the switch.
-7. Windows: the finish step on the same disk. The engine plans it today, but
-   does not run it.
-8. macOS: ask for admin rights before the Asahi backend starts. Add undo: the
+4. All: show the three mode names and their help text from
+   `brand/strings.json`, so the words match.
+5. Windows: offer "Switch now, keep" next to "Try first" in the WinUI app. The
+   engine option `-switch-keep` makes Linux the default. It is unproven: it needs
+   a VM run with the E2E input `switch_keep`.
+6. Windows: the finish step on the same disk (`wootc-graduate
+   remove-windows`) exists. Still to prove: a cancelled removal (the E2E input
+   `interrupt_removal=cancel`, not run) and a power loss (the E2E input
+   `interrupt_removal=power-loss` exists, not run).
+7. macOS: ask for admin rights before the Asahi backend starts. Add undo: the
    removal of the Linux partitions from macOS.
-9. macOS: suggest the account name from the macOS user, as Windows does.
+8. macOS: suggest the account name from the macOS user, as Windows does.
 
 macOS keeps one step that no app can remove. Apple Silicon needs a person in
 recoveryOS to allow a second system. The app shows each step and a QR code.

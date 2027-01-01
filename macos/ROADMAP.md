@@ -60,6 +60,8 @@ have durable evidence linked from the release notes:
       recorded scope decision rather than an unexamined default.
 - [ ] Publish a signed and notarized DMG, checksums, supported-host statement,
       known limitations, recovery guidance, and the exact tested image digest.
+      The DMG is the macOS download route. The Mac App Store cannot carry the
+      app ([ADR 0003](docs/adr/0003-mac-app-store.md)).
 - [ ] Tag the same commit used to build the artifact and publish it as the first
       GitHub prerelease.
 - [ ] Spike: build the payload from the CI-qualified installer medium
@@ -139,6 +141,12 @@ The code is in [`macos-app/MacMove`](macos-app/MacMove), and the
 - [ ] The UI. The first screen for each generation is in Drive mode
       (`BOOTSAHI_MOVE_PROFILE`). The category list, the space slider and
       the Apple steps with pictures are not done.
+
+## Later: "Try first" in a window
+
+[ADR 0004](docs/adr/0004-try-first-vm.md) proposes a Linux VM on macOS 13 or
+later ([#1160](https://github.com/tuna-os/escape-hatch/issues/1160)). Nothing
+of it is built. It does not change the Alpha gates above.
 
 ## Catalog currency contract
 

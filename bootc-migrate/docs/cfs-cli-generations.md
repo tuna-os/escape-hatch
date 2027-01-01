@@ -107,8 +107,16 @@ empirical work:
 
 - the store's fs-verity flavour is **sha512** (`.origin` carries
   `sha512:<hex>`; `composefs=` takes the bare hex);
-- `create_image` routes through `upgrade_repo` so the EROFS is built *and
-  linked* — a native-written store is mountable by new-gen from birth;
+- `create_image` first runs `upgrade_repo`, which builds an EROFS image and
+  links it to the pulled config and manifest. A native-written store is thus
+  mountable by new-gen from birth;
+- an OCI layer has no SELinux labels. `create_image` therefore builds a second
+  image, labelled with the target's own SELinux policy. **The migrated system
+  boots this one**: `create_image` returns its digest, `composefs=` names it and
+  the sealed config references it;
+- so a target with a policy has two EROFS images. A new-gen `oci mount` by tag
+  or manifest digest resolves the linked, unlabelled one. Its digest and labels
+  are not those of the booted system;
 - The writer places the sealed config splitstream under `oci-config-sha256:<digest>`.
   This matches legacy CLI naming, so legacy hosts can mount it;
 - selection (probe target generation → `NativeStore` vs `BootcCliStore`)

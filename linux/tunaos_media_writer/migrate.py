@@ -1,4 +1,4 @@
-""""Move this computer to TunaOS" as a pure state machine, plus the parsers
+""""Move this computer to a new system" as a pure state machine, plus the parsers
 for what the host tools print. No GTK and no processes here; the
 MigrateController runs `bootc status` and `bootc-rebase` and feeds this.
 
@@ -27,12 +27,14 @@ import enum
 import json
 import os
 import re
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, replace
 from typing import Callable
 
-from . import strings
+from . import logos, protocol, strings
+from .policy import Policy
+from .rules import CATALOG_PATH, Rules
 
-CATALOG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "catalog.json")
 CONFIRM_WORD = "migrate"
 
 
@@ -53,6 +55,15 @@ class HostKind(enum.Enum):
     PACKAGE = "package"  # a package-managed host: direct install beside it
 
 
+class Route(enum.Enum):
+    """The kind of move, as far as the way back differs."""
+
+    PACKAGE = "package"  # a package host: "Previous system" in the boot menu
+    COMPOSEFS = "composefs"  # ostree to composefs: the firmware starts the old one
+    OSTREE = "ostree"  # composefs to ostree: BootNext, or the menu with an encrypted /boot
+    OTHER = "other"  # the previous entry of the boot menu
+
+
 class Unavailable(enum.Enum):
     NOT_BOOTC = "not-bootc"
     PERMISSION = "permission"
@@ -62,25 +73,13 @@ class InvalidTransition(RuntimeError):
     pass
 
 
-class Status(enum.IntEnum):
-    """How well an entry is proven, best first (the list order)."""
-
-    GREEN = 0  # an end-to-end run on record (windows-x86_64 status "green")
-    VERIFIED = 1  # verified bootable (macos-arm64 "verified")
-    EXPERIMENTAL = 2
-
-
-def entry_status(entry: dict) -> Status:
-    """The catalog keeps proof per platform; the `linux` block has none,
-    so the entry's best proof elsewhere ranks it."""
-    platforms = entry.get("platforms") if isinstance(entry.get("platforms"), dict) else {}
-    windows = platforms.get("windows-x86_64")
-    if isinstance(windows, dict) and windows.get("status") == "green":
-        return Status.GREEN
-    macos = platforms.get("macos-arm64")
-    if isinstance(macos, dict) and macos.get("verified") is True:
-        return Status.VERIFIED
-    return Status.EXPERIMENTAL
+def proven_hosts(linux: dict) -> frozenset[HostKind]:
+    """The kinds of computer that a run from this app proved, from the
+    `proven` list of a `linux` block. Results on Windows and macOS say
+    nothing about a move from Linux."""
+    results = linux.get("proven")
+    hosts = [result.get("host") for result in results if isinstance(result, dict)] if isinstance(results, list) else []
+    return frozenset(kind for kind in HostKind if kind.value in hosts)
 
 
 class Failure(enum.Enum):
@@ -136,10 +135,44 @@ _RUN_STAGE_MARKERS = (
     re.compile(r"^Pulling|=== Pull:|=== Phase [12]\b|\[phase[12]\]|\[pull\]|^phase \d+/\d+: (import|pull)"
                r"|=== Step 2/", re.IGNORECASE),
     re.compile(r"\[deploy\]|=== Phase [34]\b|\[phase[34]\]|/etc: 3-way merge|^phase \d+/\d+: deploy"
-               r"|=== Step [3-7]/", re.IGNORECASE),
-    re.compile(r"\[phase5\]|^Bootloader:|^phase \d+/\d+: bootloader|=== Step 8/", re.IGNORECASE),
+               r"|=== Step [3-7]/|^Staged deployment verified", re.IGNORECASE),
+    re.compile(r"\[phase5\]|^Bootloader:|^phase \d+/\d+: bootloader|=== Step 8/|^Finalizing the staged deployment",
+               re.IGNORECASE),
 )
 RUN_STAGE_COUNT = len(_RUN_STAGE_MARKERS)
+# From this stage on the move changes what the computer starts: the package
+# route empties /boot, and `bootc switch` has staged the new system.
+INSTALL_STAGE = 2
+
+# From this line on nothing proves that no new system is staged: `bootc switch`
+# can stage it and then exit with an error.
+_SWITCH_STARTED = re.compile(r"^Staging deployment of .* via `bootc switch`")
+
+BOOT_ID_PATH = "/proc/sys/kernel/random/boot_id"  # new after every restart
+
+# What the tool says about earlier work that did not finish.
+_PENDING = re.compile(r"Pending OSTree transaction")
+_BOOT_TXN = re.compile(r"\[boot-txn\] (?:existing transaction|startup classification):.*")
+_BOOT_TXN_SETTLED = re.compile(r"classification[=:] ?(?:complete|failed)\b")
+
+
+def read_boot_id(path: str = BOOT_ID_PATH) -> str:
+    """The id of the running boot, or "" when it cannot be read."""
+    try:
+        with open(path, encoding="ascii") as fh:
+            return fh.read().strip()
+    except (OSError, ValueError):
+        return ""
+
+
+def reports_unfinished_work(line: str, host: HostKind) -> bool:
+    """This output line of bootc-rebase reports an earlier install that can
+    still change what the computer starts. On a package host every boot
+    journal counts: there /boot is replaced, however the journal ended."""
+    if _PENDING.search(line):
+        return True
+    journal = _BOOT_TXN.search(line)
+    return bool(journal) and (host is HostKind.PACKAGE or not _BOOT_TXN_SETTLED.search(journal.group()))
 
 
 def run_stage(line: str) -> int | None:
@@ -179,12 +212,15 @@ class Offer:
     image_ref: str
     desktop_name: str = ""
     base: str = ""
-    status: Status = Status.EXPERIMENTAL
+    proven: frozenset[HostKind] = frozenset()  # see proven_hosts()
     distinguisher: str = ""  # "Fedora" when another TunaOS image has the same desktop
     backend: str = ""  # "ostree" or "composefs"; a package host can move to ostree only
     logo: str = ""  # a link; logos.py checks and loads it
     logo_dark: str = ""  # for a dark background, when the logo is dark itself
     color: str = ""  # the brand colour, "#rrggbb"
+    listing: str = ""  # the Bootables OWNER/ID; works where the id does
+    display_name: str = ""  # the Bootables name, see with_listed()
+    preview: bool = False  # its own project calls it a preview
 
     @property
     def repo(self) -> str:
@@ -202,7 +238,7 @@ class Offer:
         base)" for a TunaOS image, the product name ("Bluefin") for any
         other. The code name is never part of it."""
         if not self.tunaos:
-            return self.name
+            return self.display_name or self.name
         desktop = self.desktop_name or self.name
         if self.distinguisher:
             return strings.OFFER_TITLE_TUNAOS_DISTINCT.format(desktop=desktop, base=self.distinguisher)
@@ -226,10 +262,6 @@ class Offer:
         if self.tunaos and self.desktop_name and self.name:
             return strings.OFFER_CODE_NAME.format(name=self.name)
         return ""
-
-    @property
-    def experimental(self) -> bool:
-        return self.status is Status.EXPERIMENTAL
 
 
 @dataclass(frozen=True)
@@ -264,6 +296,23 @@ class PlanResult:
     route: tuple[str, str] | None = None  # plan_route()
 
 
+@dataclass(frozen=True)
+class HostReport:
+    """`bootc-rebase preflight --json`: what this computer starts from
+    (bootc-migrate-core's host_report.rs). "unknown" and None are values
+    that could not be read."""
+
+    host: str  # "ostree", "composefs", "package" or "unknown"
+    distro: str
+    root_fs: str
+    luks: bool | None
+    lvm: bool | None
+    esp: str  # where the EFI system partition is mounted
+    decision: str  # "ready", "warning" or "refused"
+    refusals: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
+
+
 # -- parsers ---------------------------------------------------------
 def load_offers(path: str = CATALOG_PATH) -> list[Offer]:
     """Every catalog entry that has a `linux` platform block and is not
@@ -286,14 +335,43 @@ def load_offers(path: str = CATALOG_PATH) -> list[Offer]:
             image_ref=linux["imageRef"],
             desktop_name=str(entry.get("desktopName", "")),
             base=str(entry.get("base", "")),
-            status=entry_status(entry),
+            proven=proven_hosts(linux),
             backend=str(entry.get("backend", "")),
             distinguisher=str(entry.get("distinguisher", "")),
             logo=str(entry.get("logo", "")),
             logo_dark=str(entry.get("logoDark", "")),
             color=str(entry.get("color", "")),
+            listing=str(entry.get("listing", "")),
         ))
     return offers
+
+
+def with_listed(offers: list[Offer], listed: dict[str, protocol.Listed]) -> list[Offer]:
+    """The offers with the name, look and Preview mark of their Bootables
+    listings (by entry id). Only display data changes. An empty field, or a
+    logo or colour that logos.py refuses, keeps the bundled one. Offers that
+    would get the same title keep their catalog names."""
+    result = []
+    for offer in offers:
+        new = listed.get(offer.id)
+        if new is not None:
+            offer = replace(
+                offer,
+                logo=logos.safe_link(new.logo) or offer.logo,
+                logo_dark=logos.safe_link(new.logo_dark) or offer.logo_dark,
+                color=new.color if logos.parse_color(new.color) else offer.color,
+                display_name="" if offer.tunaos else new.display_name,
+                preview=new.preview,
+            )
+        result.append(offer)
+    # A name that falls back can meet another listed name, so look again.
+    while True:
+        titles = Counter(offer.title for offer in result)
+        clashes = [i for i, offer in enumerate(result) if offer.display_name and titles[offer.title] > 1]
+        if not clashes:
+            return result
+        for i in clashes:
+            result[i] = replace(result[i], display_name="")
 
 
 # An OCI ref, split for matching: registry host, /org/name path, and the
@@ -317,7 +395,8 @@ def _oci_parts(ref: str) -> tuple[str, str, str, str] | None:
 
 def resolve_linked_image(offers: list[Offer], image: str) -> tuple[Offer, str] | None:
     """The offer a migrate link names and the ref the move pulls, or None
-    when no offer matches. An entry id names the offer; an OCI ref names
+    when no offer matches. An entry id or its Bootables listing names the
+    offer; an OCI ref names
     the offer whose image it is, tag included. The move always pulls the
     offer's own catalog ref, so the new system follows that tag for its
     updates. A ref with a digest, or one that names no offered image, is
@@ -325,7 +404,7 @@ def resolve_linked_image(offers: list[Offer], image: str) -> tuple[Offer, str] |
     move to."""
     parts = _oci_parts(image)
     for offer in offers:
-        if offer.id == image:
+        if offer.id == image or (offer.listing and offer.listing == image):
             return offer, offer.image_ref
         if parts is None or parts[3] or not parts[2]:
             continue
@@ -351,6 +430,65 @@ def booted_image(status_json: str) -> str | None:
     image = image.get("image") if isinstance(image, dict) else None
     ref = image.get("image") if isinstance(image, dict) else None
     return ref if isinstance(ref, str) else ""
+
+
+def booted_composefs(status_json: str) -> bool:
+    """The `bootc status --json` host booted a composefs deployment."""
+    try:
+        return isinstance(json.loads(status_json)["status"]["booted"]["composefs"], dict)
+    except (ValueError, KeyError, TypeError):
+        return False
+
+
+def stages_another_system(status_json: str) -> bool:
+    """The next restart of the `bootc status --json` host can start another
+    system: a rollback is queued, or a deployment of another image than the
+    booted one is staged. A staged update of the same image is not one.
+
+    A re-base that was finalized shows as a queued rollback, not as staged,
+    and so does `bootc rollback`."""
+    try:
+        data = json.loads(status_json)
+    except ValueError:
+        return False
+    status = data.get("status") if isinstance(data, dict) else None
+    if not isinstance(status, dict):
+        return False
+    if status.get("rollbackQueued") is True:
+        return True
+    staged = status.get("staged")
+    if not isinstance(staged, dict):
+        return False
+    image = staged.get("image")
+    image = image.get("image") if isinstance(image, dict) else None
+    ref = image.get("image") if isinstance(image, dict) else None
+    return ref != booted_image(status_json)
+
+
+def parse_host_report(stdout: str) -> HostReport | None:
+    """The report of `bootc-rebase preflight --json`, or None when it has no
+    decision that the app knows."""
+    try:
+        data = json.loads(stdout)
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or data.get("decision") not in ("ready", "warning", "refused"):
+        return None
+
+    def text(key: str) -> str:
+        value = data.get(key)
+        return value if isinstance(value, str) and value else "unknown"
+
+    def flag(key: str) -> bool | None:
+        value = data.get(key)
+        return value if isinstance(value, bool) else None
+
+    def texts(key: str) -> tuple[str, ...]:
+        value = data.get(key)
+        return tuple(str(item) for item in value) if isinstance(value, list) else ()
+
+    return HostReport(text("host"), text("distro"), text("root_fs"), flag("luks"), flag("lvm"), text("esp"),
+                      data["decision"], texts("refusals"), texts("warnings"))
 
 
 def parse_scan(stdout: str) -> ScanResult:
@@ -450,16 +588,35 @@ class WayBack:
     removable: bool = True
 
 
+def _status_fields(stdout: str) -> dict[str, str]:
+    """The "Name: value" lines of `bootc-rebase status`."""
+    fields: dict[str, str] = {}
+    for line in stdout.splitlines():
+        key, sep, value = line.strip().partition(":")
+        if sep:
+            fields.setdefault(key.strip(), value.strip())
+    return fields
+
+
+def reports_move_not_started(stdout: str, composefs: bool, package_host: bool) -> bool:
+    """`bootc-rebase status` shows a move whose new system does not run: the
+    next restart can start it. composefs and package_host say what runs now.
+    bootc does not know of these moves. A CoreMigration report seen from the
+    ostree side has no "State:" line when /var is a filesystem of its own."""
+    fields = _status_fields(stdout)
+    route = fields.get("Route", "")
+    return ("State" in fields  # "staged, not booted yet"
+            or (not composefs and route.endswith("composefs via CoreMigration"))
+            or (composefs and route.endswith("via OstreeInstall"))
+            or (package_host and route.endswith("via PackageInstall")))
+
+
 def parse_way_back(stdout: str) -> WayBack | None:
     """`bootc-rebase status`: a package host that switched reports a
     `Rollback entry:`, and `Migrated from:` names the old system. After a
     change from ostree to composefs, the old system is there until the
     `Commit:` step removed it."""
-    fields = {}
-    for line in stdout.splitlines():
-        key, sep, value = line.strip().partition(":")
-        if sep:
-            fields.setdefault(key.strip(), value.strip())
+    fields = _status_fields(stdout)
     name = fields.get("Migrated from", "")
     if fields.get("Route", "").endswith("composefs via CoreMigration"):
         # Not booted yet, or the old system runs: `Commit: not applicable`.
@@ -506,15 +663,37 @@ def last_line(lines: list[str]) -> str:
 
 # -- the flow --------------------------------------------------------
 class MigrateFlow:
-    def __init__(self) -> None:
+    def __init__(self, rules: Rules | None = None, state_path: str | None = None,
+                 boot_id: str | None = None) -> None:
+        """state_path: a file that exists while another system than the running
+        one may start next, so that the app still knows it when it is opened
+        again. It is written when a move or a change starts, because the tool
+        goes on when the app closes. It is empty while that runs and when it
+        did not finish. After a finished move or "Go back" it holds the
+        boot_id of then, and counts until the computer has restarted."""
+        self._state_path = state_path
+        self._boot_id = read_boot_id() if boot_id is None else boot_id
+        self.unfinished = False  # no page may promise that the old system starts
+        self._lasting = False  # and a restart does not change that
+        # What to restore when the move or change that runs had no effect.
+        self._before: tuple[bool, bool, str | None] = (False, False, None)
+        self._installing = False  # the move that runs reached a risky point
+        self._load_state()
+        self.rules = rules or Rules(Policy())
         self.step = MigrateStep.PROBING
         self.unavailable: Unavailable | None = None
         self.host_kind = HostKind.BOOTC
         self.booted: str = ""
         self.offers: list[Offer] = []
+        self._bundled_offers: list[Offer] = []  # offers, without the listings
+        self._listed: dict[str, protocol.Listed] = {}  # see set_listed()
         self.selected: Offer | None = None
         self.scan: ScanResult | None = None
         self.plan: PlanResult | None = None
+        # The computer check of a bootc host; see preflight_started().
+        self.preflight: HostReport | None = None
+        self.preflight_error = ""  # why there is no report
+        self._preflight_running = False
         self.log: list[str] = []
         self.run_stage = 0  # index into strings.MIGRATE_STAGES while running
         self.scan_percent: int | None = None  # how much of the image the tool has read
@@ -530,6 +709,7 @@ class MigrateFlow:
         self.linked_switch: str = "keep"  # the link's switch mode; only "keep" exists here
         self.linked_offer: Offer | None = None  # the offer the link resolved to
         self.linked_ref: str = ""  # the exact ref the move pulls for the linked offer
+        self.usb_only_offer: Offer | None = None  # a linked system that only a USB stick can install here
         self._notice: str | None = None
         self._listeners: list[Callable[["MigrateFlow"], None]] = []
         self._line_listeners: list[Callable[[str], None]] = []
@@ -567,20 +747,60 @@ class MigrateFlow:
 
     @property
     def visible_offers(self) -> list[Offer]:
-        """The offers, minus the image this computer already runs, best
-        proven first (catalog order within the same status). A package host
-        can move to an ostree image only. When Ohio (NVIDIA) fits the
-        graphics card, it comes before Ohio."""
-        offers = [offer for offer in self.offers if offer.image_ref != self.booted]
+        """The offers, minus the image this computer already runs and the
+        ones that the organization does not allow, the proven ones first
+        (catalog order within each group). A package host can move to
+        an ostree image only. When Ohio (NVIDIA) fits the graphics card, it
+        comes before Ohio. The organization's DefaultImage comes first."""
+        offers = [offer for offer in self.offers if offer.image_ref != self.booted and self._allows(offer)]
         if self.host_kind is HostKind.PACKAGE:
             offers = [offer for offer in offers if offer.backend == "ostree"]
-        offers.sort(key=lambda offer: offer.status)
+        offers.sort(key=self.experimental)
         repos = [offer.repo for offer in offers]
         if self._ohio_nvidia_fits and OHIO_REPO in repos and OHIO_NVIDIA_REPO in repos:
             ohio, nvidia = repos.index(OHIO_REPO), repos.index(OHIO_NVIDIA_REPO)
-            if ohio < nvidia and offers[ohio].status is offers[nvidia].status:
+            if ohio < nvidia and self.experimental(offers[ohio]) == self.experimental(offers[nvidia]):
                 offers.insert(ohio, offers.pop(nvidia))
+        offers.sort(key=lambda offer: not self.rules.preselects(offer.image_ref, offer.id))
         return offers
+
+    def experimental(self, offer: Offer) -> bool:
+        """No run from this app proved a move to offer on this kind of
+        computer."""
+        return self.host_kind not in offer.proven
+
+    @property
+    def none_allowed(self) -> bool:
+        """The organization allows none of the systems: the limit alone
+        leaves the list empty, whatever this computer runs."""
+        return self.rules.limited and bool(self.offers) and not any(map(self._allows, self.offers))
+
+    def _allows(self, offer: Offer) -> bool:
+        return not self.rules.limited or self.rules.allows(offer.image_ref, offer.id)
+
+    @property
+    def default_offer(self) -> Offer | None:
+        """The listed system that DefaultImage names."""
+        return next((o for o in self.visible_offers if self.rules.preselects(o.image_ref, o.id)), None)
+
+    @property
+    def top_offer(self) -> Offer | None:
+        """The system in a group of its own: the one a link named, else the
+        organization's DefaultImage."""
+        return self.linked_offer if self.linked_offer in self.visible_offers else self.default_offer
+
+    @property
+    def shows_offers_group(self) -> bool:
+        """The group for the proven systems has a row: one of them below
+        the top system, or the one that says the list is empty."""
+        offers, top = self.visible_offers, self.top_offer
+        return not offers or any(offer != top and not self.experimental(offer) for offer in offers)
+
+    def _refusal(self, offer: Offer) -> str:
+        """Why the organization does not let this computer move to offer."""
+        if self.rules.migrate_off:
+            return strings.TURNED_OFF
+        return "" if self._allows(offer) else strings.IMAGE_NOT_ALLOWED
 
     @property
     def _ohio_nvidia_fits(self) -> bool:
@@ -634,12 +854,21 @@ class MigrateFlow:
         return strings.MIGRATE_SUMMARY
 
     @property
-    def way_back(self) -> str:
+    def route(self) -> Route:
         if self.host_kind is HostKind.PACKAGE:
-            return strings.MIGRATE_WAY_BACK_PACKAGE
+            return Route.PACKAGE
         if self.plan is not None and self.plan.route == ("ostree", "composefs"):
-            return strings.MIGRATE_WAY_BACK_COMPOSEFS
-        return strings.MIGRATE_WAY_BACK
+            return Route.COMPOSEFS
+        if self.plan is not None and self.plan.route == ("composefs", "ostree"):
+            return Route.OSTREE
+        return Route.OTHER
+
+    @property
+    def way_back(self) -> str:
+        return {Route.PACKAGE: strings.MIGRATE_WAY_BACK_PACKAGE,
+                Route.COMPOSEFS: strings.MIGRATE_WAY_BACK_COMPOSEFS,
+                Route.OSTREE: strings.MIGRATE_WAY_BACK_OSTREE,
+                Route.OTHER: strings.MIGRATE_WAY_BACK}[self.route]
 
     @property
     def go_back_title(self) -> str:
@@ -661,7 +890,17 @@ class MigrateFlow:
 
     @property
     def failure_text(self) -> tuple[str, str]:
-        """(title, body) of the failed page in plain words."""
+        """(title, body) of the failed page in plain words: what happened,
+        what to do next, and whether the old system still starts."""
+        title, body = self._failure_reason_text()
+        safety = strings.MIGRATE_OLD_SYSTEM_STARTS
+        if self.unfinished:
+            safety = strings.MIGRATE_OLD_SYSTEM_UNSURE
+            if self.error:  # else the page has no Technical details
+                safety = f"{safety} {strings.MIGRATE_PHOTO_DETAILS}"
+        return title, f"{body}\n\n{safety}"
+
+    def _failure_reason_text(self) -> tuple[str, str]:
         name = self.selected.title if self.selected else ""
         title = strings.MIGRATE_FAILED_TITLE.format(name=name)
         if self.failure is Failure.NO_SPACE:
@@ -674,7 +913,10 @@ class MigrateFlow:
             return title, strings.ERROR_HELPER_MISSING
         if self.failure is Failure.SIGNATURE:
             return title, strings.MIGRATE_SIGNATURE.format(name=name)
-        return title, strings.MIGRATE_FAILED_FALLBACK
+        body = f"{strings.MIGRATE_FAILED_FALLBACK} {strings.MIGRATE_FAILED_NEXT}"
+        if self.error:
+            body = f"{body} {strings.MIGRATE_SEND_DETAILS}"
+        return title, body
 
     @property
     def can_retry(self) -> bool:
@@ -682,8 +924,13 @@ class MigrateFlow:
 
     @property
     def can_continue(self) -> bool:
-        return (self.step is MigrateStep.REVIEW and self.scan is not None and self.scan.compatible is True
+        return (self.step is MigrateStep.REVIEW and not self.refused and self.scan is not None and self.scan.compatible is True
                 and self.plan is not None and self.plan.ok and (self.accept_hardware or not self.scan.hardware))
+
+    @property
+    def refused(self) -> bool:
+        """The computer check says that this computer must not move."""
+        return self.preflight is not None and self.preflight.decision == "refused"
 
     @property
     def busy(self) -> bool:
@@ -712,11 +959,34 @@ class MigrateFlow:
         else:
             self.host_kind = HostKind.PACKAGE if booted is None else HostKind.BOOTC
             self.booted = booted or ""
-            self.offers = offers
+            self.offers = self._bundled_offers = offers
+            self._apply_listed()
             self.way_back_to = way_back if booted is not None else None
             self.step = MigrateStep.CHOOSE
         self._changed()
         self._resolve_link()
+
+    def set_listed(self, listed: dict[str, protocol.Listed]) -> None:
+        """The Bootables listings arrived (the helper's `moves`). The list
+        takes them at once; a check or a move in progress keeps the names it
+        started with, until the list shows again."""
+        self._listed = listed
+        if self.step is MigrateStep.CHOOSE:
+            self._apply_listed()
+            self._changed()
+
+    def _apply_listed(self) -> None:
+        if not self._listed:
+            return
+        self.offers = with_listed(self._bundled_offers, self._listed)
+        self.linked_offer = self._current(self.linked_offer)
+        self.usb_only_offer = self._current(self.usb_only_offer)
+
+    def _current(self, offer: Offer | None) -> Offer | None:
+        """The offer in the list now with the id of this one."""
+        if offer is None:
+            return None
+        return next((o for o in self.offers if o.id == offer.id), offer)
 
     def set_link(self, image: str, switch: str = "keep") -> None:
         """A migrate link arrived: remember it; resolve once the offers
@@ -729,6 +999,7 @@ class MigrateFlow:
         self.linked_switch = switch
         self.linked_offer = None
         self.linked_ref = ""
+        self.usb_only_offer = None
         if self.step is MigrateStep.CHOOSE:
             self._resolve_link()
 
@@ -761,7 +1032,19 @@ class MigrateFlow:
         offer = known[0]
         if offer.image_ref == self.booted:
             return strings.MIGRATE_LINK_RUNNING.format(name=offer.title)
+        if not self._allows(offer):
+            return strings.IMAGE_NOT_ALLOWED
+        self.usb_only_offer = offer
         return strings.MIGRATE_LINK_USB_ONLY.format(name=offer.title)
+
+    @property
+    def usb_only_reason(self) -> str:
+        """Why this computer cannot move to usb_only_offer. visible_offers
+        leaves out a system that does not run here for one reason only: a
+        package host moves to an ostree image only."""
+        if self.usb_only_offer is None:
+            return ""
+        return strings.MIGRATE_PACKAGE_OSTREE_ONLY.format(name=self.usb_only_offer.title)
 
     def clear_link(self) -> None:
         """The user picked a different system: the link no longer marks one."""
@@ -777,18 +1060,29 @@ class MigrateFlow:
             return self.linked_ref
         return offer.image_ref
 
-    def select(self, offer: Offer) -> None:
+    def select(self, offer: Offer) -> bool:
+        """False: the organization does not allow it."""
         self._require(MigrateStep.CHOOSE)
+        refused = self._refusal(offer)
+        if refused:
+            self.notify(refused)
+            return False
+        offer = self._current(offer)
         if self.linked_offer is None or offer.id != self.linked_offer.id:
             self.clear_link()
+        self.usb_only_offer = None
         self.selected = offer
         self.scan = None
         self.plan = None
+        self.preflight = None
+        self.preflight_error = ""
+        self._preflight_running = False
         self.scan_percent = None
         self.accept_hardware = False
         self.reset_desktop = False
         self.step = MigrateStep.CHECKING
         self._changed()
+        return True
 
     def scan_progressed(self, percent: int) -> None:
         """The tool has read this much of the image, in the check or at the
@@ -817,8 +1111,22 @@ class MigrateFlow:
         self.plan = result
         self._checked()
 
+    def preflight_started(self) -> None:
+        """The computer check runs too: the review waits for it."""
+        self._require(MigrateStep.CHECKING)
+        self._preflight_running = True
+
+    def preflighted(self, report: HostReport | None, error: str = "") -> None:
+        """A report that cannot be read blocks nothing: the engine runs its
+        own checks at the move."""
+        self._require(MigrateStep.CHECKING)
+        self.preflight = report
+        self.preflight_error = error
+        self._preflight_running = False
+        self._checked()
+
     def _checked(self) -> None:
-        if self.scan is not None and self.plan is not None:
+        if self.scan is not None and self.plan is not None and not self._preflight_running:
             self.step = MigrateStep.REVIEW
         self._changed()
 
@@ -837,17 +1145,25 @@ class MigrateFlow:
                     self.effective_image_ref(self.selected)}
         return typed in {word.casefold() for word in accepted}
 
-    def start(self, confirmation: str) -> None:
+    def start(self, confirmation: str) -> bool:
+        """False: the organization does not allow the move."""
         self._require(MigrateStep.CONFIRM)
         if not self.confirmation_matches(confirmation):
             raise InvalidTransition("confirmation does not match")
+        refused = self._refusal(self.selected)
+        if refused:
+            self.notify(refused)
+            return False
         self.log = []
         self.run_stage = 0
         self.scan_percent = None
         self.error = ""
         self.failure = None
         self.step = MigrateStep.RUNNING
+        self._installing = False
+        self._begin_change()
         self._changed()
+        return True
 
     def output(self, line: str) -> None:
         self._require(MigrateStep.RUNNING)
@@ -859,6 +1175,9 @@ class MigrateFlow:
         for listener in list(self._line_listeners):
             listener(line)
         stage = run_stage(line)
+        if ((stage is not None and stage >= INSTALL_STAGE) or _SWITCH_STARTED.match(line)
+                or reports_unfinished_work(line, self.host_kind)):
+            self._installing = True
         if stage is not None and stage > self.run_stage:
             self.run_stage = stage
             self._changed()
@@ -868,12 +1187,81 @@ class MigrateFlow:
         error, the tool's own report (failure_reason())."""
         self._require(MigrateStep.RUNNING)
         if ok:
+            self._mark_waiting_for_restart()
             self.step = MigrateStep.DONE
         else:
+            if not self._installing:
+                self._undo_change()
             self.error = error
             self.failure = failure or classify_failure(error)
             self.step = MigrateStep.FAILED
         self._changed()
+
+    def another_system_staged(self) -> None:
+        """See stages_another_system() and reports_move_not_started(). Nothing
+        is saved: the tools report it again for as long as it is there."""
+        self.unfinished = True
+
+    def _begin_change(self) -> None:
+        """A move or a change of the previous system starts."""
+        self._before = (self.unfinished, self._lasting, self._read_state())
+        self.unfinished = self._lasting = True
+        self._save_state("")
+
+    def _undo_change(self) -> None:
+        """It had no effect: keep what was known before it started."""
+        self.unfinished, self._lasting, saved = self._before
+        if saved is not None:
+            self._save_state(saved)
+        else:
+            self._remove_state()
+
+    def _mark_waiting_for_restart(self) -> None:
+        """A move finished. This replaces what earlier moves left."""
+        self.unfinished = True
+        self._lasting = not self._boot_id  # an unknown boot never ends
+        self._save_state(self._boot_id)
+
+    def _read_state(self) -> str | None:
+        """The saved boot id or "", or None when there is no record."""
+        if self._state_path is None:
+            return None
+        try:
+            with open(self._state_path, encoding="ascii", errors="replace") as fh:
+                return fh.read().strip()
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+        except OSError:
+            return ""
+
+    def _remove_state(self) -> None:
+        if self._state_path is None:
+            return
+        try:
+            os.remove(self._state_path)
+        except OSError:
+            pass
+
+    def _load_state(self) -> None:
+        boot_id = self._read_state()
+        if boot_id is None:
+            return
+        if boot_id and self._boot_id and boot_id != self._boot_id:
+            self._remove_state()  # the computer has restarted
+            return
+        self.unfinished = True
+        self._lasting = not boot_id
+
+    def _save_state(self, boot_id: str) -> None:
+        """A file that cannot be written leaves what this run knows."""
+        if self._state_path is None:
+            return
+        try:
+            os.makedirs(os.path.dirname(self._state_path), exist_ok=True)
+            with open(self._state_path, "w", encoding="ascii") as fh:
+                fh.write(boot_id)
+        except OSError:
+            pass
 
     def go_back_started(self) -> None:
         """`bootc-rebase undo --reboot` runs; the computer restarts when it
@@ -882,9 +1270,17 @@ class MigrateFlow:
         if self.way_back_to is None or self.removing:
             raise InvalidTransition("there is no previous system to go back to")
         self.going_back = True
+        self._begin_change()
         self._changed()
 
-    def go_back_failed(self, message: str) -> None:
+    def go_back_finished(self) -> None:
+        """The previous system is the default; the computer restarts."""
+        self._mark_waiting_for_restart()
+
+    def go_back_failed(self, message: str, changed: bool = True) -> None:
+        """changed: the tool ran, so it may have changed what starts next."""
+        if not changed:
+            self._undo_change()
         self.going_back = False
         self.notify(message)
 
@@ -895,12 +1291,16 @@ class MigrateFlow:
         if self.way_back_to is None or self.going_back:
             raise InvalidTransition("there is no previous system to remove")
         self.removing = True
+        self._begin_change()
         self._changed()
 
-    def remove_finished(self, ok: bool, message: str) -> None:
+    def remove_finished(self, ok: bool, message: str, changed: bool = True) -> None:
+        """changed: see go_back_failed()."""
         self.removing = False
         if ok:
             self.way_back_to = None
+        if ok or not changed:
+            self._undo_change()
         self.notify(message)
 
     def back(self) -> None:
@@ -911,4 +1311,5 @@ class MigrateFlow:
             self.step = MigrateStep.REVIEW
         else:
             self.step = MigrateStep.CHOOSE
+            self._apply_listed()
         self._changed()

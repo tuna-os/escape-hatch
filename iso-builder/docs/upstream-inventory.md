@@ -18,7 +18,8 @@ Rules for each port:
 - Do not copy catalog files or `worker/cors-shim.js` from the old repository.
   The versions here are newer: they hold targets back and allow
   `razorfinos-org`.
-- Keep `scripts/hold-targets.py`, `scripts/held-targets.json` and the receipt
+- Keep the rule that `offer.app` of the snapshot holds a target back
+  ([QUALIFICATION.md](QUALIFICATION.md#targets-on-hold)), and the receipt
   producer names.
 - Change the status in this page in the same pull request.
 
@@ -53,7 +54,7 @@ Rules for each port:
 |---|---|---|
 | #656 periodic catalog sync | not needed | `iso-builder-catalog-refresh.yml` refreshes the catalog here. The snapshot here is newer. |
 | #723 add `marlin:pantheon` | not needed | The catalog and `e2e/editions.json` here have it. |
-| #787 pin the `albacore:gnome` installer image | not needed | `scripts/held-targets.json` holds this target back. The pin must come from the tooling here after the hold ends. |
+| #787 pin the `albacore:gnome` installer image | not needed | This target is held back. The pin must come from the tooling here after the hold ends. |
 | #817 pin the `bonito:tuna` installer image | ported | tuna-os/escape-hatch#570. |
 
 ## Deploy, CI and the strict guest

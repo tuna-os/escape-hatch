@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "switchModes": {
+    "try": {
+      "name": "Try first",
+      "help": "The new system starts one time. The next restart returns to the old system, which stays untouched."
+    },
+    "keep": {
+      "name": "Switch now, keep the old system",
+      "help": "The new system is the default. The old system stays, with a “Previous system” start entry."
+    },
+    "replace": {
+      "name": "Switch now, replace the old system",
+      "help": "The new system is the default. The old system is removed after the files move over."
+    }
+  },
+  "startPage": {
+    "title": "What would you like to do?",
+    "migrate": "Move This Computer to a New System",
+    "write": "Write a USB Installer"
+  },
+  "labels": {
+    "notTested": "Not tested",
+    "preview": "Preview"
+  },
+  "warnings": {
+    "untested": "This system is not tested. It may not install or start.",
+    "eraseBody": "Everything on it will be deleted.",
+    "eraseDrives": "Everything on the USB stick you pick will be erased",
+    "keepStickIn": "Keep the USB stick plugged in until this finishes",
+    "keepComputerOn": "Keep this computer on and plugged in. This can take a while."
+  }
+}

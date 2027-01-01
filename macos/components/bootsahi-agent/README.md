@@ -57,6 +57,29 @@ disk-auto-partition path.
   pre-partitioned), `bootloader: "systemd"` (per fisherman's own docs, this
   is the setting for Bluefin/Dakota-style systemd-boot images — which is
   every TunaOS/Dakota/Bluefin Asahi target), and `imageType: "bootc"`.
+- `BOOTSAHI_INSTALL_BACKEND` selects the install path: `fisherman` (default) or
+  `bootc`. Any other value is refused. With `bootc` the agent writes no recipe
+  and runs `bootc install to-filesystem` itself
+  ([`bootsahi-agent-bootc.sh`](bootsahi-agent-bootc.sh),
+  [ADR 0001](../../../docs/adr/0001-replace-fisherman-recipe-path.md)): with
+  composefs and systemd-boot on Apple silicon, and on bootc's ostree path on an
+  Intel Mac. It accepts ext4, and btrfs on Apple silicon only. It does not
+  support xfs. A btrfs root
+  has no subvolumes and no mount options, as with fisherman's `customMounts`. It
+  needs `podman`, `skopeo`, `mkfs.ext4` or `mkfs.btrfs` to match the config,
+  `useradd`, `chpasswd` and `chroot`. It copies the bootstrap's Wi-Fi profiles
+  into the installed system. On an Intel Mac it keeps the image store and
+  scratch files on the target disk, removes them before it exits, and takes only
+  a registry image. The ADR lists the fisherman steps it leaves out.
+  `install-config.json` cannot set the switch, and no bootstrap image or unit
+  sets it by default. The Intel bootstrap takes it from the
+  `bootsahi.backend=` kernel argument. With ext4, Apple silicon passed on a
+  stand-in image (run 52881728922), and Intel passed the install and boot of
+  `yellowfin:gnome` in QEMU (run 52895085723, push to main, commit ea42ab9e).
+  Neither ran on Apple hardware. With btrfs, Apple silicon passed on the
+  stand-in image (run 52907753695). On an Intel Mac the same run installed
+  btrfs, but the installed system stopped at the GRUB prompt with "no such
+  device", so the path refuses it. The cause is not known.
 - Shreds the generated recipe.json after a successful install (it carries the
   LUKS passphrase / user password in the clear); `BOOTSAHI_RUN_DIR` is
   tmpfs-backed in production, so this is belt-and-braces.
@@ -105,6 +128,7 @@ on Apple silicon.
 - main orchestrator → `/usr/libexec/bootsahi-agent`
 - policy library → `/usr/libexec/bootsahi-agent-policy.sh`
 - recipe adapter library → `/usr/libexec/bootsahi-agent-recipe.sh`
+- bootc install library → `/usr/libexec/bootsahi-agent-bootc.sh`
 - device resolution library → `/usr/libexec/bootsahi-agent-device.sh`
 - unit → `/usr/lib/systemd/system/bootsahi-agent.service` (+ preset enable,
   `WantedBy=multi-user.target`)

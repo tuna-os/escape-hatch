@@ -14,7 +14,8 @@ REPORT that does not parse is recorded as `report_unparsable` and the verdict
 still comes from the OK/FAIL line. Images built before the contract print
 neither line: that is `absent`, never a pass.
 
-CLI (used by scripts/iso-e2e.sh on strict installed cold/warm boots only):
+CLI (used by scripts/iso-e2e.sh on strict installed cold/warm boots;
+`summarize` also on the strict live boot, report only):
 
     branding_marker.py wait --log FILE --deadline EPOCH [--socket SOCK] [--pid PID]
     branding_marker.py summarize --log FILE --out JSON

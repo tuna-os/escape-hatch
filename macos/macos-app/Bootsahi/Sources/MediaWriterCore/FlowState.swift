@@ -27,8 +27,11 @@ public enum BuildSource: Equatable, Sendable {
 
     /// A Bootables listing (`…build?bootables=OWNER%2FID`) whose image the
     /// helper checked: `signedBy` is the repository that signed it, shown to
-    /// the user and compared with the signer of the build.
-    case bootables(listing: String, displayName: String, signedBy: String)
+    /// the user and compared with the signer of the build. `platform` is the
+    /// kind of computer the stick is for; nil from a link, which names none.
+    /// `installer`: the helper says it puts an installer on the stick.
+    case bootables(listing: String, displayName: String, signedBy: String, platform: String? = nil,
+                   installer: Bool = false)
 
     /// A system that is not a bootc image: the project's own installer is
     /// downloaded, compared with the project's checksum and written.
@@ -38,6 +41,15 @@ public enum BuildSource: Equatable, Sendable {
         if case .cell = self { return true }
         return false
     }
+
+    /// An image that is not in the catalog has an installer only when the
+    /// helper says it adds one (`installer`, helper/PROTOCOL.md).
+    public var mayLackInstaller: Bool {
+        if case .bootables(_, _, _, _, let installer) = self { return !installer }
+        return false
+    }
+
+    public var mediumText: MediumText { mayLackInstaller ? .tryOnly : .installer }
 
     /// Downloaded as it is; nothing is built.
     public var isReadyMade: Bool {
@@ -65,6 +77,12 @@ public struct Job: Equatable, Sendable {
         self.destination = destination
     }
 
+    /// The steps of this job. A ready-made installer needs no build, and a
+    /// saved file is neither written to a stick nor read back.
+    public var parts: [ProgressStage.Part] {
+        [.download] + (source.isReadyMade ? [] : [.build]) + (writesDrive ? [.write, .check] : [])
+    }
+
     public var writesDrive: Bool {
         if case .drive = destination { return true }
         return false
@@ -81,8 +99,8 @@ public struct Job: Equatable, Sendable {
             return ["build", "--request", url.path, "--out", output]
         case .cell(_, let ref, _):
             return ["medium", "--cell", ref, "--out", output]
-        case .bootables(let listing, _, _):
-            return ["build", "--bootables", listing, "--out", output]
+        case .bootables(let listing, _, _, let platform, _):
+            return ["build", "--bootables", listing, "--out", output] + (platform.map { ["--platform", $0] } ?? [])
         case .system(let system):
             return ["system", "--id", system.id, "--out", output]
         }
@@ -100,10 +118,35 @@ public enum ProgressStage: Equatable, Sendable {
         switch self {
         case .preparing: return Strings.phasePreparing
         case .downloading: return Strings.phaseDownloading
-        case .building: return Strings.phaseBuilding
+        case .building: return MediumText.installer.building
         case .waitingForPermission: return Strings.phaseWaitingForPermission
         case .writing: return Strings.phaseWriting
         case .verifying: return Strings.phaseVerifying
+        }
+    }
+
+    /// The list under the progress bar: what a job does, in order.
+    public enum Part: Equatable, Sendable {
+        case download, build, write, check
+
+        public var label: String {
+            switch self {
+            case .download: return Strings.partDownload
+            case .build: return Strings.partBuild
+            case .write: return Strings.partWrite
+            case .check: return Strings.partCheck
+            }
+        }
+    }
+
+    /// Nil before the first step has begun.
+    public var part: Part? {
+        switch self {
+        case .preparing: return nil
+        case .downloading: return .download
+        case .building: return .build
+        case .waitingForPermission, .writing: return .write
+        case .verifying: return .check
         }
     }
 
@@ -139,11 +182,19 @@ public enum FlowAction: Equatable, Sendable {
     case dismissLinkError
     /// A Bootables link whose listing and image signature the helper checked
     /// (`FlowController.open(bootables:)`): opens step 2 like a target link.
-    case openBootables(listing: String, displayName: String, signedBy: String)
+    case openBootables(listing: String, displayName: String, signedBy: String, platform: String? = nil,
+                       installer: Bool = false)
     /// A system from the list on step 1 or from a link, as the helper read
     /// it from the signed Bootables catalog: opens step 2 like a target link.
     case openSystem(OtherSystem)
     case systemsLoaded([OtherSystem])
+    case listingsLoaded([Listing])
+    case listingsFailed(HelperFailure)
+    /// Opens the page of a system of the list, or closes it. Its image is
+    /// checked when the person goes on (`FlowController.open(bootables:)`).
+    case selectListing(String?)
+    /// The kind of computer the stick is for, on the page of a listed system.
+    case selectListingPlatform(String)
     /// A Bootables link the helper refused: nothing is selected.
     case bootablesRefused(String)
     /// A link arrived during a build or write.
@@ -220,6 +271,13 @@ public struct FlowState: Equatable, Sendable {
     /// Systems that are not bootc images, by name. Empty until they are
     /// loaded, and when they could not be.
     public var systems: [OtherSystem] = []
+    /// The systems of the signed Bootables catalog, project by project.
+    public var listings: [Listing] = []
+    public var listingsError: HelperFailure?
+    /// The system whose page is open, and whose look the window takes.
+    public var selectedListing: String?
+    /// The kind of computer the person chose on that page; nil = its default.
+    private var listingChoice: String?
     /// Overrides the desktop/base/platform choice: a build-request.json, or
     /// the exact catalog target a link opened (editions included).
     public var request: BuildSource?
@@ -245,6 +303,10 @@ public struct FlowState: Equatable, Sendable {
 
     // 4. Done
     public var outcome: Outcome?
+    /// The kind of the helper's last error event, and the stage it came in:
+    /// the failure page's title depends on both.
+    public private(set) var failureKind: String?
+    public private(set) var failureStage: ProgressStage = .preparing
     /// Helper log for "Show Details" (stderr + `log` events of the last job).
     public var log = ""
 
@@ -286,8 +348,43 @@ public struct FlowState: Equatable, Sendable {
 
     public var selectedTarget: Catalog.Target? {
         guard let desktopID, let baseID else { return nil }
-        let matches = targets(desktop: desktopID, base: baseID, platform: platform)
+        return target(desktop: desktopID, base: baseID)
+    }
+
+    /// What picking this base for this desktop gives.
+    private func target(desktop: String, base: String) -> Catalog.Target? {
+        let matches = targets(desktop: desktop, base: base, platform: platform)
         return matches.first(where: \.isStandardGeneric) ?? matches.first
+    }
+
+    /// Every image of this desktop for the chosen computer type is untested.
+    public func isUntested(desktop: String) -> Bool {
+        targets(desktop: desktop, platform: platform).allSatisfy(\.isUntested)
+    }
+
+    /// A choice in the base picker: "Fedora 44 (not tested)".
+    public func label(of base: Catalog.Base) -> String {
+        guard let desktopID, target(desktop: desktopID, base: base.id)?.isUntested == true else { return base.label }
+        return Strings.baseNotTested(base.label)
+    }
+
+    /// The day the test results were read, for people. nil when unknown.
+    public var testedOn: String? {
+        guard catalog?.targets.contains(where: { $0.tested != nil }) == true,
+              let text = catalog?.generatedAt, let date = ISO8601DateFormatter().date(from: text) else { return nil }
+        let formatter = DateFormatter()
+        formatter.dateStyle = .long
+        formatter.timeStyle = .none
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        return formatter.string(from: date)
+    }
+
+    /// The chosen system is not tested.
+    public var isUntestedSource: Bool {
+        switch source {
+        case .target(let target)?, .cell(let target, _, _)?: return target.isUntested
+        default: return false
+        }
     }
 
     public var source: BuildSource? {
@@ -301,6 +398,27 @@ public struct FlowState: Equatable, Sendable {
             return .cell(target: target, ref: pin.ref, digest: pin.manifestDigest)
         }
         return .target(target)
+    }
+
+    /// The listing whose name, logo and colour the window shows: the open one,
+    /// or the one on its way to the stick. Nil until something is picked.
+    public var brand: Listing? {
+        let picked = step == .choose ? nil : job?.source ?? source
+        switch picked {
+        case .bootables(let listing, _, _, _, _)?:
+            return listings.first { $0.id == listing }
+        case .target(let target)?, .cell(let target, _, _)?:
+            return listings.first { $0.id == "tuna-os/\(target.base)-\(target.desktop)" }
+        case .request?, .system?:
+            return nil
+        case nil:
+            return listings.first { $0.id == selectedListing }
+        }
+    }
+
+    /// The kind of computer a stick of this listing is for.
+    public func platform(for listing: Listing) -> String {
+        listingChoice.flatMap { listing.platforms.contains($0) ? $0 : nil } ?? listing.platforms[0]
     }
 
     public var selectedDrive: Drive? {
@@ -331,8 +449,9 @@ public struct FlowState: Equatable, Sendable {
         case .target(let t):
             let arch = t.platform.split(separator: "/").dropFirst().first.map(String.init) ?? "amd64"
             return "tunaos-\(t.base)-\(t.desktop)-\(arch).iso"
-        case .bootables(let listing, _, _):
-            return "bootables-\(listing.replacingOccurrences(of: "/", with: "-")).iso"
+        case .bootables(let listing, _, _, let platform, _):
+            let arm = platform == "linux/arm64" ? "-arm64" : ""
+            return "bootables-\(listing.replacingOccurrences(of: "/", with: "-"))\(arm).iso"
         case .system(let system):
             return "\(system.id).iso"
         case .cell:
@@ -356,15 +475,19 @@ public struct FlowState: Equatable, Sendable {
         if availableDesktops.isEmpty, let first = catalog?.targets.first(where: \.isStandardGeneric) ?? catalog?.targets.first {
             platform = first.platform
         }
+        // Where the app chooses, it takes a tested image before an untested one.
         let desktops = availableDesktops.map(\.id)
         if desktopID == nil || !desktops.contains(desktopID!) {
+            let tested = desktops.filter { !isUntested(desktop: $0) }
             let preferred = defaultParts.desktop
-            desktopID = desktops.contains(preferred ?? "") ? preferred : desktops.first
+            desktopID = (tested.isEmpty ? desktops : tested).first { $0 == preferred }
+                ?? tested.first ?? desktops.first
         }
         let bases = availableBases.map(\.id)
         if baseID == nil || !bases.contains(baseID!) {
+            let tested = bases.filter { target(desktop: desktopID ?? "", base: $0)?.isUntested == false }
             let preferred = defaultParts.base
-            baseID = bases.contains(preferred ?? "") ? preferred : bases.first
+            baseID = (tested.isEmpty ? bases : tested).first { $0 == preferred } ?? tested.first ?? bases.first
         }
     }
 
@@ -376,6 +499,7 @@ public struct FlowState: Equatable, Sendable {
         log = ""
         outcome = nil
         notice = nil
+        failureKind = nil
     }
 
     @discardableResult
@@ -384,6 +508,7 @@ public struct FlowState: Equatable, Sendable {
         case .reloadCatalog:
             loadingCatalog = true
             catalogError = nil
+            listingsError = nil
             return .loadCatalog
 
         case .catalogLoaded(let loaded):
@@ -437,6 +562,10 @@ public struct FlowState: Equatable, Sendable {
                 pendingLink = link
                 return nil
             }
+            if let withheld = catalog.withheld?.first(where: { $0.id == link.target }) {
+                linkError = Strings.linkWithheld(reason: withheld.note)
+                return nil
+            }
             guard let target = catalog.targets.first(where: { $0.id == link.target }) else {
                 linkError = Strings.linkUnknownTarget
                 return nil
@@ -469,6 +598,26 @@ public struct FlowState: Equatable, Sendable {
         case .systemsLoaded(let list):
             systems = list.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
 
+        case .listingsLoaded(let list):
+            listings = list
+            listingsError = nil
+
+        case .listingsFailed(let failure):
+            listingsError = failure
+
+        case .selectListing(let id):
+            guard step == .choose else { return nil }
+            let picked = id.flatMap { id in listings.first { $0.id == id } }
+            selectedListing = picked?.id
+            // Another version keeps the choice only if it has that build.
+            listingChoice = listingChoice.flatMap { picked?.platforms.contains($0) == true ? $0 : nil }
+
+        case .selectListingPlatform(let platform):
+            guard step == .choose,
+                  listings.first(where: { $0.id == selectedListing })?.platforms.contains(platform) == true
+            else { return nil }
+            listingChoice = platform
+
         case .openSystem(let system):
             guard step != .progress else {
                 linkError = Strings.linkBusy
@@ -481,13 +630,16 @@ public struct FlowState: Equatable, Sendable {
             notice = nil
             step = .destination
 
-        case .openBootables(let listing, let displayName, let signedBy):
+        case .openBootables(let listing, let displayName, let signedBy, let platform, let installer):
             // Like a target link: select, open step 2, never start a job.
             guard step != .progress else {
                 linkError = Strings.linkBusy
                 return nil
             }
-            request = .bootables(listing: listing, displayName: displayName, signedBy: signedBy)
+            selectedListing = listing
+            listingChoice = platform
+            request = .bootables(listing: listing, displayName: displayName, signedBy: signedBy, platform: platform,
+                                 installer: installer)
             pendingErase = nil
             outcome = nil
             job = nil
@@ -570,6 +722,8 @@ public struct FlowState: Equatable, Sendable {
                 log += "[\(entry.level ?? "info")] \(entry.message)\n"
             case .error(let error):
                 log += "[error:\(error.kind)] \(error.message)\n"
+                failureKind = error.kind
+                failureStage = stage
             default:
                 break
             }
@@ -603,6 +757,8 @@ public struct FlowState: Equatable, Sendable {
         case .startOver:
             step = .choose
             request = nil
+            selectedListing = nil
+            listingChoice = nil
             outcome = nil
             job = nil
             notice = nil

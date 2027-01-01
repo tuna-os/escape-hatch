@@ -751,6 +751,340 @@ check_exit "exit code (no stub_info, no override -> refuse)" 1 "$r"
 check "no recipe generated without a resolvable target" "" \
 	"$(ls "$r/recipe-captured.json" 2>/dev/null || true)"
 
+# ── Install backend switch (issue #952, docs/adr/0001) ─────────────────────
+# Every host tool the bootc path calls is a stub that records its arguments, so
+# these run without root or disks. The real install is test-agent-install.sh.
+BB="$STUBS/bin-bootc"
+CALLS="$WORK/calls.log"
+mkdir -p "$BB"
+for t in mkfs.ext4 mkfs.btrfs mkfs.xfs mkfs.vfat mount umount fstrim chown; do
+	printf '#!/bin/sh\necho "%s $*" >>"%s"\n' "$t" "$CALLS" >"$BB/$t"
+done
+cp "$STUBS/bin-ok/cosign" "$BB/cosign"
+cat >"$BB/skopeo" <<EOF
+#!/bin/sh
+[ "\$1" = inspect ] && exec cat "\${STUB_INDEX:-$STUBS/index.json}"
+echo "skopeo \$*" >>"$CALLS"
+EOF
+# `podman run` lays down what bootc would: one composefs deployment in the
+# directory bind-mounted at /target.
+cat >"$BB/podman" <<EOF
+#!/bin/sh
+echo "podman \$*" >>"$CALLS"
+if [ "\$1" = pull ]; then
+	[ "\$(grep -c '^podman pull' "$CALLS")" -gt "\${STUB_PULL_FAILURES:-0}" ]
+	exit
+fi
+[ "\$1" = run ] || exit 0
+[ "\${STUB_PODMAN_FAIL:-0}" = 1 ] && exit 1
+for a in "\$@"; do
+	case "\$a" in type=bind,src=*) t=\${a#type=bind,src=}; t=\${t%%,*} ;; esac
+done
+case " \$* " in
+*" --composefs-backend "*) d="\$t/state/deploy/abc123/etc" ;;
+*)
+	# The ostree layout. backing/ sorts before deploy/ and is no deployment.
+	d="\$t/ostree/deploy/default/deploy/abc123.0/etc"
+	mkdir -p "\$t/ostree/deploy/default/backing/abc123.0"
+	;;
+esac
+mkdir -p "\$d/skel"
+echo skel >"\$d/skel/.bashrc"
+echo "root:x:0:0:root:/root:/bin/bash" >"\$d/passwd"
+EOF
+cat >"$BB/useradd" <<EOF
+#!/bin/sh
+echo "useradd \$*" >>"$CALLS"
+[ "\${STUB_USERADD_FAIL:-0}" = 1 ] && exit 9
+for a in "\$@"; do u="\$a"; done
+echo "\$u:x:1000:1000::/var/home/\$u:/bin/bash" >>"\$2/etc/passwd"
+EOF
+printf '#!/bin/sh\necho "chpasswd $*" >>"%s"\ncat >>"%s"\n' "$CALLS" "$CALLS" >"$BB/chpasswd"
+# `chroot <deployment> useradd|chpasswd`, as the ostree path runs them. The
+# caller's PATH is the initramfs's, which has no sbin directory (run
+# 52885121025), and the deployment keeps both tools in /usr/sbin.
+cat >"$BB/chroot" <<EOF
+#!/bin/sh
+d="\$1"
+shift
+path=/usr/local/bin:/usr/bin
+if [ "\$1" = env ]; then
+	path=\${2#PATH=}
+	shift 2
+fi
+echo "chroot \$d \$*" >>"$CALLS"
+case ":\$path:" in
+*:/usr/sbin:*) ;;
+*)
+	echo "chroot: failed to run command '\$1': No such file or directory" >&2
+	exit 127
+	;;
+esac
+[ "\$1" = chpasswd ] && exec cat >>"$CALLS"
+[ "\${STUB_USERADD_FAIL:-0}" = 1 ] && exit 9
+for a in "\$@"; do u="\$a"; done
+echo "\$u:x:1000:1000::/var/home/\$u:/bin/bash" >>"\$d/etc/passwd"
+EOF
+printf '#!/bin/sh\necho "sleep $*" >>"%s"\n' "$CALLS" >"$BB/sleep"
+chmod +x "$BB"/*
+
+# The NetworkManager profiles of the bootstrap. connect_wifi's nmcli writes one.
+NM="$WORK/nm-connections"
+mkdir -p "$NM"
+printf '[wifi-security]\npsk=stub\n' >"$NM/Home Net.nmconnection"
+echo other >"$NM/not-a-profile.conf"
+chmod 0644 "$NM/Home Net.nmconnection"
+
+HASH='$6$salt$hash'
+jq --arg h "$HASH" '.filesystem = "ext4"
+	| .user = {username: "tuna", fullname: "Tuna Fish", password: $h, groups: ["wheel", "video"]}' \
+	"$WORK/good.json" >"$WORK/bootc.json"
+
+run_bootc() { # config [extra_env...]
+	: >"$CALLS"
+	run_agent "$1" "$STUBS/fisherman-dump" BOOTSAHI_INSTALL_BACKEND=bootc \
+		BOOTSAHI_SCRATCH_PARENT="$WORK" BOOTSAHI_NM_CONNECTIONS_DIR="$NM" \
+		PATH="$BB:$PATH" "${@:2}"
+}
+called() { # description pattern
+	if grep -qF -- "$2" "$CALLS"; then
+		echo "ok: $1"
+	else
+		echo "FAIL: $1 (no call matching: $2)"
+		sed 's/^/      | /' "$CALLS"
+		fail=1
+	fi
+}
+not_called() { # description pattern
+	check "$1" "" "$(grep -E -- "$2" "$CALLS" || true)"
+}
+
+echo "==> install backend: the default stays fisherman"
+: >"$CALLS"
+r=$(run_agent "$WORK/bootc.json" "$STUBS/fisherman-dump" PATH="$BB:$PATH")
+check_exit "exit code (default backend)" 0 "$r"
+check "default backend hands fisherman a recipe" "yes" "$([ -f "$r/recipe-captured.json" ] && echo yes)"
+not_called "default backend never runs podman or mkfs" '^(podman|mkfs)'
+
+echo "==> install backend: bootc on Apple silicon"
+r=$(run_bootc "$WORK/bootc.json")
+check_exit "exit code (bootc backend)" 0 "$r"
+check "no recipe written, fisherman not run" "" "$(ls "$r"/recipe* 2>/dev/null || true)"
+called "root is formatted ext4 with verity" "mkfs.ext4 -F -O verity /dev/null"
+not_called "the ESP is never formatted" '^mkfs.*/dev/zero'
+called "root is mounted" "mount -t ext4 /dev/null $r/target"
+called "ESP is mounted at /boot/efi" "mount -t vfat /dev/zero $r/target/boot/efi"
+called "the verified digest is pulled" "podman pull ghcr.io/tuna-os/bonito@$COSIGN_OK_DIGEST"
+called "bootc runs inside the verified digest" \
+	"ghcr.io/tuna-os/bonito@$COSIGN_OK_DIGEST bootc install to-filesystem --target-imgref ghcr.io/tuna-os/bonito:gnome-asahi --composefs-backend --source-imgref oci:"
+called "systemd-boot is requested" "--bootloader systemd --skip-finalize /target"
+called "useradd runs in the composefs deployment" \
+	"useradd --root $r/target/state/deploy/abc123 --no-create-home --shell /bin/bash --comment Tuna Fish --groups wheel,video -- tuna"
+called "the hash is applied as-is" "chpasswd --root $r/target/state/deploy/abc123 -e"
+called "the hash reaches chpasswd on stdin" "tuna:$HASH"
+check "hostname written" "tuna-mac" "$(cat "$r/target/state/deploy/abc123/etc/hostname" 2>/dev/null)"
+check "home directory seeded from skel" "skel" "$(cat "$r/target/state/os/default/var/home/tuna/.bashrc" 2>/dev/null)"
+called "home directory owned by the user" "chown -R 1000:1000 $r/target/state/os/default/var/home/tuna"
+called "target unmounted" "umount -R $r/target"
+# The agent runs under umask 077. The installed system must not inherit it.
+check "installed paths are readable by the installed system" "755 755 755 644 644 700" \
+	"$(cd "$r/target" && stat -c %a boot state/os/default/var/home \
+		state/deploy/abc123/etc/tmpfiles.d state/deploy/abc123/etc/tmpfiles.d/bootsahi-home-tuna.conf \
+		state/deploy/abc123/etc/hostname state/os/default/var/home/tuna | paste -sd' ')"
+wifi="$r/target/state/deploy/abc123/etc/NetworkManager/system-connections"
+check "Wi-Fi profile copied, readable by its owner only" "600 psk=stub" \
+	"$(stat -c %a "$wifi/Home Net.nmconnection" 2>/dev/null) $(grep psk "$wifi/Home Net.nmconnection" 2>/dev/null)"
+check "only NetworkManager profiles are copied" "Home Net.nmconnection" "$(ls "$wifi" 2>/dev/null)"
+check "first boot relabels the Wi-Fi profiles" "Z /etc/NetworkManager/system-connections - - - -" \
+	"$(cat "$r/target/state/deploy/abc123/etc/tmpfiles.d/bootsahi-wifi.conf" 2>/dev/null)"
+called "the OCI export goes to the scratch directory" "oci:$WORK/bootsahi-tmp."
+check "scratch removed" "" "$(find "$WORK" -maxdepth 1 -name 'bootsahi-tmp.*')"
+check "install-config.json removed after success" "" "$(ls "$r/install-config.json" 2>/dev/null || true)"
+
+echo "==> install backend: no Wi-Fi profile, or one that cannot be copied"
+mkdir -p "$WORK/nm-empty" "$WORK/nm-broken/dir.nmconnection"
+r=$(run_bootc "$WORK/bootc.json" BOOTSAHI_NM_CONNECTIONS_DIR="$WORK/nm-empty")
+check_exit "exit code (no profile)" 0 "$r"
+check "no profile: nothing written" "" \
+	"$(find "$r/target/state/deploy/abc123/etc" -name '*wifi*' -o -name NetworkManager)"
+r=$(run_bootc "$WORK/bootc.json" BOOTSAHI_NM_CONNECTIONS_DIR="$WORK/nm-broken")
+check_exit "exit code (copy fails)" 0 "$r"
+check "a failed Wi-Fi copy warns" "yes" \
+	"$(grep -q 'warning: could not copy the Wi-Fi profile' "$r/install.log" && echo yes)"
+
+echo "==> install backend: a failed pull is tried again"
+r=$(run_bootc "$WORK/bootc.json" STUB_PULL_FAILURES=1)
+check_exit "exit code (first pull fails)" 0 "$r"
+check "pulled twice" "2" "$(grep -c '^podman pull' "$CALLS")"
+called "waits 15 s before the second try" "sleep 15"
+r=$(run_bootc "$WORK/bootc.json" STUB_PULL_FAILURES=3)
+check_exit "exit code (every pull fails)" 1 "$r"
+check "gives up after three pulls" "3" "$(grep -c '^podman pull' "$CALLS")"
+called "waits 30 s before the third try" "sleep 30"
+not_called "failed pull: nothing formatted or mounted" '^(mkfs|mount)'
+
+echo "==> install backend: a containers-storage: ref is not pulled and is stripped"
+jq '.targetImgref = "containers-storage:localhost/stand-in:42"' "$WORK/bootc.json" >"$WORK/bootc-local.json"
+r=$(run_bootc "$WORK/bootc-local.json" BOOTSAHI_ALLOW_UNVERIFIED=1)
+check_exit "exit code (local image)" 0 "$r"
+not_called "local image not pulled" '^podman pull'
+called "update source has no transport prefix" \
+	"localhost/stand-in:42 bootc install to-filesystem --target-imgref localhost/stand-in:42 "
+
+echo "==> install backend: failures unmount and keep the config"
+for knob in STUB_PODMAN_FAIL STUB_USERADD_FAIL; do
+	r=$(run_bootc "$WORK/bootc.json" "$knob=1")
+	check_exit "exit code ($knob)" 1 "$r"
+	called "target unmounted ($knob)" "umount -R $r/target"
+	check "install-config.json kept ($knob)" "$r/install-config.json" \
+		"$(ls "$r/install-config.json" 2>/dev/null || true)"
+done
+
+echo "==> install backend: refusals happen before any disk change"
+for fs in xfs zfs; do
+	jq --arg fs "$fs" '.filesystem = $fs' "$WORK/bootc.json" >"$WORK/bootc-$fs.json"
+	r=$(run_bootc "$WORK/bootc-$fs.json")
+	check_exit "exit code (bootc backend, $fs)" 1 "$r"
+	not_called "$fs: nothing formatted or mounted" '^(mkfs|mount|podman)'
+done
+r=$(run_bootc "$WORK/bootc-xfs.json" BOOTSAHI_PLATFORM=intel-mac \
+	STUB_INDEX="$STUBS/index-intel.json")
+check_exit "exit code (intel bootc, xfs)" 1 "$r"
+not_called "intel xfs: nothing formatted or mounted" '^(mkfs|mount|podman)'
+jq '.encryption = {"type": "luks-passphrase"}' "$WORK/bootc.json" >"$WORK/bootc-luks.json"
+r=$(run_bootc "$WORK/bootc-luks.json")
+check_exit "exit code (bootc backend, encryption)" 1 "$r"
+check "refused for the encryption" "yes" "$(grep -q 'UNENCRYPTED' "$r/install.log" && echo yes)"
+not_called "encryption: nothing formatted or mounted" '^(mkfs|mount|podman)'
+r=$(run_bootc "$WORK/bootc.json" BOOTSAHI_INSTALL_BACKEND=fishbowl)
+check_exit "exit code (unknown backend)" 1 "$r"
+not_called "unknown backend: nothing formatted or mounted" '^(mkfs|mount|podman)'
+check "unknown backend: no recipe" "" "$(ls "$r"/recipe* 2>/dev/null || true)"
+
+echo "==> install backend: bootc on an Intel Mac (bootc's ostree path)"
+INTEL_DIGEST=$(jq -r '.manifests[] | select(.platform.architecture == "amd64" and .platform.variant == null) | .digest' "$STUBS/index-intel.json")
+CONTAINERS="$WORK/var-lib-containers"
+printf '#!/bin/sh\necho "hook $*" >>"%s"\n' "$CALLS" >"$STUBS/pre-hook"
+chmod +x "$STUBS/pre-hook"
+run_intel_bootc() { # config [extra_env...]
+	run_bootc "$1" BOOTSAHI_PLATFORM=intel-mac STUB_INDEX="$STUBS/index-intel.json" \
+		BOOTSAHI_CONTAINERS_DIR="$CONTAINERS" \
+		BOOTSAHI_PRE_FISHERMAN_HOOK="$STUBS/pre-hook" "${@:2}"
+}
+in_order() { # description pattern...
+	local what="$1" last=0 n p
+	shift
+	for p in "$@"; do
+		# The whole call, or its first words: a path is no prefix of a longer one.
+		n=$(awk -v p="$p" '$0 == p || index($0, p " ") == 1 { print NR; exit }' "$CALLS")
+		if [ -z "$n" ] || [ "$n" -le "$last" ]; then
+			echo "FAIL: $what (missing or out of order: $p)"
+			sed 's/^/      | /' "$CALLS"
+			fail=1
+			return 0
+		fi
+		last=$n
+	done
+	echo "ok: $what"
+}
+r=$(run_intel_bootc "$WORK/bootc.json")
+check_exit "exit code (intel-mac, bootc backend)" 0 "$r"
+scratch="$r/target/.bootsahi-scratch"
+dep="$r/target/ostree/deploy/default/deploy/abc123.0"
+var="$r/target/ostree/deploy/default/var"
+check "intel: no recipe written, fisherman not run" "" "$(ls "$r"/recipe* 2>/dev/null || true)"
+check "intel: the log names the bootc backend" "yes" \
+	"$(grep -q 'running bootc install against' "$r/install.log" && echo yes)"
+not_called "intel: the ESP is never formatted" '^mkfs.*/dev/zero'
+in_order "intel: hook, format, mounts, then pull and install on the target disk" \
+	"hook /dev/zero" \
+	"mkfs.ext4 -F -O verity /dev/null" \
+	"mount -t ext4 /dev/null $r/target" \
+	"mount -t vfat /dev/zero $r/target/boot/efi" \
+	"mount --bind $scratch $scratch" \
+	"mount --bind $scratch/containers $CONTAINERS" \
+	"podman pull ghcr.io/tuna-os/bonito@$INTEL_DIGEST" \
+	"podman run" \
+	"umount -R $CONTAINERS" \
+	"umount -R $scratch" \
+	"umount -R $r/target"
+called "intel: container storage and scratch are bind-mounted into bootc" \
+	"-v $CONTAINERS:/var/lib/containers -v $scratch/tmp:/var/tmp"
+called "intel: the ostree bootc arguments" \
+	"ghcr.io/tuna-os/bonito@$INTEL_DIGEST bootc install to-filesystem --target-imgref ghcr.io/tuna-os/bonito:gnome-asahi --skip-finalize /target"
+not_called "intel: no composefs, bootloader or source flags" '(--composefs-backend|--bootloader|--source-imgref)|^skopeo copy'
+called "intel: useradd runs inside the deployment" \
+	"chroot $dep useradd --no-create-home --shell /bin/bash --comment Tuna Fish --groups wheel,video -- tuna"
+called "intel: chpasswd runs inside the deployment" "chroot $dep chpasswd -e"
+called "intel: the hash reaches chpasswd on stdin" "tuna:$HASH"
+check "intel: hostname written" "tuna-mac" "$(cat "$dep/etc/hostname" 2>/dev/null)"
+check "intel: home is in the stateroot var" "skel" "$(cat "$var/home/tuna/.bashrc" 2>/dev/null)"
+called "intel: home directory owned by the user" "chown -R 1000:1000 $var/home/tuna"
+check "intel: Wi-Fi profile copied" "yes" \
+	"$([ -f "$dep/etc/NetworkManager/system-connections/Home Net.nmconnection" ] && echo yes)"
+check "intel: scratch and container storage are removed" "no" "$([ -e "$scratch" ] && echo yes || echo no)"
+check "intel: install-config.json removed" "no" "$([ -e "$r/install-config.json" ] && echo yes || echo no)"
+
+for knob in STUB_PODMAN_FAIL=1 STUB_PULL_FAILURES=3 STUB_USERADD_FAIL=1; do
+	r=$(run_intel_bootc "$WORK/bootc.json" "$knob")
+	check_exit "exit code (intel bootc, $knob)" 1 "$r"
+	called "intel $knob: container storage unmounted" "umount -R $CONTAINERS"
+	check "intel $knob: target unmounted" "1" "$(grep -cxF -- "umount -R $r/target" "$CALLS")"
+	check "intel $knob: scratch removed" "no" "$([ -e "$r/target/.bootsahi-scratch" ] && echo yes || echo no)"
+	check "intel $knob: config kept" "yes" "$([ -f "$r/install-config.json" ] && echo yes)"
+done
+
+# The disk-backed store is mounted over the default one, which hides a local image.
+r=$(run_intel_bootc "$WORK/bootc-local.json" BOOTSAHI_ALLOW_UNVERIFIED=1)
+check_exit "exit code (intel bootc, containers-storage: image)" 1 "$r"
+not_called "intel local image: nothing formatted or mounted" '^(mkfs|mount|podman)'
+
+echo "==> install backend: bootc with a btrfs root"
+jq '.filesystem = "btrfs"' "$WORK/bootc.json" >"$WORK/bootc-btrfs.json"
+r=$(run_bootc "$WORK/bootc-btrfs.json")
+check_exit "exit code (bootc, btrfs)" 0 "$r"
+# As fisherman does for a btrfs root in customMounts: no subvolume, no
+# mount option.
+in_order "btrfs root is formatted, then mounted" \
+	"mkfs.btrfs -f /dev/null" \
+	"mount -t btrfs /dev/null $r/target" \
+	"mount -t vfat /dev/zero $r/target/boot/efi" \
+	"podman run" \
+	"umount -R $r/target"
+not_called "btrfs: no other mkfs" '^mkfs\.(ext4|xfs|vfat)'
+# On an Intel Mac GRUB reads /boot from the root, and a btrfs root installed by
+# bootc did not start there (run 52907753695).
+r=$(run_intel_bootc "$WORK/bootc-btrfs.json")
+check_exit "exit code (intel bootc, btrfs)" 1 "$r"
+not_called "intel btrfs: nothing formatted or mounted" '^(mkfs|mount|podman)'
+
+# The preflight asks for the mkfs tool of the chosen filesystem. Its PATH holds
+# only jq and stubs, so the host's tools do not count.
+for fs in ext4 btrfs; do
+	PF="$WORK/preflight-$fs"
+	mkdir -p "$PF"
+	ln -sf "$(command -v jq)" "$PF/jq"
+	for t in podman skopeo mkfs.ext4 mkfs.btrfs mount umount useradd chpasswd chroot; do
+		[ "$t" = "mkfs.$fs" ] || ln -sf "$BB/mount" "$PF/$t"
+	done
+	jq --arg fs "$fs" '.filesystem = $fs' "$WORK/bootc.json" >"$PF.json"
+	out=$(
+		log() { echo "$*"; }
+		source "$(dirname "$AGENT")/bootsahi-agent-bootc.sh"
+		if PATH="$PF" bootc_preflight "$PF.json"; then echo accepted; fi
+	)
+	check "preflight requires mkfs.$fs" \
+		"the bootc install backend needs mkfs.$fs, which is missing; refusing" "$out"
+done
+
+echo "==> install backend: fisherman stays the default on an Intel Mac"
+: >"$CALLS"
+r=$(run_agent "$WORK/bootc.json" "$STUBS/fisherman-dump" BOOTSAHI_PLATFORM=intel-mac PATH="$BB:$PATH" \
+	STUB_INDEX="$STUBS/index-intel.json")
+check_exit "exit code (intel-mac default backend)" 0 "$r"
+check "intel-mac default hands fisherman a recipe" "grub2" "$(jq -r .bootloader "$r/recipe-captured.json" 2>/dev/null)"
+not_called "intel-mac default runs no bootc install" '^(podman|mkfs)'
+
 # ── D1 recipe validated by the REAL fisherman (issue #26) ─────────────────
 # Every assertion above is OUR opinion of what fisherman accepts. That is
 # exactly how the vfat defect survived: the recipe looked right to us and was
@@ -766,12 +1100,14 @@ check "no recipe generated without a resolvable target" "" \
 echo
 echo "==> the REAL fisherman validates the generated recipe (issue #26)"
 FISHERMAN_BIN="${FISHERMAN_BIN:-$(command -v fisherman 2>/dev/null || true)}"
-if [ -z "$FISHERMAN_BIN" ] || [ ! -x "$FISHERMAN_BIN" ]; then
+if { [ -z "$FISHERMAN_BIN" ] || [ ! -x "$FISHERMAN_BIN" ]; } && [ -n "${CI:-}" ]; then
+	echo "FAIL: no fisherman binary in CI. Set FISHERMAN_BIN=/path/to/fisherman."
+	fail=1
+elif [ -z "$FISHERMAN_BIN" ] || [ ! -x "$FISHERMAN_BIN" ]; then
 	echo "  SKIP no fisherman binary available."
 	echo "       This is the assertion that would have caught the vfat bug (#17), so"
 	echo "       its absence is worth noticing. Set FISHERMAN_BIN=/path/to/fisherman"
-	echo "       to enable. In CI (macos-selftest.yml), the pinned fisherman is built and"
-	echo "       this check runs green against the EXACT revision the bootstrap ships."
+	echo "       to enable."
 elif [ ! -f "$CAPTURED" ]; then
 	echo "FAIL: no recipe was captured by the dump stub — cannot validate"
 	fail=1

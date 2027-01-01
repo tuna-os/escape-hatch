@@ -52,11 +52,41 @@ public static class ImageLook
     }
 
     // The listing's brand colour, or null when it has none or it is not #rrggbb.
-    public static BrandColor? ColorOf(ConfigurationImage? image)
+    public static BrandColor? ColorOf(ConfigurationImage? image) => image is null ? null : ColorOf(image.Color);
+
+    private static BrandColor? ColorOf(string color)
     {
-        if (image is null || image.Color.Length == 0) return null;
-        try { return BrandColor.Parse(image.Color); }
+        if (color.Length == 0) return null;
+        try { return BrandColor.Parse(color); }
         catch (InvalidDataException) { return null; }
+    }
+
+    // The colours of a system's page in the USB writer (#945), or null to keep
+    // the window's own: no usable colour, or high contrast. The shades move as
+    // in the Mac app (BrandLook.swift), but the link reads on this window's
+    // card while the pointer is over it, not on the Mac's white.
+    public static PageColors? PageLook(string color, bool dark, bool highContrast)
+    {
+        if (highContrast || ColorOf(color) is not { } brand) return null;
+        var white = new BrandColor(255, 255, 255);
+        var black = new BrandColor(0, 0, 0);
+        var link = dark ? Readable(brand, new BrandColor(53, 53, 53), white) : Readable(brand, new BrandColor(240, 240, 240), black);
+        return new(AccentFor(brand, dark), link);
+    }
+
+    // The disc behind a system's letter, in the list and on its page: its
+    // colour, or grey as in the Mac app (Brand.swift), dark enough for the
+    // white letter. None in high contrast.
+    public static BrandColor? LetterTile(string color, bool highContrast) => highContrast ? null
+        : Readable(ColorOf(color) ?? new BrandColor(142, 142, 147), new BrandColor(255, 255, 255), new BrandColor(0, 0, 0));
+
+    // The colour, moved toward black or white until it reads on the ground.
+    private static BrandColor Readable(BrandColor color, BrandColor ground, BrandColor toward)
+    {
+        var shade = color;
+        for (int step = 1; BrandColor.Contrast(shade, ground) < BrandTheme.BodyContrast && step <= 20; step++)
+            shade = Mix(color, toward, step / 20.0);
+        return shade;
     }
 
     // The accent a picked system gives the window, as Windows draws its own
@@ -68,9 +98,7 @@ public static class ImageLook
     {
         var label = dark ? new BrandColor(0, 0, 0) : new BrandColor(255, 255, 255);
         var toward = dark ? new BrandColor(255, 255, 255) : new BrandColor(0, 0, 0);
-        var fill = color;
-        for (int step = 1; BrandColor.Contrast(fill, label) < BrandTheme.BodyContrast && step <= 20; step++)
-            fill = Mix(color, toward, step / 20.0);
+        var fill = Readable(color, label, toward);
         return new(fill, Mix(fill, toward, 0.1), Mix(fill, toward, 0.2), label);
     }
 
@@ -81,6 +109,9 @@ public static class ImageLook
         return new(Channel(from.R, to.R, amount), Channel(from.G, to.G, amount), Channel(from.B, to.B, amount));
     }
 }
+
+// The Continue button and the screenshots link.
+public readonly record struct PageColors(ImageAccent Button, BrandColor Link);
 
 // Fill for the rest, pointer-over and pressed states, and the label on all three.
 public readonly record struct ImageAccent(BrandColor Fill, BrandColor PointerOver, BrandColor Pressed, BrandColor Label);

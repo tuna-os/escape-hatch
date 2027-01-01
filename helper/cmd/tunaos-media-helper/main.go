@@ -4,6 +4,8 @@
 package main
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -37,9 +39,11 @@ const usage = `usage: tunaos-media-helper <command> [flags]
 commands:
   version
   catalog [--base-url URL]
-  check-image (--image REF [SIGNER] | --bootables OWNER/ID)
-  build (--target ID | --request FILE | --image REF [SIGNER] | --bootables OWNER/ID) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]
+  check-image (--image REF [SIGNER] | --bootables OWNER/ID) [--platform linux/amd64|linux/arm64]
+  build (--target ID | --request FILE | --image REF [SIGNER] | --bootables OWNER/ID) --out PATH [--platform linux/amd64|linux/arm64] [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]
   medium --cell REF --out PATH [--resume] [--layout-name NAME]
+  listings [--all-platforms]
+  moves
   systems
   system --id ID [--out PATH]
   drives [--exclude PATH]
@@ -114,6 +118,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		request := fs.String("request", "", "build-request.json exported from iso.tunaos.org")
 		image, sf := signerFlags(fs)
 		listing := bootablesFlag(fs)
+		platform := platformFlag(fs)
 		out := fs.String("out", "", "where to save the ISO")
 		workdir := fs.String("workdir", "", "parent directory for temporary files (default: the user cache directory)")
 		flatpaks := fs.String("flatpaks", "default", "default | none | comma-separated Flatpak IDs")
@@ -132,12 +137,25 @@ func run(args []string, stdout, stderr io.Writer) int {
 			if *image == "" && sf.given() {
 				return protocol.Errorf(protocol.KindUsage, "--signed-by, --signed-by-key and --key-sha256 go only with --image.")
 			}
+			if *platform != "" && *image == "" && *listing == "" {
+				return protocol.Errorf(protocol.KindUsage, "--platform goes only with --image or --bootables.")
+			}
+			if err := checkPlatform(*platform); err != nil {
+				return err
+			}
 			if *listing != "" {
-				entry, err := resolveBootables(ctx, em, *listing)
+				entry, err := resolveBootables(ctx, em, *listing, *platform)
 				if err != nil {
 					return err
 				}
-				return buildCustom(ctx, em, stderr, entry.Image, entry.Digest, entry.Signer, *out, *workdir, *flatpaks, *baseURL, *clean)
+				own, err := catalogTarget(ctx, em, entry.Image, entry.DisplayName(), *platform, *baseURL)
+				if err != nil {
+					return err
+				}
+				if own != "" {
+					return build(ctx, em, stderr, own, "", *out, *workdir, *flatpaks, *baseURL, *clean)
+				}
+				return buildCustom(ctx, em, stderr, entry.Image, entry.DisplayName(), entry.Desktop, entry.Digest, *platform, entry.Signer, *out, *workdir, *flatpaks, *baseURL, *clean)
 			}
 			if *image == "" {
 				return build(ctx, em, stderr, *target, *request, *out, *workdir, *flatpaks, *baseURL, *clean)
@@ -146,25 +164,29 @@ func run(args []string, stdout, stderr io.Writer) int {
 			if err != nil {
 				return err
 			}
-			return buildCustom(ctx, em, stderr, *image, "", signer, *out, *workdir, *flatpaks, *baseURL, *clean)
+			return buildCustom(ctx, em, stderr, *image, "", "", "", *platform, signer, *out, *workdir, *flatpaks, *baseURL, *clean)
 		}
 	case "check-image":
 		image, sf := signerFlags(fs)
 		listing := bootablesFlag(fs)
+		platform := platformFlag(fs)
 		cmd = func(ctx context.Context, em *protocol.Emitter) error {
+			if err := checkPlatform(*platform); err != nil {
+				return err
+			}
 			if *listing != "" {
 				if *image != "" || sf.given() {
 					return protocol.Errorf(protocol.KindUsage, "--bootables goes alone: the catalog names the image and its signer.")
 				}
-				entry, err := resolveBootables(ctx, em, *listing)
+				entry, err := resolveBootables(ctx, em, *listing, *platform)
 				if err != nil {
 					return err
 				}
-				res, err := checkImage(ctx, stderr, entry.Image, entry.Digest, entry.Signer)
+				res, err := checkImage(ctx, stderr, entry.Image, entry.Digest, *platform, entry.Signer)
 				if err != nil {
 					return err
 				}
-				em.Emit(signatureEvent(res))
+				em.Emit(signatureEvent(res, *platform))
 				return nil
 			}
 			if *image == "" {
@@ -174,11 +196,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 			if err != nil {
 				return err
 			}
-			res, err := checkImage(ctx, stderr, *image, "", signer)
+			res, err := checkImage(ctx, stderr, *image, "", *platform, signer)
 			if err != nil {
 				return err
 			}
-			em.Emit(signatureEvent(res))
+			em.Emit(signatureEvent(res, *platform))
 			return nil
 		}
 	case "medium":
@@ -192,6 +214,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 			}
 			return medium(ctx, em, stderr, *cell, *out, *resume, *layoutName)
 		}
+	case "listings":
+		all := fs.Bool("all-platforms", false, "also list the listings with only an arm64 build")
+		cmd = func(ctx context.Context, em *protocol.Emitter) error { return listListings(ctx, em, *all) }
+	case "moves":
+		cmd = listMoves
 	case "systems":
 		cmd = listSystems
 	case "system":
@@ -277,6 +304,9 @@ func build(ctx context.Context, em *protocol.Emitter, stderr io.Writer, target, 
 		if err != nil {
 			return protocol.Wrap(protocol.KindNetwork, err, "Could not load the list of images.")
 		}
+		if note, held := c.WithheldNote(target); held {
+			return protocol.Errorf(protocol.KindUsage, "%s is not offered. %s", target, note)
+		}
 		t, ok := c.Lookup(target)
 		if !ok {
 			return protocol.Errorf(protocol.KindUsage, "%s is not an available image.", target)
@@ -330,20 +360,39 @@ func build(ctx context.Context, em *protocol.Emitter, stderr io.Writer, target, 
 			return medium(ctx, em, stderr, r.Cell, out, true, "")
 		}
 	}
-	native, err := buildreq.Native(doc)
+	return buildCatalog(ctx, em, stderr, doc, engine.Options{
+		Engine: enginePath, Out: out, WorkParent: workdir, Clean: clean,
+		CompressedSize: compressed, Emitter: em, Stderr: stderr,
+	})
+}
+
+// buildCatalog builds a request whose live image comes from the catalog: it
+// checks that image's signature and its live overlay, then runs the engine.
+func buildCatalog(ctx context.Context, em *protocol.Emitter, stderr io.Writer, doc []byte, o engine.Options) error {
+	native, err := checkCatalogInputs(ctx, em, stderr, doc)
 	if err != nil {
 		return err
+	}
+	return runEngine(ctx, em, stderr, native, o)
+}
+
+// checkCatalogInputs returns the request with its catalog image and live
+// overlay checked and pinned.
+func checkCatalogInputs(ctx context.Context, em *protocol.Emitter, stderr io.Writer, doc []byte) ([]byte, error) {
+	native, err := buildreq.Native(doc)
+	if err != nil {
+		return nil, err
 	}
 	// The system image must be signed by the catalog signer before anything
 	// is downloaded or built (tuna-os/escape-hatch#342).
 	image, platform, index := requestDigests(native)
 	checked, err := verifyCatalogImage(ctx, stderr, image, platform, index)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if platform == "" {
 		if native, err = pinPlatform(native, checked); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	// Check the live overlay against the base before anything is downloaded.
@@ -353,26 +402,29 @@ func build(ctx context.Context, em *protocol.Emitter, stderr io.Writer, target, 
 	_ = json.Unmarshal(native, &reg)
 	pinned, pin, err := pinOverlay(ctx, reg.Registry, native)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if pin.From != "" {
 		fmt.Fprintf(stderr, "live overlay %s was built on %s, not %s: building that base\n", pin.Overlay, pin.Base, pin.From)
 		em.Info("The newest live session files fit another copy of this image (%s). The app builds that copy.", pin.Base)
 	}
 	if native, err = buildreq.Native(pinned); err != nil {
-		return err
+		return nil, err
 	}
 	// The overlay check may have moved the base: check the one that is built.
 	if _, final, fidx := requestDigests(native); final != "" && final != checked {
 		if _, err := verifyCatalogImage(ctx, stderr, image, final, fidx); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	fmt.Fprintf(stderr, "engine %s (tacklebox %s)\nrequest:\n%s\n", enginePath, engineVersion(), native)
-	res, err := engine.Build(ctx, engine.Options{
-		Engine: enginePath, Request: native, Out: out, WorkParent: workdir, Clean: clean,
-		CompressedSize: compressed, Emitter: em, Stderr: stderr,
-	})
+	return native, nil
+}
+
+// runEngine builds a checked request and reports the result.
+func runEngine(ctx context.Context, em *protocol.Emitter, stderr io.Writer, native []byte, o engine.Options) error {
+	fmt.Fprintf(stderr, "engine %s (tacklebox %s)\nrequest:\n%s\n", o.Engine, engineVersion(), native)
+	o.Request = native
+	res, err := engine.Build(ctx, o)
 	if err != nil {
 		return err
 	}
@@ -491,8 +543,9 @@ var customChecker = func() (*imagesig.Checker, error) {
 // checkImage resolves a custom image and checks that signer signed it
 // (tuna-os/escape-hatch#212, #236). Nothing but manifests, signatures and
 // the signer's key file is downloaded. A pin ("" for none) is the manifest
-// digest to check instead of the one the tag names now.
-func checkImage(ctx context.Context, stderr io.Writer, image, pin string, signer imagesig.Signer) (*imagesig.Resolved, error) {
+// digest to check instead of the one the tag names now. platform is the
+// value of --platform.
+func checkImage(ctx context.Context, stderr io.Writer, image, pin, platform string, signer imagesig.Signer) (*imagesig.Resolved, error) {
 	host, _, _, err := imagesig.ParseRef(image)
 	if err != nil {
 		return nil, protocol.Wrap(protocol.KindUsage, err, "Write the image as ghcr.io/owner/name:tag or quay.io/owner/name:tag.")
@@ -502,6 +555,7 @@ func checkImage(ctx context.Context, stderr io.Writer, image, pin string, signer
 		return nil, setupError(err)
 	}
 	checker.KeyBase = customKeyBase
+	checker.Platform = platform
 	var res *imagesig.Resolved
 	if pin != "" {
 		res, err = checker.ResolvePinned(ctx, registry.New(customRegistry(host)), image, pin, signer)
@@ -511,6 +565,11 @@ func checkImage(ctx context.Context, stderr io.Writer, image, pin string, signer
 	if err == nil {
 		fmt.Fprintf(stderr, "%s: signed by %s (%s), building %s\n", res.Image, signer.Spec(), res.SignedDigest, res.PlatformDigest)
 		return res, nil
+	}
+	if platform != "" && errors.Is(err, registry.PlatformNotFound) {
+		return nil, &protocol.Error{Kind: protocol.KindUsage, Err: err,
+			Message: fmt.Sprintf("This image has no version for %s.", computers(platform)),
+			Extra:   map[string]any{"reason": "no-" + architecture(platform)}}
 	}
 	return nil, signatureFailure(ctx, err, signer)
 }
@@ -677,26 +736,66 @@ func isForbidden(err error) bool {
 	return errors.As(err, &se) && se.Status == 403
 }
 
+// customImageInstaller is the `installer` field of the `bootables` and
+// `signature` events: whether a build of an image that is not in the catalog
+// puts the TunaOS installer on the stick (#1000). The apps choose their words
+// by it. TunaOS publishes the live overlay that the installer comes from for
+// amd64 only (catalog of 2026-12-31), so an ARM stick only starts the system.
+func customImageInstaller(platform string) bool {
+	return architecture(platform) == "amd64"
+}
+
 // signatureEvent tells the GUI who built the image it is about to use.
-func signatureEvent(r *imagesig.Resolved) any {
+func signatureEvent(r *imagesig.Resolved, platform string) any {
 	ev := signerFields(r.Signer)
 	ev["event"], ev["image"], ev["signedDigest"], ev["platformDigest"] = "signature", r.Image, r.SignedDigest, r.PlatformDigest
+	ev["installer"] = customImageInstaller(platform)
 	return ev
 }
 
-// buildCustom builds an ISO from a custom image after checkImage, pinned to
-// the digest that was checked: the engine fetches that manifest by digest
-// and never reads the tag again.
-func buildCustom(ctx context.Context, em *protocol.Emitter, stderr io.Writer, image, pin string, signer imagesig.Signer, out, workdir, flatpaks, baseURL string, clean bool) error {
+// catalogTarget is the target of the TunaOS catalog that image is, or "" when
+// it is no image of that catalog. A Bootables listing of a TunaOS image is
+// built as that target: the target brings the live session and the installer.
+// It refuses an image that the catalog knows but does not offer; name is what
+// the message calls it.
+func catalogTarget(ctx context.Context, em *protocol.Emitter, image, name, platform, baseURL string) (string, error) {
+	c, err := catalog.Load(ctx, baseURL, em.Warn)
+	if err != nil {
+		return "", protocol.Wrap(protocol.KindNetwork, err, "Could not load the list of images.")
+	}
+	req := buildreq.FromForm(c, buildreq.Form{Image: image, Platform: cmp.Or(platform, imagesig.Platform)})
+	if req.CustomImage || req.Target == nil {
+		return "", nil
+	}
+	id := req.Target.Variant + ":" + req.Target.Flavor + ":" + req.Target.Platform
+	if _, held := c.WithheldNote(id); held {
+		return id, nil // build says why
+	}
+	if _, ok := c.Lookup(id); !ok {
+		return "", protocol.Errorf(protocol.KindUsage, "%s cannot be put on a USB stick yet. Choose a different system.", name)
+	}
+	return id, nil
+}
+
+// buildCustom builds the stick of a custom image after checkImage. The image
+// brings no installer. A stick of an image with a desktop starts that system
+// and adds the TunaOS installer to it; one without a desktop starts the
+// TunaOS installer and carries the image for it (tuna-os/escape-hatch#1000).
+// An ARM stick gets no installer, see customImageInstaller.
+// The image is pinned to the digest that was checked: the engine fetches that
+// manifest by digest and never reads the tag again. name is what the
+// installer calls the system; "" for the image's own name. desktop is the
+// listing's, "" when nothing says.
+func buildCustom(ctx context.Context, em *protocol.Emitter, stderr io.Writer, image, name, desktop, pin, platform string, signer imagesig.Signer, out, workdir, flatpaks, baseURL string, clean bool) error {
 	enginePath, err := engine.Locate()
 	if err != nil {
 		return err
 	}
-	res, err := checkImage(ctx, stderr, image, pin, signer)
+	res, err := checkImage(ctx, stderr, image, pin, platform, signer)
 	if err != nil {
 		return err
 	}
-	em.Emit(signatureEvent(res))
+	em.Emit(signatureEvent(res, platform))
 	if res.Signer.Key != nil {
 		em.Info("This image does not come from TunaOS. %s signed it with the key %s from its %s branch.", res.Signer, res.Signer.Key.Path, res.Signer.Branch)
 	} else {
@@ -714,36 +813,178 @@ func buildCustom(ctx context.Context, em *protocol.Emitter, stderr io.Writer, im
 	if err != nil {
 		return protocol.Wrap(protocol.KindUsage, err, "The app list is not valid.")
 	}
-	req := buildreq.FromForm(c, buildreq.Form{Image: res.Image, Platform: imagesig.Platform, Flatpaks: ids})
+	req := buildreq.FromForm(c, buildreq.Form{Image: res.Image, Platform: cmp.Or(platform, imagesig.Platform), Flatpaks: ids})
 	if !req.CustomImage {
 		return protocol.Errorf(protocol.KindUsage, "%s is a TunaOS image. Choose it from the list of images instead.", res.Image)
 	}
 	req.ResolvedInputs = &buildreq.ResolvedInputs{PlatformManifestDigest: res.PlatformDigest, IndexDigest: res.IndexDigest}
+	opts := engine.Options{
+		Engine: enginePath, Out: out, WorkParent: workdir, Clean: clean,
+		Emitter: em,
+	}
+	if !customImageInstaller(platform) {
+		native, err := nativeRequest(req)
+		if err != nil {
+			return err
+		}
+		opts.CompressedSize, opts.Platform, opts.Stderr = res.CompressedSize, platform, stderr
+		em.Info("The stick starts %s to try it. TunaOS has no installer for %s yet.", cmp.Or(name, res.Image), computers(platform))
+		return runEngine(ctx, em, stderr, native, opts)
+	}
+	installer, ok := installerTarget(c, cmp.Or(platform, imagesig.Platform))
+	if !ok {
+		return protocol.Errorf(protocol.KindUsage, "There is no TunaOS installer for %s yet.", computers(platform))
+	}
+	if desktop != "none" {
+		kit, err := installerKit(ctx, em, stderr, c, installer)
+		if err != nil {
+			return err
+		}
+		kit.Name = name
+		req.InstallerKit = kit
+		native, err := nativeRequest(req)
+		if err != nil {
+			return err
+		}
+		refused := &refusalSniffer{out: stderr}
+		o := opts
+		o.CompressedSize, o.PayloadSize = res.CompressedSize, installerKitSize
+		o.Platform, o.Stderr = platform, refused
+		em.Info("The stick starts %s, with the TunaOS installer in it.", cmp.Or(name, res.Image))
+		err = runEngine(ctx, em, stderr, native, o)
+		if err == nil || !refused.seen {
+			return err
+		}
+		em.Info("The installer cannot run inside this system.")
+	}
+
+	payload, target, err := buildreq.FromTarget(c, installer, ids)
+	if err != nil {
+		return protocol.Wrap(protocol.KindEngine, err, "Could not prepare the installer.")
+	}
+	payload.Payload = &buildreq.Payload{
+		Image: res.Image, Name: name,
+		PlatformManifestDigest: res.PlatformDigest, IndexDigest: res.IndexDigest,
+	}
+	doc, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	em.Info("The stick starts the TunaOS installer. It puts %s on the computer.", cmp.Or(name, res.Image))
+	opts.CompressedSize, opts.PayloadSize, opts.Stderr = target.CompressedSize, res.CompressedSize, stderr
+	return buildCatalog(ctx, em, stderr, doc, opts)
+}
+
+// nativeRequest is the document that the engine takes for a request.
+func nativeRequest(req *buildreq.Request) ([]byte, error) {
 	doc, err := json.Marshal(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	native, err := buildreq.Native(doc)
+	return buildreq.Native(doc)
+}
+
+// installerKitSize is what the installer adds to a download: the Flatpak
+// layers of the live overlay, about 2.1 GB on 2026-12-30, with room to grow.
+const installerKitSize = 3 << 30
+
+// installerKit pins the live overlay of the installer target, after checking
+// the signature of the image it was built on.
+func installerKit(ctx context.Context, em *protocol.Emitter, stderr io.Writer, c *catalog.Catalog, target string) (*buildreq.InstallerKit, error) {
+	req, _, err := buildreq.FromTarget(c, target, nil)
 	if err != nil {
-		return err
+		return nil, protocol.Wrap(protocol.KindEngine, err, "Could not prepare the installer.")
 	}
-	fmt.Fprintf(stderr, "engine %s (tacklebox %s)\nrequest:\n%s\n", enginePath, engineVersion(), native)
-	built, err := engine.Build(ctx, engine.Options{
-		Engine: enginePath, Request: native, Out: out, WorkParent: workdir, Clean: clean,
-		CompressedSize: res.CompressedSize, Emitter: em, Stderr: stderr,
-	})
+	doc, err := json.Marshal(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	em.Emit(struct {
-		Event string `json:"event"`
-		engine.Result
-	}{"done", built})
-	return nil
+	native, err := checkCatalogInputs(ctx, em, stderr, doc)
+	if err != nil {
+		return nil, err
+	}
+	var checked buildreq.Request
+	if err := json.Unmarshal(native, &checked); err != nil {
+		return nil, err
+	}
+	ri := checked.ResolvedInputs
+	_, source, found := strings.Cut(checked.Image, "/")
+	if !found || ri == nil || ri.LiveOverlayDigest == "" || ri.LiveOverlayBaseDigest == "" {
+		return nil, protocol.Errorf(protocol.KindEngine, "The TunaOS installer is not published for this kind of computer.")
+	}
+	return &buildreq.InstallerKit{Source: source, OverlayDigest: ri.LiveOverlayDigest, BaseDigest: ri.LiveOverlayBaseDigest}, nil
+}
+
+// refusalSniffer notes the engine's refusal to add the installer to an image,
+// which the TunaOS stick can still install.
+type refusalSniffer struct {
+	out  io.Writer
+	seen bool
+}
+
+func (r *refusalSniffer) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte("installer kit: the image ")) {
+		r.seen = true
+	}
+	return r.out.Write(p)
+}
+
+// installerTarget picks the catalog image that runs the installer of a
+// custom image's stick: a standard GNOME image that the app builds itself
+// (a prepared installer image takes no other system), tested ones first,
+// then the base that the catalog opens on.
+func installerTarget(c *catalog.Catalog, platform string) (string, bool) {
+	model := c.Model()
+	def, _ := c.Lookup(model.DefaultTarget)
+	best, id := 0, ""
+	for _, t := range model.Targets {
+		if t.Desktop != "gnome" || t.Platform != platform || (t.Variant != "" && t.Variant != "ARM64") || t.Installer != nil {
+			continue
+		}
+		if _, listed := c.Entry(t.ID); !listed {
+			continue
+		}
+		score := 1
+		if t.Tested != "untested" {
+			score += 4
+		}
+		if t.Base == def.Base {
+			score += 2
+		}
+		if score > best {
+			best, id = score, t.ID
+		}
+	}
+	return id, id != ""
 }
 
 func bootablesFlag(fs *flag.FlagSet) *string {
 	return fs.String("bootables", "", "Bootables listing (owner/id): the signed Bootables catalog names the image and who must have signed it")
+}
+
+func platformFlag(fs *flag.FlagSet) *string {
+	return fs.String("platform", "", "processor type to build --image or --bootables for: linux/amd64 (default) or linux/arm64")
+}
+
+func checkPlatform(platform string) error {
+	switch platform {
+	case "", "linux/amd64", "linux/arm64":
+		return nil
+	}
+	return protocol.Errorf(protocol.KindUsage, "--platform is linux/amd64 or linux/arm64, not %q.", platform)
+}
+
+// architecture is "amd64" or "arm64"; "" is the default platform.
+func architecture(platform string) string {
+	return strings.TrimPrefix(cmp.Or(platform, imagesig.Platform), "linux/")
+}
+
+// computers names the computers of a platform in a message.
+func computers(platform string) string {
+	if architecture(platform) == "arm64" {
+		return "ARM computers (arm64)"
+	}
+	return "64-bit PCs (amd64)"
 }
 
 // bootablesFetcher downloads the Bootables catalog; tests replace it.
@@ -755,7 +996,7 @@ var bootablesFetcher = func() bootables.Fetcher {
 // (tuna-os/escape-hatch#226) and emits the `bootables` event. The catalog
 // decides only which image digest and which signer to expect: the caller
 // checks the image signature after this.
-func resolveBootables(ctx context.Context, em *protocol.Emitter, spec string) (*bootables.Entry, error) {
+func resolveBootables(ctx context.Context, em *protocol.Emitter, spec, platform string) (*bootables.Entry, error) {
 	listing, err := bootables.ParseListing(spec)
 	if err != nil {
 		return nil, protocol.Wrap(protocol.KindUsage, err, "Write the Bootables listing as owner/name, as in its address on the Bootables site.")
@@ -764,7 +1005,7 @@ func resolveBootables(ctx context.Context, em *protocol.Emitter, spec string) (*
 	if err != nil {
 		return nil, err
 	}
-	entry, err := bootables.Find(raw, listing)
+	entry, err := bootables.Find(raw, listing, architecture(platform))
 	var re *bootables.RefusedError
 	switch {
 	case errors.As(err, &re):
@@ -775,6 +1016,7 @@ func resolveBootables(ctx context.Context, em *protocol.Emitter, spec string) (*
 	em.Emit(map[string]any{
 		"event": "bootables", "listing": entry.Listing.String(), "name": entry.Name, "variant": entry.Variant,
 		"displayName": entry.DisplayName(), "image": entry.Image, "digest": entry.Digest,
+		"installer": customImageInstaller(platform),
 	})
 	return entry, nil
 }
@@ -833,7 +1075,9 @@ func refusedListing(err error, re *bootables.RefusedError) error {
 	case bootables.ReasonCheckFailed:
 		msg = fmt.Sprintf("The latest Bootables check of %s did not pass. The app does not open it.", l)
 	case bootables.ReasonNoAMD64:
-		msg = fmt.Sprintf("%s has no image for 64-bit PCs (amd64).", l)
+		msg = fmt.Sprintf("%s has no image for %s.", l, computers("linux/amd64"))
+	case bootables.ReasonNoARM64:
+		msg = fmt.Sprintf("%s has no image for %s.", l, computers("linux/arm64"))
 	default:
 		msg = fmt.Sprintf("Bootables does not offer %s for Escape Hatch.", l)
 	}

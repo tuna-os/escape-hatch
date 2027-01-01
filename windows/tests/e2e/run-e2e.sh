@@ -59,6 +59,8 @@ source "$SCRIPT_DIR/lib/mok.sh"
 source "$SCRIPT_DIR/lib/snapshot-prime.sh"
 # shellcheck source=tests/e2e/lib/offline-bundle.sh
 source "$SCRIPT_DIR/lib/offline-bundle.sh"
+# shellcheck source=lib/bootc-backend.sh
+source "$SCRIPT_DIR/lib/bootc-backend.sh"
 # shellcheck source=tests/e2e/lib/boot-artifacts.sh
 source "$SCRIPT_DIR/lib/boot-artifacts.sh"
 trap 'wootc_report_abort "$?" "$BASH_COMMAND"' ERR
@@ -120,6 +122,9 @@ REPLACE_WINDOWS=false
 [ "${WOOTC_E2E_REPLACE_WINDOWS:-0}" = 1 ] && REPLACE_WINDOWS=true
 # "Remove Windows" stage 4 (media-writer#35): see lib/remove-windows.sh.
 REMOVE_WINDOWS=false
+# Cut the removal short before it runs to the end (#949): see rw_cancel_check
+# and rw_power_loss_check.
+INTERRUPT_REMOVAL="${WOOTC_E2E_INTERRUPT_REMOVAL:-none}"
 # Let the first MokManager countdown run out (#286): see lib/mok.sh.
 MOK_MISS_FIRST=false
 [ "${WOOTC_E2E_MOK_MISS_FIRST:-0}" = 1 ] && MOK_MISS_FIRST=true
@@ -161,6 +166,12 @@ case "${WOOTC_E2E_STAGE1:-0}" in
     0) STAGE1=false ;;
     1) STAGE1=true ;;
     *) echo "[FAIL] WOOTC_E2E_STAGE1 must be 0 or 1 (got '$WOOTC_E2E_STAGE1')" >&2; exit 2 ;;
+esac
+# "Switch and keep" (#948), the script path: see lib/switch-keep.sh.
+case "${WOOTC_E2E_SWITCH_KEEP:-0}" in
+    0) SWITCH_KEEP=false ;;
+    1) SWITCH_KEEP=true ;;
+    *) echo "[FAIL] WOOTC_E2E_SWITCH_KEEP must be 0 or 1 (got '$WOOTC_E2E_SWITCH_KEEP')" >&2; exit 2 ;;
 esac
 # Your Games Case A GUI acceptance gate (issue #842): see lib/gui-games.sh.
 case "${WOOTC_E2E_GUI_GAMES:-0}" in
@@ -208,6 +219,9 @@ stage1_options_valid || exit 2
 # shellcheck source=tests/e2e/lib/gui-games.sh
 source "$SCRIPT_DIR/lib/gui-games.sh"
 gui_games_options_valid || exit 2
+# shellcheck source=tests/e2e/lib/switch-keep.sh
+source "$SCRIPT_DIR/lib/switch-keep.sh"
+switch_keep_options_valid || exit 2
 if [ "$OWN_KERNEL" = true ] || [ "$STAGE1" = true ]; then
     # The ESP mount (and, for the own kernel, the size of the ESP).
     # shellcheck source=tests/e2e/lib/engine-install.sh
@@ -275,6 +289,17 @@ if [ "$REMOVE_WINDOWS" = true ] && [ "$REPLACE_WINDOWS" != true ]; then
     echo "[FAIL] --remove-windows needs --replace-windows: stage 4 removes the Windows of stage 3" >&2
     exit 2
 fi
+case "$INTERRUPT_REMOVAL" in
+    none) ;;
+    cancel|power-loss)
+        if [ "$REMOVE_WINDOWS" != true ]; then
+            echo "[FAIL] WOOTC_E2E_INTERRUPT_REMOVAL=$INTERRUPT_REMOVAL needs --remove-windows" >&2
+            exit 2
+        fi ;;
+    *)
+        echo "[FAIL] WOOTC_E2E_INTERRUPT_REMOVAL must be none, cancel or power-loss, not '$INTERRUPT_REMOVAL'" >&2
+        exit 2 ;;
+esac
 if [ "$REPLACE_WINDOWS" = true ]; then
     if [ "$GUI_INSTALL" != true ]; then
         echo "[FAIL] --replace-windows needs --gui-install: only the engine makes the room" >&2
@@ -533,6 +558,8 @@ if [ "$GUI_INSTALL" = true ] && [ "$RECOVERY_CHECK" = false ] && [ "$RESULT_SCEN
         if [ "$REMOVE_WINDOWS" = true ]; then
             RESULT_REQUIRED="$RESULT_REQUIRED,windows-removed,windows-removed-boot,windows-removed-files,windows-removed-space"
             RESULT_REQUIRED="$RESULT_REQUIRED,windows-removal-notice,windows-removal-notice-quiet"
+            if [ "$INTERRUPT_REMOVAL" = cancel ]; then RESULT_REQUIRED="$RESULT_REQUIRED,windows-removal-cancelled"; fi
+            if [ "$INTERRUPT_REMOVAL" = power-loss ]; then RESULT_REQUIRED="$RESULT_REQUIRED,windows-removal-power-loss"; fi
         else
             RESULT_REQUIRED="$RESULT_REQUIRED,linux-room-returned"
         fi
@@ -557,6 +584,14 @@ if [ "${OWN_KERNEL:-false}" = true ]; then
         RESULT_REQUIRED="$RESULT_REQUIRED,own-kernel-boot"
     else
         RESULT_REQUIRED="own-kernel-boot"
+    fi
+fi
+# "Switch and keep" (#948): both halves must be observed.
+if [ "${SWITCH_KEEP:-false}" = true ]; then
+    if [ -n "$RESULT_REQUIRED" ]; then
+        RESULT_REQUIRED="$RESULT_REQUIRED,switch-keep-default,switch-keep-restart"
+    else
+        RESULT_REQUIRED="switch-keep-default,switch-keep-restart"
     fi
 fi
 # The same for the boot through the small startup stage (ADR 0007).
@@ -699,7 +734,7 @@ WOOTC_RESULT_LEDGER="$ARTIFACT_DIR/results.jsonl"
 export WOOTC_RESULT_LEDGER
 # The MSIX checklist results for the failure annotation (msix_record, lib/msix.sh).
 WOOTC_MSIX_CHECKLIST="$ARTIFACT_DIR/msix-checklist.txt"
-rm -f -- "$WOOTC_MSIX_CHECKLIST" || WOOTC_MSIX_CHECKLIST=""
+rm -f -- "$WOOTC_MSIX_CHECKLIST" "${WOOTC_MSIX_CHECKLIST%.txt}-reasons.txt" || WOOTC_MSIX_CHECKLIST=""
 
 # ── artifact retention ──────────────────────────────────────────────────────
 # Each run writes a full artifact set — container logs, screenshots, video, a
@@ -844,22 +879,15 @@ cleanup() {
 }
 trap cleanup EXIT
 
-capture_vm_diagnostics() {
-    info "Collecting Windows VM diagnostics..."
-    mkdir -p "$ARTIFACT_DIR"
-    $DOCKER inspect "$CONTAINER_NAME" > "$ARTIFACT_DIR/container-inspect.json" 2>&1 || true
-    $DOCKER logs "$CONTAINER_NAME" > "$ARTIFACT_DIR/container.log" 2>&1 || true
-    $DOCKER exec "$CONTAINER_NAME" ps -ef > "$ARTIFACT_DIR/guest-processes.txt" 2>&1 || true
-    $DOCKER exec "$CONTAINER_NAME" ps -ef 2>/dev/null | grep '[q]emu-system' || true
-    $DOCKER cp "$CONTAINER_NAME:$SERIAL_SOURCE" "$ARTIFACT_DIR/qemu.pty" >/dev/null 2>&1 || true
-    # When QGA goes silent, tell a paused VM (werror=stop on a full host
-    # disk shows "paused (io-error)" and an "I/O status: nospace" drive)
-    # from a running guest whose agent stopped answering (#280: two
-    # aurora-dx runs, with no record of either). host-storage.txt is taken
-    # before Windows installs, so take the free space again here.
-    {
-        df -h "$STORAGE_DIR" 2>&1
-        timeout 20 $DOCKER exec "$CONTAINER_NAME" python3 -c '
+# host_status_report: the free space of the VM storage, then the QEMU monitor.
+# When QGA goes silent, tell a paused VM (werror=stop on a full host
+# disk shows "paused (io-error)" and an "I/O status: nospace" drive)
+# from a running guest whose agent stopped answering (#280: two
+# aurora-dx runs, with no record of either). host-storage.txt is taken
+# before Windows installs, so take the free space again here.
+host_status_report() {
+    df -h "$STORAGE_DIR" 2>&1
+    timeout 20 $DOCKER exec "$CONTAINER_NAME" python3 -c '
 import socket, time
 s = socket.socket(socket.AF_UNIX); s.settimeout(2); s.connect("/run/shm/monitor.sock")
 def run(cmd):
@@ -875,7 +903,17 @@ def run(cmd):
 time.sleep(0.3); run("")
 for cmd in ("info status", "info block"): print(run(cmd))
 ' 2>&1
-    } > "$ARTIFACT_DIR/qemu-status.txt" 2>&1 || true
+}
+
+capture_vm_diagnostics() {
+    info "Collecting Windows VM diagnostics..."
+    mkdir -p "$ARTIFACT_DIR"
+    $DOCKER inspect "$CONTAINER_NAME" > "$ARTIFACT_DIR/container-inspect.json" 2>&1 || true
+    $DOCKER logs "$CONTAINER_NAME" > "$ARTIFACT_DIR/container.log" 2>&1 || true
+    $DOCKER exec "$CONTAINER_NAME" ps -ef > "$ARTIFACT_DIR/guest-processes.txt" 2>&1 || true
+    $DOCKER exec "$CONTAINER_NAME" ps -ef 2>/dev/null | grep '[q]emu-system' || true
+    $DOCKER cp "$CONTAINER_NAME:$SERIAL_SOURCE" "$ARTIFACT_DIR/qemu.pty" >/dev/null 2>&1 || true
+    host_status_report > "$ARTIFACT_DIR/qemu-status.txt" 2>&1 || true
     grep -a -m1 'VM status' "$ARTIFACT_DIR/qemu-status.txt" | tr -d '\r' | sed 's/^/    qemu: /' || true
     grep -a 'I/O status' "$ARTIFACT_DIR/qemu-status.txt" | tr -d '\r' | sed 's/^/    qemu: /' || true
     if qga_probe; then
@@ -1910,6 +1948,13 @@ case "$E2E_FILESYSTEM" in
     auto|xfs|ext4|btrfs) ;;
     *) fail "Unsupported E2E filesystem: $E2E_FILESYSTEM"; exit 2 ;;
 esac
+# Who installs (docs/adr/0001), test only: auto = the deployer's own default;
+# WOOTC_E2E_BACKEND=bootc adds wootc.backend=bootc.
+E2E_BACKEND="${WOOTC_E2E_BACKEND:-auto}"
+case "$E2E_BACKEND" in
+    auto|bootc) ;;
+    *) fail "Unsupported E2E backend: $E2E_BACKEND"; exit 2 ;;
+esac
 # MOK enrollment axis (#248): the GUI path gets wootc.mok=enroll from the app's
 # catalog (imageNeedsMok); the script path asks the SAME catalog field here so
 # setup-wootc.ps1 queues the enrollment for the same images. Keyed on the
@@ -1923,9 +1968,11 @@ fi
 {
     printf 'ImageRef=%s\n'   "$IMAGE_REF"
     [ -n "$E2E_MOK_ENROLL" ] && printf 'MokEnroll=1\n'
+    [ "$SWITCH_KEEP" = true ] && printf 'SwitchKeep=1\n'
     printf 'Bootloader=%s\n' "$E2E_BOOTLOADER"
     printf 'ComposeFs=%s\n'  "$E2E_COMPOSEFS"
     printf 'Filesystem=%s\n' "$E2E_FILESYSTEM"
+    printf 'Backend=%s\n' "$E2E_BACKEND"
     [ -n "$NATIVE_SETUP_ASSET" ] && printf 'SetupAsset=%s\n' "$NATIVE_SETUP_ASSET"
     [ -n "$NATIVE_SETUP_ASSET" ] && printf 'SetupBrand=%s\n' "$NATIVE_SETUP_BRAND"
     [ -n "$FAULT_INJECT" ] && printf 'FaultInject=%s\n' "$FAULT_INJECT"
@@ -1957,8 +2004,8 @@ if [ "$STAGE1" = true ]; then
     mkdir -p "$ARTIFACT_DIR"
     grep '^Stage1Sha256=' "$OEM_DIR/wootc-config.txt" | tee "$ARTIFACT_DIR/stage1-sha256.txt" >&2
 fi
-printf '[INFO] Deployer config: image=%s bootloader=%s composefs=%s filesystem=%s mok=%s\n' \
-    "$IMAGE_REF" "$E2E_BOOTLOADER" "$E2E_COMPOSEFS" "$E2E_FILESYSTEM" "${E2E_MOK_ENROLL:-none}" >&2
+printf '[INFO] Deployer config: image=%s bootloader=%s composefs=%s filesystem=%s backend=%s mok=%s\n' \
+    "$IMAGE_REF" "$E2E_BOOTLOADER" "$E2E_COMPOSEFS" "$E2E_FILESYSTEM" "$E2E_BACKEND" "${E2E_MOK_ENROLL:-none}" >&2
 
 # ── Step 1: Check prerequisites ──────────────────────────────────────────────
 step "Checking prerequisites..."
@@ -3190,7 +3237,7 @@ recovery_check() {
     if printf '%s' "$un_out" | grep -q 'RECOVERY-RESULT: PASS'; then
         product_pass recovery-uninstall "Recovery: Stage 4 (uninstall from interrupted state) validated successfully — boot order, ESP and power match the pre-install baseline"
     else
-        product_fail "Recovery: Stage 4 (uninstall from interrupted state) assertion failed"
+        product_fail "Recovery: Stage 4 (uninstall from interrupted state) assertion failed; $(printf '%s\n' "$un_out" | tr -d '\r' | sed -n 's/^\[FAIL\] //p' | paste -sd ';' -)"
     fi
 
     # 5. Post-uninstall reboot
@@ -3873,6 +3920,7 @@ else {
     linux_room_record_before || { capture_vm_diagnostics; return 1; }
     if [ "${STANDARD_USER:-false}" = true ]; then standard_user_focus_shell; fi
 
+    gui_guest_boot_baseline
     step "Driving the REAL install through the live form (drive directive)..."
     local drive_directive_id drive_payload drive_ack
     drive_directive_id=$(python3 -c 'import uuid; print(uuid.uuid4().hex)') || return 1
@@ -3927,7 +3975,7 @@ Write-Output 'gui-install-directive-written'" 2>/dev/null); then
     # when reads come back empty, probe QGA liveness and say which one broke.
     local drive_deadline drive_state="" last_report="" driven=false
     local last_good="" last_screen="" last_hint="" last_step="" empty_reads=0 total_empty=0 blocked_reads=0
-    local dead_app_checks=0
+    local dead_app_checks=0 stale_reads=0
     # One reconnect cycle per run, not per stall: the second time the channel
     # goes deaf we already know reopening is on the table, and the answer is a
     # verdict rather than another round of dialling.
@@ -3964,6 +4012,19 @@ Write-Output 'gui-install-directive-written'" 2>/dev/null); then
             [ -n "$drive_state" ] && break
             sleep 2
         done
+
+        # A guest restart ends the app and engine but leaves the last report
+        # on disk. Ask at every third pass without a new one.
+        if [ -n "$drive_state" ] && [ "$drive_state" != "$last_report" ]; then
+            stale_reads=0
+        elif [[ "$drive_state" != *'"screen":"done"'* ]]; then
+            stale_reads=$((stale_reads + 1))
+            if [ $((stale_reads % 3)) -eq 0 ] && gui_guest_restarted; then
+                gui_guest_restart_report "$last_step"
+                capture_vm_diagnostics
+                exit 1
+            fi
+        fi
 
         # The shared engine takes the drive channel with it when its install
         # session ends, so the last report goes stale. Its own
@@ -4202,7 +4263,7 @@ Write-Output 'gui-install-directive-written'" 2>/dev/null); then
             break
         fi
         if printf '%s' "$drive_state" | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin)["error"] is not None else 1)'; then
-            fail "GUI install pipeline surfaced an error:"
+            fail "GUI install pipeline surfaced an error: $(wootc_drive_error_line "$drive_state")"
             printf '%s\n' "$drive_state" | head -3
             # ESP state at failure time, from a FRESH PowerShell (a reused
             # process can miss letters assigned after it started). The
@@ -4869,6 +4930,21 @@ done
     exit 1
 }
 
+# ── Assert the bootc backend actually ran (docs/adr/0001) ───────────────────
+if [ "$E2E_BACKEND" = bootc ]; then
+    BACKEND_PERSISTED="$STORAGE_DIR/backend-deployer.log"
+    : > "$BACKEND_PERSISTED"
+    if _backend_root=$(guest_wootc_root); then
+        qga_safe_log "${_backend_root}\wootc\logs\deployer.log" > "$BACKEND_PERSISTED" 2>/dev/null || true
+    fi
+    if wootc_bootc_backend_ran "$PTY" "$BACKEND_PERSISTED"; then
+        pass "Backend: the deployer installed with bootc install (wootc.backend=bootc)"
+    else
+        fail "Backend: neither the serial log nor deployer.log shows the bootc install path"
+        exit 1
+    fi
+fi
+
 # ── Assert the offline axis actually took effect (#217) ─────────────────────
 # The deploy can complete over the network after a bundle rejection, so a
 # green deploy alone says nothing about offline. Read the deployer's own lines.
@@ -4964,6 +5040,18 @@ capture_lifecycle_status() {
         2> "$ARTIFACT_DIR/status-$phase.stderr" || _state_exit=$?
     printf '%s\n' "$_state_exit" > "$ARTIFACT_DIR/status-$phase.exit"
     _state_raw=$(tr -d '\r' < "$ARTIFACT_DIR/status-$phase.stdout")
+}
+
+# Exit code and the end of stderr, one line without passwords, for a failure
+# message: an empty stdout alone names no cause.
+lifecycle_status_detail() {
+    local tail_text
+    # Redact whole lines first, then keep the end: the cause is printed last.
+    tail_text=$(tail -n 3 "$ARTIFACT_DIR/status-$1.stderr" 2>/dev/null | python3 "$WOOTC_SAFE_LOG" 2>/dev/null) \
+        || tail_text='(text withheld: redaction failed)'
+    tail_text=$(wootc_redact_fixture_password "$tail_text" | tr -s '\r\n\t ' ' ')
+    [ "${#tail_text}" -le 300 ] || tail_text="...${tail_text: -300}"
+    printf 'exit %s; stderr: %s' "$_state_exit" "${tail_text:-(empty)}"
 }
 
 capture_lifecycle_failure() {
@@ -6258,6 +6346,11 @@ else
     if [ "${WOOTC_E2E_ANTICHEAT:-0}" = 1 ]; then
         anticheat_set_kargs_observe "$IMAGE_REF" "$FIRSTBOOT_SETTLED" phase2_monitor_reset
     fi
+    # "Switch and keep" (#948): it restarts Linux once, then arms BootNext for
+    # Windows, so the return below goes on as usual.
+    if [ "$SWITCH_KEEP" = true ]; then
+        switch_keep_check phase2_monitor_reset || { capture_vm_diagnostics; exit 1; }
+    fi
     step "Rebooting Phase 2 Linux and verifying return to Windows..."
     # A guest-exec RPC accepting the request only proves a process SPAWNED —
     # not that the guest rebooted. On bonito the request was accepted and
@@ -6344,7 +6437,7 @@ else
         product_pass healthy "wootc.exe status reports healthy after Phase-2 first boot"
     else
         capture_lifecycle_failure healthy
-        product_fail "wootc.exe status did not report healthy after Phase-2 first boot (got: '$_state_raw')"
+        product_fail "wootc.exe status did not report healthy after Phase-2 first boot (got: '$_state_raw'; $(lifecycle_status_detail healthy))"
     fi
 
     first_boot_summary_check
@@ -6417,6 +6510,7 @@ else
     # after the demo — the timelapse keeps its untouched-Windows ending).
     if [ "$MSIX_PACKAGE" = true ]; then
         msix_item5_check
+        msix_gui_checks
         msix_usb_check || { capture_vm_diagnostics; exit 1; }
     fi
     uninstall_check

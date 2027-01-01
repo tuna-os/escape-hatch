@@ -1,3 +1,4 @@
+import MediaWriterCore
 import SwiftUI
 import CoreImage
 import CoreImage.CIFilterBuiltins
@@ -14,9 +15,8 @@ import AppKit
 struct RecoveryWalkthroughView: View {
     @EnvironmentObject var flow: InstallFlowViewModel
 
-    /// TODO (D4): point this at the published walkthrough once docs land. The
-    /// QR generator below is real; only the destination is provisional.
-    private let continuationURL = "https://github.com/tuna-os/bootc-installer-asahi"
+    /// The published guide, at this step.
+    private let continuationURL = Strings.macRecoveryURL.absoluteString
 
     // `LocalizedStringKey`, not `String`: `Text(step)` then looks each step up
     // in the localization table.
@@ -30,9 +30,9 @@ struct RecoveryWalkthroughView: View {
 
     var body: some View {
         WizardPage(
-            symbol: "power",
-            title: "One more step",
-            subtitle: "Your Mac needs to shut down and start up in macOS Recovery to finish the installation."
+            windowTitle: Strings.movePageTitle,
+            title: Text("One more step"),
+            subtitle: Text("Your Mac needs to shut down and start up in macOS Recovery to finish the move.")
         ) {
             HStack(alignment: .top, spacing: Metrics.margin) {
                 VStack(alignment: .leading, spacing: Metrics.itemSpacing) {
@@ -45,7 +45,7 @@ struct RecoveryWalkthroughView: View {
                                 .font(.callout.weight(.semibold).monospacedDigit())
                                 .foregroundStyle(.white)
                                 .frame(width: 24, height: 24)
-                                .background(Circle().fill(Color.accentColor))
+                                .background(Circle().fill(AnyShapeStyle(.tint)))
                                 .accessibilityHidden(true)
                             Text(step)
                                 .font(.body)
@@ -96,13 +96,13 @@ struct RecoveryWalkthroughView: View {
             }
             Text("Keep reading on your phone")
                 .font(.callout.weight(.medium))
-            Text("The Mac is about to shut down.")
+            Text("This screen goes dark when the Mac shuts down.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
         }
         .padding(Metrics.margin)
-        .wizardSurface()
+        .cardSurface()
     }
 
     /// Real QR generation via CoreImage — this replaced a

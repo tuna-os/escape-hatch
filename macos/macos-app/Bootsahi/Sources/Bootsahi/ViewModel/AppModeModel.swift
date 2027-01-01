@@ -1,18 +1,28 @@
 import Foundation
+import MacMoveCore
 import MediaWriterCore
 
-/// Which half of Escape Hatch is on screen: the welcome page, the mode
-/// chooser, the Mac install (InstallFlowViewModel, unchanged) or the USB
-/// installer writer (MediaWriterCore's FlowController).
+/// Which half of Escape Hatch is on screen: the start page (the mode
+/// chooser), the check of this Mac, the Mac install (InstallFlowViewModel) or
+/// the USB installer writer (MediaWriterCore's FlowController).
 ///
 /// The two flows keep their own state; this only decides which one the
 /// window shows, and routes tunaos-media-writer:// links into the writer or
 /// the Mac install.
 @MainActor
 final class AppModeModel: ObservableObject {
+    struct ListPlace: Equatable {
+        var search = ""
+        var desktop = ""
+        /// The system they opened last; the list scrolls back to it.
+        var opened: String?
+    }
+
     enum Screen: Equatable {
-        case welcome
+        /// The start page.
         case chooser
+        /// Can this Mac do it, and what will happen (InstallCheckView).
+        case installCheck
         case install
         case write
         /// The organization's policy turns off both modes.
@@ -35,27 +45,37 @@ final class AppModeModel: ObservableObject {
     /// A link the app refused before it reached the writer. Shown as an
     /// alert on any screen; the writer shows its own refusals.
     @Published var linkRefusal: String?
+    /// Where the person is in the list of systems, kept while they look at one
+    /// and come back. Leaving the USB writer forgets it.
+    @Published var listPlace = ListPlace()
+    /// The writer's file picker is open (File menu).
+    @Published var openingRequest = false
     /// The organization's managed preferences, read once at launch.
     let policy: ManagedPolicy
     /// Whether this copy of the app has the backend that installs, and can
     /// start it (InstallBackend.canStart). Without
     /// it, every install ends in a failure after the whole form, so the app
-    /// says so on the chooser instead.
+    /// says so on the check page instead.
     let hasInstallBackend: Bool
-    /// A migrate link waits on the chooser for the user to pass the install
-    /// gate. The chooser then selects the install choice.
-    @Published private(set) var installLinkWaiting = false
+    /// What the probes read on this Mac (`checkThisMac`). nil until they end.
+    @Published private(set) var macProfile: MacProfile?
+    private let collectProfile: @Sendable () -> MacProfile
 
     /// A start screen the policy turns off falls back to the chooser; with
     /// both modes off, the app shows only the turned-off screen.
-    init(screen: Screen = .welcome, policy: ManagedPolicy = ManagedPolicy(),
-         hasInstallBackend: Bool = true) {
+    init(screen: Screen = .chooser, policy: ManagedPolicy = ManagedPolicy(),
+         hasInstallBackend: Bool = true,
+         macProfile: MacProfile? = nil,
+         collectProfile: @escaping @Sendable () -> MacProfile = { MacProfileCollector.live().collect() }) {
+        self.macProfile = macProfile
+        self.collectProfile = collectProfile
         self.policy = policy
         self.hasInstallBackend = hasInstallBackend
         switch screen {
         case _ where policy.turnsOffApp:
             self.screen = .turnedOff
-        case .install where policy.disableMigrate, .write where policy.disableWriteMedia:
+        case .install where policy.disableMigrate, .installCheck where policy.disableMigrate,
+             .write where policy.disableWriteMedia:
             self.screen = .chooser
         default:
             self.screen = screen
@@ -76,35 +96,74 @@ final class AppModeModel: ObservableObject {
         policy.disableWriteMedia ? .turnedOff : .available
     }
 
-    func continueFromWelcome() {
-        guard screen == .welcome else { return }
+    /// The start page's first row. The check page says whether this Mac can.
+    func openInstallCheck() {
+        guard screen == .chooser, !policy.disableMigrate else { return }
+        screen = .installCheck
+    }
+
+    func backToStart() {
+        guard screen == .installCheck else { return }
         screen = .chooser
     }
 
-    func backToWelcome() {
-        guard screen == .chooser else { return }
-        screen = .welcome
+    /// Reads this Mac once. The probes run commands, so off the main thread.
+    func checkThisMac() async {
+        guard macProfile == nil else { return }
+        let collect = collectProfile
+        macProfile = await Task.detached(priority: .userInitiated) { collect() }.value
     }
 
-    /// Enters the Mac install, only through the same gate the welcome screen
-    /// used to apply: a listed Apple Silicon model whose caution the user
-    /// acknowledged. Returns whether the install flow is now showing.
+    /// What the check page says: whether and how Linux will work on this
+    /// Mac with this copy of the app and its policy. nil while the check runs.
+    func compatibility(hardware: HardwareGate.Status) -> MacCompatibility? {
+        let installBlock: MacCompatibility.Reason?
+        switch installChoice(hardware: hardware) {
+        case .turnedOff: installBlock = .installTurnedOff
+        case .missingBackend: installBlock = .appCannotInstall
+        case .available, .unsupportedHardware: installBlock = nil
+        }
+        return macCheck(hardware: hardware, installBlock: installBlock,
+                        canWrite: writeChoice == .available)
+    }
+
+    /// `MacCompatibility` for this Mac; by default the Mac alone.
+    private func macCheck(hardware: HardwareGate.Status, installBlock: MacCompatibility.Reason? = nil,
+                          canWrite: Bool = true) -> MacCompatibility? {
+        var modelListed = false
+        if case .supported = hardware { modelListed = true }
+        return macProfile.map {
+            MacCompatibility.evaluate($0, modelListed: modelListed,
+                                      installBlock: installBlock, canWrite: canWrite)
+        }
+    }
+
+    /// Enters the Mac install, only through the hardware gate: a listed Apple
+    /// Silicon model whose caution the user acknowledged. The check of this
+    /// Mac must also be done and must not refuse an install beside macOS.
+    /// Returns whether the install flow is now showing.
     @discardableResult
     func chooseInstall(gate: HardwareGate.Status, acknowledged: Bool) -> Bool {
-        guard screen == .chooser, installChoice(hardware: gate) == .available,
+        guard screen == .installCheck, installChoice(hardware: gate) == .available,
+              let check = macCheck(hardware: gate), check.beside.verdict != .noGo,
               HardwareGate.canContinue(gate, acknowledged: acknowledged) else {
             return false
         }
-        installLinkWaiting = false
         screen = .install
         return true
+    }
+
+    /// Back from the Mac install's first step to the check. The install flow
+    /// keeps the user's choices.
+    func leaveInstall(flow: InstallFlowViewModel) {
+        guard screen == .install, flow.backToStart() else { return }
+        screen = .installCheck
     }
 
     /// The writer needs no hardware gate: it runs on any Mac this app runs
     /// on. Only the organization's policy can turn it off.
     func chooseWrite() {
-        guard screen == .chooser, writeChoice == .available else { return }
-        installLinkWaiting = false
+        guard screen == .chooser || screen == .installCheck, writeChoice == .available else { return }
         screen = .write
     }
 
@@ -112,6 +171,7 @@ final class AppModeModel: ObservableObject {
     /// is being chosen: those steps have their own Back.
     func leaveWrite(writer: FlowController) {
         guard screen == .write, writer.state.step == .choose else { return }
+        listPlace = ListPlace()
         screen = .chooser
     }
 
@@ -129,8 +189,8 @@ final class AppModeModel: ObservableObject {
     /// A tunaos-media-writer:// link (helper/PROTOCOL.md "Opening the app on
     /// a target" and "Migrating this computer from a link"). A build link
     /// switches to the writer, which selects the target and waits on the
-    /// USB-stick step; a migrate link selects the Mac install on the
-    /// chooser, and the catalog step then has the linked system selected.
+    /// USB-stick step; a migrate link opens the check of this Mac, and the
+    /// catalog step then has the linked system selected.
     /// Neither starts a job. A malformed link changes nothing, and neither
     /// does any link while the Mac install is busy. Each action answers to its own policy:
     /// DisableWriteMedia refuses build links, DisableMigrate refuses
@@ -198,7 +258,7 @@ final class AppModeModel: ObservableObject {
     }
 
     /// A migrate link selects the Mac install and its system. It stops on the
-    /// chooser, because the hardware gate and this model's caution are there:
+    /// check page, because the hardware gate and this model's caution are there:
     /// a link must not skip them. An install that is already open keeps its
     /// screen. A copy of the app with no backend refuses the link. The
     /// install flow refuses on its own (with its notice on the catalog step)
@@ -211,18 +271,19 @@ final class AppModeModel: ObservableObject {
             return
         }
         guard hasInstallBackend else {
-            linkRefusal = Self.missingBackendText
+            // Never offer a USB installer that the policy turns off.
+            linkRefusal = writeChoice == .available
+                ? Self.missingBackendText : MoveCopy.reason(.appCannotInstall)
             return
         }
         install.open(migrate: link)
         guard screen != .install else { return }
-        installLinkWaiting = true
-        screen = .chooser
+        screen = .installCheck
     }
 
-    /// Shown on the chooser, and for a migrate link, when the app has no
-    /// installer backend.
-    static let missingBackendText = String(localized: "This version of the app can't install TunaOS on a Mac yet. You can still write a USB installer.")
+    /// Shown in the writer, and for a migrate link, when the app has no
+    /// installer backend and may write a USB installer.
+    static let missingBackendText = String(localized: "This version of the app can't install a system on a Mac yet. Make a USB installer instead.")
 
     private func route(_ link: LaunchLink.Link, writer: FlowController, installStep: InstallFlowViewModel.Step) {
         if screen == .install, Self.installIsBusy(installStep) {

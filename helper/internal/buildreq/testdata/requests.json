@@ -40,29 +40,29 @@
     }
   },
   {
-    "target": "flounder:xfce:linux/amd64",
-    "desktop": "xfce",
+    "target": "albacore:cosmic-hwe:linux/amd64",
+    "desktop": "cosmic",
     "request": {
       "schemaVersion": 1,
       "kind": "build-request",
       "customImage": false,
-      "image": "ghcr.io/tuna-os/flounder:xfce",
+      "image": "ghcr.io/tuna-os/albacore:cosmic-hwe",
       "registry": "https://relay.tunaos.org",
       "target": {
-        "variant": "flounder",
-        "flavor": "xfce",
+        "variant": "albacore",
+        "flavor": "cosmic-hwe",
         "platform": "linux/amd64",
         "cpuBaseline": "x86-64",
         "hardwareScope": "generic"
       },
       "resolvedInputs": {
-        "platformManifestDigest": "sha256:ec79fa9a7ec9499d09258f39716e3ab162b1356572fd5e879950963b17a5d664",
-        "indexDigest": "",
-        "configDigest": "sha256:c4d9151f072a25d4b059673b54e69e04d5e4f63aa6878840c2c6acedc920b73a",
-        "liveOverlayDigest": "sha256:6dd6281ebf954fda4acffc3feb66f57ff03ee6c25b4bbbff979ff58614ffd3bc",
-        "liveOverlayBaseDigest": "sha256:ec79fa9a7ec9499d09258f39716e3ab162b1356572fd5e879950963b17a5d664",
-        "installerRevision": "sha256:ee0ccd0b4dc0e26818b2e21eb17cd6ddac0f7ec0ffbfb507441adc824c752d3a",
-        "engineRevision": "sha256:2aafadae4f9a2c830d6152e26aa074ee897cd65a4a0a118f4f888556fe215a55"
+        "platformManifestDigest": "sha256:b8c1996577f3eb63d1fcfe0ee5060247c3c39d291becdbb5dfb05094d227c646",
+        "indexDigest": "sha256:fa1dac878f533ee0167e0bffd22b72a2815a4a4ffc08bb407437ec81649fc36c",
+        "configDigest": "sha256:27f91ef6652461752d1d11f13e9cdc42ab82d2e5075bb9c08f631f243c546747",
+        "liveOverlayDigest": "",
+        "liveOverlayBaseDigest": "",
+        "installerRevision": "",
+        "engineRevision": ""
       },
       "options": {
         "label": "TUNAOS",
@@ -72,10 +72,9 @@
           "org.mozilla.firefox"
         ],
         "extraRun": [],
-        "outputFilename": "tunaos-flounder-xfce-amd64.iso"
+        "outputFilename": "tunaos-albacore-cosmic-hwe-amd64.iso"
       },
-      "catalogVersion": "sha256:f88769b599fb07b72f17198a82e73e0ba938af59e1a76c659ddff6c8a9fa6503",
-      "qualificationId": "sha256:87f6f220fd66e96c9282ab460bec7c252fb0d3a372c1f495d1986f2c19e88ad3"
+      "catalogVersion": "sha256:f88769b599fb07b72f17198a82e73e0ba938af59e1a76c659ddff6c8a9fa6503"
     }
   },
   {

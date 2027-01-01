@@ -27,14 +27,22 @@ final class InstallFlowViewModel: ObservableObject {
         case failed(String)
     }
 
-    @Published private(set) var step: Step = .welcome
+    @Published private(set) var step: Step = .welcome {
+        // Names that waited for a review or an install to end.
+        didSet { applyMoves() }
+    }
     @Published private(set) var log: [BackendMessage] = []
     @Published private(set) var pendingAsk: BackendAsk?
     /// The backend's terminal result, if it sent one. nil after a run means the
     /// backend died without reporting — which must be read as failure, never as
     /// success. See json-mode.md's terminal-result section.
     @Published private(set) var backendResult: BackendResult?
-    @Published var catalog: Catalog?
+    @Published var catalog: Catalog? {
+        didSet { applyMoves() }
+    }
+    /// The helper's `moves`, and what they change about each entry's look.
+    private var moves: [MoveListing] = []
+    @Published private var moveLooks: [CatalogEntry.ID: MoveLook] = [:]
     @Published var selectedEntry: CatalogEntry? {
         didSet {
             // The user picked another system: the link no longer marks one.
@@ -239,9 +247,56 @@ final class InstallFlowViewModel: ObservableObject {
     }
 
     /// The entries a user may pick: harness-verified, signed by a trusted
-    /// signer, and allowed by the organization's policy.
+    /// signer, and allowed by the organization's policy. The organization's
+    /// default comes first: the list has no selection to show it with.
     var offeredEntries: [CatalogEntry] {
-        (catalog?.entries ?? []).filter { $0.isOfferable && policy.allows($0) }
+        let offered = (catalog?.entries ?? []).filter { $0.isOfferable && policy.allows($0) }
+        guard let first = policy.preselection(in: offered) else { return offered }
+        return [first] + offered.filter { $0 != first }
+    }
+
+    /// Takes the helper's `moves`. They can arrive at any time: the entries
+    /// stay as they are, so a selected or linked one stays too.
+    func show(moves: [MoveListing]) {
+        self.moves = moves
+        applyMoves()
+    }
+
+    /// Never during a review or an install: a name must not change there.
+    private func applyMoves() {
+        guard step == .welcome || step == .catalog else { return }
+        let looks = MoveLook.looks(for: catalog?.entries ?? [], moves: moves)
+        if looks != moveLooks { moveLooks = looks }
+    }
+
+    func title(for entry: CatalogEntry) -> String {
+        moveLooks[entry.id]?.title ?? entry.title
+    }
+
+    var selectedTitle: String? {
+        selectedEntry.map { title(for: $0) }
+    }
+
+    /// The letter for a system with no logo comes from this name.
+    func logoName(for entry: CatalogEntry) -> String {
+        moveLooks[entry.id]?.title ?? entry.name ?? entry.title
+    }
+
+    func isPreview(_ entry: CatalogEntry) -> Bool {
+        moveLooks[entry.id]?.preview ?? false
+    }
+
+    /// The entry's logo and colour: the writer's listing of it, with what
+    /// `moves` says on top. Nil when neither has any.
+    func listing(for entry: CatalogEntry, in listings: [Listing]) -> Listing? {
+        let found = entry.listing(in: listings)
+        guard let look = moveLooks[entry.id],
+              !(look.logo.isEmpty && look.logoDark.isEmpty && look.color.isEmpty) else { return found }
+        var shown = found ?? Listing(listing: entry.listing ?? "", name: logoName(for: entry))
+        if !look.logo.isEmpty { shown.logo = look.logo }
+        if !look.logoDark.isEmpty { shown.logoDark = look.logoDark }
+        if !look.color.isEmpty { shown.color = look.color }
+        return shown
     }
 
     func advanceToCatalog() {
@@ -258,6 +313,27 @@ final class InstallFlowViewModel: ObservableObject {
         config.targetImgref = effectiveImgref(for: entry)
         config.cosignIdentity = entry.cosignIdentity
         config.cosignIssuer = entry.cosignIssuer
+        step = .options
+    }
+
+    /// Back from the catalog, before anything is collected. Returns whether
+    /// it moved.
+    @discardableResult
+    func backToStart() -> Bool {
+        guard step == .catalog else { return false }
+        step = .welcome
+        return true
+    }
+
+    func backToCatalog() {
+        guard step == .options else { return }
+        step = .catalog
+    }
+
+    /// Back from the start screen. Never once the backend has run: `step`
+    /// stays `.diskSlider` only until then.
+    func backToOptions() {
+        guard step == .diskSlider, process == nil else { return }
         step = .options
     }
 

@@ -73,6 +73,15 @@ public sealed class MediaHelperClientTests : IDisposable
         if (Directory.Exists(work)) Directory.Delete(work, true);
     }
 
+    [Fact]
+    public async Task MovesSucceedsWithItsOwnEvent()
+    {
+        var launcher = new FakeHelperLauncher(run => { run.Emit("""{"event":"moves","moves":[]}"""); return Task.FromResult(0); });
+        var outcome = await Client(launcher).RunAsync(["moves"], false, _ => { }, CancellationToken.None);
+        Assert.True(outcome.Succeeded);
+        Assert.IsType<HelperMoves>(outcome.Result);
+    }
+
     private MediaHelperClient Client(FakeHelperLauncher launcher) =>
         new(HelperPath, launcher, work, pollInterval: TimeSpan.FromMilliseconds(20), cancelGrace: TimeSpan.FromSeconds(5));
 

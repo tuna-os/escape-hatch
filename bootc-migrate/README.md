@@ -185,8 +185,9 @@ The TUI shows the same route, limits the image picker to OSTree targets, and kee
 
 > **Current status: proven only for some sources, in VMs.** `bootc-rebase` can run the `PackageInstall` engine; the TUI only previews it.
 > On `main`, non-gating VM cells pass for Fedora Cloud (btrfs) and Ubuntu Cloud (ext4) to `fedora-bootc:43`.
-> Fedora Workstation to Bluefin currently fails. Every other source and target is unproven, and so are
-> `undo` and `commit` (see the [support matrix](docs/support-matrix.md#package-based-source-hosts)).
+> The Fedora Workstation (btrfs) to Bluefin cell passed once, with Homebrew's SELinux mislabels allowed.
+> `undo` and `commit` have no VM cell. They passed only from the Linux app, on Fedora Cloud to Bonito.
+> Every other source and target is unproven (see the [support matrix](docs/support-matrix.md#package-based-source-hosts)).
 > A live run changes the installed system and empties `/boot`. Do not run it on a computer that you
 > cannot lose. Back up your data first. Run the readiness preview before anything else:
 
@@ -217,6 +218,9 @@ The route uses this contract:
 - Commit is separate and one-way. After you verify the new deployment,
   `sudo bootc-rebase commit` lists the old OS files that it would delete.
   Add `--apply` to delete them and the **Previous system** entry.
+- The new system starts through a firmware entry with its own os-release `NAME`.
+  The old system's entry stays for `undo`; `commit --apply` deletes it if it can
+  identify it, and the `commit` plan says which entry that is.
 
 ## Architecture
 
@@ -486,26 +490,45 @@ and the target image ships Plymouth, the tool adds `splash`.
 
 ### Image signature check
 
-Phase 2 checks that the target image was signed before it imports anything. The
-signature is the keyless cosign signature stored beside the image: a Sigstore
-bundle (the tag `sha256-<hex>`, cosign 3) or a classic signature (the tag
-`sha256-<hex>.sig`). It must chain to the vendored Sigstore trusted root
-(`crates/bootc-migrate-core/src/sigstore-trusted-root.json`), be recorded in
-the Rekor log, and name an accepted signer by exact match. GitHub Actions must
-have issued its certificate. The accepted signers are:
+Every move checks who signed the target image before it downloads the system
+or changes anything. This applies to `bootc-migrate`, to every `bootc-rebase`
+route and to dry runs. The accepted signers of an image come from the signed
+[Bootables catalog](https://github.com/tuna-os/bootables), the same list that
+Escape Hatch uses for USB sticks:
 
-| Image | Signer |
-|---|---|
-| `ghcr.io/projectbluefin/dakota`, `dakota-nvidia` | `publish.yml` of `projectbluefin/dakota`, on `testing` or `main` |
-| `ghcr.io/tuna-os/ohio`, `ohio-nvidia` | `build-ohio.yml` of `tuna-os/ohio`, on `testing` |
-| Every other image | `reusable-build-image.yml` of `tuna-os/tunaOS`, on `main` (the `trustedSigners` of `catalog/catalog.json`) |
+- **The catalog lists the image.** The signer that the catalog names must have
+  signed it: a GitHub Actions workflow (keyless cosign), or a key. A
+  workflow must have run in the repository and on the branch that the catalog
+  names. The tool downloads a key from the address in the catalog, and
+  compares its SHA-256 with the catalog.
+- **The catalog does not list the image.** The TunaOS build workflow
+  (`reusable-build-image.yml` of `tuna-os/tunaOS`, on `main`) must have signed
+  it. `ghcr.io/tuna-os/ohio-nvidia` has its own workflow, `build-ohio.yml`.
 
-The signed payload must name the manifest digest of the image. A missing or
-invalid signature, or any other signer, stops the migration before the system
-changes.
+The catalog itself must carry the signature of its publish workflow. The tool
+reads both signature formats that cosign writes: a Sigstore bundle (the tag
+`sha256-<hex>`, cosign 3) and a classic signature (the tag `sha256-<hex>.sig`).
+A keyless signature must chain to the vendored Sigstore trusted root
+(`crates/bootc-migrate-core/src/sigstore-trusted-root.json`) and be recorded in
+the Rekor log. The signed payload must name the manifest digest of the image.
 
-To migrate to a third-party image that these signers did not sign, set
-`BOOTC_MIGRATE_ALLOW_UNSIGNED=1`. The migration then warns and skips the check.
+A missing or invalid signature, or any other signer, stops the move. If the
+tool cannot read the catalog or a signature, it also stops, and says that.
+
+The move installs the digest that was checked, also when the tag moves
+meanwhile. The new system follows the tag, so `bootc upgrade` works as usual.
+
+To use an image that these signers did not sign, for example one that you
+built, set `BOOTC_MIGRATE_ALLOW_UNSIGNED=1` for that command. The tool then
+warns and skips the signature check, and only that check. It still installs one
+digest if it can read the image in its registry. `sudo` drops the variable, so
+write it after `sudo`:
+
+```bash
+sudo BOOTC_MIGRATE_ALLOW_UNSIGNED=1 bootc-migrate --target-image <image>
+```
+
+The Escape Hatch app never sets it.
 
 ### Hardware and firmware check
 
@@ -577,9 +600,9 @@ leaves it staged and unfinalized. Remove it before you try again. Do not reboot.
 The tool prints the report and keeps it across the reboot. A composefs
 deployment stores it at
 `/sysroot/state/deploy/<verity>/bootc-migrate-cross-family-report.json`.
-The composefs → OSTree route stores it in the new stateroot's
+The composefs → OSTree route and `OstreeDeploy` store it in the stateroot's
 `/var/lib/bootc-rebase/bootc-migrate-cross-family-report.json`, because an
-OSTree deployment root is immutable after installation. Non-gating E2E cells
+OSTree deployment root is immutable. Non-gating E2E cells
 test the conversion route and `OstreeDeploy`. See [ROADMAP.md](ROADMAP.md) and issues
 [#258](https://github.com/tuna-os/bootc-migrate/issues/258),
 [#256](https://github.com/tuna-os/bootc-migrate/issues/256), and
@@ -827,12 +850,13 @@ cargo build --release -p bootc-rebase
 | Subcommand | What it does | Status |
 |---|---|---|
 | `scan <image>` | Registry-streamed capability probe of a target image — composefs/ostree readiness, fs-verity requirement, transient root/etc, bootloader payload, desktops, base OS identity, sysusers, initramfs flavor, filesystem expectation, and a `Compatible: YES/NO` verdict with reasons. On a package host it also prints a host overview (distribution and family, package manager and count, filesystem layout, boot mode, Secure Boot and SELinux — #371) and compares installed software with the target image. `--json` includes the host overview and software report for machine consumers. | Done |
+| `preflight [--json]` | Report what this computer starts from: distribution, bootc or package host, root filesystem, LUKS/LVM, where the ESP is mounted (`unknown` when it cannot be read), and `ready`, `warning` or `refused`, with the reasons. Needs no root and changes nothing. A package host gets the readiness checks of `rebase` without the image size. A bootc host is refused only for a pending OSTree transaction. A disk or update state that cannot be read is a warning. | Unit-tested against Debian, Fedora, Ubuntu and LUKS fixtures. **Unproven** on real hardware and in a VM |
 | `rebase --target-image <image>` | Re-base the running system, routing on `--source-backend`/`--target-backend` through the strategy table below. `--plan` prints the route, selected phases, and bootloader policy, then exits without touching the system. | Implemented for ostree→composefs (the MVP pipeline), composefs→composefs (image swap), ostree→ostree (native `bootc switch`, with cross-base UID/GID remap when host and target disagree on distro family — pass `--accept-cross-base` to proceed past the report), and composefs→ostree (`OstreeInstall`, #260: the target's own `bootc install to-existing-root` builds an OSTree deployment beside the composefs root; `/etc` merged, `/var` copied, composefs ESP artifacts restored and its firmware entry kept first as rollback; a durable transaction journal verifies ESP/NVRAM state and uses one-shot `BootNext` for the target until commit; exploratory, non-gating cells). `--accept-cross-base` also accepts a cross-family target on all three migration routes and selects the cross-family `/etc` policy (#256/#259) |
 | `rollback [--reboot]` | Re-order UEFI `BootOrder` back to the previous deployment. | Done |
 | `undo [--reboot]` | Make the staged package-host `Previous system` entry the bootloader default without removing the new bootc deployment. `--dry-run` prints the exact action. | Implemented for the snapshot that PackageInstall stages. **Unproven** on `main`; the [support matrix](docs/support-matrix.md) records the branch runs |
 | `boot-entries [--json] [--interactive] [--rename-branding] [--apply] [--undo]` | Enumerate and classify UEFI boot entries: dead (loader path missing), generic-label, duplicate, firmware-managed, plus which are protected and why. **Dry-run by default** — a bare invocation is the read-only audit. `--interactive` opens a checklist (protected entries are unselectable), `--rename-branding` proposes renaming the booted entry to `PRETTY_NAME`, `--apply` writes the result to NVRAM after a typed confirmation and a restorable snapshot, and `--undo` replays that snapshot. | Audit and the cleanup **planner** are unit-tested (protections, the last-bootable-entry guard, and the "every entry looks dead ⇒ the ESP is wrong" refusal). The gating OSTree re-base E2E cell also renames a live OVMF NVRAM entry, applies the plan, undoes it, and asserts byte-identical `efibootmgr -v` output. This covers the executor and snapshot restore; it does **not** cover the separate, unimplemented GRUB2→systemd-boot flip ([#31](https://github.com/tuna-os/bootc-migrate/issues/31), [#189](https://github.com/tuna-os/bootc-migrate/issues/189)) |
 | `commit [--apply] [--yes] [--force]` | After a composefs → ostree re-base has booted, remove the composefs state it kept as rollback (#315). **Dry run by default**. It checks that the system booted the OSTree deployment the install report names, that the ESP snapshot and a shim/GRUB firmware entry exist, and that every path of the old `/var` is present in the live `/var`. It then lists every path it would delete, with sizes. `--apply` deletes after a typed confirmation. It first requires the boot transaction to classify as complete, promotes the observed-good target entry in UEFI `BootOrder`, and records that promotion. Then it copies the install report and ESP snapshot into the live `/var/lib/bootc-rebase` and removes the old `/var`, the composefs store and the composefs deployments. It never modifies the OSTree repo, `/boot` or the ESP. `--force` accepts failed cleanup checks, but never an unobserved boot transaction, a composefs boot, or a filesystem mounted inside a path to delete. | Unit-tested against a fixture physical root. The non-gating composefs → ostree cell runs the dry run, then `--apply`, observes target-first `BootOrder`, then reboots and checks system health |
-| `commit [--apply] [--yes]` (package host) | After a package host has switched, remove the old system (#378). **Dry run by default**. It refuses unless the running system has an `ostree=` kernel argument, the rollback snapshot exists and `/sysroot` is mounted. `--apply` deletes after a typed confirmation. In `/sysroot` it deletes `bin`, `sbin`, `lib`, `lib32`, `lib64`, `libx32`, `usr`, `etc`, `opt`, `srv`, `root`, `var`, `snap`, `tmp` and `cdrom`. It keeps one of these only if a live mount uses it. `home`, `boot`, `ostree` and unknown names stay. It also deletes the `Previous system` boot entry, its kernel copies in `/boot`, and the rollback state. It does **not** compare the old `/var` with the live one, check a boot transaction or change `BootOrder`, and `--force` has no effect. Data that the move did not copy, such as `/srv` or a database in `/var/lib`, is deleted with it: back it up first. | Unit-tested against a fixture physical root. No matrix cell runs it. **Unproven** on `main` |
+| `commit [--apply] [--yes] [--plan-json]` (package host) | After a package host has switched, remove the old system (#378). **Dry run by default**. `--plan-json` prints that plan as one JSON object (`old_system`, `refusal`, `delete` with `bytes`, `keep`, `firmware`, `total_bytes`) and changes nothing; a refused plan is printed too, and the command fails. It refuses unless the running system has an `ostree=` kernel argument, the rollback snapshot exists and `/sysroot` is mounted. `--apply` deletes after a typed confirmation. In `/sysroot` it deletes `bin`, `sbin`, `lib`, `lib32`, `lib64`, `libx32`, `usr`, `etc`, `opt`, `srv`, `root`, `var`, `snap`, `tmp` and `cdrom`. It keeps one of these only if a live mount uses it. `home`, `boot`, `ostree` and unknown names stay. It also deletes the `Previous system` boot entry, its kernel copies in `/boot`, and the rollback state. It deletes the old system's firmware boot entry only when it identifies that entry and an entry with the new system's os-release `NAME` is on this system's ESP; it then puts the named entry first in `BootOrder`. The plan names each firmware entry that it would delete, or says why they stay. It does **not** compare the old `/var` with the live one or check a boot transaction, and `--force` has no effect. Data that the move did not copy, such as `/srv` or a database in `/var/lib`, is deleted with it: back it up first. | Unit-tested against a fixture physical root. No matrix cell runs it. **Unproven** on `main` |
 | `de-migrate stash\|restore` | Move a user's desktop-environment config (GNOME dconf/gnome-shell, KDE kdeglobals/plasma, COSMIC, niri, XFCE) into or out of a stash directory around a cross-DE re-base — union of paths per issue [#68](https://github.com/tuna-os/bootc-migrate/issues/68), never deletes. `--run-hooks` executes `pre-switch.d`/`post-switch.d` scripts with `REBASE_FROM_DE`/`REBASE_TO_DE`/`REBASE_STASH_DIR`/`REBASE_HOME` set. `--dry-run` previews without touching anything. | Done. Also runs automatically inside `rebase --de-migrate`; this subcommand remains the manual escape hatch for images shipping several desktops (which detection refuses to guess between) |
 | `rebase --de-migrate` | Detects the desktop environment the target image ships (registry-streamed session files, session binaries, and display-manager default session — no `podman pull`) and the one this host runs. When they differ, stashes every human account's outgoing DE config before staging and re-exposes any stash a previous re-base in the other direction left behind, running the `pre-switch.d`/`post-switch.d` hooks around each. | Done, unit-tested; **off by default** — a re-base never touches per-user desktop state unless asked to. The non-gating Bluefin Classic→Aurora E2E cell passes `--de-migrate`, seeds GNOME config, and asserts that the cross-DE plan and stash are created. Because target desktop detection uses the registry scan, this evidence depends on that exploratory cell completing successfully ([#68](https://github.com/tuna-os/bootc-migrate/issues/68), [#188](https://github.com/tuna-os/bootc-migrate/issues/188)) |
 | `migrate-bootloader --to systemd-boot [--promote\|--undo] [--from-image <image>]` | GRUB2 → systemd-boot conversion, standalone of a backend re-base. | **Implemented** — stages every existing deployment on the ESP, installs systemd-boot, creates a one-boot `BootNext` trial without changing `BootOrder`, and installs a `kernel-install` resync hook. If the host does not ship `systemd-bootx64.efi`, `--from-image <image>` supplies a registry-reachable image to extract it from. `--promote` requires that the running system booted from the trial before making it persistent; `--undo` restores the prior firmware order and removes only the migration-owned files. The `bootloader-trial` QEMU cell covers the OVMF BootOrder swap, reboot, resync, promotion, and undo path. |

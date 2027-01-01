@@ -14,6 +14,41 @@ final class WriteFlowStateTests: XCTestCase {
     private let usb = Drive(id: "usb-1", path: "/dev/disk4", name: "SanDisk Ultra", sizeBytes: 32_010_928_128, bus: "usb")
     private let sd = Drive(id: "sd-2", path: "/dev/disk5", name: "SD Card", sizeBytes: 15_938_355_200, bus: "sd")
 
+    func testTheBasePickerFollowsTheSharedNotTestedLabel() {
+        XCTAssertEqual(Strings.baseNotTested("Fixture base", label: "Fixture Label"), "Fixture base (fixture label)")
+        XCTAssertEqual(Strings.baseNotTested("Fixture base"),
+                       Strings.baseNotTested("Fixture base", label: SwitchStrings.notTested))
+    }
+
+    /// Only a Bootables listing gets no live overlay, so no installer (#1000).
+    /// Checks which set of texts each source takes, not what they say.
+    func testOnlyAnImageWithoutTheLiveOverlayMayHaveNoInstaller() throws {
+        let target = try XCTUnwrap(try Fixture.catalog.targets.first)
+        let system = OtherSystem(id: "vanilla", name: "Vanilla OS",
+                                 from: "github.com/Vanilla-OS", file: "vanilla.iso")
+        let installs: [BuildSource] = [
+            .target(target), .cell(target: target, ref: "ref", digest: ""),
+            .request(url: URL(fileURLWithPath: "/tmp/r.json"), summary: "r", outputFilename: nil),
+            .system(system),
+        ]
+        for source in installs {
+            XCTAssertFalse(source.mayLackInstaller)
+            XCTAssertEqual(source.mediumText, .installer)
+        }
+        let listing = BuildSource.bootables(listing: "tuna-os/bonito-gnome", displayName: "Bonito", signedBy: "tuna-os/tunaOS")
+        XCTAssertTrue(listing.mayLackInstaller)
+        XCTAssertEqual(listing.mediumText, .tryOnly)
+    }
+
+    func testAListingIsAnInstallerOnlyWhenTheHelperSaysSo() {
+        for installer in [true, false] {
+            var state = FlowState()
+            state.reduce(.openBootables(listing: "a/bb", displayName: "B", signedBy: "a/bb", installer: installer))
+            XCTAssertEqual(state.source?.mayLackInstaller, !installer)
+            XCTAssertEqual(state.source?.mediumText, installer ? .installer : .tryOnly)
+        }
+    }
+
     private func loaded() throws -> FlowState {
         var state = FlowState()
         XCTAssertEqual(state.reduce(.reloadCatalog), .loadCatalog)
@@ -32,6 +67,13 @@ final class WriteFlowStateTests: XCTestCase {
 
     // MARK: Choose
 
+    /// The picker lists each platform by its label, so two with one label
+    /// are a choice the user cannot make.
+    func testEveryPlatformHasItsOwnLabel() {
+        let platforms = ["linux/amd64", "linux/amd64/v2", "linux/arm64"]
+        XCTAssertEqual(Set(platforms.map(Strings.platformLabel)).count, platforms.count)
+    }
+
     func testDefaultsComeFromCatalogDefaultTarget() throws {
         let state = try loaded()
         XCTAssertEqual(state.step, .choose)
@@ -40,7 +82,7 @@ final class WriteFlowStateTests: XCTestCase {
         XCTAssertEqual(state.baseID, "yellowfin")
         // Standard/generic wins over the nvidia variant of the same base+desktop.
         XCTAssertEqual(state.selectedTarget?.id, "yellowfin:gnome:linux/amd64")
-        XCTAssertEqual(state.availableDesktops.map(\.id), ["gnome", "kde", "niri"])
+        XCTAssertEqual(state.availableDesktops.map(\.id), ["gnome", "kde", "niri", "xfce"])
         XCTAssertEqual(state.availableBases.map(\.id), ["yellowfin", "albacore"])
     }
 
@@ -65,11 +107,55 @@ final class WriteFlowStateTests: XCTestCase {
         XCTAssertEqual(state.availablePlatforms, ["linux/amd64", "linux/arm64"])
         state.reduce(.selectPlatform("linux/arm64"))
         XCTAssertEqual(state.availableDesktops.map(\.id), ["gnome"])
-        XCTAssertEqual(state.availableBases.map(\.id), ["yellowfin"])
+        XCTAssertEqual(state.availableBases.map(\.id), ["yellowfin", "albacore"])
         XCTAssertEqual(state.selectedTarget?.id, "yellowfin:gnome:linux/arm64")
         XCTAssertEqual(state.defaultISOFilename, "tunaos-yellowfin-gnome-arm64.iso")
         state.reduce(.selectPlatform("linux/riscv64"))
         XCTAssertEqual(state.platform, "linux/arm64")
+    }
+
+    // MARK: Untested images
+
+    func testUntestedImagesAreListedAndATestedOneIsChosen() throws {
+        var state = try loaded()
+        XCTAssertEqual(state.availableDesktops.map(\.id), ["gnome", "kde", "niri", "xfce"])
+        XCTAssertTrue(state.isUntested(desktop: "xfce"))
+        XCTAssertFalse(state.isUntested(desktop: "gnome"))
+        XCTAssertEqual(state.selectedTarget?.isUntested, false)
+        XCTAssertFalse(state.isUntestedSource)
+
+        state.reduce(.selectDesktop("xfce"))
+        let target = try XCTUnwrap(state.selectedTarget)
+        XCTAssertTrue(target.isUntested)
+        XCTAssertNotNil(target.testNote)
+        let base = try XCTUnwrap(state.availableBases.first)
+        XCTAssertNotEqual(state.label(of: base), base.label)
+        state.reduce(.continueToDestination)
+        XCTAssertTrue(state.isUntestedSource)
+    }
+
+    /// A catalog without test results behaves as before; a result this app
+    /// does not know is not a pass.
+    func testOnlyAPassCountsAsTested() throws {
+        var target = Catalog.Target(id: "a:gnome:linux/amd64", base: "a", desktop: "gnome", platform: "linux/amd64")
+        XCTAssertFalse(target.isUntested)
+        target.tested = "passed"
+        XCTAssertFalse(target.isUntested)
+        target.tested = "something new"
+        XCTAssertTrue(target.isUntested)
+    }
+
+    func testLinksObeyTheTestResults() throws {
+        var state = try loaded()
+        state.reduce(link("albacore:gnome-nvidia:linux/amd64"))
+        XCTAssertEqual(state.step, .destination)
+        XCTAssertTrue(state.isUntestedSource)
+
+        state.reduce(.back)
+        let failed = try XCTUnwrap(state.catalog?.withheld?.first)
+        state.reduce(link(failed.id, cell: "ghcr.io/tuna-os/skipjack-installer:gnome"))
+        XCTAssertEqual(state.step, .choose)
+        XCTAssertEqual(state.linkError?.contains(failed.note), true)
     }
 
     func testContinueNeedsASource() {
@@ -272,6 +358,19 @@ final class WriteFlowStateTests: XCTestCase {
                       destination: .drive(usb))
         XCTAssertEqual(job.buildArguments(output: "/c/out.iso"),
                        ["build", "--bootables", "ublue-os/bazzite", "--out", "/c/out.iso"])
+    }
+
+    func testBootablesPlatformReachesTheBuildAndTellsSourcesApart() {
+        func source(_ platform: String?) -> BuildSource {
+            .bootables(listing: "a/bb", displayName: "B", signedBy: "a/bb", platform: platform)
+        }
+        for platform in ["linux/amd64", "linux/arm64"] {
+            XCTAssertEqual(Job(source: source(platform), destination: .drive(usb)).buildArguments(output: "/c/out.iso"),
+                           ["build", "--bootables", "a/bb", "--out", "/c/out.iso", "--platform", platform])
+        }
+        // The staged ISO kept for Try Again is matched by its source.
+        XCTAssertNotEqual(source("linux/amd64"), source("linux/arm64"))
+        XCTAssertNotEqual(source(nil), source("linux/arm64"))
     }
 
     func testBootablesLinkOpensStepTwoAndWaitsThenRefusesDuringAJob() {

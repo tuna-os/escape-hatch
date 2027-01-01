@@ -109,9 +109,10 @@ impl NativeStore {
         Ok(Arc::new(repo))
     }
 
-    /// Build the EROFS filesystem for a pulled config and commit it to the
-    /// repo, returning its fs-verity object ID. Shared by `create_image` and
-    /// the build-if-missing path in `seal_image`.
+    /// Build the EROFS image the target boots and commit it to the repo,
+    /// returning its fs-verity object ID. It carries the labels of the image's
+    /// own SELinux policy: OCI layers have none, and without them an enforcing
+    /// system cannot start PID 1. An image with no policy gets no labels.
     fn commit_erofs(
         &self,
         repo: &Arc<Repository<ObjectId>>,
@@ -119,13 +120,15 @@ impl NativeStore {
     ) -> Result<ObjectId> {
         // Default transform options = the historical allowlist-only xattr
         // filtering, i.e. the digest composefs-oci 0.7 produced.
-        let fs: FileSystem<ObjectId> = create_filesystem(
+        let mut fs: FileSystem<ObjectId> = create_filesystem(
             repo,
             config_digest,
             None,
             &composefs_oci::OciTransformOptions::default(),
         )
         .context("building composefs filesystem from OCI layers")?;
+        composefs_boot::selabel::selabel(&mut fs, repo)
+            .context("labelling the image with its SELinux policy")?;
         fs.commit_image(repo, None)
             .context("committing EROFS image to the repo")
     }
@@ -181,7 +184,7 @@ impl ComposefsStore for NativeStore {
         let repo = self.repo()?;
         let config_digest = oci_digest(image_id)?;
 
-        // Build the EROFS *and link it* into the config+manifest splitstreams
+        // Link an EROFS image into the config+manifest splitstreams
         // (`upgrade_repo` covers every tagged image; `pull_image` always
         // tags). The linkage is what new-generation `oci mount` resolves —
         // a bare committed EROFS mounts fine by sealed-config digest on a
@@ -190,15 +193,7 @@ impl ComposefsStore for NativeStore {
         composefs_oci::upgrade_repo(&repo)
             .context("linking EROFS images into the OCI splitstreams")?;
 
-        let oc = open_config(&repo, &config_digest, None)
-            .with_context(|| format!("opening pulled config {image_id}"))?;
-        match oc.image_ref.or(oc.image_ref_v1) {
-            Some(erofs) => Ok(erofs.to_hex()),
-            // Untagged image (not reachable via pull_image, but the trait
-            // allows it): commit the EROFS directly. Legacy-identifier mounts
-            // still work; only new-gen tag/manifest mounts need the linkage.
-            None => Ok(self.commit_erofs(&repo, &config_digest)?.to_hex()),
-        }
+        Ok(self.commit_erofs(&repo, &config_digest)?.to_hex())
     }
 
     fn seal_image(&self, _target_image: &str, image_id: &str) -> Result<String> {
@@ -207,12 +202,9 @@ impl ComposefsStore for NativeStore {
         let oc = open_config(&repo, &config_digest, None)
             .with_context(|| format!("opening pulled config {image_id}"))?;
 
-        // The EROFS image to embed: reuse the one linked to the config if
-        // create_image already ran, else build it now.
-        let erofs = match oc.image_ref.clone().or_else(|| oc.image_ref_v1.clone()) {
-            Some(id) => id,
-            None => self.commit_erofs(&repo, &config_digest)?,
-        };
+        // The same image `create_image` returned (the build is deterministic),
+        // not the unlabelled one linked to the pulled config.
+        let erofs = self.commit_erofs(&repo, &config_digest)?;
 
         // Seal = clone the config with the fs-verity label and write it back
         // as a new config splitstream carrying the EROFS named ref. The
@@ -282,6 +274,14 @@ mod tests {
     /// filesystem builder copies root metadata from `/usr`, so the layer must
     /// contain it). Hand-rolled so the test needs no tar dependency.
     fn minimal_tar() -> Vec<u8> {
+        tar_of(&[
+            ("usr/", None),
+            ("usr/hello.txt", Some(b"hello from the native store test\n")),
+        ])
+    }
+
+    /// A tar of `entries`: a name ending in `/` with `None` is a directory.
+    fn tar_of(entries: &[(&str, Option<&[u8]>)]) -> Vec<u8> {
         fn header(name: &str, size: usize, typeflag: u8) -> [u8; 512] {
             let mut h = [0u8; 512];
             h[..name.len()].copy_from_slice(name.as_bytes());
@@ -300,35 +300,32 @@ mod tests {
             h[155] = b' ';
             h
         }
-        let content = b"hello from the native store test\n";
         let mut tar = Vec::new();
-        tar.extend_from_slice(&header("usr/", 0, b'5'));
-        tar.extend_from_slice(&header("usr/hello.txt", content.len(), b'0'));
-        tar.extend_from_slice(content);
-        tar.resize(tar.len().next_multiple_of(512), 0);
+        for (name, content) in entries {
+            match content {
+                None => tar.extend_from_slice(&header(name, 0, b'5')),
+                Some(content) => {
+                    tar.extend_from_slice(&header(name, content.len(), b'0'));
+                    tar.extend_from_slice(content);
+                    tar.resize(tar.len().next_multiple_of(512), 0);
+                }
+            }
+        }
         tar.resize(tar.len() + 1024, 0); // end-of-archive blocks
         tar
     }
 
-    /// Full create+seal integration against a real repository: fabricate a
-    /// one-layer OCI image via the crate's own import/write APIs, then drive
-    /// the trait methods the way phase 3 does.
-    #[test]
-    fn create_and_seal_against_a_real_store() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = NativeStore::new(dir.path().join("repo"));
-        let repo = store.repo().unwrap();
-
+    /// Put a one-layer image of `tar` in `repo`, tagged; returns its config digest.
+    fn tagged_image(repo: &Arc<Repository<ObjectId>>, tar: &[u8]) -> String {
         // Layer: import the tar under its diff_id (sha256 of the bytes).
-        let tar = minimal_tar();
-        let diff_id = sha256_ref(&tar);
+        let diff_id = sha256_ref(tar);
         let (layer_verity, _stats) = runtime()
             .unwrap()
             .block_on(composefs_oci::import_layer(
-                &repo,
+                repo,
                 &oci_digest(&diff_id).unwrap(),
                 None,
-                tar.as_slice(),
+                tar,
             ))
             .unwrap();
 
@@ -339,7 +336,7 @@ mod tests {
         let mut refs = std::collections::HashMap::new();
         refs.insert(diff_id.clone().into_boxed_str(), layer_verity);
         let (config_digest, config_verity) = composefs_oci::write_config_raw(
-            &repo,
+            repo,
             config_json.as_bytes(),
             refs,
             None,
@@ -370,7 +367,20 @@ mod tests {
             None,
         )
         .unwrap();
-        composefs_oci::oci_image::tag_image(&repo, &manifest_digest, "xgen-test").unwrap();
+        composefs_oci::oci_image::tag_image(repo, &manifest_digest, "xgen-test").unwrap();
+        config_digest
+    }
+
+    /// Full create+seal integration against a real repository: fabricate a
+    /// one-layer OCI image via the crate's own import/write APIs, then drive
+    /// the trait methods the way phase 3 does.
+    #[test]
+    fn create_and_seal_against_a_real_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = NativeStore::new(dir.path().join("repo"));
+        let repo = store.repo().unwrap();
+
+        let config_digest = tagged_image(&repo, &minimal_tar());
 
         // Phase-3 shape: create_image returns the EROFS fs-verity digest as
         // bare sha512 hex (what VerityDigest/`composefs=` expect).
@@ -402,6 +412,63 @@ mod tests {
         assert_ne!(sealed, config_digest);
 
         // And the store still verifies clean.
+        store.verify_store_integrity("unused").unwrap();
+    }
+
+    /// The `security.selinux` label of `path` in the committed EROFS `image`.
+    fn label_in(repo: &Repository<ObjectId>, image: &str, path: &str) -> Option<String> {
+        let (fd, _verity) = repo.open_image(image).unwrap();
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut std::fs::File::from(fd), &mut bytes).unwrap();
+        let fs = composefs::erofs::reader::erofs_to_filesystem::<Sha512HashValue>(&bytes).unwrap();
+        let (dir, name) = fs.root.split(path.as_ref()).unwrap();
+        let leaf = dir.leaf_id(name).unwrap();
+        fs.leaves[leaf.0]
+            .stat
+            .xattrs
+            .get(std::ffi::OsStr::new("security.selinux"))
+            .map(|label| String::from_utf8(label.to_vec()).unwrap())
+    }
+
+    /// Run 53013169552: the image had no SELinux labels, so PID 1 of an
+    /// enforcing target stayed in `kernel_t` and could not start.
+    #[test]
+    fn booted_image_is_labelled_with_the_targets_selinux_policy() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = NativeStore::new(dir.path().join("repo"));
+        let repo = store.repo().unwrap();
+        let tar = tar_of(&[
+            ("etc/", None),
+            ("etc/selinux/", None),
+            ("etc/selinux/config", Some(b"SELINUXTYPE=targeted\n")),
+            ("etc/selinux/targeted/", None),
+            ("etc/selinux/targeted/contexts/", None),
+            ("etc/selinux/targeted/contexts/files/", None),
+            (
+                "etc/selinux/targeted/contexts/files/file_contexts",
+                Some(
+                    b"/.*\tsystem_u:object_r:default_t:s0\n\
+                      /usr/lib/systemd/systemd\t--\tsystem_u:object_r:init_exec_t:s0\n",
+                ),
+            ),
+            ("usr/", None),
+            ("usr/lib/", None),
+            ("usr/lib/systemd/", None),
+            ("usr/lib/systemd/systemd", Some(b"not really systemd")),
+        ]);
+        let config_digest = tagged_image(&repo, &tar);
+
+        let booted = store.create_image("unused", &config_digest).unwrap();
+        assert_eq!(
+            label_in(&repo, &booted, "usr/lib/systemd/systemd").as_deref(),
+            Some("system_u:object_r:init_exec_t:s0")
+        );
+
+        // The sealed config names the same image as `composefs=` does.
+        let sealed = store.seal_image("unused", &config_digest).unwrap();
+        let sealed = oci_digest(sealed.strip_prefix("config ").unwrap()).unwrap();
+        let oc = composefs_oci::open_config(&repo, &sealed, None).unwrap();
+        assert_eq!(oc.image_ref.or(oc.image_ref_v1).unwrap().to_hex(), booted);
         store.verify_store_integrity("unused").unwrap();
     }
 

@@ -289,11 +289,17 @@ jobs:
       - name: Publish the screen gallery build from recorded fixtures
         working-directory: windows/shell
         run: dotnet publish Wootc.Shell/Wootc.Shell.csproj --configuration Release --runtime win-x64 -p:Platform=x64 -p:NativeGallery=true --output ../out/winui-gallery
+      # The released app's brand (release.yml packages "tunaos"), for the USB
+      # writer pictures of the install guide.
+      - name: Publish the screen gallery build with the released brand
+        working-directory: windows/shell
+        run: dotnet publish Wootc.Shell/Wootc.Shell.csproj --configuration Release --runtime win-x64 -p:Platform=x64 -p:NativeGallery=true -p:NativeBrandId=tunaos --output ../out/winui-gallery-tunaos
       - name: Capture the native screen gallery with keyboard-only and high-contrast checks
         working-directory: windows/shell
         shell: pwsh
         run: |
           $env:WOOTC_NATIVE_GALLERY_EXE = Join-Path $env:GITHUB_WORKSPACE 'windows/out/winui-gallery/Wootc.Shell.exe'
+          $env:WOOTC_NATIVE_GALLERY_RELEASE_BRAND_EXE = Join-Path $env:GITHUB_WORKSPACE 'windows/out/winui-gallery-tunaos/Wootc.Shell.exe'
           $env:WOOTC_NATIVE_GALLERY_OUT = Join-Path $env:GITHUB_WORKSPACE 'windows/out/native-gallery'
           dotnet test Wootc.Shell.UiTests --configuration Release --filter FullyQualifiedName~GalleryTests --logger "trx;LogFileName=native-gallery.trx"
       # Save from main only: tag, release and PR refs each stored their own

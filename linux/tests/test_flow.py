@@ -1,7 +1,9 @@
+import json
+
 import pytest
 
 from tunaos_media_writer import protocol, strings
-from tunaos_media_writer.catalog import Catalog
+from tunaos_media_writer.catalog import Base, Catalog, Desktop, Target
 from tunaos_media_writer.flow import (
     BUILD_PHASE_ORDER,
     DriveDestination,
@@ -16,6 +18,7 @@ from tunaos_media_writer.flow import (
     error_text,
     stage_for_phase,
 )
+from tunaos_media_writer.protocol import parse_event
 
 DRIVE = protocol.Drive("usb-1", "/dev/sdb", "Stick", 16_000_000_000, "usb", True)
 SOURCE = Source(label="GNOME on Kitten", save_name="tunaos-yellowfin-gnome.iso", target_id="yellowfin:gnome:linux/amd64")
@@ -135,6 +138,7 @@ def test_source_from_target_and_request(tmp_path):
     assert source.label == "TunaOS GNOME · based on AlmaLinux Kitten 10"
     assert source.build_args() == ["--target", "t"]
     assert source.save_name == "tunaos-yellowfin-gnome.iso"
+    assert source.os_name == strings.TUNAOS
 
     path = str(tmp_path / "build-request.json")
     request = Source.from_request(
@@ -208,6 +212,16 @@ def test_open_target_any_catalog_target(catalog_event):
     flow.catalog_loaded(Catalog.from_event(catalog_event))
     flow.open_target("albacore:gnome-hwe:linux/amd64/v2")
     assert flow.step is Step.DESTINATION and flow.source.target_id == "albacore:gnome-hwe:linux/amd64/v2"
+    assert flow.source.untested  # step 2 and the erase question say so
+
+
+def test_a_link_to_a_failed_image_is_refused_with_the_reason(catalog_event):
+    flow = Flow()
+    flow.catalog_loaded(Catalog.from_event(catalog_event))
+    (target, note), = flow.catalog.withheld.items()
+    flow.open_target(target)
+    assert flow.step is Step.CHOOSE and flow.source is None
+    assert flow.take_notice() is Notice.LINK_WITHHELD and note in flow.link_message
 
 
 def test_open_unknown_target_selects_nothing(catalog_event):
@@ -392,6 +406,48 @@ LISTED = protocol.Bootables(listing="ublue-os/bazzite", display_name="Bazzite GN
 SIGNED = protocol.Signature(image="ghcr.io/ublue-os/bazzite:stable", signed_by="ublue-os/bazzite")
 
 
+def test_only_an_image_without_the_live_overlay_may_have_no_installer():
+    """`build --bootables` and `build --image` add no installer
+    (helper/PROTOCOL.md): their texts must not promise one."""
+    path = "/tmp/build-request.json"
+    request = {"schemaVersion": 1, "image": "x"}
+    system = protocol.System(id="s", name="Core")
+    installs = [
+        Source(label="t", save_name="t.iso", target_id="t"),
+        Source(label="c", save_name="c.iso", target_id="t", cell=CELL),
+        Source.from_system(system),
+        Source.from_request(path, {**request, "customImage": False}),
+        Source.from_request(path, {**request, "customImage": True, "cell": CELL}),
+    ]
+    tries = [
+        Source.from_bootables(LISTED, SIGNED),
+        Source.from_image(SIGNED, "ublue-os/bazzite"),
+    ]
+    assert all(s.medium_text is strings.INSTALLER_TEXT for s in installs)
+    assert all(s.medium_text is strings.TRY_TEXT for s in tries)
+    assert not any(s.from_tunaos for s in tries)
+    # Every text differs, so no screen falls back to the installer wording.
+    assert all(a != b for a, b in zip(strings.INSTALLER_TEXT, strings.TRY_TEXT, strict=True))
+    error = protocol.Error("engine", "It stopped.")
+    assert error_text(error, installs[0])[0] == strings.INSTALLER_TEXT.failed
+    assert error_text(error, tries[0])[0] == strings.TRY_TEXT.failed
+
+
+@pytest.mark.parametrize("reported, installer", [(True, True), (False, False), (None, False)])
+def test_the_helper_says_whether_a_listing_or_typed_image_is_an_installer(reported, installer):
+    """The `installer` flag of the `bootables` event (a listing) and of the
+    `signature` event (a typed image); a helper without it adds none."""
+    flag = {} if reported is None else {"installer": reported}
+    listed = parse_event(json.dumps({"event": "bootables", "listing": "a/b", "displayName": "B",
+                                     "image": "ghcr.io/a/b:latest", "digest": DIGEST, **flag}))
+    signed = parse_event(json.dumps({"event": "signature", "image": "ghcr.io/a/b:latest", "signedBy": "a/b", **flag}))
+    for source in (Source.from_bootables(listed, signed), Source.from_image(signed, "a/b")):
+        assert source.may_lack_installer is not installer
+        assert source.medium_text is (strings.INSTALLER_TEXT if installer else strings.TRY_TEXT)
+        assert not source.from_tunaos  # an installer on it does not make it TunaOS
+        assert source.os_name == source.label
+
+
 def test_source_from_bootables():
     source = Source.from_bootables(LISTED, SIGNED)
     assert source.label == "Bazzite GNOME" and source.signed_by == "ublue-os/bazzite"
@@ -436,3 +492,53 @@ def test_bootables_refused_selects_nothing(catalog_event):
     flow.bootables_refused("Bootables has no listing a/bb.")
     assert flow.step is Step.CHOOSE and flow.source is None
     assert flow.take_notice() is Notice.LINK_REFUSED and flow.link_message == "Bootables has no listing a/bb."
+
+
+# -- "Make a USB installer" from "Move this computer" -------------------------
+YELLOWFIN = "ghcr.io/tuna-os/yellowfin:gnome"
+
+
+def usb_catalog():
+    return Catalog(
+        [Desktop("gnome", "GNOME")], [Base("yellowfin", "Kitten")],
+        [Target("yellowfin:gnome:linux/arm64", "yellowfin", "gnome", "linux/arm64", image=YELLOWFIN),
+         Target("yellowfin:gnome:linux/amd64", "yellowfin", "gnome", "linux/amd64", image=YELLOWFIN)])
+
+
+def test_usb_installer_preselects_the_target_of_the_image():
+    flow = Flow()
+    flow.catalog_loaded(usb_catalog())
+    flow.open_image_target(YELLOWFIN, "linux/amd64")
+    assert flow.step is Step.DESTINATION and flow.source.target_id == "yellowfin:gnome:linux/amd64"
+    assert flow.destination is None  # no job starts
+
+
+@pytest.mark.parametrize("state", ["choose", "destination", "done", "error"])
+def test_usb_installer_opens_step_1_without_a_matching_target(state):
+    flow = Flow()
+    flow.catalog_loaded(usb_catalog())
+    if state != "choose":
+        flow.choose(SOURCE)
+    if state == "done":
+        flow.start(FileDestination("/x.iso"))
+        flow.build_done(protocol.Done(path="/x.iso"))
+    elif state == "error":
+        flow.start(FileDestination("/x.iso"))
+        flow.fail("network", "offline")
+    flow.open_image_target("ghcr.io/projectbluefin/dakota:stable", "linux/amd64")
+    assert flow.step is Step.CHOOSE and flow.source is None and flow.destination is None
+
+
+def test_usb_installer_waits_for_the_catalog():
+    flow = Flow()
+    flow.open_target("yellowfin:gnome:linux/arm64")  # an earlier link: the last request wins
+    flow.open_image_target(YELLOWFIN, "linux/amd64")
+    flow.catalog_loaded(usb_catalog())
+    assert flow.step is Step.DESTINATION and flow.source.target_id == "yellowfin:gnome:linux/amd64"
+
+
+def test_usb_installer_leaves_a_running_job_alone():
+    flow = at_destination()
+    flow.start(DriveDestination(DRIVE, "Stick"))
+    flow.open_image_target(YELLOWFIN, "linux/amd64")
+    assert flow.step is Step.PROGRESS and flow.source is SOURCE

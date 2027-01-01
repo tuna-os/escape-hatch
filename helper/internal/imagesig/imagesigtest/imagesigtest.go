@@ -294,7 +294,12 @@ func (r *Registry) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 // PushImage stores a single-platform amd64 image under tag and returns its
 // manifest digest.
 func (r *Registry) PushImage(tag string) string {
-	cfg := []byte(`{"architecture":"amd64","os":"linux"}`)
+	return r.PushImageFor(tag, "amd64")
+}
+
+// PushImageFor is PushImage for the processor type arch.
+func (r *Registry) PushImageFor(tag, arch string) string {
+	cfg := []byte(`{"architecture":"` + arch + `","os":"linux"}`)
 	r.Blobs[Digest(cfg)] = cfg
 	m, _ := json.Marshal(map[string]any{
 		"schemaVersion": 2,
@@ -312,7 +317,7 @@ func (r *Registry) PushImage(tag string) string {
 // returns the index digest and the amd64 manifest digest.
 func (r *Registry) PushIndex(tag string) (index, amd64 string) {
 	amd64 = r.PushImage(tag + "-amd64")
-	arm64 := r.PushImage(tag + "-arm64")
+	arm64 := r.PushImageFor(tag+"-arm64", "arm64")
 	idx, _ := json.Marshal(map[string]any{
 		"schemaVersion": 2,
 		"mediaType":     "application/vnd.oci.image.index.v1+json",
@@ -361,6 +366,17 @@ func (r *Registry) AttachReferrer(subject string, m []byte) {
 		"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": md, "size": len(m),
 		"artifactType": "application/vnd.dev.sigstore.bundle.v0.3+json",
 	})
+	r.Manifests[tag], _ = json.Marshal(idx)
+}
+
+// Label sets the predicate type annotation of the referrer of subject that
+// was attached last, as cosign writes it in the referrers index.
+func (r *Registry) Label(subject, predicateType string) {
+	tag := strings.Replace(subject, ":", "-", 1)
+	var idx map[string]any
+	_ = json.Unmarshal(r.Manifests[tag], &idx)
+	list := idx["manifests"].([]any)
+	list[len(list)-1].(map[string]any)["annotations"] = map[string]any{"dev.sigstore.bundle.predicateType": predicateType}
 	r.Manifests[tag], _ = json.Marshal(idx)
 }
 

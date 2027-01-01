@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 #if os(macOS)
 import Darwin
@@ -53,7 +54,15 @@ enum HardwareGate {
     enum Status: Equatable {
         case supported(SupportedModel)
         case unsupported(model: String, reason: String)
+
+        /// `current()` found no Apple silicon.
+        var isIntel: Bool {
+            if case .unsupported(HardwareGate.intelModel, _) = self { return true }
+            return false
+        }
     }
+
+    static let intelModel = "non-Apple-Silicon"
 
     static func classify(model: String, in list: SupportedModels?) -> Status {
         guard let list else {
@@ -64,7 +73,7 @@ enum HardwareGate {
             return .supported(entry)
         }
         return .unsupported(model: model,
-                            reason: String(localized: "This app can install TunaOS only on supported Macs with an M1 or M2 chip, and this Mac isn't one of them. You can still write a USB installer."))
+                            reason: String(localized: "This app can install a new system only on supported Macs with an M1 or M2 chip, and this Mac isn't one of them."))
     }
 
     /// Whether the welcome screen may continue: only on a listed model, and
@@ -79,23 +88,36 @@ enum HardwareGate {
         var arm64 = Int32(0)
         var arm64Size = MemoryLayout<Int32>.size
         guard sysctlbyname("hw.optional.arm64", &arm64, &arm64Size, nil, 0) == 0, arm64 != 0 else {
-            return .unsupported(model: "non-Apple-Silicon", reason: String(localized: "This app can install TunaOS only on a Mac with Apple silicon. You can still write a USB installer."))
+            return .unsupported(model: intelModel, reason: String(localized: "This app can install a new system only on a Mac with Apple silicon."))
         }
         var size = 0
         guard sysctlbyname("hw.model", nil, &size, nil, 0) == 0, size > 1 else {
-            return .unsupported(model: "unknown", reason: String(localized: "This app couldn't tell which Mac this is, so it can't install TunaOS on it. You can still write a USB installer."))
+            return .unsupported(model: "unknown", reason: String(localized: "This app couldn't tell which Mac this is, so it can't install a new system on it."))
         }
         var bytes = [UInt8](repeating: 0, count: size)
         let result = bytes.withUnsafeMutableBytes { buffer in
             sysctlbyname("hw.model", buffer.baseAddress, &size, nil, 0)
         }
         guard result == 0 else {
-            return .unsupported(model: "unknown", reason: String(localized: "This app couldn't tell which Mac this is, so it can't install TunaOS on it. You can still write a USB installer."))
+            return .unsupported(model: "unknown", reason: String(localized: "This app couldn't tell which Mac this is, so it can't install a new system on it."))
         }
         let end = bytes.firstIndex(of: 0) ?? bytes.endIndex
         return classify(model: String(decoding: bytes[..<end], as: UTF8.self), in: models)
         #else
-        return .unsupported(model: "non-macOS", reason: String(localized: "This app can install TunaOS only on a Mac with Apple silicon."))
+        return .unsupported(model: "non-macOS", reason: String(localized: "This app can install a new system only on a Mac with Apple silicon."))
         #endif
+    }
+}
+
+private struct HardwareKey: EnvironmentKey {
+    static let defaultValue = HardwareGate.current()
+}
+
+extension EnvironmentValues {
+    /// The Mac that the app runs on, for the lists that say what it can do.
+    /// Screenshots set a listed model.
+    var hardware: HardwareGate.Status {
+        get { self[HardwareKey.self] }
+        set { self[HardwareKey.self] = newValue }
     }
 }

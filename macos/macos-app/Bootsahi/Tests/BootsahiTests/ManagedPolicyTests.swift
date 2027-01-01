@@ -164,12 +164,15 @@ final class ManagedPolicyTests: XCTestCase {
         let plain = InstallFlowViewModel()
         plain.loadCatalog(from: url)
         XCTAssertNil(plain.selectedEntry, "no policy: nothing is preselected")
+        XCTAssertEqual(flow.offeredEntries.first?.catalogId, "grouper-gnome", "the default is the first row")
+        XCTAssertEqual(flow.offeredEntries.count, 2)
     }
 
     // MARK: The mode chooser
 
     func testDisableMigrateTurnsOffTheInstallAndItsTextWinsOverTheHardwareGate() {
-        let app = AppModeModel(screen: .chooser, policy: ManagedPolicy(disableMigrate: true))
+        let app = AppModeModel(screen: .chooser, policy: ManagedPolicy(disableMigrate: true),
+                               macProfile: MoveWelcomeTests.generations[2].profile)
         let listed = HardwareGate.Status.supported(SupportedModel(
             model: "MacBookAir10,1", name: "MacBook Air (M1, 2020)",
             product: "J313AP", soc: "T8103", caution: "Read this."))
@@ -210,10 +213,10 @@ final class ManagedPolicyTests: XCTestCase {
     func testBothTurnedOffShowsOnlyTheTurnedOffScreen() throws {
         let writer = try makeWriter()
         let policy = ManagedPolicy(disableMigrate: true, disableWriteMedia: true)
-        for start: AppModeModel.Screen in [.welcome, .chooser, .install, .write] {
+        for start: AppModeModel.Screen in [.chooser, .installCheck, .install, .write] {
             let app = AppModeModel(screen: start, policy: policy)
             XCTAssertEqual(app.screen, .turnedOff, "\(start)")
-            app.continueFromWelcome()
+            app.openInstallCheck()
             app.open(link: link, writer: writer, install: InstallFlowViewModel(), installStep: .welcome)
             XCTAssertEqual(app.screen, .turnedOff, "\(start)")
             XCTAssertEqual(app.linkRefusal, ManagedPolicy.turnedOffText)

@@ -100,20 +100,44 @@
       }
     },
     "linux": {
-      "description": "Offered to bootc hosts through bootc-migrate. No gate field: `bootc-rebase scan` decides compatibility on the host before anything changes.",
+      "description": "Offered to bootc and package hosts through bootc-migrate. No gate field: `bootc-rebase scan` decides compatibility on the host before anything changes. `proven` only ranks and labels the system in the Linux app; it never decides whether the system is offered.",
       "type": "object",
       "additionalProperties": false,
       "required": ["imageRef"],
       "properties": {
-        "imageRef": { "$ref": "#/$defs/imageRef" }
+        "imageRef": { "$ref": "#/$defs/imageRef" },
+        "proven": {
+          "description": "Moves to this image that passed when run from the Linux app.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["host", "ref"],
+            "properties": {
+              "host": { "description": "The kind of computer the run moved.", "enum": ["bootc", "package"] },
+              "ref": { "description": "The URL of the run.", "type": "string", "format": "uri", "pattern": "^https://" }
+            }
+          }
+        }
       }
     },
     "entry": {
       "type": "object",
       "additionalProperties": false,
       "required": ["id", "name", "description", "desktop", "family", "backend", "platforms"],
+      "oneOf": [{ "required": ["listing"] }, { "required": ["noListing"] }],
       "properties": {
         "id": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+        "listing": {
+          "description": "The system's Bootables listing, as OWNER/ID. Each entry has this or noListing, and no two entries share one.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[a-z0-9][a-z0-9-]{1,62}(?![\\s\\S])"
+        },
+        "noListing": {
+          "description": "Why this entry has no Bootables listing, in one sentence.",
+          "type": "string",
+          "minLength": 1
+        },
         "name": { "type": "string", "minLength": 1 },
         "description": { "type": "string", "minLength": 1 },
         "emoji": { "type": "string" },

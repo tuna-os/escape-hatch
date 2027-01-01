@@ -29,6 +29,41 @@ builder_main
         self.assertEqual(result.stdout.strip(), '/usr/sbin:/usr/bin:/sbin:/bin')
         self.assertTrue(result.stderr.strip().endswith('/chroot'), result.stderr)
 
+    def test_cpu_report_names_the_missing_x86_64_v3_flags(self):
+        # An EL10 image stops in glibc on such a CPU (run 52904176467).
+        v3 = 'cx16 lahf_lm popcnt pni sse4_1 sse4_2 ssse3 avx avx2 bmi1 bmi2 f16c fma abm movbe xsave'
+        without = v3.replace('pni ', '').replace('avx2 ', '').replace('abm ', '')
+        for flags, missing in ((v3, 'none'), (without, 'pni,avx2,abm')):
+            with tempfile.NamedTemporaryFile('w') as cpuinfo:
+                cpuinfo.write(f'model name\t: Example CPU\nflags\t\t: fpu {flags}\n')
+                cpuinfo.flush()
+                result = self.run_helper(f'CPUINFO={cpuinfo.name}; report_cpu')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout,
+                             f'wootc-builder: cpu=Example CPU x86-64-v3-missing={missing}\n')
+        # Diagnostics only: an unreadable file never stops the preparation.
+        result = self.run_helper('CPUINFO=/nonexistent; report_cpu')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('x86-64-v3-missing=unknown', result.stdout)
+
+    def test_cpu_report_comes_before_the_first_stage(self):
+        # Stop at the first stage, so that no storage or network step runs.
+        with tempfile.NamedTemporaryFile('w') as cpuinfo:
+            cpuinfo.write('model name\t: Example CPU\nflags\t\t: fpu\n')
+            cpuinfo.flush()
+            result = self.run_helper(f'''
+mount() {{ :; }}; mkdir() {{ :; }}; modprobe() {{ :; }}; mdev() {{ :; }}; udevd() {{ :; }}; udevadm() {{ :; }}
+read_contract() {{ OPERATION=install ACCOUNT_MODE=image-default; }}
+stage() {{ echo "STAGE=$1"; trap - EXIT; exit 0; }}
+CPUINFO={cpuinfo.name} IPC=/dev/null
+builder_main
+''')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertEqual(len(lines), 2, result.stdout)
+        self.assertTrue(lines[0].startswith('wootc-builder: cpu=Example CPU x86-64-v3-missing='), lines[0])
+        self.assertEqual(lines[1], 'STAGE=storage')
+
     def test_pinned_image_and_ids(self):
         base = 'RUN_ID=run_123456 INSTALL_ID=install_123456; '
         result = self.run_helper(base + 'IMAGE=ghcr.io/example/os@sha256:' + 'a' * 64 + '; validate_contract')
@@ -120,29 +155,46 @@ mount() { echo MOUNTED; exit 92; }
             self.assertIn(reason, result.stdout)
             self.assertNotIn('MOUNTED', result.stdout)
 
-    def test_native_export_rejects_kernel_module_mismatch_before_overlay(self):
+    def native_export_closure(self, modules):
+        """Run the export's kernel check with these module trees, up to the first mount."""
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)
             deployment = root / 'deployment'
-            modules = deployment / 'usr/lib/modules/6.1'
-            modules.mkdir(parents=True)
-            (modules / 'vmlinuz').write_bytes(b'another kernel')
+            for version, content in modules.items():
+                tree = deployment / 'usr/lib/modules' / version
+                tree.mkdir(parents=True)
+                (tree / 'vmlinuz').write_bytes(content)
+            deployment.mkdir(exist_ok=True)
             (root / 'kernel').write_bytes(b'boot entry kernel')
-            (root / 'entry.conf').write_text('version 6.1\n')
+            # ostree writes a sort number here, not the kernel version.
+            (root / 'entry.conf').write_text('version 1\n')
             source = '. "' + str(ROOT / 'payload/builder/wootc-export.sh') + '"\n'
             script = source + f'''
 deployment="{deployment}"
 entry="{root / 'entry.conf'}"
 boot_root="{root}"
+export_root="{root / 'export'}"
 kernel=/kernel
-mount() {{ echo MOUNTED; exit 92; }}
+mount() {{ echo "MOUNTED kver=$kver"; exit 92; }}
 prepare_native_initramfs
 '''
-            result = self.run_helper(script)
-            self.assertEqual(result.returncode, 91, result.stderr)
-            self.assertIn('kernel and module tree differ', result.stdout)
+            return self.run_helper(script)
+
+    def test_native_export_takes_kernel_version_from_the_matching_module_tree(self):
+        result = self.native_export_closure({'6.0': b'another kernel', '6.1': b'boot entry kernel'})
+        self.assertEqual(result.returncode, 92, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.strip(), 'MOUNTED kver=6.1')
+
+    def test_native_export_rejects_kernel_without_one_module_tree_before_overlay(self):
+        for modules, reason in [
+                ({}, 'no matching module tree'),
+                ({'1': b'another kernel'}, 'no matching module tree'),
+                ({'6.0': b'boot entry kernel', '6.1': b'boot entry kernel'}, 'more than one module tree'),
+                ({'6 1': b'boot entry kernel'}, 'unsupported installed kernel version')]:
+            result = self.native_export_closure(modules)
+            self.assertEqual(result.returncode, 91, (modules, result.stderr))
+            self.assertIn(reason, result.stdout)
             self.assertNotIn('MOUNTED', result.stdout)
-            self.assertEqual((root / 'kernel').read_bytes(), b'boot entry kernel')
 
     def test_no_deployment_cannot_be_verified(self):
         with tempfile.TemporaryDirectory() as temporary:

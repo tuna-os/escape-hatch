@@ -201,8 +201,17 @@ ran, the module `dummy` loaded, the try was cleared, the menu went back to
 `set default=0` and Windows returned. The serial log does not have the two GRUB
 lines that the harness adds.
 
-Still open: Secure Boot on (not run), the native entries (not run) and the check
-on an NVIDIA PC (not run). Run 51674103839 passed only with the selected,
+After "Replace Windows" the native system can also have an own-kernel entry. It
+is off by default. A tester turns it on with the file
+`EFI/wootc/native-own-kernel` on the ESP
+([steps](../../docs/systemd-boot.md#the-own-kernel-entry-experimental)), with
+Secure Boot off. It can be selected and is not the default. It has unit tests
+only, and no VM run has booted it. A VM run is necessary before it can be on by
+default. This check cannot run it, because the knob does not work with
+`--replace-windows`.
+
+Still open: Secure Boot on (not run), the native own-kernel entry (not run) and
+the check on an NVIDIA PC (not run). Run 51674103839 passed only with the selected,
 non-default entry. The steps below describe the check of the default. The
 fallback has unit tests only (no VM run). The check
 does not look at the desktop of the own kernel, and the fallback does not either:

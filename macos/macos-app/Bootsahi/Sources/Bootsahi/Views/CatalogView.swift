@@ -1,173 +1,96 @@
+import MediaWriterCore
 import SwiftUI
 
+/// Pick a system: one row each, and a click opens the next step, as in the
+/// Linux app's "Choose a system".
 struct CatalogView: View {
+    @EnvironmentObject var app: AppModeModel
     @EnvironmentObject var flow: InstallFlowViewModel
-    @State private var showDetails = false
+    @Environment(\.listings) private var listings
 
     var body: some View {
-        /// Only offer entries that have passed the Asahi golden-manifest
-        /// harness (tuna-os/tunaOS#910). An unverified image may leave a Mac
-        /// unbootable after the recoveryOS blessing step — the single worst
-        /// outcome this project can produce (#41). An entry must also name a
-        /// signer the app trusts at compile time; the bootstrap agent refuses
-        /// any other at first boot, after the disk is repartitioned (#193).
-        /// The organization's AllowedImages policy narrows the list further.
-        let verified = flow.offeredEntries
-
-        return WizardPage(
-            symbol: "shippingbox",
-            title: "Choose what to install",
-            subtitle: "Every option passed a full install test on Apple Silicon Macs. You can switch to a different one later without reinstalling."
-        ) {
-            VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
-                if let notice = flow.linkNotice {
-                    Text(notice)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-                if !verified.isEmpty {
-                    list(verified)
-                    if let entry = flow.selectedEntry {
-                        details(for: entry)
+        // Only offer entries that have passed the Asahi golden-manifest
+        // harness (tuna-os/tunaOS#910). An unverified image may leave a Mac
+        // unbootable after the recoveryOS blessing step — the single worst
+        // outcome this project can produce (#41). An entry must also name a
+        // signer the app trusts at compile time; the bootstrap agent refuses
+        // any other at first boot, after the disk is repartitioned (#193).
+        // The organization's AllowedImages policy narrows the list further.
+        let offered = flow.offeredEntries
+        if offered.isEmpty {
+            StatusPage(windowTitle: Strings.movePageTitle, symbol: "shippingbox",
+                       title: Text(Strings.moveNoOffers), message: Text(emptyMessage), back: back) {
+                if app.writeChoice == .available {
+                    Button(Strings.modeWrite) {
+                        back()
+                        app.chooseWrite()
                     }
-                } else {
-                    emptyState
+                    .primaryAction()
                 }
-            }
-        } actions: {
-            Button("Continue") { flow.advanceToOptions() }
-                .primaryAction()
-                .disabled(flow.selectedEntry == nil)
-        }
-    }
-
-    private func list(_ entries: [CatalogEntry]) -> some View {
-        // A selectable List is the macOS idiom here: it brings keyboard
-        // navigation, the correct selection highlight in both appearances, and
-        // focus-ring behaviour that a stack of custom tappable rows would each
-        // have to reimplement, badly.
-        List(entries, selection: $flow.selectedEntry) { entry in
-            HStack(alignment: .top, spacing: Metrics.itemSpacing) {
-                Image(systemName: "cube.transparent")
-                    .font(.title2)
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(.tint)
-                    .frame(width: 26)
-                    .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    // Desktop first for TunaOS, the product name for any
-                    // other (catalog/README.md "Display names").
-                    HStack(spacing: 6) {
-                        Text(entry.title)
-                            .font(.headline)
-                        StreamBadge(stream: entry.stream)
-                        if flow.linkedEntry == entry {
-                            Text("From a link")
-                                .font(.caption2.weight(.medium))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.secondary.opacity(0.15), in: Capsule())
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    Text(entry.subtitle)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Text(entry.description)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let codeName = entry.codeNameDetail {
-                        Text(codeName)
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
-                    }
-                }
-            }
-            .padding(.vertical, 4)
-            .tag(entry as CatalogEntry?)
-        }
-        .listStyle(.inset)
-        .scrollContentBackground(.hidden)
-        .background(
-            RoundedRectangle(cornerRadius: Metrics.cornerRadius, style: .continuous)
-                .fill(Color(nsColor: .textBackgroundColor)))
-        .overlay(
-            RoundedRectangle(cornerRadius: Metrics.cornerRadius, style: .continuous)
-                .strokeBorder(Color(nsColor: .separatorColor)))
-    }
-
-    /// The image reference is what actually gets installed, and it is what a
-    /// user pastes into a bug report. It means nothing to someone choosing a
-    /// desktop, so it sits one click away, in the font that signals "copy this
-    /// verbatim".
-    private func details(for entry: CatalogEntry) -> some View {
-        DisclosureGroup("Details", isExpanded: $showDetails) {
-            LabeledContent("Image") {
-                Text(flow.effectiveImgref(for: entry))
-                    .font(.caption.monospaced())
-                    .textSelection(.enabled)
-            }
-            .padding(.top, 4)
-        }
-        .font(.callout)
-    }
-
-    @ViewBuilder
-    private var emptyState: some View {
-        // Empty while verified images exist: the organization's policy removed them all.
-        let filteredByPolicy = (flow.catalog?.entries ?? []).contains { $0.isOfferable }
-        let message = filteredByPolicy
-            ? ManagedPolicy.noAllowedImages
-            : String(localized: "No tested systems are available right now. This app offers a system only after it passes a full install test on Apple Silicon Macs. An untested system can stop your Mac from starting up.")
-        if #available(macOS 14.0, *) {
-            ContentUnavailableView {
-                Label("No systems available", systemImage: "shippingbox")
-            } description: {
-                Text(message)
             }
         } else {
-            VStack(spacing: Metrics.rowSpacing) {
-                Image(systemName: "shippingbox")
-                    .font(.system(size: 32))
-                    .accessibilityHidden(true)
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(.secondary)
-                Text("No systems available").font(.headline)
-                Text(message)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+            WizardPage(windowTitle: Strings.movePageTitle, title: Text(Strings.moveChooseTitle),
+                       subtitle: Text(Strings.moveChooseDescription), back: back) {
+                VStack(alignment: .leading, spacing: Metrics.groupSpacing) {
+                    if let notice = flow.linkNotice {
+                        Label(notice, systemImage: "info.circle")
+                            .foregroundStyle(.secondary)
+                    }
+                    if let linked = flow.linkedEntry, offered.contains(linked) {
+                        group([linked], title: Strings.moveLinkedGroup)
+                        let others = offered.filter { $0 != linked }
+                        if !others.isEmpty { group(others, title: Strings.moveOthersGroup) }
+                    } else {
+                        group(offered, title: Strings.forThisMac)
+                    }
+                    if app.writeChoice == .available { otherComputer }
+                }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
-}
 
-/// Release stream, as a quiet capsule rather than parenthesised text.
-///
-/// It then reads as metadata instead of as part of the name, and colour carries
-/// the one thing that matters at a glance: whether this build is meant to be
-/// stable.
-private struct StreamBadge: View {
-    let stream: String
+    private func back() { app.leaveInstall(flow: flow) }
 
-    var body: some View {
-        Text(stream)
-            .font(.caption2.weight(.medium))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(tint.opacity(0.15), in: Capsule())
-            .foregroundStyle(tint)
-            .accessibilityLabel(Text("\(stream) release"))
+    /// The way to the systems that this Mac cannot run.
+    private var otherComputer: some View {
+        RowGroup(title: Text(Strings.forOtherComputer)) {
+            NavigationRow(title: Text(Strings.otherComputerRow), lines: [Strings.otherComputerRowSubtitle],
+                          action: {
+                              back()
+                              app.chooseWrite()
+                          }) { RowIcon(symbol: "externaldrive") }
+        }
     }
 
-    private var tint: Color {
-        switch stream.lowercased() {
-        case "stable": return .green
-        case "testing", "beta": return .orange
-        default: return .secondary
+    private func group(_ entries: [CatalogEntry], title: String?) -> some View {
+        RowGroup(title: title.map { Text($0) }) {
+            ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                if index > 0 { Divider() }
+                NavigationRow(title: Text(flow.title(for: entry)),
+                              lines: [entry.subtitle, entry.description, entry.codeNameDetail ?? ""],
+                              action: { pick(entry) }) {
+                    SystemLogo(name: flow.logoName(for: entry), listing: flow.listing(for: entry, in: listings))
+                } badge: {
+                    if flow.linkedEntry == entry { Tag(text: Text("From a link")) }
+                    if flow.isPreview(entry) { Tag(text: Text(Strings.experimental), tint: .orange) }
+                    // Stable needs no word; anything else is worth knowing.
+                    if entry.stream.lowercased() != "stable" {
+                        Tag(text: Text(entry.stream.capitalized), tint: .orange)
+                    }
+                }
+            }
         }
+    }
+
+    private func pick(_ entry: CatalogEntry) {
+        flow.selectedEntry = entry
+        flow.advanceToOptions()
+    }
+
+    private var emptyMessage: String {
+        // Empty while verified images exist: the organization's policy removed them all.
+        (flow.catalog?.entries ?? []).contains { $0.isOfferable }
+            ? ManagedPolicy.noAllowedImages
+            : String(localized: "No tested systems are available right now. This app offers a system only after it passes a full install test on Apple Silicon Macs. An untested system can stop your Mac from starting up.")
     }
 }

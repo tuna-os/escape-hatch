@@ -10,11 +10,14 @@ finish-args:
   - --socket=wayland
   - --socket=fallback-x11
   - --device=dri
+  # /dev/kvm, for the "Try first" VM and its preflight (kvm.py,
+  # docs/adr/0004-linux-try-vm.md).
+  - --device=kvm
   # Downloading the system image to build the ISO.
   - --share=network
   # Listing USB sticks, unmounting them and opening them for writing
   # (Block.OpenDevice behind a polkit prompt). No --device=all: the app
-  # never opens /dev itself.
+  # never opens a disk in /dev itself.
   - --system-talk-name=org.freedesktop.UDisks2
   # Read-only: the stick list and the erase prompt name the top-level files
   # and folders on a mounted stick ("KINGSTON — contains Photos 2019"), so
@@ -26,7 +29,7 @@ finish-args:
   # Default folder for "Save the installer as a file…"; other folders go
   # through the file chooser portal.
   - --filesystem=xdg-download
-  # "Move this computer to TunaOS": host commands (bootc status, pkexec
+  # "Move this computer to a new system": host commands (bootc status, pkexec
   # bootc-rebase, systemctl reboot) run outside the sandbox through
   # flatpak-spawn --host.
   - --talk-name=org.freedesktop.Flatpak
@@ -65,9 +68,19 @@ modules:
       - type: dir
         path: ../iso-builder/safedrives
         dest: iso-builder/safedrives
+      # The same for the Move catalog that the helper embeds (../catalog).
+      - type: file
+        path: ../catalog/go.mod
+        dest: catalog
+      - type: file
+        path: ../catalog/embed.go
+        dest: catalog
+      - type: file
+        path: ../catalog/catalog.json
+        dest: catalog
 
   # bootc-rebase (bootc-migrate/ in this repository) for "Move this computer
-  # to TunaOS". It runs on the host (flatpak-spawn --host pkexec <app-path>/
+  # to a new system". It runs on the host (flatpak-spawn --host pkexec <app-path>/
   # libexec/bootc-rebase), not on this runtime, so it is a static musl binary
   # with vendored OpenSSL, as the bootc-migrate musl release is. It is built
   # from the in-repo tree, so the app ships the bootc-rebase of its own

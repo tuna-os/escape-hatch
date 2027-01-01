@@ -44,7 +44,7 @@ The Bluefin sources are `ghcr.io/ublue-os/bluefin:stable` (Fedora 45) and `:lts`
 | bluefin LTS → dakota (xfs+LVM+LUKS, split /var) | worst-case storage stack | active |
 | bluefin LTS → dakota (xfs+LUKS, `bootloader-trial`) | GRUB2 source → systemd-boot one-boot trial, OVMF `BootOrder` swap, kernel-install ESP resync, guarded promotion and undo | added for #382; pending first green run |
 | ublue-os bluefin stable → dakota (`anaconda-btrfs`) | the layout the Bluefin ISO installs (#167 B2): ESP + ext4 `/boot` 2 GiB + btrfs with the subvolumes `root`, `home` and `var`, and an Anaconda fstab. Homes stay on the `home` subvolume and `/var` on the `var` subvolume after the migration | active, gating |
-| `lived_in: true` on the two Anaconda cells (`tests/lived-in.sh`) | a lived-in Bluefin (#167 D3-D12): an rpm-ostree layered package that the preflight snapshot must name as not carried over, an administrator with UID 1000 and a second one with UID 1500, rootless podman and distrobox containers, Wi-Fi and WireGuard profiles, hostname, time zone, locale and keymap, a `chrony.conf` edit, dconf settings and a user extension, a CUPS printer, a fingerprint enrolment (the stored file only: the VM has no reader), the SSH host keys and Homebrew. The seed writes its expectations to the host, and the check after the migration reads them from there | active, gating |
+| `lived_in: true` on the two Anaconda cells (`tests/lived-in.sh`) | a lived-in Bluefin (#167 D3-D12): an rpm-ostree layered package that the preflight snapshot must name as not carried over, an administrator with UID 1000 and a second one with UID 1500 (after the move it types its password into `su`, and a wrong password must be refused), rootless podman and distrobox containers, Wi-Fi and WireGuard profiles, hostname, time zone, locale and keymap, a `chrony.conf` edit, dconf settings and a user extension, a CUPS printer, a fingerprint enrolment (the stored file only: the VM has no reader), the SSH host keys and Homebrew. The seed writes its expectations to the host, and the check after the migration reads them from there | active, gating |
 | ublue-os bluefin stable → dakota (`anaconda-btrfs-home`) | Anaconda custom partitioning with `/home` on its own ext4 partition (#167 B6): homes stay on that partition and `/var` on the var subvolume after the migration | active, gating |
 | ublue-os bluefin stable → dakota (`anaconda-btrfs+crypt`) | the same layout in LUKS2 with `rd.luks.uuid` and a crypttab line, as the ISO's "encrypt my data" makes it (#167 B3) | active, gating |
 | ublue-os bluefin stable → dakota (`anaconda-btrfs+crypt`, `E2E_TPM_UNLOCK=1`) | B3, plus a TPM2 key slot bound to PCR 7 as `ujust setup-luks-tpm-unlock` enrolls it. The source and the migrated system must unlock with no passphrase prompt (#167 B4) | active, gating |
@@ -107,9 +107,9 @@ and precedence for the target vendor's `/etc` files. Then it selects the
 generated `Previous system` entry, verifies the old distribution and data,
 and returns to the target.
 The package route (#373–#379) has landed, and the three cells are still
-non-gating. On `main`, the Fedora Cloud and Ubuntu Cloud cells are green and the
-Fedora Workstation cell is red (run 52616253091, 2026-12-29). Making the Fedora
-Cloud cell a required gate is still to do.
+non-gating. Each has a green `main` run: the Fedora Cloud and Ubuntu Cloud cells
+in 52616253091 (2026-12-29), and the Fedora Workstation cell in 52846261707
+(2026-12-30). Making the Fedora Cloud cell a required gate is still to do.
 
 ### Cross-base OstreeDeploy coverage — active, gating
 
@@ -203,6 +203,28 @@ Each cell sets `de_from` to the base desktop. The harness will write one config
 file and asserts that `--de-migrate` stashes it. After reboot, it restores
 the file and checks the target display manager.
 
+Status on `main`, from the 17 E2E runs from 50270146255 (2026-12-18) to
+52616253091 (2026-12-29). A nightly runs half of the cells, and a cancelled run
+can still hold finished cells. A cell that both passed and failed is **RED**, by
+the flaky rule of [support-matrix.md](support-matrix.md#maintenance).
+
+| Cell | Status | Runs |
+|---|---|---|
+| GNOME → niri | **RED** | failed in all 11 runs that ran it, the latest 52616253091 |
+| niri → COSMIC | **PROVEN** (non-gating) | passed in all 11 runs that ran it, the latest 52616253091 |
+| COSMIC → XFCE | **PROVEN** (non-gating) | passed in all 11 runs that ran it, the latest 52616253091 |
+| XFCE → GNOME | **RED** (flaky) | failed in 51069946214, 51136437728, 52567133627 and 52616253091; passed in 7 others, among them 52440730114 |
+
+Run 52799582120 on `main` gave the same health check for both red cells. Neither
+cause is classified.
+
+- GNOME → niri: `Would relabel /etc/systemd/system/uupd.timer from system_u:object_r:etc_t:s0 to system_u:object_r:systemd_unit_file_t:s0`,
+  and the same for `fwupd-refresh.timer`. The harness makes both masks.
+- XFCE → GNOME: `Would relabel /etc/foomatic/hashes.d/hashes.new from system_u:object_r:etc_runtime_t:s0 to system_u:object_r:etc_t:s0`.
+
+The harness now prints the label of each mask when it makes it, and the label
+and write time of up to five new mislabeled `/etc` paths.
+
 ### Post-reboot health check (every mode)
 
 The per-mode assertions verify that user data survived. They do not prove that
@@ -289,17 +311,22 @@ Planned items per milestone:
 Design rules: create new cells for new capabilities.
 Use `E2E_MODE` flags in the shared harness. Run cells locally with `just e2e*`.
 
-Phase 2 refuses an image that no trusted signer signed. These targets always
-take the strict check:
+Every route refuses an image that no trusted signer signed. These targets
+always take the strict check:
 
-- all images in `ghcr.io/tuna-os/`
-- `ghcr.io/projectbluefin/dakota` and `ghcr.io/projectbluefin/dakota-nvidia`,
-  with a tag or a digest.
+- all images in `ghcr.io/tuna-os/` and `ghcr.io/ublue-os/`
+- `ghcr.io/projectbluefin/dakota` and `ghcr.io/projectbluefin/dakota-nvidia`
+- `arch-bootc`, `debian-bootc` and `opensuse-bootc` of `ghcr.io/bootcrew/`
 
 For every other target, `tests/run-e2e.sh` sets
 `BOOTC_MIGRATE_ALLOW_UNSIGNED=1` in the VM. You do not have to export it.
-If the check refuses a Dakota image, it also refuses that image for users. Do
-not add the opt-out to make the cell pass.
+If the check refuses an image of the list above, it also refuses that image
+for users. Do not add the opt-out to make the cell pass.
+
+Before the real move, each cell also asks its route for an unsigned image and
+for an image of another signer, without the opt-out. Both must be refused for
+their signature, and the boot state must stay the same. After the move, the
+new system must follow the tag of the target.
 
 ## TUI testing (three layers)
 
@@ -424,6 +451,84 @@ The floor prevents unintended drops in test coverage. Run `just coverage` locall
 E2E workflows write failure summaries to `$GITHUB_STEP_SUMMARY`.
 The summary contains the last phase banner, failed assertions, and log tails.
 
+### E2E run 53013169552 of `utah -> utah` (#1115)
+
+A single-cell run on `main` with #1116: `utah -> utah`, `btrfs+crypt`,
+`composefs-migrate`. It failed: SSH did not answer for 1082s after the
+migration reboot.
+
+The initrd rebuild passed. The log has
+`[phase5] LVM/DM/crypt + loopback store initrd rebuilt and staged at /var/tmp/bootc-boot-files-8smv4B/initrd.`,
+then `systemd-boot installed from target image` and
+`=== MIGRATION COMPLETED ===`, and no `No space left on device`. In `qemu.log`,
+systemd-boot started that entry, the passphrase query finished
+(`Password query on /dev/ttyS0 finished successfully.`) and the initrd reached
+`Switching root.`
+
+The boot then stopped in the new system. SELinux loaded as enforcing, PID 1
+stayed in `kernel_t` (`avc:  denied  { relabelto } for  pid=1 comm="systemd" ... scontext=system_u:system_r:kernel_t:s0`),
+and systemd ended with `Failed to allocate manager object: Permission denied`.
+
+Cause (inference from the code, not from the log): the native composefs store
+built the image with no `security.selinux` labels. It now labels the image with
+the SELinux policy of the target. **The boot fix is unproven until the cell runs
+with KVM on `main`.** The legacy `bootc internals cfs` store path is not
+changed. The cell stays `allow_failure`.
+
+### E2E run 52942484813 of 2026-12-31 (#912)
+
+Run 52942484813 on `main` (head c3d0e7dc) passed, and 9 non-gating cells
+failed. The causes below come from the logs of those 9 cells. "Inference" marks
+what the log does not show directly. **A fix marked unproven stays unproven
+until the cell runs with KVM on `main`.** Each cell stays `allow_failure`.
+
+| Cell | Kind | Cause | Log line | State |
+|---|---|---|---|---|
+| `dakota -> fedora-bootc (OstreeInstall)` | harness fault (inference) | The boot transaction check read `BootNext` with a seeking `od -j4`, which returned nothing. The tool had armed the entry. The log does not show why the read was empty | `[boot-txn] committed: BootNext=Boot0007`, then `FAIL: BootNext=, target=0007` | fix, unproven: the check reads the whole variable |
+| `dakota -> utah (OstreeInstall)` | harness fault (inference) | As above | The same two lines | fix, unproven |
+| `dakota -> fedora-bootc boot transaction resume before BootNext` | harness fault (inference) | As above | The same two lines, the first from the resumed run | fix, unproven |
+| `bluefin -> Debian (composefs)` | product bug | The tool needs `curl` to reach the registry, and the Debian target has none. So a second run on the migrated system fails | ``could not execute `curl` to probe https://ghcr.io/v2/ (is curl installed in this image?)`` | proven: the tool has its own HTTP client and needs no `curl` (#1114). The cell passed in E2E run 53039793913 on `main` (`bootc-migrate-e2e-single.yml`, composefs-migrate, btrfs), with the dry run on the migrated system |
+| `bluefin -> Ubuntu (composefs)` | not classified | `/etc/resolv.conf` is an empty regular file, while `systemd-resolved` runs and writes its files in `/run`. So programs ask `[::1]:53`. The log does not show if the file came from the source or the target. The CA store directory `/etc/ssl/certs` is there | `-rw-r--r--+ 1 root root 0 Dec 31 12:32 /etc/resolv.conf` | not fixed. A failed upgrade check now also prints the other copies of the file and the `tmpfiles.d` rules |
+| `tunaOS albacore xfce -> gnome` | image fault (inference) | `foomaticrip-upgrade.service` of the target ran when the file was written, 8 s after the boot. The file got `etc_runtime_t`, and the policy wants `etc_t` | `written: ... etc_runtime_t:s0 0 2026-12-31 13:05:05.323 ... /etc/foomatic/hashes.d/hashes.new`, `13:05:05.301747 ... Starting foomaticrip-upgrade.service` | not fixed, not allowed |
+| `tunaOS marlin gnome -> utah (ImageSwap)` | not classified | The pull of the image config ended early. A network or registry fault is an inference. The disk space and journal did not print, because `set -e` with `pipefail` ended the harness first (a harness fault) | `Failed to pull config Descriptor ...: unexpected EOF reading tar entry` | pull not fixed. Diagnostics fix, unproven: they print on the next failed swap |
+| `utah -> utah (btrfs on LUKS)` | product bug | The initrd rebuild writes a second initrd, and the 512 MiB ESP has no room for it | `initrd.tmp': No space left on device`, `... 230 MiB; the initrd was 256 MiB before the rebuild` | fix, unproven: the initrd is rebuilt in `/var/tmp`, and only the finished file goes to the ESP. Too little room is refused before the ESP changes (#1115) |
+| `dakota -> utah (ImageSwap)` | product bug (SELinux denials), image fault (inference, `/etc` label) | Services read `/var` while it was still unlabeled. `foomaticrip-upgrade.service` ran when the mislabeled file was written | `avc:  denied  { getattr } for  pid=711 comm="systemd-modules" path="/var" ... tcontext=system_u:object_r:unlabeled_t:s0`, `written: ... 13:14:30.581 ... hashes.foomatic-opt-update` | not fixed, not allowed |
+
+These earlier fixes now have one green run: Tumbleweed (ostree re-base and
+composefs), `albacore gnome -> niri`, the ESP wipe recovery, `marlin -> utah
+(OstreeInstall)` and `utah -> ohio`. This is an inference from their absence
+among the 9 failed cells. The job list of the run was not read for this record.
+Nothing changed for the host name fault of `utah -> ohio`, so one green run does
+not show that it is fixed. No cell is promoted.
+
+### E2E run of 2026-12-31 (#912)
+
+Run 52891277110 on `main` (head 06a61fb2, dispatch) passed, and 12 non-gating
+cells failed. The causes below come from the logs of those 12 cells. "Inference"
+marks what the log does not show directly. **Each fix is unproven until the cell
+runs with KVM on `main`.** Each cell stays `allow_failure`.
+
+| Cell | Kind | Cause | Log line | State |
+|---|---|---|---|---|
+| `bluefin -> openSUSE Tumbleweed (ostree re-base)` | product bug (inference) | The target's `/etc/ssl` links into `/var/lib/ca-certificates`. The move carries the source's `/var`, so the CA store is missing. That `ca-certificates-setup.service` of openSUSE did not run is also an inference | `pinging container registry ghcr.io: Get "https://ghcr.io/v2/": tls: failed to verify certificate: x509: certificate signed by unknown authority` | fix, unproven: `bootc-migrate-ca-store.service` builds the store |
+| `bluefin -> openSUSE Tumbleweed (composefs)` | product bug (inference) | As above | The same `x509` line. Also `skipped 3 path(s) under ssl/certs: a symlink in the target's /etc, not a directory` | fix, unproven |
+| `bluefin -> Debian (composefs)` | not classified | The health check and the upgrade check passed. The log stops in the dry run on the composefs host. The harness lost its output and its `FAIL` line inside `$( )`, which is a harness fault, but the reason the dry run failed is missing | `=== Verifying composefs is accepted as a migration source ===`, then `Terminating QEMU (PID: 30817)...` | output fix, unproven: the next run prints the dry run. Cause not fixed |
+| `bluefin -> Ubuntu (composefs)` | not classified | The new system has no working resolver. The log does not show `/etc/resolv.conf` or the state of `systemd-resolved` on the target | `dial tcp: lookup ghcr.io on [::1]:53: read udp [::1]:50785->[::1]:53: read: connection refused` | not fixed. A failed upgrade check now prints the resolver and the CA store |
+| `dakota -> fedora-bootc boot transaction recovery after ESP wipe` | harness fault | The harness enables `sshd.service` on the base, beside its own `e2e-sshd.socket` on port 22. The recovered source boots both | `sshd[910]: error: Bind to port 22 on 0.0.0.0 failed: Address already in use.` | fix, unproven: the cell masks `sshd.service` and `sshd.socket` on the source |
+| `tunaOS albacore gnome -> niri` | harness fault | The timer masks that the harness makes had `etc_t` on the source, before the move | `lrwxrwxrwx. 1 root root system_u:object_r:etc_t:s0 9 Dec 31 06:46 /etc/systemd/system/uupd.timer -> /dev/null` | fix, unproven: the harness runs `restorecon` on the masks |
+| `tunaOS albacore xfce -> gnome` | image fault (inference) | A target process wrote the file 8 s after the boot, with a label that the policy does not give it. The writer is not in the log | `booted at: 2026-12-31 07:03:30`, `written: ... etc_runtime_t:s0 0 2026-12-31 07:03:38 ... /etc/foomatic/hashes.d/hashes.new` | not fixed, not allowed. The health check now prints the foomatic units and journal |
+| `tunaOS marlin gnome -> utah (ImageSwap)` | not classified | The pull of the image config ended early. A network or registry fault is an inference | `Failed to pull config Descriptor ...: unexpected EOF reading tar entry` | not fixed. A failed swap now prints disk space and the journal |
+| `tunaOS marlin gnome -> utah (OstreeInstall)` | harness fault | The check ran `efibootmgr` on the Arch source, which has none. The tool armed the entry | `bash: line 7: efibootmgr: command not found`, `[boot-txn] committed: BootNext=Boot0007` | fix, unproven: the check reads the EFI variables |
+| `utah -> utah (btrfs on LUKS)` | product bug | The initrd rebuild writes a second initrd, and the 512 MiB ESP has no room for it | `initrd.tmp': No space left on device`, `... 230 MiB; the initrd was 256 MiB before the rebuild` | not fixed: it needs a design change |
+| `dakota -> utah (ImageSwap)`, SELinux denials | product bug | Services read `/var` before the first-boot relabel ended | `avc:  denied  { getattr } for  pid=713 comm="systemd-modules" path="/var" ... tcontext=system_u:object_r:unlabeled_t:s0` | not fixed |
+| `dakota -> utah (ImageSwap)`, `/etc` label | image fault (inference) | A file written after the boot, as in `xfce -> gnome`. The writer is not in the log | `written: ... etc_runtime_t:s0 0 2026-12-31 07:09:22 ... /etc/foomatic/hashes.d/hashes.foomatic-opt-update` | not fixed, not allowed. New diagnostics as above |
+| `utah -> ohio (btrfs on LUKS)` | harness fault (inference) | The guest took a host name from the network of the runner, and the branding check of the target wants `ohio`. The log does not show where the name came from | `FAIL: [hostname] hostname 'ip-10-0-2-15.ec2.internal', want 'ohio'` | not fixed. A failed unit now prints the host name sources |
+
+These formerly failing cells did not fail in this run: `dakota -> fedora-bootc
+(OstreeInstall)`, `dakota -> utah (OstreeInstall)` and `dakota -> fedora-bootc
+boot transaction resume before BootNext`. One or two green runs do not promote a
+cell.
+
 ### E2E runs of 2026-12-28 and 2026-12-29 (#899)
 
 All three runs were on `main`. The symptoms below come from the job annotations,
@@ -442,29 +547,82 @@ The scheduled run takes only an alternate-night half of the matrix: 23 jobs with
 `plan`, against 46 in a dispatch. A cell that is absent from 52368262120 may not
 have run there.
 
+The runs [52891277110](#e2e-run-of-2026-12-31-912) and
+[52942484813](#e2e-run-52942484813-of-2026-12-31-912) replace the causes and fix
+states below for the cells that they list. The later run wins.
+
 | Cell | Failed in | Gating | Symptom | Kind and cause |
 |---|---|---|---|---|
 | `bluefin -> dakota, then a second run changes nothing (#167 E4)` | 52440730114 | yes | The second run passed. The next SSH command ran out of its 2 s `ConnectTimeout` | harness flake, fixed in #902 |
 | `bluefin on a full disk refuses (#167 B7)` | 52412698486, 52440730114 | no | `the refused migration changed the boot state (diff above)` | 52440730114: harness flake, only the `grubenv` hash differed, fixed in #902. The writer of `grubenv` is unproven. 52412698486: same annotation, cause not read |
 | `bluefin LTS -> dakota (LUKS + systemd-boot + composefs)` | 52368262120 (cancelled, job 161977578169, 19:25:41 to 20:55:58) | yes | In `Run E2E test suite`: `The job has exceeded the maximum execution time of 1h30m0s` | runner/timeout. Why it was slow is unproven |
-| `bluefin -> openSUSE Tumbleweed (cross-family ostree re-base, OstreeDeploy)` | all three | no | `FAIL: bootc-rebase exited nonzero` | not classified |
-| `dakota -> fedora-bootc (composefs -> ostree, OstreeInstall)` | all three | no | `FAIL: bootc-rebase commit (dry run) exited 1` | cause unproven, see below (#912) |
-| `dakota -> fedora-bootc boot transaction recovery after ESP wipe` | 52412698486, 52440730114 | no | `FAIL: restart did not report an observed rollback` | not classified |
-| `dakota -> fedora-bootc boot transaction resume before BootNext` | all three | no | `FAIL: prepared transaction did not resume` | not classified |
-| `dakota -> utah (composefs -> ostree, OstreeInstall)` | 52412698486, 52440730114 | no | `FAIL: bootc-rebase commit (dry run) exited 1` | cause unproven, see below (#912) |
-| `dakota -> utah (composefs -> composefs, ImageSwap)` | all three | no | Health check: 1 mislabeled path under `/etc` or `/var/home`, and `SELinux denied access to unlabeled files (a migrated tree was not labelled)` | not classified |
-| `tunaOS albacore gnome -> niri (OstreeDeploy, --de-migrate)` | all three | no | Health check: `2 path(s) under /etc or /var/home are mislabeled for the target's policy and were not on the base` | not classified |
+| `bluefin -> openSUSE Tumbleweed (cross-family ostree re-base, OstreeDeploy)` | all three, 52799582120 | no | `FAIL: bootc-rebase exited nonzero` | product bug: the cross-family reports were written into the finalized deployment root. Run 52799582120: `Error: failed to write /ostree/deploy/default/deploy/8991efd6...0/bootc-migrate-remap-report.json`, caused by `Operation not permitted (os error 1)`. Fix unproven, see below (#912) |
+| `dakota -> fedora-bootc (composefs -> ostree, OstreeInstall)` | all three | no | `FAIL: bootc-rebase commit (dry run) exited 1` | product bug: the commit refused on a file written after the `/var` copy. Fixed: the cell passed in run 52740080585, see below (#912) |
+| `dakota -> fedora-bootc boot transaction recovery after ESP wipe` | 52412698486, 52440730114, 52799582120 | no | `FAIL: recovered boot did not return to composefs` (52799582120) | harness fault: the check looked for `composefs=` only. The base boots with `rw composefs.digest=v1-sha512-12:9d789549...`. The earlier product bug, the journal write under a read-only `/sysroot`, is fixed: run 52799582120 printed `OK: rollback journal, ESP hashes, and fallback BootOrder are observed.` Harness fix unproven (#912) |
+| `dakota -> fedora-bootc boot transaction resume before BootNext` | all three | no | `FAIL: prepared transaction did not resume` | product bug: the same read-only mirror write. Run 52740080585: `Error: writing /sysroot/ostree/deploy/default/var/lib/bootc-rebase/boot-transaction.json`, caused by `Read-only file system (os error 30)`. Fixed: the cell passed in run 52799582120 (#912) |
+| `dakota -> utah (composefs -> ostree, OstreeInstall)` | 52412698486, 52440730114 | no | `FAIL: bootc-rebase commit (dry run) exited 1` | product bug: the commit refused on a file written after the `/var` copy. Fixed: the cell passed in run 52740080585, see below (#912) |
+| `dakota -> utah (composefs -> composefs, ImageSwap)` | all three, 52799582120 | no | Health check: SELinux denials on unlabeled files, and 1 new mislabeled path under `/etc` | two findings. Product bug: services read `/var` before the first-boot relabel ended. Run 52799582120: `[    5.966189] ... avc:  denied  { getattr } for  pid=710 comm="systemd-modules" path="/var"`, and the unit `bootc-migrate-cross-family-firstboot` reported success at `[   25.047520]`. Not classified: `Would relabel /etc/foomatic/hashes.d/hashes.foomatic-opt-update from system_u:object_r:etc_runtime_t:s0 to system_u:object_r:etc_t:s0`. The log does not show the writer (#912) |
+| `tunaOS albacore gnome -> niri (OstreeDeploy, --de-migrate)` | all three, 52799582120 | no | Health check: `2 path(s) under /etc or /var/home are mislabeled for the target's policy and were not on the base` | not classified. Both paths are timer masks that the harness makes. Run 52799582120: `Would relabel /etc/systemd/system/uupd.timer from system_u:object_r:etc_t:s0 to system_u:object_r:systemd_unit_file_t:s0`, and the same for `fwupd-refresh.timer`. The log does not show if the mask had that label on the source or got it in the move (#912) |
+| `tunaOS albacore xfce -> gnome (OstreeDeploy, --de-migrate)` | 52799582120, and see [tunaOS desktop ring](#tunaos-desktop-ring) | no | Health check: 1 new mislabeled path under `/etc` | not classified. Run 52799582120: `Would relabel /etc/foomatic/hashes.d/hashes.new from system_u:object_r:etc_runtime_t:s0 to system_u:object_r:etc_t:s0`. The log does not show what wrote the file or when (#912) |
 | `tunaOS marlin gnome -> utah (cross-family composefs -> ostree, OstreeInstall)` | all three | no | `FAIL: BootNext=, target=0007` | not classified |
 | `tunaOS marlin gnome -> utah (cross-family composefs, ImageSwap)` | 52412698486, 52440730114 | no | Exit 1. Last phase banner: `image-swap: running bootc-rebase --target-backend composefs --accept-cross-base` | not classified |
-| `utah -> utah (ostree -> composefs, btrfs on LUKS)` | 52412698486, 52440730114 | no | `failed to rebuild the composefs initrd ... dracut failed (exit status: 1): cp: error writing '/run/bootc-migrate/esp-migration/EFI/Linux/bootc_composefs-...` (cut off before the errno) | not classified |
-| `Fedora Workstation -> Bluefin (package install)` | 52368262120, 52440730114. Cancelled in 52412698486 | no | Health check: `first-boot verify probe reported: FINDINGS 20`, and about 6,190 mislabeled paths | not classified. The cancellation is the concurrency effect above |
+| `utah -> utah (ostree -> composefs, btrfs on LUKS)` | 52412698486, 52440730114, 52799582120 | no | `failed to rebuild the composefs initrd ... dracut failed` | product bug: the rebuild writes a second initrd on the ESP, and the 512 MiB ESP has no room for it. Run 52799582120: `initrd.tmp': No space left on device`, then `... 230 MiB; the initrd was 256 MiB before the rebuild.` Not fixed (#912) |
+| `Fedora Workstation -> Bluefin (package install)` | 52368262120, 52440730114. Cancelled in 52412698486 | no | Health check: `first-boot verify probe reported: FINDINGS 20`, and about 6,190 mislabeled paths | image behaviour: `brew-setup.service` unpacks Homebrew after the move and sets no labels. The cell now allows `/var/home/linuxbrew`. The cell passed in run 52846261707, see below (#972). The cancellation is the concurrency effect above |
 | `utah -> ohio (ostree -> composefs, btrfs on LUKS)` | none. Cancelled in 52412698486 | no | Cancelled by the 03:24 dispatch | concurrency |
 
-The two `OstreeInstall` cells from `dakota` fail with the same dry-run message.
-Their cause is unproven (#912): the annotation gives only the exit code, and the
-job logs have not been read. They may share a cause; this is unproven too. The
-harness now also puts the error, each failed check and the first missing `/var`
-paths in `FAIL:` lines, so the annotations of the next run show them. A cell that is "not classified" can be
+The two `OstreeInstall` cells from `dakota` share a cause (#912). It was read
+from the job logs of run 52678696683 on `main`. In both, the migration, the
+reboot and the health check passed, and the commit dry run then refused:
+
+    FAIL: commit dry run, missing from /var: lib/alsa/asound.state
+
+It was the only missing path that blocked. The `/var` copy reported one skipped
+file, a socket. So the file was probably written on the composefs side after the
+copy, by `alsactl store` when `alsa-state` or `alsa-restore` stopped before the
+reboot. The logs do not show the writer or the time of the write. The commit now
+allows that one path to be missing. Both cells passed in run 52740080585 on
+`main` (dispatch, 2026-12-30). One green run does not promote them, so both stay
+`allow_failure`.
+
+The two boot transaction cells also share a cause (#912). It was read from the
+job logs of run 52740080585. In both, the fault stopped the first run as
+intended, and the restart classified the journal correctly (`needs-repair` and
+`resumable`). It then failed to write the journal mirror in the new stateroot.
+The restart path runs before the install path makes `/sysroot` writable, and
+`/sysroot` is read-only on a composefs host. The journal write now makes it
+writable itself.
+
+It is an inference that the #899 runs failed for this reason: they printed the
+same assertions, but their logs were not read.
+
+In run 52799582120 on `main`, the resume-before-BootNext cell passed. The ESP
+wipe cell passed the journal checks and the reboot, and then failed in the
+harness. The check for the recovered boot now accepts both composefs kernel
+arguments, as the other checks do. The health check after it has not run yet.
+
+The Tumbleweed re-base failed after finalization, when ostree has made the
+deployment root immutable. `OstreeDeploy` now writes its cross-family reports to
+the stateroot's `/var/lib/bootc-rebase/`, as the `OstreeInstall` route does. A
+unit test covers the location. The later steps of the cell have not run.
+
+On the same path, `/.autorelabel` was also written after finalization, where a
+failure only warns. This was found in the code, not in a run log. The marker is
+now scheduled before finalization. A unit test covers the order in the helper,
+not the call on a real deployment. The fix is unproven and was not run with KVM.
+
+The logs of run 52799582120 were read for six failed cells only. Other cells
+that failed in that run are not recorded here.
+
+Run 52740080585 on `main` showed 6197 paths in `/var/home/linuxbrew` with the
+label `home_root_t` in the `Fedora Workstation -> Bluefin` cell (#972). The
+Fedora source has no Homebrew. The `brew-setup.service` of `ublue-os/brew`
+copies it there on the first boot and runs no `restorecon`. It is an inference
+from that unit that it wrote these paths. The cell now allows
+`/var/home/linuxbrew` only. The cell passed in run 52846261707 on `main`
+(dispatch, 2026-12-30). One green run does not promote it, so it stays
+`allow_failure`. Other findings of the cell are not allowed.
+
+A cell that is "not classified" can be
 a product bug. `allow_failure` only keeps it from gating. The B7 and E4 fixes are
 unproven until those cells run green with KVM.
 

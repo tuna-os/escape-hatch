@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// "Show experimental" (#313): on the alpha channel the native configuration
+// "Show untested systems" (#313): on the alpha channel the native configuration
 // lists the brand's untested images too, never admitted, each marked so a
 // person can opt into it.
 func TestShowExperimentalListsUntestedImagesWithoutAdmittingThem(t *testing.T) {

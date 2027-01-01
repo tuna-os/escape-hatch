@@ -135,13 +135,110 @@ final class MoveWelcomeTests: XCTestCase {
         }
     }
 
-    static func render(_ view: AnyView) -> CGImage? {
-        let size = CGSize(width: 860, height: 640)
+    // ── the check page in normal mode (#1130) ─────────────────────────────
+
+    static let probeFailed = MacProfile(
+        hardware: .init(arch: "x86_64", model: "", bridge: .unknown, virtualMachine: nil),
+        os: .init(productVersion: "15.1", fileVault: nil, sip: .unknown),
+        disk: .init(filesystem: nil))
+
+    static let checkPages: [(name: String, profile: MacProfile)] = [
+        ("check-intel-no-t2", generations[0].profile),
+        ("check-intel-t2", generations[1].profile),
+        ("check-apple-m1", generations[2].profile),
+        ("check-apple-m2", profile(arch: "arm64", model: "Mac14,2", brand: "Apple M2", bridge: .none)),
+        ("check-apple-m3", generations[3].profile),
+        ("check-apple-m4", profile(arch: "arm64", model: "Mac16,12", brand: "Apple M4", bridge: .none)),
+        ("check-probe-failed", probeFailed),
+    ]
+
+    private let listed = SupportedModel(
+        model: "MacBookAir10,1", name: "MacBook Air (M1, 2020)",
+        product: "J313AP", soc: "T8103", caution: "Read this.")
+
+    func testEachCompatibilityCodeHasWords() {
+        let verdicts: [MacCompatibility.Verdict] = [.go, .noGo, .notTested]
+        var reasons: [MacCompatibility.Reason] = [.noUSBBoot, .noIntelInstaller, .modelNotListed,
+                                                  .appCannotInstall, .installTurnedOff, .writeTurnedOff]
+        reasons += MoveRefusal.allCases.map { MacCompatibility.Reason.move($0) }
+        let steps: [MacCompatibility.Step] = [.fileVaultOn, .fileVaultUnknown, .startupSecurityNone,
+                                              .allowExternalBoot, .optionKeyBoot, .recoveryApproval]
+        let support: [MacCompatibility.HardwareSupport] = [.notTested, .needsDriver, .mayNeedDriver,
+                                                           .needsFirmware, .unfinished]
+        let alternatives: [MacCompatibility.Alternative] = [.updateMacOS, .usbStickOnThisMac,
+                                                            .writeForAnotherComputer, .keepMacOS]
+        var words: [String] = verdicts.map { MoveCopy.verdict($0) }
+        words += reasons.map { MoveCopy.reason($0) }
+        words += steps.map { MoveCopy.compatibilityStep($0) }
+        words += MacCompatibility.Part.allCases.map { MoveCopy.part($0) }
+        words += support.map { MoveCopy.support($0) }
+        words += alternatives.map { MoveCopy.alternative($0) }
+        for (index, word) in words.enumerated() {
+            XCTAssertFalse(word.isEmpty, "word \(index)")
+        }
+    }
+
+    /// The gate is `.supported` here, so only the check of this Mac refuses.
+    func testARefusedMacNeverEntersTheInstallAndCanStillWrite() {
+        let refused = Self.checkPages.filter { !["check-apple-m1", "check-apple-m2"].contains($0.name) }
+            + [(name: "virtual", profile: Self.generations[4].profile)]
+        for (name, profile) in refused {
+            let app = AppModeModel(screen: .installCheck, macProfile: profile)
+            XCTAssertFalse(app.chooseInstall(gate: .supported(listed), acknowledged: true), name)
+            XCTAssertEqual(app.screen, .installCheck, name)
+            app.chooseWrite()
+            XCTAssertEqual(app.screen, .write, name)
+        }
+    }
+
+    func testTheInstallWaitsForTheCheck() async {
+        let m1 = Self.generations[2].profile
+        let app = AppModeModel(screen: .installCheck, collectProfile: { m1 })
+        XCTAssertNil(app.compatibility(hardware: .supported(listed)))
+        XCTAssertFalse(app.chooseInstall(gate: .supported(listed), acknowledged: true))
+        await app.checkThisMac()
+        XCTAssertFalse(app.chooseInstall(gate: .supported(listed), acknowledged: false))
+        XCTAssertTrue(app.chooseInstall(gate: .supported(listed), acknowledged: true))
+    }
+
+    func testAListedM2ContinuesAfterTheCaution() {
+        let app = AppModeModel(screen: .installCheck, macProfile: Self.checkPages[3].profile)
+        XCTAssertTrue(app.chooseInstall(gate: .supported(listed), acknowledged: true))
+    }
+
+    /// Opt-in, as `testEachGenerationRenders`. Tall, so the whole page shows.
+    func testEachCheckPageRenders() throws {
+        guard let dir = ProcessInfo.processInfo.environment["BOOTSAHI_MOVE_CAPTURE_DIR"] else {
+            throw XCTSkip("BOOTSAHI_MOVE_CAPTURE_DIR not set — capture is opt-in")
+        }
+        NSApplication.shared.setActivationPolicy(.regular)
+        let out = URL(fileURLWithPath: dir, isDirectory: true)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        // A release build has no install backend: that is the page users get.
+        let pages = Self.checkPages.map { (name: $0.name, profile: $0.profile, backend: true) }
+            + [(name: "check-apple-m1-no-backend", profile: Self.generations[2].profile, backend: false)]
+        for (name, profile, backend) in pages {
+            let hardware = HardwareGate.classify(model: profile.hardware.model, in: SupportedModels.bundled())
+            let view = InstallCheckView(hardware: hardware)
+                .environmentObject(AppModeModel(screen: .installCheck, hasInstallBackend: backend,
+                                                macProfile: profile))
+                .environmentObject(InstallFlowViewModel())
+            let image = try XCTUnwrap(Self.render(AnyView(view), height: 1500), name)
+            XCTAssertGreaterThan(Self.ink(image), 0.01, "\(name) rendered blank")
+            let rep = NSBitmapImageRep(cgImage: image)
+            let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+            try data.write(to: out.appendingPathComponent("\(name).png"))
+        }
+    }
+
+    static func render(_ view: AnyView, height: CGFloat = 640) -> CGImage? {
+        let size = CGSize(width: 860, height: height)
         let host = NSHostingView(rootView: AnyView(view
             .frame(width: size.width, height: size.height)
             .background(Color(nsColor: .windowBackgroundColor))))
         host.frame = NSRect(origin: .zero, size: size)
-        let window = NSWindow(contentRect: host.frame, styleMask: [.titled, .closable],
+        // AppKit shrinks a titled window to the screen; not a borderless one.
+        let window = NSWindow(contentRect: host.frame, styleMask: height > 640 ? [.borderless] : [.titled, .closable],
                               backing: .buffered, defer: false)
         window.contentView = host
         window.makeKeyAndOrderFront(nil)

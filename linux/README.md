@@ -8,13 +8,20 @@ Its start page offers two modes:
   ([`../helper/PROTOCOL.md`](../helper/PROTOCOL.md)), which the Flatpak bundles
   together with its sibling engines `tunaos-media-engine` and
   `tunaos-media-write-medium`.
-- **Move This Computer to TunaOS**: re-bases a running bootc system onto a
-  TunaOS image with `bootc-rebase` from
+- **Move This Computer to a New System**: re-bases a running bootc system onto
+  the image of the system that the user picks, with `bootc-rebase` from
   [`../bootc-migrate/`](../bootc-migrate/), run on the host.
+
+Each list of systems says which computer it is for and leads to the other: the
+move list is **For This Computer**, and the USB writer's is **For a Different
+Computer**.
+
+The general screens name no system. TunaOS appears where it names a system that
+the app offers, or that the user picked (`tests/test_strings.py`).
 
 ## Screenshots
 
-<img src="https://raw.githubusercontent.com/tuna-os/media-writer/refs/heads/screenshots/linux/7-start.png" width="320" alt="The start page"> <img src="https://raw.githubusercontent.com/tuna-os/media-writer/refs/heads/screenshots/linux/1-choose.png" width="320" alt="Choose your desktop">
+<img src="https://raw.githubusercontent.com/tuna-os/media-writer/refs/heads/screenshots/linux/7-start.png" width="320" alt="The start page"> <img src="https://raw.githubusercontent.com/tuna-os/media-writer/refs/heads/screenshots/linux/1-choose.png" width="320" alt="Try a new desktop">
 
 The UI smoke test takes a screenshot of every step of both modes. The
 [screenshots branch](https://github.com/tuna-os/media-writer/tree/screenshots#linux-app-gtk)
@@ -27,6 +34,8 @@ has the newest set from `main`.
 | `tunaos_media_writer/protocol.py` | JSONL event parser (protocol v1) |
 | `tunaos_media_writer/catalog.py` | `catalog` event model, host-arch standard/generic defaults |
 | `tunaos_media_writer/flow.py` | the four-step write flow as a pure state machine |
+| `tunaos_media_writer/kvm.py` | can this computer run the "Try first" VM; no screen uses it yet ([ADR 0004](../docs/adr/0004-linux-try-vm.md)) |
+| `tunaos_media_writer/listing.py` | the Bootables list: grouping, order, search and filter, as in the macOS app |
 | `tunaos_media_writer/launch.py` | `--target ID` / `tunaos-media-writer://build?target=ID` / `?bootables=OWNER/ID` / `?system=ID` parsing |
 | `tunaos_media_writer/custom_image.py` | the form of a typed image and of the repository that must have signed it |
 | `tunaos_media_writer/helper.py` | `Gio.Subprocess` line reader; `HelperProcess`: events from stdout, stderr kept for "Show Details" |
@@ -35,6 +44,10 @@ has the newest set from `main`.
 | `tunaos_media_writer/modes.py` | the start page's choice: write or migrate |
 | `tunaos_media_writer/migrate.py` | the migrate flow as a pure state machine, catalog offers, `bootc status`/`scan`/`--plan` parsers |
 | `tunaos_media_writer/host.py` | host command lines: `flatpak-spawn --host`, `pkexec`, the bundled `bootc-rebase` path |
+| `tunaos_media_writer/diagnostics.py` | the scrubbed diagnostic report that the person previews and saves |
+| `tunaos_media_writer/policy.py` | reads an organization's settings from the root-owned `/etc/tunaos-media-writer/policy.json` on the host ([`docs/managed-preferences.md`](docs/managed-preferences.md)) |
+| `tunaos_media_writer/rules.py` | what those settings mean for the app: which modes are off, which images are allowed, which one comes first |
+| `tunaos_media_writer/router.py` | sends links and command-line arguments on, after the policy has loaded |
 | `tunaos_media_writer/logos.py` | each system's official logo and brand colour: checks the link and the file, loads, stores and draws it |
 | `tunaos_media_writer/migrate_controller.py` | runs `bootc status`, `bootc-rebase` and `systemctl reboot` on the host, feeds the migrate flow |
 | `tunaos_media_writer/window.py` | `AdwApplicationWindow`: start page, then one `AdwNavigationView` per mode, one page per step |
@@ -44,7 +57,32 @@ has the newest set from `main`.
 | `data/` | desktop file (also the `x-scheme-handler/tunaos-media-writer` handler), AppStream metainfo, icon |
 | `tests/` | pytest suite, `fake_helper.py`, `fake_host.py`, UI smoke, loop-device write test |
 
-## How writing works (no `/dev` access in the sandbox)
+## The list of systems
+
+Step 1 of the USB writer lists the desktops of
+[Bootables](https://bootables.org), from `helper listings --all-platforms`,
+with the grouping, search, desktop filter and words of the macOS app. A row
+opens the system's page: version, computer type, desktop, base and
+**Continue**. Continue runs `check-image --bootables`, then comes the
+USB-stick step. Nothing is built before the user picks a stick or a file.
+
+The helper does not build an image of its TunaOS catalog from a listing. So
+a listing of the image of a catalog target is built as that target
+(`build --target`), with its installer and its "Not tested" warning. The app
+refuses a listing after the check when its image is withheld, or is in the
+helper's catalog with no target (`withheld` and `unoffered` of the `catalog`
+event).
+
+The list has only the systems with a build for this computer's architecture.
+On an ARM computer the app passes `--platform linux/arm64` to `check-image`
+and `build`.
+
+Step 1 shows the TunaOS desktop cards and base row instead of the list when
+`listings` fails or is empty (no network, an older helper), and when
+`AllowedImages` sets a limit: a listing names no image before its check, so
+the app cannot tell which listings the limit allows.
+
+## How writing works (no access to disk devices in the sandbox)
 
 1. The ISO is built first (`helper build … --out ~/.var/app/org.tunaos.MediaWriter/cache/tunaos-media-writer/<name>.iso`); no prompt.
 2. Only then, for the write step: every mounted filesystem on the chosen disk
@@ -98,6 +136,32 @@ System" is the main button.
 A built ISO is kept for the session so "Try Again" after a failed write does
 not rebuild; it is deleted on quit or when a different system is built.
 
+## Diagnostic report
+
+"Show Details" on a failure page has **Make a Report**. It shows one text, and
+**Save…** writes exactly that text to a file that you choose. The app sends
+nothing.
+
+The report holds the app version, the system name and version, the processor
+type, whether the app runs as a Flatpak, the mode, the step that was reached,
+the error, the results of the checks, and the Details log. The app removes
+passwords, keys, tokens, Wi-Fi names, email addresses, user and computer names,
+file names and drive labels, serial numbers, network addresses and disk ids.
+It also removes the build request that the helper prints, with its custom
+commands, and the folder of each file that you chose, unless that folder is a
+general one such as `/mnt` or `/tmp`.
+Where it cannot know where a file name ends, it removes the rest of the line.
+In the lists of files that the move tool compares, only the top folder stays.
+The same is true of other paths in `/var`.
+
+The scrubber can miss things. Read the whole report before you attach it to an
+issue at [tuna-os/escape-hatch](https://github.com/tuna-os/escape-hatch/issues).
+Beside the report, say:
+
+- what you wanted to do, and what happened instead;
+- the computer model, and for a USB stick its make and size;
+- whether the failure repeats.
+
 ## How moving this computer works
 
 Everything runs on the host: inside the Flatpak (`/.flatpak-info` exists)
@@ -115,15 +179,17 @@ host's polkit agent asks for the administrator password.
    Arch). It switches directly and keeps its old system as "Previous
    system" ([`docs/migrators.md`](../docs/migrators.md), "Switch now,
    keep"). Any other host shows "This computer runs a system that cannot
-   switch to TunaOS directly. Make a USB installer instead." with a button
+   switch to a new one directly. Make a USB installer instead." with a button
    to the write mode. A dismissed password prompt shows "Try Again"
    instead.
 2. **Choose**: every entry of `tunaos_media_writer/data/catalog.json` with a
    `linux` platform block and no `held` field, minus the one whose
    `imageRef` is the booted image.
-   The best-proven entries come first: green on Windows, then verified on
-   macOS, then the rest. The rest are in a separate "Experimental" group at
-   the end, and each one has an "Experimental" tag. A package host sees the
+   The entries that a run from this app proved for this kind of computer
+   (bootc or package, `platforms.linux.proven`) come first. Results on Windows
+   or macOS do not count. The rest are in a separate group at the end, and
+   each one has a "Not tested" tag: no move from this app to it is proven for
+   this kind of computer. A package host sees the
    entries with `"backend": "ostree"` only: the engine has no direct route
    from a package host to composefs. On a computer with an NVIDIA card (read
    from `/sys/bus/pci/devices`), Ohio has a warning, here and on the next
@@ -134,7 +200,8 @@ host's polkit agent asks for the administrator password.
    A link (`tunaos-media-writer://migrate?image=ID`, from the Bootables
    site) puts its system on top, in a group of its own. When this computer
    already runs that system, or cannot move to it directly, a message says
-   so. A link that arrives on the check, review or confirm page of another
+   so. In the second case, and after an "incompatible" check, the page says
+   why and offers "Make a USB Installer". A link that arrives on the check, review or confirm page of another
    system goes back to the list.
 3. **Check**, unprivileged and side by side: `bootc-rebase scan --json IMAGE`
    and `bootc-rebase rebase --target-image IMAGE --target-backend BACKEND
@@ -158,15 +225,39 @@ host's polkit agent asks for the administrator password.
      has no driver in the new system. Continue stays off until the user turns
      on "Move Anyway" (`--accept-hardware-gaps`).
 
+   On a bootc host, the app also runs `bootc-rebase preflight --json`, without
+   root, and the page waits for it. "This Computer" shows the distribution, the
+   bootc type, the root filesystem, LUKS, LVM, the EFI system partition and
+   every warning. A value that could not be read shows as "Unknown". A
+   `refused` decision shows the reasons and keeps Continue off; `warning` does
+   not block. If the command fails or prints no report, the page says so, the
+   error is under "Technical Details", and only the checks above decide; the
+   engine still runs its own checks at move time. This part of the screen is
+   **unproven** in a VM and on real hardware. A package host keeps its
+   readiness report instead.
+
    The scan reasons and the plan text are under "Technical Details".
-   Continue is disabled unless `compatible` is true and the plan's `Route:`
-   is implemented. On a package host, the dry run `rebase --target-image
+   Continue is disabled unless `compatible` is true, the plan's `Route:`
+   is implemented and the computer check did not refuse. On a package host, the dry run `rebase --target-image
    IMAGE --target-backend ostree --dry-run --accept-cross-base` takes the
    place of the scan. Its `Package host decision:` line gives the verdict,
    its REFUSED or WARNING lines give the reasons, and its `[BLOCKING]` lines
    give the hardware. The "What Will Happen" list then adds that programs
    from the package manager do not move over.
 4. **Confirm**: the user types the system's name or `migrate`.
+   Before the move, the confirm page offers **Save Go-Back Instructions…**. It
+   writes a plain-text sheet through the file chooser portal, to print or to copy
+   to another device; saving is not required. `go_back_sheet.py` makes the text
+   for the same four routes as the way back on the last page: a package host,
+   ostree to composefs, composefs to ostree, and every other move. From
+   composefs to ostree, the new system starts once (`BootNext`) and "Linux Boot
+   Manager" stays first until the move is committed, so the old system starts by
+   default. The exception is `/boot` on an encrypted root: both systems start
+   through "Linux Boot Manager", the new one is the default in its menu, and the
+   user must pick the old one there. So the sheet says to turn the computer off
+   and on again and to pick the old system if a menu shows. The sheet links
+   [`docs/support.md`](../docs/support.md). It is unproven with a real user, and
+   no run has followed its steps for a new system that does not start.
 5. **Migrate**: `pkexec bootc-rebase rebase --target-image IMAGE
    --target-backend BACKEND`, stdin `/dev/null`, with the flags from the
    review. A package host always adds `--accept-cross-base`. No package moves
@@ -180,7 +271,26 @@ host's polkit agent asks for the administrator password.
    menu as the previous entry. Any other exit shows a plain reason and the
    next step. The app knows these reasons: no space ("Free up space and try
    again"), network, a missing or unknown signature, and a dismissed password
-   prompt. "Try Again" checks the same system again. The report of the tool,
+   prompt. "Try Again" checks the same system again. The page also says
+   whether the old system still starts. It says so only when nothing shows that
+   another system may start next. Else it promises nothing and says to copy
+   important files before a restart. That is the case after any of these: a move
+   reached the install stage (`INSTALL_STAGE` in `migrate.py`); `bootc switch`
+   started; the tool reports a pending OSTree transaction or an earlier boot
+   transaction; "Go back" or "Remove" ran and failed; the app closed while a
+   move or one of these ran; a move or "Go back" finished and the computer has
+   not restarted; `bootc status` shows a queued rollback or a staged system
+   with another image; or `bootc-rebase status` shows a move whose new system
+   does not run (its report stays, so this also holds after you went back from
+   such a move), reports unfinished work on stderr, fails or cannot start. The
+   app reads the `bootc status` and `bootc-rebase status` cases from the tools
+   when it starts. One move is not detected: on an ostree host that still has
+   an older install report, `status` prints that old route and hides a newer
+   staged composefs move with a copied `/var`. It
+   keeps the others in `move-unfinished` in its state directory. After a
+   finished move or "Go back" the record holds until the computer restarts.
+   After a move or a change that did not finish, it holds until a later move
+   finishes and the computer restarts. The report of the tool,
    from its last `Error:` line on, is under "Technical Details". When the user quits during the move, the app asks first.
 6. **Go back**: after a package host switched, the app on the new system
    offers the old system again. The probe runs `bootc-rebase status`,
@@ -233,7 +343,7 @@ put `tests/fake_host.py` first on `PATH` as `flatpak-spawn`, `pkexec`,
 
 ## Your own image
 
-"Use Your Own Image…" in the menu of the first USB step makes an installer
+"Use Your Own Image…" in the menu of the first USB step makes a USB stick
 from an image that somebody else built. The user types two things:
 
 - The image: `ghcr.io/owner/name:tag` or `quay.io/owner/name:tag`. Without a
@@ -246,9 +356,15 @@ from an image that somebody else built. The user types two things:
 The app runs `check-image --image REF --signed-by SIGNER`. It shows the
 USB-stick step only when a keyless signature of that repository passes. A
 refusal shows the helper's message and selects nothing. Then the step and the
-"Erase?" prompt say that the system does not come from TunaOS, and which
-repository built and signed it. The signature shows only who built the image,
+"Erase?" prompt say which
+repository built and signed the system. The signature shows only who built the image,
 not that it is safe or that it starts.
+
+The helper says in its check whether it adds an installer to such an image or
+to a Bootables listing (`installer`, [`helper/PROTOCOL.md`](../helper/PROTOCOL.md)).
+It adds one for Intel and AMD PCs, and none for ARM. When it adds none, the app says from the USB-stick step to the last page that the stick
+or file starts the system to try it and may have no installer
+(`Source.may_lack_installer`, `strings.TRY_TEXT`).
 
 `build --image REF --signed-by SIGNER` checks the signature again. If the
 signer or the digest is not the one of the first check, the app deletes the
@@ -260,6 +376,13 @@ signer. An image signed with a key needs the helper on the command line
 
 The tests use a fake helper. An ISO of a real custom image, built and written
 with this app, is unproven (#212).
+
+## Tested and untested images
+
+Step 1 labels an image that no installation test covers "Not tested", with
+the reason, and repeats it before it erases a USB stick. An image that failed
+its test is never listed. The helper's `catalog`
+event has the results; see [`../helper/PROTOCOL.md`](../helper/PROTOCOL.md).
 
 ## Links from iso.tunaos.org
 
@@ -276,17 +399,20 @@ python3 -m tunaos_media_writer 'tunaos-media-writer://build?target=yellowfin%3Ag
 ```
 
 `tunaos-media-writer://build?bootables=OWNER/ID` opens a listing of the
-[Bootables](https://github.com/tuna-os/bootables) catalog. The app runs
-`check-image --bootables OWNER/ID`. The helper verifies the signed catalog
-and the image signature. Then the app shows the USB-stick step, and says who
-signed the image. A refusal shows the helper's message and selects nothing.
+[Bootables](https://github.com/tuna-os/bootables) catalog, on the same page as
+a row of the list. **Continue** runs `check-image --bootables OWNER/ID`. The
+helper verifies the signed catalog and the image signature. Then the app shows
+the USB-stick step, and says who signed the image. A listing of a TunaOS
+catalog image is built as that catalog target instead, as described in
+[The list of systems](#the-list-of-systems). A refusal shows a message and
+selects nothing. When the list does not have the listing,
+or there is no list, the app runs the check at once.
 
 `tunaos-media-writer://build?system=ID` opens a system that is not a bootc
 image, such as Vanilla OS or Ubuntu Core Desktop. "Other Image-Based Systems"
 on the first USB step lists all of them. The app writes the project's own
 installer to the stick: the helper downloads it and compares it with the
-project's checksum. The app says that the system does not come from TunaOS and
-where its installer comes from. "Move this computer" does not offer these
+project's checksum. The app says where the installer comes from. "Move this computer" does not offer these
 systems, because bootc cannot install them.
 
 ## Tests

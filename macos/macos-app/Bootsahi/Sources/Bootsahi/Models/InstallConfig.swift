@@ -1,4 +1,5 @@
 import Foundation
+import MediaWriterCore
 
 /// Mirrors components/bootsahi-agent/install-config.schema.json in the
 /// parent repo — Bootsahi writes this file to the ESP as
@@ -107,17 +108,26 @@ struct CatalogEntry: Codable, Identifiable, Hashable {
     var desktopName: String? = nil
     var base: String? = nil
     var distinguisher: String? = nil
+    /// The system's Bootables listing, OWNER/ID, when the shared catalog
+    /// names one.
+    var listing: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case catalogId = "id"
         case variant, desktop, stream, imgref, description
         case cosignIdentity, cosignIssuer, verified
-        case name, desktopName, base, distinguisher
+        case name, desktopName, base, distinguisher, listing
     }
 }
 
 extension CatalogEntry {
     static let tunaOSRegistry = "ghcr.io/tuna-os/"
+
+    /// This system on bootables.org: the ids are the same there.
+    func listing(in listings: [Listing]) -> Listing? {
+        guard isTunaOS, let catalogId else { return nil }
+        return listings.first { $0.id == "tuna-os/\(catalogId)" }
+    }
 
     var isTunaOS: Bool { imgref.hasPrefix(Self.tunaOSRegistry) }
 

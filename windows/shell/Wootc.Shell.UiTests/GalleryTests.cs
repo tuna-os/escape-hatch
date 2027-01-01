@@ -22,6 +22,10 @@ public sealed class GalleryTests
 {
     private static string Executable => Environment.GetEnvironmentVariable("WOOTC_NATIVE_GALLERY_EXE")
         ?? throw new InvalidOperationException("The published gallery executable is required");
+    // The same build with the released app's brand. The install guide's USB
+    // writer pictures come from it, so that they show what readers see.
+    private static string ReleaseBrandExecutable => Environment.GetEnvironmentVariable("WOOTC_NATIVE_GALLERY_RELEASE_BRAND_EXE")
+        ?? throw new InvalidOperationException("The gallery executable with the released brand is required");
     private static string Output => Environment.GetEnvironmentVariable("WOOTC_NATIVE_GALLERY_OUT")
         ?? throw new InvalidOperationException("The gallery output folder is required");
     private static readonly ControlType[] Interactive = [ControlType.Button, ControlType.CheckBox, ControlType.ComboBox, ControlType.Edit, ControlType.Spinner, ControlType.Slider];
@@ -36,10 +40,11 @@ public sealed class GalleryTests
         public readonly Window Window;
         public readonly string Scene;
 
-        public Session(string scene, bool linuxWindow = false)
+        public Session(string scene, bool linuxWindow = false, string? executable = null)
         {
             Scene = scene;
-            var start = new ProcessStartInfo(Executable) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(Executable)! };
+            string exe = executable ?? Executable;
+            var start = new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe)! };
             start.Environment["WOOTC_NATIVE_GALLERY_SCENE"] = scene;
             if (linuxWindow) start.Environment["WOOTC_EXPERIMENTAL_VM"] = "1";
             else start.Environment.Remove("WOOTC_EXPERIMENTAL_VM");
@@ -98,6 +103,18 @@ public sealed class GalleryTests
             Assert.True(Find(id).IsEnabled, $"{id} is not enabled in scene {Scene}");
             Keyboard.Type(VirtualKeyShort.SPACE);
             await Task.Delay(200);
+        }
+
+        // Tab until a row of a list has focus. A row has no automation id.
+        public async Task TabToListItem(int limit = 40)
+        {
+            for (int presses = 0; presses <= limit; presses++)
+            {
+                if (Automation.FocusedElement()?.Properties.ControlType.ValueOrDefault == ControlType.ListItem) return;
+                Keyboard.Type(VirtualKeyShort.TAB);
+                await Task.Delay(60);
+            }
+            throw new InvalidOperationException($"Keyboard focus never reached a list row in scene {Scene}");
         }
 
         // Every listed control is reachable with Tab from where focus is now.
@@ -178,9 +195,9 @@ public sealed class GalleryTests
     // One session of the gallery. When it fails, failure.png shows the window
     // at that moment; a picture that cannot be taken must not
     // hide why the scene failed.
-    private static async Task Scene(string scene, Func<Session, Task> steps, bool linuxWindow = false)
+    private static async Task Scene(string scene, Func<Session, Task> steps, bool linuxWindow = false, string? executable = null)
     {
-        using var session = new Session(scene, linuxWindow);
+        using var session = new Session(scene, linuxWindow, executable);
         try { await steps(session); }
         catch
         {
@@ -207,6 +224,8 @@ public sealed class GalleryTests
                 await Capture(fresh, "progress", "CancelInstall", Array.Empty<string>());
                 await fresh.WaitFor("DoneTitle", element => element.Name.Length != 0, 45);
                 Assert.NotEmpty(fresh.Find("DoneWayBack").Name);
+                foreach (string id in new[] { "RestartGuideTitle", "RestartSee", "RestartWindows", "RestartMissing" })
+                    Assert.NotEmpty(fresh.Find(id).Name);
                 // The gallery installs its first system, bluefin, whose
                 // catalog entry has mokEnroll: the done screen shows the MOK
                 // guide, and Restart now waits for "I'm ready", which the
@@ -258,6 +277,73 @@ public sealed class GalleryTests
                 await failed.WaitFor("ReviewBack", element => element.IsEnabled);
                 await failed.WaitFor("ReviewBack", element => element.Properties.HasKeyboardFocus.ValueOrDefault, 10);
                 Assert.True(failed.Maybe("ProgressTitle") is not { } title || title.Properties.IsOffscreen.ValueOrDefault, "The progress page still shows after Back");
+            });
+            // The other mode: the USB installer, with a tested image and then an untested one.
+            await Scene("fresh", async writer =>
+            {
+                await writer.WaitFor("ModeNext");
+                // The mode choices are one column: Down selects the USB installer.
+                await writer.TabTo("MigrateMode");
+                Keyboard.Type(VirtualKeyShort.DOWN);
+                await writer.WaitFor("WriteMode", element => element.AsRadioButton().IsChecked);
+                await writer.Press("ModeNext");
+                await writer.WaitFor("WriterImageChoice");
+                Assert.Null(writer.Maybe("WriterUntestedWarning"));
+                await Capture(writer, "writer", "WriterImageChoice", await writer.Reach("WriterImageChoice"));
+                // Two tested images, then the untested ones.
+                var images = writer.Find("WriterImageChoice").AsComboBox(); images.Expand(); images.Select(2); images.Collapse();
+                await writer.WaitFor("WriterUntestedWarning");
+                await Capture(writer, "writer-untested", "WriterImageChoice", await writer.Reach("WriterImageChoice"));
+            });
+            // A whole USB write in the released brand. The sticks are recorded
+            // and the job only replays progress.
+            await Scene("fresh", executable: ReleaseBrandExecutable, steps: async usb =>
+            {
+                await usb.WaitFor("ModeNext");
+                await usb.TabTo("MigrateMode");
+                Keyboard.Type(VirtualKeyShort.DOWN);
+                await usb.WaitFor("WriteMode", element => element.AsRadioButton().IsChecked);
+                await Capture(usb, "usb-start", "ModeNext", await usb.Reach("ModeNext"));
+                await usb.Press("ModeNext");
+                await usb.WaitFor("WriterImageChoice");
+                await usb.WaitFor("WriterDriveChoice", element => element.FindAllChildren(cf => cf.ByControlType(ControlType.ListItem)).Length == 2);
+                await usb.TabToListItem();
+                Keyboard.Type(VirtualKeyShort.SPACE);
+                await usb.WaitFor("WriterContinue", element => element.IsEnabled, 10);
+                await Capture(usb, "usb-choose", "WriterContinue", await usb.Reach("WriterRefreshDrives", "WriterContinue"));
+                await Capture(usb, "usb-this-computer", "WriterMove", await usb.Reach("WriterMove"));
+                // The list, twice: its head with the first suggestion, then
+                // the project groups down to a preview. A row that takes focus
+                // scrolls only as far as it must.
+                await Capture(usb, "usb-systems", "WriterSystem:ublue-os/bazzite", await usb.Reach("WriterSystemSearch", "WriterSystem:ublue-os/bazzite"));
+                await Capture(usb, "usb-systems-rows", "WriterSystem:tuna-os/marlin-gnome", await usb.Reach("WriterSystem:tuna-os/yellowfin-gnome", "WriterSystem:tuna-os/marlin-gnome"));
+                // A system's page, in its colour; Back returns to the list.
+                await usb.Press("WriterSystem:ublue-os/bazzite");
+                await usb.WaitFor("WriterSystemContinue", element => element.IsEnabled, 10);
+                // The page stands alone, without the stick step above it.
+                foreach (string hidden in new[] { "WriterImageChoice", "WriterDriveChoice", "WriterContinue", "WriterMove", "WriterSystemSearch" })
+                    Assert.Null(usb.Maybe(hidden));
+                // The page's own Back is the only one.
+                Assert.Null(usb.Maybe("ModeBack"));
+                await Capture(usb, "usb-system", "WriterSystemContinue", await usb.Reach("WriterSystemBack", "WriterSystemScreenshots", "WriterSystemContinue"));
+                await usb.Press("WriterSystemBack");
+                await usb.WaitFor("WriterSystemSearch");
+                await usb.Press("WriterContinue");
+                await usb.WaitFor("WriterErase");
+                // Only the writer's own Back and Cancel show from here to the end of the write.
+                Assert.Null(usb.Maybe("ModeBack"));
+                await Capture(usb, "usb-confirm", "WriterErase", await usb.Reach("WriterBack", "WriterErase"));
+                await usb.Press("WriterErase");
+                double Done() => usb.Maybe("WriterProgressBar")?.Patterns.RangeValue.Pattern.Value.Value ?? 0;
+                await usb.WaitFor("WriterProgressBar", _ => Done() > 0);
+                double building = Done();
+                Assert.Null(usb.Maybe("ModeBack"));
+                await Capture(usb, "usb-building", "WriterCancel", await usb.Reach("WriterCancel"));
+                await usb.WaitFor("WriterProgressBar", _ => Done() > building);
+                await Capture(usb, "usb-writing", "WriterCancel", await usb.Reach("WriterCancel"));
+                await usb.WaitFor("WriterResultTitle", element => element.Name.Length != 0);
+                await usb.WaitFor("ModeBack");
+                await Capture(usb, "usb-done", "WriterStartOver", await usb.Reach("WriterStartOver"));
             });
             await Scene("interrupted", async interrupted =>
             {
@@ -319,7 +405,7 @@ public sealed class GalleryTests
             Directory.CreateDirectory(Output);
             File.WriteAllText(Path.Combine(Output, "gallery.json"), JsonSerializer.Serialize(new { source = "recorded fixtures (shell/Wootc.Shell.Gallery)", shots }, new JsonSerializerOptions { WriteIndented = true }));
         }
-        string[] screens = ["startup", "system", "apps", "account", "review", "install-confirm", "progress", "done-mok-guide", "done", "done-restart-failed", "install-failed", "interrupted", "manage", "manage-uninstall-confirm", "linux-window", "recovery", "startup-high-contrast"];
+        string[] screens = ["startup", "system", "apps", "account", "review", "install-confirm", "progress", "done-mok-guide", "done", "done-restart-failed", "install-failed", "writer", "writer-untested", "usb-start", "usb-choose", "usb-this-computer", "usb-systems", "usb-systems-rows", "usb-system", "usb-confirm", "usb-building", "usb-writing", "usb-done", "interrupted", "manage", "manage-uninstall-confirm", "linux-window", "recovery", "startup-high-contrast"];
         Assert.Equal(screens, shots.Select(shot => shot.Screen));
         foreach (var shot in shots) Assert.True(new FileInfo(Path.Combine(Output, shot.File)).Length > 0);
     }

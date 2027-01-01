@@ -77,8 +77,10 @@ final class HelperEventDecodingTests: XCTestCase {
     func testCatalogFromFakeHelper() throws {
         let catalog = try Fixture.catalog
         XCTAssertEqual(catalog.defaultTarget, "yellowfin:gnome:linux/amd64")
-        XCTAssertEqual(catalog.desktops.map(\.id), ["gnome", "kde", "niri"])
+        XCTAssertEqual(catalog.desktops.map(\.id), ["gnome", "kde", "niri", "xfce"])
         XCTAssertEqual(catalog.targets.first?.compressedSize, 1_625_549_436)
+        XCTAssertEqual(catalog.targets.first?.tested, "passed")
+        XCTAssertEqual(catalog.withheld?.map(\.id), ["skipjack:gnome:linux/amd64"])
     }
 
     func testUnknownEventIsTolerated() throws {
@@ -110,6 +112,14 @@ final class HelperEventDecodingTests: XCTestCase {
             lines += buffer.finish()
             XCTAssertEqual(lines.count, 2, "split at \(split)")
             XCTAssertEqual(lines.first, #"{"event":"log","level":"info","message":"héllo"}"#, "split at \(split)")
+        }
+    }
+
+    func testBootablesInstallerFlagIsOptional() throws {
+        for (field, expected) in [(#","installer":true"#, true), (#","installer":false"#, false), ("", false)] {
+            let line = #"{"event":"bootables","listing":"a/b","displayName":"B","image":"ghcr.io/a/b:latest""# + field + "}"
+            guard case .bootables(let listed) = try HelperEvent.parse(line: line) else { return XCTFail("not bootables") }
+            XCTAssertEqual(listed.installer == true, expected, line)
         }
     }
 

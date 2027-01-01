@@ -7,6 +7,8 @@
 #
 #   1  trust the dev certificate and install (this file: msix_install)
 #   2  start through the package application id (the GUI launch; run-e2e.sh)
+#   1, 2 and 3 again on the desktop, with pictures: Settings, the Start menu
+#      and a link in Edge (msix_gui_checks)
 #   4  the elevated engine runs from the package folder (gui-native.sh)
 #   5  C:\wootc state, the ESP entries, the one-time BCD entry and the
 #      deployer boot: the existing Phase-1 and Phase-2 checks, not copied here
@@ -49,6 +51,13 @@ msix_record() {
     { printf '%s=%s\n' "$1" "$2" >> "$WOOTC_MSIX_CHECKLIST"; } 2>/dev/null || true
 }
 
+# msix_note LINES: the reasons and details behind msix-checklist.txt, in
+# msix-checklist-reasons.txt beside it (same artifact). Only a report too.
+msix_note() {
+    [ -n "${WOOTC_MSIX_CHECKLIST:-}" ] && [ ! -d "$WOOTC_MSIX_CHECKLIST" ] && [ -n "$1" ] || return 0
+    { printf '%s\n' "$1" >> "${WOOTC_MSIX_CHECKLIST%.txt}-reasons.txt"; } 2>/dev/null || true
+}
+
 # msix_item PASS|FAIL|NOT_RUN N MESSAGE: one checklist line.
 msix_item() {
     local status="$1" item="$2" message status_line annotation_type annotation
@@ -61,6 +70,7 @@ msix_item() {
         *) return 1 ;;
     esac
     msix_record "$item" "$status"
+    msix_note "$item=$status ${message//[$'\r\n']/ }"
     annotation="$message"
     annotation="${annotation//'%'/'%25'}"
     annotation="${annotation//$'\r'/'%0D'}"
@@ -623,12 +633,373 @@ msix_usb_check() {
     return 1
 }
 
+# ── Items 1, 2 and 3 on the VM desktop (#927) ──────────────────────────────
+# These drive the desktop as a person does and take a picture of each result.
+# Their lines are "1 gui", "2 gui" and "3 gui", apart from items 1 to 3 above.
+# PASS needs the result to be observed. NOT RUN: the run could not drive or
+# read the desktop. An agent opens the pictures (msix-gui-*.png).
+MSIX_GUI_TARGET='yellowfin%3Agnome%3Alinux%2Famd64'
+# The name Windows shows for the package: brand/apply.py rewrites it.
+MSIX_GUI_NAME='Escape Hatch'
+# Seconds the guest waits for the app, and seconds from the start of the Start
+# search script to the first key (its console must be up before Start opens).
+MSIX_GUI_APP_WAIT=60
+MSIX_GUI_TYPE_DELAY=30
+
+# The verdicts print "<PASS|FAIL|NOT_RUN> <reason>" for the evidence $1.
+msix_gui_settings_verdict() {
+    local out="${1//$'\r'/}"
+    if ! grep -qx 'settings-window: found' <<< "$out"; then
+        echo "NOT_RUN step=window: the Settings window was not found"
+    elif grep -qx 'settings-failed: set-text' <<< "$out"; then
+        echo "NOT_RUN step=set-text: the text of the search box of Installed apps could not be set"
+    elif grep -qx 'settings-failed: read-list' <<< "$out"; then
+        echo "NOT_RUN step=list-not-readable: an error stopped the read of the Installed apps list"
+    elif ! grep -qx 'settings-search: done' <<< "$out"; then
+        echo "NOT_RUN step=search-box: the search box of Installed apps was not found"
+    elif ! grep -qx 'settings-done' <<< "$out"; then
+        echo "NOT_RUN step=list-not-readable: the script stopped while it read the Installed apps list"
+    elif grep -qx 'settings-entry: present' <<< "$out"; then
+        echo "PASS Settings, Installed apps shows an $MSIX_GUI_NAME entry after a search for it"
+    elif ! grep -qx 'settings-list: readable' <<< "$out"; then
+        echo "NOT_RUN step=list-not-readable: no entry of the Installed apps list could be read, not even Microsoft Edge"
+    else
+        echo "FAIL Settings, Installed apps shows no $MSIX_GUI_NAME entry after a search for it"
+    fi
+}
+
+msix_gui_start_verdict() {
+    local out="${1//$'\r'/}" pid
+    if ! grep -qx 'app-observed' <<< "$out"; then
+        echo "NOT_RUN the processes of the guest could not be read"
+        return 0
+    fi
+    pid=$(sed -n 's/^app-process: pid=\([0-9]*\) .*/\1/p' <<< "$out")
+    if [ -z "$pid" ] && ! grep -qx 'start-search: shows-app' <<< "$out"; then
+        echo "NOT_RUN Start search was not seen to show the app, and Enter started no app process"
+    elif [ -z "$pid" ]; then
+        echo "FAIL no app process from the package folder started after Start, a search for $MSIX_GUI_NAME and Enter"
+    elif ! grep -qx 'window-observed' <<< "$out"; then
+        echo "NOT_RUN the app process started, but its window could not be read"
+    elif grep -qxF -f <(sed 's/.*/app-window: pid=&/' <<< "$pid") <(sed -n 's/ handle=[1-9][0-9]*$//p' <<< "$out"); then
+        echo "PASS Start, a search for $MSIX_GUI_NAME and Enter started the app from the package folder, and it has a window"
+    else
+        echo "FAIL the app process started from the Start menu has no window"
+    fi
+}
+
+msix_gui_link_verdict() {
+    local out="${1//$'\r'/}" prompt='no browser prompt was accepted'
+    ! grep -qx 'edge-prompt: accepted' <<< "$out" || prompt='the browser prompt was accepted'
+    if ! grep -qx 'edge-page: shown' <<< "$out" || ! grep -qx 'edge-link: clicked' <<< "$out"; then
+        echo "NOT_RUN Edge did not show the test page, or its link could not be clicked"
+    elif ! grep -qx 'app-observed' <<< "$out"; then
+        echo "NOT_RUN the processes of the guest could not be read"
+    elif grep -qiE "^app-process: .*tunaos-media-writer://build/?\?target=${MSIX_GUI_TARGET//'%3A'/(%3A|:)}( |\"|$)" <<< "$out"; then
+        echo "PASS a link on a page in Edge started the app from the package folder with that link ($prompt)"
+    elif grep -q '^app-process: ' <<< "$out"; then
+        echo "FAIL the app started from the Edge link, but its command line does not have that link ($prompt)"
+    elif grep -qx 'edge-prompt: accepted' <<< "$out"; then
+        echo "FAIL no app process from the package folder started from the Edge link ($prompt)"
+    else
+        echo "NOT_RUN the browser prompt could not be accepted, and no app process started"
+    fi
+}
+
+# msix_gui_report N "<status> <reason>"
+msix_gui_report() {
+    local status="${2%% *}" reason="${2#* }"
+    msix_item "$status" "$1 gui" "$reason"
+    [ "$status" != FAIL ] || product_fail "MSIX checklist item $1 on the VM desktop: $reason"
+}
+
+# Closes the app, Edge and Settings, so that each check sees only what it
+# started and the later items find none of them. "msix-gui-closed" is printed
+# only when no process runs from the package folder.
+msix_gui_close() {
+    local out
+    # shellcheck disable=SC2016
+    out=$(qga_powershell '$ErrorActionPreference = "Stop"
+$root = (Get-AppxPackage -AllUsers -Name EscapeHatch.EscapeHatch | Select-Object -First 1).InstallLocation
+if (-not $root) { throw "the MSIX is not registered" }
+Remove-Item -LiteralPath C:\wootc\e2e-drive.json -Force -ErrorAction SilentlyContinue
+Stop-Process -Name msedge,SystemSettings -Force -ErrorAction SilentlyContinue
+function Get-AppProcess { Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($root + "\", [StringComparison]::OrdinalIgnoreCase) } }
+foreach ($p in @(Get-AppProcess)) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+Start-Sleep -Seconds 2
+if (@(Get-AppProcess).Count -ne 0) { throw "the app still runs" }
+Write-Output "msix-gui-closed"' 2>&1) || true
+    grep -qx 'msix-gui-closed' <<< "${out//$'\r'/}"
+}
+
+# Waits for an app process from the package folder, and prints it. The call
+# gets a longer limit than the wait, or "no app" would never be reported.
+msix_gui_observe_app() {
+    # shellcheck disable=SC2016
+    WOOTC_QGA_CALL_TIMEOUT=$((MSIX_GUI_APP_WAIT + 60)) qga_powershell '$ErrorActionPreference = "Stop"
+$root = (Get-AppxPackage -AllUsers -Name EscapeHatch.EscapeHatch | Select-Object -First 1).InstallLocation
+if (-not $root) { throw "the MSIX is not registered" }
+$deadline = (Get-Date).AddSeconds('"$MSIX_GUI_APP_WAIT"')
+do {
+    $found = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq "Wootc.Shell.exe" -and $_.ExecutablePath -and $_.ExecutablePath.StartsWith($root + "\", [StringComparison]::OrdinalIgnoreCase) })
+    if ($found.Count -eq 0) { Start-Sleep -Seconds 2 }
+} while ($found.Count -eq 0 -and (Get-Date) -lt $deadline)
+foreach ($p in $found) { Write-Output ("app-process: pid=" + $p.ProcessId + " cmd=" + $p.CommandLine) }
+Write-Output "app-observed"' 2>/dev/null | tr -d '\r' || true
+}
+
+# PowerShell (in the user's session) for the UI Automation of a window.
+msix_gui_uia_ps() {
+    local q="'"
+    printf "\$product = '%s'\n" "${MSIX_GUI_NAME//$q/$q$q}"
+    cat <<'PS'
+$ErrorActionPreference = "Stop"
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$Automation = [System.Windows.Automation.AutomationElement]
+function Find-Window([string]$like) {
+    $Automation::RootElement.FindAll("Children", [System.Windows.Automation.Condition]::TrueCondition) |
+        Where-Object { $_.Current.Name -like $like } | Select-Object -First 1
+}
+function Find-In($window, [string]$type, [string]$like) {
+    $window.FindAll("Descendants", [System.Windows.Automation.Condition]::TrueCondition) |
+        Where-Object { $_.Current.ControlType.ProgrammaticName -like "ControlType.$type" -and $_.Current.Name -like $like } | Select-Object -First 1
+}
+# An entry of a list or of search results, never the box that holds the typed
+# text, and nothing inside $box.
+function Find-Entry($window, [string]$name, $box) {
+    $typed = @(if ($box) { $box; $box.FindAll("Descendants", [System.Windows.Automation.Condition]::TrueCondition) })
+    $window.FindAll("Descendants", [System.Windows.Automation.Condition]::TrueCondition) |
+        Where-Object { ($_.Current.Name -eq $name -or $_.Current.Name.StartsWith("$name,", [StringComparison]::OrdinalIgnoreCase)) -and $_.Current.ControlType -ne [System.Windows.Automation.ControlType]::Edit -and $typed -notcontains $_ } | Select-Object -First 1
+}
+function Wait-For([scriptblock]$find) {
+    foreach ($i in 1..30) { $found = & $find; if ($found) { return $found }; Start-Sleep -Seconds 1 }
+}
+PS
+}
+
+msix_gui_settings_ps() {
+    msix_gui_uia_ps
+    cat <<'PS'
+# The box is an Edit named like "Search apps", or the Edit inside a control
+# with that name. The page can also name it just "Search": then only its
+# AutomationId tells it apart.
+function Find-SearchBox($window) {
+    $named = @($window.FindAll("Descendants", [System.Windows.Automation.Condition]::TrueCondition) |
+        Where-Object { $_.Current.Name -like "*Search apps*" -or $_.Current.AutomationId -eq "SystemSettings_StorageSense_AppSizesListFilter_DisplayStringValue" })
+    foreach ($e in $named) { if ($e.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit) { return $e } }
+    foreach ($e in $named) { $inner = Find-In $e "Edit" "*"; if ($inner) { return $inner } }
+}
+function Limit([string]$text) {
+    $text = $text -replace "\s+", " "
+    $text.Substring(0, [Math]::Min(80, $text.Length))
+}
+# At most 30 candidates, for a run that could not drive the page. With -entries
+# they are the list entries and then the other named elements.
+function Write-Diag($root, [string]$scope, [string]$problem, [switch]$entries) {
+    if ($problem) { Write-Output ("settings-diag: error=" + (Limit $problem)) }
+    try {
+        $found = @($root.FindAll($scope, [System.Windows.Automation.Condition]::TrueCondition))
+        if ($entries) {
+            $found = @($found | Where-Object { $_.Current.ControlType.ProgrammaticName -eq "ControlType.ListItem" }) +
+                @($found | Where-Object { $_.Current.ControlType.ProgrammaticName -ne "ControlType.ListItem" -and $_.Current.Name })
+        } elseif ($scope -eq "Descendants") {
+            $found = @($found | Where-Object { $_.Current.ControlType.ProgrammaticName -match "Edit|ComboBox" -or $_.Current.Name -like "*Search*" -or $_.Current.AutomationId -like "*Search*" })
+        }
+        Write-Output ("settings-diag: candidates=" + $found.Count)
+        foreach ($e in ($found | Select-Object -First 30)) {
+            Write-Output ("settings-diag: type=" + $e.Current.ControlType.ProgrammaticName + " name=" + (Limit $e.Current.Name) + " id=" + (Limit $e.Current.AutomationId))
+        }
+    } catch { Write-Output ("settings-diag: error=" + (Limit $_.Exception.Message)) }
+}
+function Set-Search($box, [string]$text) {
+    $box.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($text)
+}
+# An error that no step below expects still reaches the reasons file.
+trap { Write-Output ("settings-diag: error=" + (Limit $_.Exception.Message)); Write-Output "settings-done"; exit 1 }
+# Waits as Wait-For does, and reads again after an error. $script:problem keeps
+# the error of the last read, and is empty when that read was clean.
+# Its parameter is not $find: Wait-For has one, which would hide it.
+function Wait-Read([scriptblock]$read) {
+    $script:problem = ""
+    Wait-For { try { & $read; $script:problem = "" } catch { $script:problem = $_.Exception.Message } }
+}
+Start-Process "ms-settings:appsfeatures"
+$window = Wait-Read { Find-Window "Settings" }
+if ($window) {
+    Write-Output "settings-window: found"
+    # The page loads after its window appears; a tree that still changes throws.
+    $box = Wait-Read { Find-SearchBox $window }
+    if ($box) {
+        try {
+            Set-Search $box $product
+            Write-Output "settings-search: done"
+        } catch {
+            Write-Output "settings-failed: set-text"
+            Write-Diag $window "Descendants" $_.Exception.Message
+            Write-Output "settings-done"
+            return
+        }
+        Start-Sleep -Seconds 3
+        if (Wait-Read { Find-Entry $window $product $box }) { Write-Output "settings-entry: present" }
+        elseif ($script:problem) {
+            # Not read is not absent.
+            Write-Output "settings-failed: read-list"
+            Write-Diag $window "Descendants" $script:problem -entries
+        } else {
+            Write-Output "settings-entry: absent"
+            # Windows 11 always has Edge: without its entry the list was not read.
+            $set = $false
+            try {
+                Set-Search $box "Microsoft Edge"
+                $set = $true
+            } catch {
+                Write-Output "settings-failed: set-text"
+                Write-Diag $window "Descendants" $_.Exception.Message
+            }
+            if ($set) {
+                Start-Sleep -Seconds 3
+                if (Wait-Read { Find-Entry $window "Microsoft Edge" $box }) { Write-Output "settings-list: readable" }
+                else { Write-Diag $window "Descendants" $script:problem -entries }
+            }
+        }
+    } else { Write-Diag $window "Descendants" $script:problem }
+} else { Write-Diag $Automation::RootElement "Children" $script:problem }
+Write-Output "settings-done"
+PS
+}
+
+# Waits, while the host types, for Start search to show the app.
+msix_gui_search_ps() {
+    msix_gui_uia_ps
+    cat <<'PS'
+foreach ($i in 1..90) {
+    $window = Find-Window "Search"
+    if ($window -and (Find-Entry $window $product)) { Write-Output "start-search: shows-app"; break }
+    Start-Sleep -Seconds 1
+}
+PS
+}
+
+# The sendkey names that type $1, or status 1 for a character with none.
+msix_gui_keys() {
+    local text="${1,,}" keys=() i c
+    for ((i = 0; i < ${#text}; i++)); do
+        c="${text:i:1}"
+        case "$c" in
+            [a-z0-9]) keys+=("$c") ;;
+            ' ') keys+=(spc) ;;
+            -) keys+=(minus) ;;
+            .) keys+=(dot) ;;
+            *) return 1 ;;
+        esac
+    done
+    echo "${keys[*]}"
+}
+
+msix_gui_link_ps() {
+    msix_gui_uia_ps
+    printf '$dir = "%s"\n$link = "tunaos-media-writer://build?target=%s"\n' "$MSIX_GUEST_DIR" "$MSIX_GUI_TARGET"
+    cat <<'PS'
+Set-Content -LiteralPath "$dir\link.html" -Encoding ascii -Value "<title>wootc link test</title><a href=`"$link`">Open the test link</a>"
+Start-Process -FilePath msedge.exe -ArgumentList "--no-first-run", ([Uri]"$dir\link.html").AbsoluteUri
+$window = Wait-For { Find-Window "wootc link test*" }
+if (-not $window) { return }
+Write-Output "edge-page: shown"
+$anchor = Wait-For { Find-In $window "Hyperlink" "Open the test link" }
+if (-not $anchor) { return }
+$anchor.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+Write-Output "edge-link: clicked"
+$open = Wait-For { Find-In $window "Button" "Open" }
+if ($open) {
+    # Edge ignores a click on a prompt that has only just appeared.
+    Start-Sleep -Seconds 2
+    $open.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Write-Output "edge-prompt: accepted"
+}
+PS
+}
+
+# Always returns 0: the lines and the failure ledger carry the verdicts. It
+# runs after item 5 and closes what it starts.
+msix_gui_checks() {
+    local out app keys search typing
+    step "MSIX checklist items 1, 2 and 3 on the VM desktop..."
+    demo_sendkeys shift || true
+
+    if msix_gui_close; then
+        msix_user_run settings "$(msix_gui_settings_ps)" || true
+        sleep 3
+        vm_screendump msix-gui-settings
+        msix_gui_report 1 "$(msix_gui_settings_verdict "$MSIX_USER_OUT")"
+        msix_note "$(printf '%s\n' "${MSIX_USER_OUT//$'\r'/}" | grep '^settings-diag: ' | head -n 40 | cut -c1-300 || true)"
+    else
+        msix_gui_report 1 "NOT_RUN the app, Edge and Settings could not be closed before the check"
+    fi
+
+    if ! msix_gui_close; then
+        msix_gui_report 2 "NOT_RUN the app could not be closed before the check"
+    elif ! keys=$(msix_gui_keys "$MSIX_GUI_NAME"); then
+        msix_gui_report 2 "NOT_RUN the product name cannot be typed with the keys of the harness"
+    else
+        # The console of the search script would close an open Start menu, so
+        # the script starts first and the keys follow while it waits.
+        # shellcheck disable=SC2086 # One argument for each key.
+        ( sleep "$MSIX_GUI_TYPE_DELAY"; demo_sendkeys esc && demo_sendkeys meta_l && sleep 3 && demo_sendkeys $keys || exit 1 ) &
+        typing=$!
+        msix_user_run start "$(msix_gui_search_ps)" || true
+        search="$MSIX_USER_OUT"
+        if ! wait "$typing"; then
+            msix_gui_report 2 "NOT_RUN the keys could not be sent to the VM"
+        else
+            sleep 5
+            vm_screendump msix-gui-start-search
+            if ! demo_sendkeys ret; then
+                msix_gui_report 2 "NOT_RUN the keys could not be sent to the VM"
+            else
+                app=$(msix_gui_observe_app)
+                out=""
+                if grep -q '^app-process: ' <<< "$app"; then
+                    sleep 20
+                    # shellcheck disable=SC2016
+                    msix_user_run window 'foreach ($p in @(Get-Process -Name Wootc.Shell -ErrorAction SilentlyContinue)) { Write-Output ("app-window: pid=" + $p.Id + " handle=" + $p.MainWindowHandle) }
+Write-Output "window-observed"' || true
+                    out="$MSIX_USER_OUT"
+                    sleep 3
+                fi
+                vm_screendump msix-gui-start-app
+                msix_gui_report 2 "$(msix_gui_start_verdict "$search"$'\n'"$app"$'\n'"$out")"
+            fi
+        fi
+    fi
+
+    if msix_gui_close; then
+        # Edge's first-run pages would cover the test page.
+        qga_powershell 'New-Item -Path HKLM:\SOFTWARE\Policies\Microsoft\Edge -Force | Out-Null
+Set-ItemProperty -Path HKLM:\SOFTWARE\Policies\Microsoft\Edge -Name HideFirstRunExperience -Value 1 -Type DWord' >/dev/null 2>&1 || true
+        msix_user_run link "$(msix_gui_link_ps)" || true
+        out="$MSIX_USER_OUT"
+        app=""
+        if grep -q '^edge-link: clicked' <<< "$out"; then
+            app=$(msix_gui_observe_app)
+            sleep 20
+        fi
+        vm_screendump msix-gui-browser-link
+        msix_gui_report 3 "$(msix_gui_link_verdict "$out"$'\n'"$app")"
+        qga_powershell 'Remove-ItemProperty -Path HKLM:\SOFTWARE\Policies\Microsoft\Edge -Name HideFirstRunExperience -ErrorAction SilentlyContinue' >/dev/null 2>&1 || true
+    else
+        msix_gui_report 3 "NOT_RUN the app and Edge could not be closed before the check"
+    fi
+
+    msix_gui_close || infra_fail "MSIX checklist items 1 to 3: the app could not be closed after the desktop checks"
+    return 0
+}
+
 # The items no VM run does. Never a silent skip.
 msix_not_run_items() {
-    msix_item NOT_RUN 3 "the tunaos-media-writer link is proven by the windows-msix-spike install job on a hosted runner, not repeated in the VM"
+    msix_item NOT_RUN 3 "the tunaos-media-writer link without a browser is proven by the windows-msix-spike install job on a hosted runner, not repeated in the VM; the link from a browser is the line of item 3 gui"
     # With --msix-usb-write, msix_usb_check printed the line of item 6.
-    [ "${MSIX_USB_WRITE:-false}" = true ] || { msix_record 6 NOT_RUN; printf 'NOT RUN: manual checklist item 6: the helper writes a real USB device, and the device starts a computer (the VM has no USB stick to sacrifice)\n'; }
-    [ "${MSIX_UPDATE:-false}" = true ] || { msix_record 8 NOT_RUN; printf 'NOT RUN: manual checklist item 8: a higher-version package installed over this one, then the recovery task paths checked (needs --msix-update, the update_check input of windows-e2e-msix.yml; see "Updates and the recovery tasks" under Open problems in windows/docs/msix.md)\n'; }
+    [ "${MSIX_USB_WRITE:-false}" = true ] || { msix_record 6 NOT_RUN; msix_note "6=NOT_RUN manual: no USB stick in the VM, and the write was not requested"; printf 'NOT RUN: manual checklist item 6: the helper writes a real USB device, and the device starts a computer (the VM has no USB stick to sacrifice)\n'; }
+    [ "${MSIX_UPDATE:-false}" = true ] || { msix_record 8 NOT_RUN; msix_note "8=NOT_RUN manual: the update was not requested"; printf 'NOT RUN: manual checklist item 8: a higher-version package installed over this one, then the recovery task paths checked (needs --msix-update, the update_check input of windows-e2e-msix.yml; see "Updates and the recovery tasks" under Open problems in windows/docs/msix.md)\n'; }
 }
 
 # PowerShell for the stage script: sets $msix and, for an MSIX install, counts
@@ -774,6 +1145,22 @@ $left = @(Get-AppProcess)
 if ($left.Count -ne 0) { throw ("the app still runs: " + (($left | ForEach-Object { $_.Name }) -join ", ")) }
 Write-Output "msix-app-closed"
 PS
+    # The recovery tasks before the update, read as SYSTEM.
+    msix_recovery_tasks_ps before-
+}
+
+# PowerShell that prints both recovery tasks, each line with the prefix $1.
+msix_recovery_tasks_ps() {
+    sed "s/@P@/${1:-}/" <<'PS'
+foreach ($name in "wootc-recovery","wootc-recovery-prompt") {
+    try {
+        $task = Get-ScheduledTask -TaskName $name -TaskPath "\" -ErrorAction SilentlyContinue
+        if ($null -eq $task) { Write-Output ("@P@recovery-task-missing: " + $name); continue }
+        $actions = @($task.Actions)
+        Write-Output ("@P@recovery-task: " + $name + " actions=" + $actions.Count + " execute=" + $actions[0].Execute + " arguments=" + $actions[0].Arguments)
+    } catch { Write-Output ("@P@recovery-task-error: " + $name + " " + ($_.Exception.Message -replace "\s+", " ")) }
+}
+PS
 }
 
 # What the recovery needs after the update, read as SYSTEM. It only observes:
@@ -786,12 +1173,9 @@ $ErrorActionPreference = "Stop"
 $deadline = (Get-Date).AddSeconds(60)
 while (@(Get-AppxPackage -AllUsers -Name EscapeHatch.EscapeHatch).Count -gt 1 -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
 foreach ($p in @(Get-AppxPackage -AllUsers -Name EscapeHatch.EscapeHatch)) { Write-Output ("all-users: " + $p.PackageFullName) }
-foreach ($name in "wootc-recovery","wootc-recovery-prompt") {
-    $task = Get-ScheduledTask -TaskName $name -TaskPath "\" -ErrorAction SilentlyContinue
-    if ($null -eq $task) { Write-Output ("recovery-task-missing: " + $name); continue }
-    $actions = @($task.Actions)
-    Write-Output ("recovery-task: " + $name + " actions=" + $actions.Count + " execute=" + $actions[0].Execute + " arguments=" + $actions[0].Arguments)
-}
+PS
+    msix_recovery_tasks_ps
+    cat <<'PS'
 $actual = ""
 $armed = ""
 try { $actual = (Get-FileHash -LiteralPath "C:\wootc\install\wootc.exe" -Algorithm SHA256).Hash.ToLowerInvariant() } catch { Write-Output ("engine copy: " + $_.Exception.Message) }
@@ -812,6 +1196,8 @@ msix_update_failures() {
         printf '%s\n' "$out" | grep -qxF -- "$2" || failed+="${failed:+ }$1"
     }
     _msix_update_claim first-version "msix-update-from: $MSIX_FIRST_VERSION"
+    _msix_update_claim startup-task-before 'before-recovery-task: wootc-recovery actions=1 execute=C:\wootc\install\wootc.exe arguments=recover --startup'
+    _msix_update_claim logon-task-before 'before-recovery-task: wootc-recovery-prompt actions=1 execute=C:\wootc\install\wootc.exe arguments=recover --prompt'
     _msix_update_claim "one-package-at-$MSIX_UPDATE_VERSION" "msix-update-to: registered=1 version=$MSIX_UPDATE_VERSION"
     # Every machine-wide line counts, not only the expected one: a version that
     # stayed for another user is a second line.
@@ -835,13 +1221,15 @@ msix_update_failures() {
 # It always returns 0: the failure ledger carries the verdict, and the run
 # goes on to the deployer boot.
 msix_update_check() {
-    local out digest cer_digest user_ps failed
+    local out digest cer_digest user_ps failed before
     step "MSIX checklist item 8: installing $MSIX_UPDATE_VERSION over $MSIX_FIRST_VERSION while the move is armed..."
     digest=$(sha256sum "$MSIX_DIR/EscapeHatch-update.msix" | cut -d' ' -f1)
     cer_digest=$(sha256sum "$MSIX_DIR/EscapeHatch-update-dev.cer" | cut -d' ' -f1)
     out=$(WOOTC_QGA_CALL_TIMEOUT=900 qga_powershell "$(msix_update_prepare_ps)" 2>&1) || true
     printf '%s\n' "$out" | sed 's/^/    msix-update: /'
     out="${out//$'\r'/}"
+    before=$(printf '%s\n' "$out" | grep '^before-recovery-task' || true)
+    msix_note "$before"
     if ! printf '%s\n' "$out" | grep -qx "msix-digest: $digest" || ! printf '%s\n' "$out" | grep -qx "cer-digest: $cer_digest" \
         || ! printf '%s\n' "$out" | grep -q '^trusted: [0-9A-F]\{40\}$' || ! printf '%s\n' "$out" | grep -qx 'msix-app-closed'; then
         msix_item FAIL 8 "the update was not installed: the second package did not reach the guest whole, its certificate was not trusted, or the app did not close"
@@ -862,13 +1250,14 @@ Write-Output ("msix-update-to: registered=" + $after.Count + " version=" + (($af
     fi
     out=$(WOOTC_QGA_CALL_TIMEOUT=180 qga_powershell "$(msix_update_observe_ps)" 2>&1 | tr -d '\r') || true
     printf '%s\n' "$out" | sed 's/^/    msix-update: /'
-    failed=$(msix_update_failures "$MSIX_USER_OUT"$'\n'"$out")
+    msix_note "$(printf '%s\n' "$out" | grep '^recovery-task' || true)"
+    failed=$(msix_update_failures "$MSIX_USER_OUT"$'\n'"$before"$'\n'"$out")
     if [ -z "$failed" ]; then
-        msix_item PASS 8 "$MSIX_UPDATE_VERSION replaced $MSIX_FIRST_VERSION while the move was armed: one package is registered for the user and on the machine, both recovery tasks point at C:\\wootc\\install\\wootc.exe, and the hash of that file matches armed.json"
+        msix_item PASS 8 "$MSIX_UPDATE_VERSION replaced $MSIX_FIRST_VERSION while the move was armed: one package is registered for the user and on the machine, both recovery tasks point at C:\\wootc\\install\\wootc.exe before and after, and the hash of that file matches armed.json"
         product_pass msix-item-8 "MSIX checklist item 8: the recovery tasks and their engine copy survive the update from $MSIX_FIRST_VERSION to $MSIX_UPDATE_VERSION"
     else
         msix_item FAIL 8 "the update is not proven: $failed"
-        product_fail "MSIX checklist item 8: not proven after the update: $failed"
+        product_fail "MSIX checklist item 8: the update check is not proven: $failed"
     fi
 }
 

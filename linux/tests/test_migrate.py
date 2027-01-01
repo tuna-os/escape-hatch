@@ -1,4 +1,4 @@
-""""Move this computer to TunaOS": parsers, MigrateFlow, and the
+""""Move this computer to a new system": parsers, MigrateFlow, and the
 MigrateController against a fake host (tests/fake_host.py) on a real GLib
 main loop. The controller runs its real command lines; only the host
 programs are fake."""
@@ -23,12 +23,10 @@ from tunaos_media_writer.migrate import (
     Offer,
     PlanResult,
     ScanResult,
-    Status,
     Unavailable,
     WayBack,
     booted_image,
     classify_failure,
-    entry_status,
     failure_reason,
     load_offers,
     nvidia_gpus,
@@ -41,8 +39,11 @@ from tunaos_media_writer.migrate import (
     resolve_linked_image,
     run_stage,
     scan_progress,
+    parse_host_report,
 )
 from tunaos_media_writer.migrate_controller import MigrateController
+from tunaos_media_writer.policy import Policy
+from tunaos_media_writer.rules import Rules
 
 import fake_host
 
@@ -190,34 +191,71 @@ def test_flow_hides_the_booted_image():
     assert [o.id for o in flow.visible_offers] == ["dakota"]
 
 
-def test_entry_status_ranks_by_the_best_proof_on_any_platform():
-    green = {"platforms": {"windows-x86_64": {"status": "green"}, "linux": {}}}
-    verified = {"platforms": {"windows-x86_64": {"status": "experimental"}, "macos-arm64": {"verified": True}}}
-    experimental = {"platforms": {"windows-x86_64": {"status": "experimental"}, "linux": {}}}
-    assert [entry_status(e) for e in (green, verified, experimental, {})] == [
-        Status.GREEN, Status.VERIFIED, Status.EXPERIMENTAL, Status.EXPERIMENTAL]
+def test_only_a_run_from_the_linux_app_proves_a_system(tmp_path):
+    """Results on Windows and macOS say nothing about a move from Linux."""
+    path = tmp_path / "catalog.json"
+    path.write_text(json.dumps({"entries": [
+        {"id": "windows", "platforms": {"windows-x86_64": {"status": "green"}, "linux": {"imageRef": "a"}}},
+        {"id": "macos", "platforms": {"macos-arm64": {"verified": True}, "linux": {"imageRef": "b"}}},
+        {"id": "linux", "platforms": {"linux": {"imageRef": "c", "proven": [{"host": "bootc", "ref": "r"}]}}},
+    ]}))
+    flow = MigrateFlow()
+    flow.probed("", load_offers(str(path)))
+    assert [o.id for o in flow.visible_offers] == ["linux", "windows", "macos"]
+    assert [flow.experimental(o) for o in flow.visible_offers] == [False, True, True]
+
+
+@pytest.mark.parametrize("booted, proven, unproven", [
+    ("", "rebased", "switched"),  # a bootc host
+    (None, "switched", "rebased"),  # a package host
+])
+def test_a_result_counts_for_its_own_kind_of_computer_only(booted, proven, unproven):
+    offers = [Offer("switched", "S", "", "s", backend="ostree", proven=frozenset({HostKind.PACKAGE})),
+              Offer("rebased", "R", "", "r", backend="ostree", proven=frozenset({HostKind.BOOTC}))]
+    flow = MigrateFlow()
+    flow.probed(booted, offers, package_host=booted is None)
+    assert [o.id for o in flow.visible_offers] == [proven, unproven]
+    assert [flow.experimental(o) for o in flow.visible_offers] == [False, True]
 
 
 def test_offers_list_proven_systems_first_and_experimental_ones_last():
-    offers = [Offer("dakota", "Dakota", "", DAKOTA, status=Status.EXPERIMENTAL),
-              Offer("bluefin", "Bluefin", "", BLUEFIN, status=Status.GREEN),
-              Offer("grouper", "Grouper", "", "g", status=Status.VERIFIED),
-              Offer("bonito", "Bonito", "", "b", status=Status.GREEN)]
+    bootc = frozenset({HostKind.BOOTC})
+    offers = [Offer("dakota", "Dakota", "", DAKOTA),
+              Offer("bluefin", "Bluefin", "", BLUEFIN, proven=bootc),
+              Offer("grouper", "Grouper", "", "g"),
+              Offer("bonito", "Bonito", "", "b", proven=bootc)]
     flow = MigrateFlow()
     flow.probed("", offers)
-    assert [o.id for o in flow.visible_offers] == ["bluefin", "bonito", "grouper", "dakota"]
-    assert [o.experimental for o in flow.visible_offers] == [False, False, False, True]
+    assert [o.id for o in flow.visible_offers] == ["bluefin", "bonito", "dakota", "grouper"]
+    assert [flow.experimental(o) for o in flow.visible_offers] == [False, False, True, True]
 
 
-def test_shipped_catalog_offers_experimental_systems_after_the_rest():
+@pytest.mark.parametrize("booted, proven", [(BLUEFIN, ["dakota"]), (None, ["bonito-gnome"])])
+def test_shipped_catalog_offers_experimental_systems_after_the_rest(booted, proven):
     flow = MigrateFlow()
-    flow.probed(BLUEFIN, load_offers())
-    ids = [o.id for o in flow.visible_offers]
-    statuses = [o.status for o in flow.visible_offers]
-    assert statuses == sorted(statuses)
-    assert not next(o for o in flow.visible_offers if o.id == "dakota").experimental
-    assert next(o for o in flow.visible_offers if o.id == "dakota-nvidia").experimental
-    assert ids.index("dakota-nvidia") > ids.index("yellowfin-gnome")
+    flow.probed(booted, load_offers(), package_host=booted is None)
+    experimental = [flow.experimental(o) for o in flow.visible_offers]
+    assert experimental == sorted(experimental)
+    assert [o.id for o in flow.visible_offers if not flow.experimental(o)] == proven
+
+
+@pytest.mark.parametrize("booted, link, rules, shown", [
+    (BLUEFIN, "", {}, True),  # a proven system to list
+    (DAKOTA, "", {}, False),  # the proven system runs already
+    (BLUEFIN, "dakota", {}, False),  # a link puts it in the group on top
+    (BLUEFIN, "", {"default_image": "dakota"}, False),  # so does DefaultImage
+    (BLUEFIN, "", {"allowed_images": frozenset({"bluefin-lts"})}, False),  # only unproven ones are allowed
+    (BLUEFIN, "", {"allowed_images": frozenset()}, True),  # the "no systems" row
+])
+def test_the_group_for_this_computer_has_no_heading_without_a_row(booted, link, rules, shown):
+    offers = [Offer("dakota", "Dakota", "", DAKOTA, proven=frozenset({HostKind.BOOTC})),
+              Offer("bluefin-lts", "Bluefin LTS", "", "l")]
+    flow = MigrateFlow()
+    flow.rules = Rules(Policy(**rules))
+    if link:
+        flow.set_link(link)
+    flow.probed(booted, offers)
+    assert flow.shows_offers_group is shown
 
 
 def test_a_held_entry_is_not_offered(tmp_path):
@@ -300,8 +338,8 @@ def test_nvidia_computer_is_steered_from_ohio(tmp_path, gpus, released, warned, 
     assert (refs.index(OHIO_NVIDIA) < refs.index(OHIO)) is nvidia_first
     assert bool(flow.gpu_warning(nvidia)) is nvidia_warned
     assert (nvidia.title in warning) is nvidia_first
-    statuses = [o.status for o in flow.visible_offers]
-    assert statuses == sorted(statuses)
+    experimental = [flow.experimental(o) for o in flow.visible_offers]
+    assert experimental == sorted(experimental)
 
 
 def test_ohio_warning_does_not_name_the_system_that_runs(tmp_path):
@@ -344,6 +382,365 @@ def test_run_stage_follows_both_routes_markers():
     assert RUN_STAGE_COUNT == len(strings.MIGRATE_STAGES)
 
 
+def running_flow(flow=None, package_host=False):
+    """A flow with a move running: a new one, or flow after a failed move."""
+    if flow is None:
+        flow = MigrateFlow()
+    if flow.step is MigrateStep.FAILED:
+        flow.back()
+    else:
+        flow.probed(None if package_host else BLUEFIN, load_offers(), package_host=package_host)
+    flow.select(flow.visible_offers[0])
+    flow.scanned(ScanResult(True))
+    flow.planned(PlanResult("", True))
+    flow.proceed()
+    flow.start(migrate.CONFIRM_WORD)
+    return flow
+
+
+def failed_flow(failure, *lines, flow=None, error="Error: x", package_host=False):
+    flow = running_flow(flow, package_host)
+    for line in lines:
+        flow.output(line)
+    flow.finished(False, error, failure)
+    return flow
+
+
+def assert_unsure(flow):
+    body = flow.failure_text[1]
+    assert strings.MIGRATE_OLD_SYSTEM_UNSURE in body
+    assert strings.MIGRATE_OLD_SYSTEM_STARTS not in body
+
+
+def assert_starts(flow):
+    body = flow.failure_text[1]
+    assert strings.MIGRATE_OLD_SYSTEM_STARTS in body
+    assert strings.MIGRATE_OLD_SYSTEM_UNSURE not in body
+
+
+SWITCHING = "Staging deployment of ghcr.io/x/y@sha256:0 via `bootc switch`..."
+SWITCH_FAILED = "Error: bootc switch ghcr.io/x/y@sha256:0 failed (exit exit status: 1)"
+LATE = "Staged deployment verified: ghcr.io/x/y:z"
+
+
+@pytest.mark.parametrize("failure", list(migrate.Failure))
+def test_a_failure_before_the_install_says_the_old_system_still_starts(failure):
+    body = failed_flow(failure, "Pulling ghcr.io/x/y:z").failure_text[1]
+    assert strings.MIGRATE_OLD_SYSTEM_STARTS in body
+    assert strings.MIGRATE_OLD_SYSTEM_UNSURE not in body
+
+
+@pytest.mark.parametrize("line", [
+    "[deploy] bootc install to-existing-root",
+    "=== Step 3/8 · Boot snapshot: /boot ===",  # the package route empties /boot from here
+    "Staged deployment verified: ghcr.io/x/y:z",  # ostree: the new system starts next
+    "Finalizing the staged deployment now (writing the bootloader entries)...",
+    "[phase5] Rebuilding composefs initrd with systemd-boot support...",  # the boot menu stage
+])
+@pytest.mark.parametrize("failure", [migrate.Failure.NO_SPACE, migrate.Failure.OTHER])
+def test_a_failure_from_the_install_on_promises_nothing(failure, line):
+    body = failed_flow(failure, line).failure_text[1]
+    assert strings.MIGRATE_OLD_SYSTEM_UNSURE in body
+    assert strings.MIGRATE_OLD_SYSTEM_STARTS not in body
+
+
+@pytest.mark.parametrize("error", [
+    "Error: bootc status failed after switch: x",
+    "Error: failed to execute bootc status: x",
+    "Error: parsing bootc status json: x",
+    "Error: bootc switch staged 'a' but the requested target was 'b'",
+    "Error: no staged deployment found after bootc switch",
+    "Error: waiting for bootc switch",
+    "Error: writing bootc switch progress",
+    "",  # the tool was killed
+])
+def test_a_failure_after_the_switch_began_promises_nothing(error):
+    assert_unsure(failed_flow(None, SWITCHING, error=error))
+
+
+def test_a_switch_that_exits_with_an_error_promises_nothing():
+    # bootc can stage the new system, then fail on a later step and exit non-zero.
+    assert_unsure(failed_flow(None, SWITCHING, error=SWITCH_FAILED))
+
+
+def test_a_retry_that_fails_early_still_promises_nothing():
+    flow = failed_flow(None, LATE)
+    assert_unsure(failed_flow(None, "Pulling ghcr.io/x/y:z", flow=flow))
+
+
+@pytest.mark.parametrize("lines", [[LATE], [SWITCHING]])
+def test_the_app_opened_again_still_promises_nothing(tmp_path, lines):
+    state = str(tmp_path / "state" / "unfinished")
+    running = running_flow(MigrateFlow(state_path=state))
+    for line in lines:
+        running.output(line)
+    # The app closes during the move, then opens and fails early.
+    assert_unsure(failed_flow(None, flow=MigrateFlow(state_path=state)))
+
+
+def finished_flow(state, boot_id, *lines):
+    flow = running_flow(MigrateFlow(state_path=str(state), boot_id=boot_id))
+    for line in lines:
+        flow.output(line)
+    flow.finished(True)
+    return flow
+
+
+@pytest.mark.parametrize("package_host", [False, True])
+@pytest.mark.parametrize("failure", [migrate.Failure.PERMISSION, migrate.Failure.INCOMPLETE,
+                                     migrate.Failure.NETWORK])
+def test_a_finished_move_that_waits_for_a_restart_promises_nothing(tmp_path, failure, package_host):
+    state = tmp_path / "state" / "unfinished"
+    finished_flow(state, "boot-1")
+    # Restart Later, then the app opens again and the next move fails early.
+    again = MigrateFlow(state_path=str(state), boot_id="boot-1")
+    assert_unsure(failed_flow(failure, flow=again, package_host=package_host))
+
+
+@pytest.mark.parametrize("earlier", [[], [LATE]])
+def test_after_the_restart_a_finished_move_may_promise_again(tmp_path, earlier):
+    state = tmp_path / "unfinished"
+    if earlier:
+        failed_flow(None, *earlier, flow=MigrateFlow(state_path=str(state), boot_id="boot-1"))
+    finished_flow(state, "boot-1")
+    assert_starts(failed_flow(None, flow=MigrateFlow(state_path=str(state), boot_id="boot-2")))
+    assert not state.exists()
+
+
+def test_a_failed_move_is_remembered_across_restarts(tmp_path):
+    state = str(tmp_path / "unfinished")
+    failed_flow(None, LATE, flow=MigrateFlow(state_path=state, boot_id="boot-1"))
+    assert_unsure(failed_flow(None, flow=MigrateFlow(state_path=state, boot_id="boot-2")))
+
+
+def test_a_failed_move_after_a_finished_one_outlasts_the_restart(tmp_path):
+    state = str(tmp_path / "unfinished")
+    finished_flow(state, "boot-1")
+    failed_flow(None, LATE, flow=MigrateFlow(state_path=state, boot_id="boot-1"))
+    assert_unsure(failed_flow(None, flow=MigrateFlow(state_path=state, boot_id="boot-2")))
+
+
+def test_an_unknown_boot_keeps_the_record(tmp_path):
+    state = str(tmp_path / "unfinished")
+    finished_flow(state, "")
+    assert_unsure(failed_flow(None, flow=MigrateFlow(state_path=state, boot_id="boot-2")))
+
+
+def staged_status(staged):
+    def entry(ref):
+        return {"image": {"image": {"image": ref}}}
+
+    return json.dumps({"status": {"booted": entry(BLUEFIN), "staged": staged and entry(staged)}})
+
+
+@pytest.mark.parametrize("staged, other", [
+    (None, False),
+    (BLUEFIN, False),  # an ordinary update of the same system
+    ("ghcr.io/x/other:stable", True),
+])
+def test_a_staged_system_is_another_one_when_its_image_differs(staged, other):
+    assert migrate.stages_another_system(staged_status(staged)) is other
+
+
+@pytest.mark.parametrize("status", ["", "[]", "{}", '{"status": null}'])
+def test_a_status_without_a_staged_system(status):
+    assert migrate.stages_another_system(status) is False
+
+
+def test_a_staged_system_found_at_the_start_promises_nothing(tmp_path):
+    state = tmp_path / "unfinished"
+    flow = MigrateFlow(state_path=str(state))
+    flow.another_system_staged()
+    assert_unsure(failed_flow(None, flow=flow))
+    assert not state.exists()  # bootc reports it again while it is there
+
+
+def queued_status(rollback, queued=True):
+    def entry(ref):
+        return {"image": {"image": {"image": ref}}}
+
+    return json.dumps({"status": {"booted": entry(BLUEFIN), "staged": None,
+                                  "rollback": rollback and entry(rollback), "rollbackQueued": queued}})
+
+
+@pytest.mark.parametrize("rollback", [
+    "ghcr.io/x/other:stable",  # a finalized re-base
+    BLUEFIN,  # `bootc rollback` to an earlier version of the same image
+    None,  # composefs: the first boot entry is not the booted one
+])
+def test_a_queued_rollback_starts_another_system(rollback):
+    assert migrate.stages_another_system(queued_status(rollback)) is True
+    assert migrate.stages_another_system(queued_status(rollback, queued=False)) is False
+
+
+def report(route, *lines):
+    return "\n".join(["Migration status", f"  Route: {route}", *lines])
+
+
+@pytest.mark.parametrize("output, composefs, package_host, pending", [
+    (report("ostree -> composefs via CoreMigration",
+            "  State: staged, not booted yet. Reboot to start the new system."), False, False, True),
+    (report("ostree -> composefs via CoreMigration", "  Commit: available"), True, False, False),
+    # A dedicated /var is not copied, so the report is live: no State line.
+    (report("ostree -> composefs via CoreMigration",
+            "  Commit: not applicable (booted the OSTree side; reboot into the composefs entry to commit)"),
+     False, False, True),
+    (report("composefs -> ostree via OstreeInstall"), True, False, True),
+    (report("composefs -> ostree via OstreeInstall"), False, False, False),
+    (report("package -> ostree via PackageInstall"), False, True, True),
+    (report("package -> ostree via PackageInstall"), False, False, False),
+    ("Migration status\n  Route: no migration has been staged here", False, True, False),
+])
+def test_a_report_of_a_move_that_has_not_started(output, composefs, package_host, pending):
+    assert migrate.reports_move_not_started(output, composefs=composefs, package_host=package_host) is pending
+
+
+@pytest.mark.parametrize("booted, composefs", [
+    ({"composefs": {"verity": "0"}}, True), ({"composefs": None}, False), (None, False),
+])
+def test_the_booted_backend(booted, composefs):
+    assert migrate.booted_composefs(json.dumps({"status": {"booted": booted}})) is composefs
+
+
+def way_back_flow(state):
+    flow = MigrateFlow(state_path=str(state), boot_id="boot-1")
+    flow.probed(BLUEFIN, load_offers(), way_back=WayBack("Ubuntu"))
+    return flow
+
+
+def after_restart(state):
+    return failed_flow(None, flow=MigrateFlow(state_path=str(state), boot_id="boot-2"))
+
+
+@pytest.mark.parametrize("start", ["go_back_started", "remove_started"])
+def test_quitting_during_a_change_of_the_previous_system_is_remembered(tmp_path, start):
+    state = tmp_path / "unfinished"
+    getattr(way_back_flow(state), start)()
+    assert_unsure(after_restart(state))
+
+
+def test_quitting_before_the_install_stage_is_remembered(tmp_path):
+    # pkexec goes on without the app, so the move can still install.
+    state = tmp_path / "unfinished"
+    running_flow(MigrateFlow(state_path=str(state), boot_id="boot-1"))
+    assert_unsure(after_restart(state))
+
+
+def end_change(flow, how):
+    if how == "go back, tool never ran":
+        flow.go_back_started()
+        flow.go_back_failed("x", changed=False)
+    elif how == "remove, tool never ran":
+        flow.remove_started()
+        flow.remove_finished(False, "x", changed=False)
+    elif how == "removed":
+        flow.remove_started()
+        flow.remove_finished(True, "x")
+    else:  # a move that failed before the install stage
+        running_flow(flow).output("Pulling ghcr.io/x/y:z")
+        flow.finished(False, "Error: x")
+
+
+HARMLESS = ["go back, tool never ran", "remove, tool never ran", "removed", "early move failure"]
+
+
+def harmless_flow(state, how):
+    if how == "early move failure":
+        return MigrateFlow(state_path=str(state), boot_id="boot-1")
+    return way_back_flow(state)
+
+
+@pytest.mark.parametrize("how", HARMLESS)
+def test_a_change_without_effect_leaves_no_record(tmp_path, how):
+    state = tmp_path / "unfinished"
+    end_change(harmless_flow(state, how), how)
+    assert not state.exists()
+
+
+@pytest.mark.parametrize("earlier", ["failed", "finished"])
+@pytest.mark.parametrize("how", HARMLESS)
+def test_a_change_without_effect_keeps_an_earlier_record(tmp_path, how, earlier):
+    state = tmp_path / "unfinished"
+    if earlier == "failed":
+        failed_flow(None, LATE, flow=MigrateFlow(state_path=str(state), boot_id="boot-1"))
+    else:
+        finished_flow(state, "boot-1")
+    record = state.read_text()
+    flow = harmless_flow(state, how)
+    end_change(flow, how)
+    assert flow.unfinished
+    assert state.read_text() == record
+
+
+def test_after_going_back_and_the_restart_the_page_may_promise_again(tmp_path):
+    state = tmp_path / "unfinished"
+    flow = way_back_flow(state)
+    flow.go_back_started()
+    flow.go_back_finished()
+    assert_unsure(failed_flow(None, flow=MigrateFlow(state_path=str(state), boot_id="boot-1")))
+    finished_flow(state, "boot-1")
+    assert_starts(after_restart(state))
+
+
+@pytest.mark.parametrize("changed", [True, False])
+@pytest.mark.parametrize("action", ["go back", "remove"])
+def test_a_failed_change_of_the_previous_system_promises_nothing(action, changed):
+    flow = MigrateFlow()
+    flow.probed(BLUEFIN, load_offers(), way_back=WayBack("Ubuntu"))
+    if action == "go back":
+        flow.go_back_started()
+        flow.go_back_failed("x", changed=changed)
+    else:
+        flow.remove_started()
+        flow.remove_finished(False, "x", changed=changed)
+    flow.select(flow.visible_offers[0])
+    flow.scanned(ScanResult(True))
+    flow.planned(PlanResult("", True))
+    flow.proceed()
+    flow.start(migrate.CONFIRM_WORD)
+    flow.finished(False, "Error: x")
+    (assert_unsure if changed else assert_starts)(flow)
+
+
+@pytest.mark.parametrize("lines", [[], [LATE]])
+def test_the_page_names_technical_details_only_when_there_are_some(lines):
+    texts = (strings.MIGRATE_SEND_DETAILS, strings.MIGRATE_PHOTO_DETAILS)
+    body = failed_flow(migrate.Failure.OTHER, *lines, error="").failure_text[1]
+    assert not any(text in body for text in texts)
+    body = failed_flow(migrate.Failure.OTHER, *lines).failure_text[1]
+    assert strings.MIGRATE_SEND_DETAILS in body
+    assert (strings.MIGRATE_PHOTO_DETAILS in body) is bool(lines)
+
+
+def test_an_unwritable_state_still_promises_nothing_in_this_run(tmp_path):
+    (tmp_path / "file").write_text("")
+    flow = failed_flow(None, LATE, flow=MigrateFlow(state_path=str(tmp_path / "file" / "unfinished")))
+    assert_unsure(failed_flow(None, flow=flow))
+
+
+@pytest.mark.parametrize("line", [
+    "Error: Pending OSTree transaction detected: staged deployment (next boot will apply).",
+    "  \u26a0 Pending OSTree transaction: stale transaction temp files in OSTree repo \u2014 aborting",
+    "[boot-txn] existing transaction: phase=Begun, classification=needs-repair",
+    "[boot-txn] existing transaction: phase=Prepared, classification=resumable",
+    "[boot-txn] startup classification: in-progress (phase Committed, target ghcr.io/x/y:z)",
+])
+def test_unfinished_work_that_the_tool_reports_promises_nothing(line):
+    assert_unsure(failed_flow(None, line))
+
+
+@pytest.mark.parametrize("classification", ["complete", "failed"])
+def test_a_settled_boot_transaction_counts_on_a_package_host_only(classification):
+    line = f"[boot-txn] existing transaction: phase=Committed, classification={classification}"
+    assert_starts(failed_flow(None, line))
+    # There /boot is already replaced, whatever the journal calls the result.
+    assert_unsure(failed_flow(None, line, package_host=True))
+
+
+def test_an_unknown_failure_says_what_to_do_next():
+    assert strings.MIGRATE_FAILED_NEXT in failed_flow(migrate.Failure.OTHER).failure_text[1]
+
+
 def test_flow_confirmation_must_match():
     flow = MigrateFlow()
     flow.probed(BLUEFIN, OFFERS)
@@ -382,6 +779,26 @@ def test_linked_image_refuses_what_no_offer_names():
     assert resolve_linked_image(OFFERS, "ghcr.io/evil/dakota:stable") is None
     assert resolve_linked_image(OFFERS, "ghcr.io/projectbluefin/other:stable") is None
     assert resolve_linked_image(OFFERS, "ghcr.io/projectbluefin/dakota:other") is None
+
+
+def test_linked_listing_finds_the_same_system_as_its_id():
+    offers = load_offers(ROOT_CATALOG)
+    by_id = resolve_linked_image(offers, "bazzite")
+    assert by_id is not None
+    assert resolve_linked_image(offers, "ublue-os/bazzite") == by_id
+    assert resolve_linked_image(offers, "ublue-os/no-such-system") is None
+
+
+def test_an_empty_listing_never_matches():
+    assert resolve_linked_image(OFFERS, "") is None
+
+
+def test_flow_refuses_an_unknown_listing_as_it_does_an_unknown_id():
+    flow = MigrateFlow()
+    flow.probed(BLUEFIN, OFFERS)
+    flow.set_link("ublue-os/no-such-system")
+    assert flow.linked_offer is None
+    assert flow.take_notice() == strings.LINK_UNKNOWN_TARGET
 
 
 def test_flow_marks_the_linked_offer_once_probed():
@@ -457,7 +874,7 @@ def host(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{tmp_path / 'host' / 'bin'}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("FAKE_HOST_LOG", str(tmp_path / "host.log"))
     for name in ("BOOTC", "BOOTED", "PKEXEC", "SCAN", "REBASE", "REBOOT", "DELAY", "ROOT", "WAY_BACK", "UNDO", "COMMIT",
-                 "CHANGES", "SOURCE", "READY"):
+                 "CHANGES", "SOURCE", "READY", "STATUS", "PREFLIGHT"):
         monkeypatch.delenv(f"FAKE_HOST_{name}", raising=False)
     pci = tmp_path / "pci"
     pci.mkdir()
@@ -657,7 +1074,7 @@ def test_an_unsigned_system_says_so(host, run_until, monkeypatch):
     monkeypatch.setenv("FAKE_HOST_REBASE", "unsigned")
     flow, _ctl, _lines = start_migration(host, run_until)
     assert flow.failure is Failure.SIGNATURE
-    assert flow.failure_text[1] == strings.MIGRATE_SIGNATURE.format(name=flow.selected.title)
+    assert flow.failure_text[1].startswith(strings.MIGRATE_SIGNATURE.format(name=flow.selected.title))
 
 
 def test_changed_backend_offers_the_way_back(host, run_until, monkeypatch):
@@ -684,6 +1101,7 @@ def test_going_back_while_checking_drops_the_results(host, run_until, monkeypatc
     monkeypatch.setenv("FAKE_HOST_DELAY", "0.3")
     ctl.select(flow.visible_offers[0])
     procs = list(ctl._checks)
+    assert any(proc.argv[-2:] == ["preflight", "--json"] for proc in procs)
     ctl.back()
     assert flow.step is MigrateStep.CHOOSE
     run_until(lambda: all(p.exit_code is not None for p in procs), timeout=10)
@@ -691,6 +1109,86 @@ def test_going_back_while_checking_drops_the_results(host, run_until, monkeypatc
     GLib.timeout_add(200, lambda: settled.append(True))
     run_until(lambda: settled)
     assert flow.step is MigrateStep.CHOOSE and flow.scan is None and flow.plan is None
+    assert flow.preflight is None and not flow.preflight_error
+
+
+# -- the computer check (`preflight --json`) -----------------------------
+REPORT = {"host": "composefs", "distro": "Dakota", "root_fs": "ext4", "luks": True, "lvm": None,
+          "esp": "/efi", "decision": "warning", "refusals": [], "warnings": ["a", "b"]}
+
+
+def test_parse_host_report():
+    report = parse_host_report(json.dumps(REPORT))
+    assert (report.host, report.distro, report.root_fs, report.esp) == ("composefs", "Dakota", "ext4", "/efi")
+    assert (report.luks, report.lvm, report.decision) == (True, None, "warning")
+    assert (report.refusals, report.warnings) == ((), ("a", "b"))
+
+
+def test_a_value_the_report_does_not_have_is_unknown_not_no():
+    report = parse_host_report(json.dumps({"decision": "ready", "luks": "no", "distro": ""}))
+    assert (report.luks, report.lvm) == (None, None)
+    assert {report.host, report.distro, report.root_fs, report.esp} == {"unknown"}
+
+
+@pytest.mark.parametrize("output", ["", "not a report", "[]", "{}", '{"decision": "maybe"}', '{"decision": []}'])
+def test_an_unreadable_host_report(output):
+    assert parse_host_report(output) is None
+
+
+def preflight_call(host):
+    return ["flatpak-spawn", "--host", host.rebase_binary(), "preflight", "--json"]
+
+
+@pytest.mark.parametrize("mode", ["ready", "warning"])
+def test_the_computer_check_does_not_block(host, run_until, monkeypatch, mode):
+    monkeypatch.setenv("FAKE_HOST_PREFLIGHT", mode)
+    flow, _ctl = reviewed(host, run_until)
+    assert preflight_call(host) in host.calls()  # unprivileged: no pkexec
+    assert flow.preflight.decision == mode and not flow.preflight_error
+    assert bool(flow.preflight.warnings) is (mode == "warning")
+    assert flow.can_continue
+
+
+def test_a_refused_computer_cannot_continue(host, run_until, monkeypatch):
+    monkeypatch.setenv("FAKE_HOST_PREFLIGHT", "refused")
+    flow, _ctl = reviewed(host, run_until)
+    assert flow.scan.compatible is True and flow.plan.ok
+    assert flow.preflight.refusals and not flow.can_continue
+    with pytest.raises(InvalidTransition):
+        flow.proceed()
+
+
+@pytest.mark.parametrize("mode", ["failed", "garbage"])
+def test_a_computer_check_that_cannot_be_read_does_not_block(host, run_until, monkeypatch, mode):
+    monkeypatch.setenv("FAKE_HOST_PREFLIGHT", mode)
+    flow, _ctl = reviewed(host, run_until)
+    assert flow.preflight is None and flow.preflight_error
+    assert flow.can_continue
+
+
+def test_a_package_host_keeps_its_readiness_report(host, run_until, monkeypatch):
+    monkeypatch.setenv("FAKE_HOST_BOOTC", "missing")
+    monkeypatch.setenv("FAKE_HOST_SOURCE", "package")
+    flow, ctl = probed(host, run_until)
+    ctl.select(flow.visible_offers[0])
+    run_until(lambda: flow.step is not MigrateStep.CHECKING)
+    assert flow.can_continue and flow.preflight is None and not flow.preflight_error
+    assert not any("preflight" in call for call in host.calls())
+
+
+def test_the_review_waits_for_the_computer_check():
+    flow = MigrateFlow()
+    flow.probed(BLUEFIN, OFFERS)
+    flow.select(OFFERS[0])
+    flow.preflight_started()
+    flow.scanned(ScanResult(True))
+    flow.planned(PlanResult("", True))
+    assert flow.step is MigrateStep.CHECKING and not flow.can_continue
+    flow.preflighted(parse_host_report(json.dumps(REPORT)))
+    assert flow.step is MigrateStep.REVIEW and flow.can_continue
+    flow.back()
+    flow.select(OFFERS[0])
+    assert flow.preflight is None
 
 
 def start_migration(host, run_until):
@@ -735,7 +1233,8 @@ def test_failed_migration_says_what_to_do_and_can_retry(host, run_until, monkeyp
     assert flow.step is MigrateStep.FAILED
     assert flow.error.splitlines()[-1] == "No space left on device (os error 28)"
     name = flow.selected.title
-    assert flow.failure_text == (strings.MIGRATE_NO_SPACE_TITLE, strings.MIGRATE_NO_SPACE.format(name=name))
+    assert flow.failure_text[0] == strings.MIGRATE_NO_SPACE_TITLE
+    assert flow.failure_text[1].startswith(strings.MIGRATE_NO_SPACE.format(name=name))
     assert flow.failure is Failure.NO_SPACE and flow.can_retry
     assert "Error: deploy failed" in lines
     ctl.retry()  # checks the same system again
@@ -753,7 +1252,7 @@ def test_dismissed_password_for_migration(host, run_until, monkeypatch):
     ctl.start("Bluefin")
     run_until(lambda: flow.step is not MigrateStep.RUNNING)
     assert (flow.step, flow.failure) == (MigrateStep.FAILED, Failure.PERMISSION)
-    assert flow.failure_text[1] == strings.MIGRATE_PERMISSION
+    assert flow.failure_text[1].startswith(strings.MIGRATE_PERMISSION)
 
 
 # -- a package host: the direct switch ("Switch now, keep") -------------
@@ -954,3 +1453,132 @@ def test_go_back_and_remove_exclude_each_other():
     flow.go_back_started()
     with pytest.raises(InvalidTransition):
         flow.remove_started()
+
+
+# -- the way to a USB stick ------------------------------------------------
+USB_OFFERS = [Offer("bluefin", "Bluefin", "", BLUEFIN, backend="ostree"),
+              Offer("dakota", "Dakota", "", DAKOTA, backend="composefs")]
+
+
+def refused(image, booted=None, package_host=True):
+    flow = MigrateFlow()
+    flow.set_link(image)
+    flow.probed(booted, USB_OFFERS, package_host=package_host)
+    return flow
+
+
+def test_flow_offers_a_usb_stick_for_a_linked_system_this_host_cannot_reach():
+    flow = refused("dakota")
+    assert flow.usb_only_offer is USB_OFFERS[1]
+    assert "Dakota" in flow.usb_only_reason
+
+
+@pytest.mark.parametrize("image, booted", [("ohio", None), ("bluefin", BLUEFIN), ("bluefin", None)],
+                         ids=["unknown", "already-running", "reachable"])
+def test_flow_offers_no_usb_stick_without_a_usb_only_refusal(image, booted):
+    assert refused(image, booted, package_host=booted is None).usb_only_offer is None
+
+
+def test_flow_the_usb_offer_ends_with_the_next_link_or_pick():
+    flow = refused("dakota")
+    flow.set_link("ohio")
+    assert flow.usb_only_offer is None
+    flow.set_link("dakota")
+    assert flow.usb_only_offer is USB_OFFERS[1]
+    flow.select(USB_OFFERS[0])
+    assert flow.usb_only_offer is None and flow.usb_only_reason == ""
+
+
+def test_the_probe_reports_a_staged_system(host, run_until, monkeypatch):
+    monkeypatch.setenv("FAKE_HOST_STAGED", "ghcr.io/x/other:stable")
+    flow, _ctl = probed(host, run_until)
+    assert flow.unfinished
+
+
+@pytest.mark.parametrize("env, unsure", [
+    ({"FAKE_HOST_UNDO": "fail"}, True),
+    ({"FAKE_HOST_PKEXEC": "dismiss"}, False),
+])
+def test_a_failed_go_back_counts_only_when_the_tool_ran(host, run_until, monkeypatch, env, unsure):
+    monkeypatch.setenv("FAKE_HOST_WAY_BACK", "named")
+    flow, ctl = probed(host, run_until)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    ctl.go_back()
+    run_until(lambda: not flow.going_back)
+    assert flow.unfinished is unsure
+
+
+@pytest.mark.parametrize("way_back, unsure", [("composefs-staged", True), ("composefs", False), ("named", False)])
+def test_the_probe_reads_a_move_that_has_not_started(host, run_until, monkeypatch, way_back, unsure):
+    monkeypatch.setenv("FAKE_HOST_WAY_BACK", way_back)
+    flow, _ctl = probed(host, run_until)
+    assert flow.unfinished is unsure
+
+
+@pytest.mark.parametrize("way_back, unsure", [("named", True), ("none", False)])
+def test_a_package_host_reports_a_move_that_has_not_started(host, run_until, monkeypatch, way_back, unsure):
+    monkeypatch.setenv("FAKE_HOST_BOOTC", "missing")
+    monkeypatch.setenv("FAKE_HOST_SOURCE", "package")
+    monkeypatch.setenv("FAKE_HOST_WAY_BACK", way_back)
+    flow, _ctl = probed(host, run_until)
+    assert flow.host_kind is migrate.HostKind.PACKAGE
+    assert flow.unfinished is unsure
+
+
+def dismissed_move(host, run_until, monkeypatch, package):
+    """Probe, review, then dismiss the password of the move."""
+    if package:
+        monkeypatch.setenv("FAKE_HOST_BOOTC", "missing")
+        monkeypatch.setenv("FAKE_HOST_SOURCE", "package")
+    offers = load_offers()
+    image = next(o.image_ref for o in offers if o.backend == "ostree" and o.image_ref != BLUEFIN) if package else DAKOTA
+    flow, ctl = reviewed(host, run_until, image)
+    assert flow.way_back_to is None
+    flow.proceed()
+    monkeypatch.setenv("FAKE_HOST_PKEXEC", "dismiss")
+    ctl.start(flow.selected.title)
+    run_until(lambda: flow.step is not MigrateStep.RUNNING)
+    assert (flow.step, flow.failure) == (MigrateStep.FAILED, Failure.PERMISSION)
+    return flow
+
+
+@pytest.mark.parametrize("package", [False, True], ids=["bootc", "package"])
+@pytest.mark.parametrize("status", ["boot-txn", "fail"])
+def test_a_status_that_cannot_rule_out_another_system_promises_nothing(host, run_until, monkeypatch, status, package):
+    monkeypatch.setenv("FAKE_HOST_STATUS", status)
+    assert_unsure(dismissed_move(host, run_until, monkeypatch, package))
+
+
+@pytest.mark.parametrize("package", [False, True], ids=["bootc", "package"])
+def test_a_status_that_cannot_start_promises_nothing(host, run_until, monkeypatch, package):
+    run = MigrateController._run
+
+    def no_status(self, argv, *args):
+        return None if argv[-1] == "status" else run(self, argv, *args)
+
+    monkeypatch.setattr(MigrateController, "_run", no_status)
+    assert_unsure(dismissed_move(host, run_until, monkeypatch, package))
+
+
+@pytest.mark.parametrize("package", [False, True], ids=["bootc", "package"])
+def test_a_quiet_status_keeps_the_promise(host, run_until, monkeypatch, package):
+    assert_starts(dismissed_move(host, run_until, monkeypatch, package))
+
+
+@pytest.mark.parametrize("package, unsure", [(False, False), (True, True)], ids=["bootc", "package"])
+def test_status_with_a_settled_boot_transaction(host, run_until, monkeypatch, package, unsure):
+    monkeypatch.setenv("FAKE_HOST_STATUS", "boot-txn-settled")
+    flow = dismissed_move(host, run_until, monkeypatch, package)
+    (assert_unsure if unsure else assert_starts)(flow)
+
+
+def test_a_successful_go_back_is_recorded_until_the_restart(host, run_until, monkeypatch, tmp_path):
+    monkeypatch.setenv("FAKE_HOST_WAY_BACK", "named")
+    state = tmp_path / "unfinished"
+    flow = MigrateFlow(state_path=str(state), boot_id="boot-1")
+    ctl = MigrateController(flow, host)
+    ctl.enter()
+    run_until(lambda: flow.step is not MigrateStep.PROBING)
+    ctl.go_back()
+    run_until(lambda: state.read_text() == "boot-1")

@@ -21,6 +21,9 @@ fn prompt_for_apply_confirmation(total: &str) -> Result<bool> {
 }
 
 pub(crate) fn run(args: &CommitArgs) -> Result<()> {
+    if args.plan_json {
+        return bootc_migrate_core::package_commit::print_host_plan_json();
+    }
     // A package host that switched: its old system sits beside the OSTree
     // deployment on the same filesystem.
     {

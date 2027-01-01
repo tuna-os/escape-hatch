@@ -152,6 +152,9 @@ if [ -f "$OSROOT/usr/libexec/bootsahi-agent" ]; then
 else
 	bad "bootsahi-agent MISSING — this bootstrap cannot install"
 fi
+[ -r "$OSROOT/usr/libexec/bootsahi-agent-bootc.sh" ] &&
+	ok "bootc install library installed" ||
+	bad "bootc install library missing — bootsahi-agent cannot start"
 [ -r "$OSROOT/usr/libexec/bootsahi-agent-recipe.sh" ] &&
 	ok "recipe adapter installed" ||
 	bad "recipe adapter MISSING — bootsahi-agent cannot start"
@@ -191,7 +194,7 @@ fi
 # ── 3. Tools the agent shells out to ────────────────────────────────────
 echo
 echo "== 3. Required tools =="
-for t in fisherman jq cosign skopeo nmcli blkid; do
+for t in fisherman jq cosign skopeo nmcli blkid mkfs.ext4 mkfs.btrfs; do
 	found=0
 	for p in "$OSROOT/usr/bin/$t" "$OSROOT/usr/sbin/$t" "$OSROOT/usr/libexec/$t"; do
 		if [ -x "$p" ] || [ -f "$p" ]; then

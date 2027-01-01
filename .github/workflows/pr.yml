@@ -55,6 +55,52 @@ jobs:
       filters: |
         actionlint:
           - '.github/**'
+          # The files that docs/interruption-matrix.json names.
+          - 'bootc-migrate/.github/e2e-scenarios.yml'
+          - 'bootc-migrate/crates/bootc-migrate-core/src/firmware_name.rs'
+          - 'bootc-migrate/crates/bootc-migrate-core/src/migration/boot.rs'
+          - 'bootc-migrate/crates/bootc-migrate-core/src/migration/host_storage.rs'
+          - 'bootc-migrate/crates/bootc-migrate-core/src/migration/pull.rs'
+          - 'bootc-migrate/crates/bootc-migrate-core/src/ostree_install_commit.rs'
+          - 'bootc-migrate/crates/bootc-migrate-core/src/package_commit.rs'
+          - 'bootc-migrate/crates/bootc-migrate-core/src/package_rollback.rs'
+          - 'bootc-migrate/crates/bootc-migrate-core/src/transaction.rs'
+          - 'bootc-migrate/crates/bootc-migrate-core/src/xattr.rs'
+          - 'bootc-migrate/tests/run-e2e.sh'
+          - 'docs/interruption-matrix.json'
+          - 'docs/interruption-matrix.md'
+          - 'helper/internal/engine/engine_test.go'
+          - 'helper/internal/engine/space_test.go'
+          - 'helper/internal/regcache/regcache_test.go'
+          - 'helper/internal/writer/testdevices_test.go'
+          - 'helper/internal/writer/writer_test.go'
+          - 'linux/tests/test_migrate.py'
+          - 'macos/components/bootsahi-agent/test-agent-disk.sh'
+          - 'macos/components/bootsahi-agent/test-agent.sh'
+          - 'macos/macos-app/Bootsahi/Tests/BootsahiTests/StartupDiskTests.swift'
+          - 'macos/macos-app/Bootsahi/Tests/BootsahiTests/TerminalResultTests.swift'
+          - 'macos/macos-app/Bootsahi/Tests/BootsahiTests/WriteFlowControllerTests.swift'
+          - 'macos/macos-app/MacMove/Tests/MacMoveCoreTests/ContainerShrinkerTests.swift'
+          - 'macos/macos-app/MacMove/Tests/MacMoveCoreTests/SpacePlannerTests.swift'
+          - 'macos/scripts/test-backend-contract.sh'
+          - 'windows/app/boot_txn_test.go'
+          - 'windows/app/data_partition_test.go'
+          - 'windows/app/esp_ownership_test.go'
+          - 'windows/app/esp_phase2_test.go'
+          - 'windows/app/helpers_test.go'
+          - 'windows/app/install_recovery_test.go'
+          - 'windows/app/install_resume_test.go'
+          - 'windows/app/install_space_test.go'
+          - 'windows/app/linux_room_test.go'
+          - 'windows/app/native_storage_offer_test.go'
+          - 'windows/app/ocipull_test.go'
+          - 'windows/app/status_install_recovery_test.go'
+          - 'windows/payload/graduate/graduate_test.go'
+          - 'windows/payload/graduate/removewin_test.go'
+          - 'windows/payload/graduate/varmove_test.go'
+          - 'windows/tests/e2e/matrix.tsv'
+          - 'windows/tests/unit/deployer-scratch-capacity.bats'
+          - 'windows/tests/unit/phase2-esp-rollback.bats'
         actions-security:
           - '.github/**'
           - '**/.github/**'
@@ -68,11 +114,15 @@ jobs:
           - '.github/workflows/bootc-migrate-*.yml'
         catalog:
           - 'catalog/**'
+          # catalog/tests/test_golden_path.py checks the matrix.
+          - 'docs/support-matrix.md'
           - '.github/workflows/catalog.yml'
         govulncheck:
           - 'helper/**'
           - 'iso-builder/native/**'
           - 'iso-builder/safedrives/**'
+          - 'catalog/go.mod'
+          - 'catalog/embed.go'
           - 'windows/app/**'
           - 'windows/slurp/**'
           - '.github/workflows/govulncheck.yml'
@@ -89,6 +139,8 @@ jobs:
           - 'linux/tunaos_media_writer/launch.py'
           - 'linux/tunaos_media_writer/migrate.py'
           - 'catalog/catalog.json'
+          - 'catalog/go.mod'
+          - 'catalog/embed.go'
         iso-builder-ci:
           - 'iso-builder/**'
           - '.github/workflows/iso-builder-*.yml'
@@ -106,6 +158,8 @@ jobs:
         macos-bootsahi-app-build:
           - 'macos/macos-app/**'
           - 'helper/**'
+          - 'catalog/go.mod'
+          - 'catalog/embed.go'
           - 'brand/**'
           - 'macos/scripts/build-media-helper.sh'
           - 'macos/scripts/build-app.sh'
@@ -128,6 +182,11 @@ jobs:
           - 'macos/scripts/mac-move-*'
           - 'windows/payload/migration/**'
           - 'macos/macos-app/Bootsahi/**/Move*'
+          - 'macos/macos-app/Bootsahi/Sources/Bootsahi/Views/ModeChooserView.swift'
+          - 'macos/macos-app/Bootsahi/Sources/Bootsahi/ViewModel/AppModeModel.swift'
+          - 'macos/macos-app/Bootsahi/Sources/Bootsahi/Models/HardwareGate.swift'
+          - 'macos/macos-app/Bootsahi/Sources/Bootsahi/Models/ManagedPolicy.swift'
+          - 'macos/macos-app/Bootsahi/Sources/Bootsahi/Resources/supported-models.json'
           - '.github/workflows/macos-move.yml'
         macos-selftest:
           - 'macos/**'
@@ -137,6 +196,13 @@ jobs:
           - 'brand/brand.json'
         scripts:
           - 'scripts/**'
+          # scripts/data-contract.test.mjs: the contract and the fixtures it cites.
+          - 'docs/data-contract.*'
+          - 'windows/tests/e2e/migration-check.py'
+          - 'windows/tests/e2e/lib/remove-windows.sh'
+          - 'windows/tests/e2e/remove-windows-check.py'
+          - 'bootc-migrate/tests/lived-in.sh'
+          - 'bootc-migrate/tests/run-e2e.sh'
           - '.github/workflows/scripts.yml'
         windows-bitlocker-fixture-controls:
           - 'windows/tests/e2e/fixture-bitlocker-*.ps1'
@@ -214,6 +280,7 @@ jobs:
           - '.github/workflows/windows-offline-image-bundle.yml'
         windows-custom-image:
           - 'windows/app/custom_image*.go'
+          - 'windows/app/catalog_signature*.go'
           - 'windows/app/ocipull.go'
           - 'windows/app/hardware_preflight.go'
           - 'helper/cmd/tunaos-media-helper/**'
@@ -246,6 +313,37 @@ jobs:
           - 'windows/app/vm_display*.go'
           - 'windows/app/vm_process*.go'
           - '.github/workflows/windows-vm-qmp-controls.yml'
+        windows-vm-runtime:
+          - 'windows/payload/builder/**'
+          - 'windows/platform/dracut/99wootc-boot/**'
+          - 'windows/packaging/build-vm-runtime.py'
+          - 'windows/packaging/qemu-windows-source.json'
+          - 'windows/app/internal/runtimebundle/**'
+          - 'windows/app/vm_probe*.go'
+          - 'windows/app/vm_prepare*_test.go'
+          - 'windows/app/vm_windows.go'
+          - 'windows/app/vm_builder_result.go'
+          - 'windows/app/vm_account.go'
+          - 'windows/app/vm_image_windows.go'
+          - 'windows/app/vm_storage_profile.go'
+          - 'windows/app/vm_job_windows.go'
+          - 'windows/app/vm_environment_windows.go'
+          - 'windows/app/vm_contract.go'
+          - 'windows/app/vm_lifecycle.go'
+          - 'windows/app/vm_space.go'
+          - 'windows/app/vm_runtime.go'
+          - 'windows/app/vm_resources.go'
+          - 'windows/app/vm_managed_windows.go'
+          - 'windows/app/vm_process.go'
+          - 'windows/app/vm_qmp.go'
+          - 'windows/app/vm_lock_windows.go'
+          - 'windows/app/vault_windows.go'
+          - 'windows/app/winexec_windows.go'
+          - 'windows/app/artifact_manifest.go'
+          - 'windows/app/internal/artifactauth/**'
+          - 'windows/app/go.mod'
+          - 'windows/app/go.sum'
+          - '.github/workflows/windows-vm-runtime.yml'
         windows-winui-preview:
           - 'windows/shell/**'
           - 'windows/packaging/brand.py'
@@ -544,6 +642,14 @@ jobs:
       (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"windows-vm-qmp-controls"'))
     uses: $/.github/workflows/windows-vm-qmp-controls.yml
 
+  windows-vm-runtime:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"windows-vm-runtime"'))
+    uses: $/.github/workflows/windows-vm-runtime.yml
+
   windows-winui-preview:
     needs: changes
     if: >-
@@ -598,6 +704,7 @@ jobs:
       - windows-vm-first-hosted
       - windows-vm-guest-observer-controls
       - windows-vm-qmp-controls
+      - windows-vm-runtime
       - windows-winui-preview
     if: ${{ !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     runs-on: ubuntu-slim

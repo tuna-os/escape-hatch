@@ -158,19 +158,29 @@ pub fn count_composefs_files(objects_dir: &Path) -> usize {
 /// 2. `ostree admin status` output for "(pending)" or "(staged)" markers
 /// 3. Stale temp files in `/sysroot/ostree/repo/tmp/`
 pub fn check_pending_ostree_transaction() -> PendingTransactionStatus {
+    pending_ostree_transaction().unwrap_or(PendingTransactionStatus::Clean)
+}
+
+/// [`check_pending_ostree_transaction`] for a report that must not call an
+/// unread state clean: `None` when nothing was found and `ostree admin status`
+/// could not be run.
+pub(crate) fn pending_ostree_transaction() -> Option<PendingTransactionStatus> {
     // 1. Check for staged deployment file first (most definitive).
     if Path::new("/run/ostree/staged-deployment").exists() {
-        return PendingTransactionStatus::StagedDeployment;
+        return Some(PendingTransactionStatus::StagedDeployment);
     }
 
     // 2. Parse ostree admin status for (pending) or (staged).
-    if let Ok(output) = Command::new("ostree").args(["admin", "status"]).output()
-        && output.status.success()
-    {
+    let status = Command::new("ostree")
+        .args(["admin", "status"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success());
+    if let Some(output) = &status {
         let stdout = String::from_utf8_lossy(&output.stdout);
         let parsed = parse_ostree_status_for_pending(&stdout);
         if parsed != PendingTransactionStatus::Clean {
-            return parsed;
+            return Some(parsed);
         }
     }
 
@@ -197,11 +207,11 @@ pub fn check_pending_ostree_transaction() -> PendingTransactionStatus {
             })
             .count();
         if stale_count > 0 {
-            return PendingTransactionStatus::StaleTransactionFiles;
+            return Some(PendingTransactionStatus::StaleTransactionFiles);
         }
     }
 
-    PendingTransactionStatus::Clean
+    status.map(|_| PendingTransactionStatus::Clean)
 }
 
 pub fn get_free_space<P: AsRef<Path>>(path: P) -> Result<u64> {

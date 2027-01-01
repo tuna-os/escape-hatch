@@ -39,11 +39,13 @@ on:
       bootloader: { description: 'Force Phase-2 bootloader: grub2 (ostree) | systemd (composefs) | blank=auto', type: string, default: '' }
       replace_windows: { description: '"Replace Windows" stages 1 and 3 (#35): needs gui_install; room made, Linux moved into it and booted natively, uninstall refuses, then the space is given back', type: boolean, default: false }
       remove_windows: { description: '"Remove Windows" stage 4 (#35): needs replace_windows; after stage 3, Windows is deleted and its space goes to Linux; the run ends in Linux', type: boolean, default: false }
+      interrupt_removal: { description: 'With remove_windows: cancel = first start the removal without a confirmation; nothing may change and both systems must start; power-loss = hard-reset the VM during the confirmed removal, before Windows is deleted; both systems must start, then the removal continues (#949)', type: choice, options: [none, cancel, power-loss], default: none }
       mok_miss_first: { description: 'Let the first MokManager countdown run out, then recover: through the app on an image whose kernel needs the key (bazzite, #286), from Linux on a Fedora-signed kernel (bluefin, aurora); needs a catalog mokEnroll image', type: boolean, default: false }
       standard_user: { description: 'Install from a standard account; the harness types the administrator password at each UAC prompt; needs gui_install', type: boolean, default: false }
       luks_passphrase: { description: 'Install with a disk passphrase; the harness types it at the unlock prompt and checks that the root is on LUKS (#604); needs gui_install', type: boolean, default: false }
       small_esp_refusal: { description: 'Prove on a 200 MiB EFI partition that the engine refuses an image whose startup files do not fit, with nothing changed (#715); needs gui_install=true, image=ghcr.io/projectbluefin/dakota:stable and use_base_image=false', type: boolean, default: false }
       engine_install: { description: 'Install a custom image with the engine command, without the app window (#212); needs gui_install=true and an image that the catalog does not list: ghcr.io/hanthor/bst-template-test:latest', type: boolean, default: false }
+      switch_keep: { description: '"Switch and keep" (#948), script path only: after a good boot Linux is the default start and Windows stays listed; leave gui_install off', type: boolean, default: false }
 
 permissions:
   contents: read
@@ -84,8 +86,10 @@ jobs:
       bootloader: ${{ github.event.inputs.bootloader || '' }}
       replace_windows: ${{ github.event.inputs.replace_windows == 'true' }}
       remove_windows: ${{ github.event.inputs.remove_windows == 'true' }}
+      interrupt_removal: ${{ github.event.inputs.interrupt_removal || 'none' }}
       mok_miss_first: ${{ github.event.inputs.mok_miss_first == 'true' }}
       standard_user: ${{ github.event.inputs.standard_user == 'true' || github.event.schedule == '3 10 * * 4' }}
       luks_passphrase: ${{ github.event.inputs.luks_passphrase == 'true' }}
       small_esp_refusal: ${{ github.event.inputs.small_esp_refusal == 'true' }}
       engine_install: ${{ github.event.inputs.engine_install == 'true' || github.event.schedule == '13 10 * * 6' }}
+      switch_keep: ${{ github.event.inputs.switch_keep == 'true' }}

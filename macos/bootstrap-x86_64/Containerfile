@@ -56,6 +56,7 @@ COPY fisherman /usr/bin/fisherman
 
 COPY bootsahi-agent /usr/libexec/bootsahi-agent
 COPY bootsahi-agent-recipe.sh /usr/libexec/bootsahi-agent-recipe.sh
+COPY bootsahi-agent-bootc.sh /usr/libexec/bootsahi-agent-bootc.sh
 COPY bootsahi-agent-policy.sh /usr/libexec/bootsahi-agent-policy.sh
 COPY bootsahi-agent-device.sh /usr/libexec/bootsahi-agent-device.sh
 COPY install-config.schema.json /usr/share/bootsahi/install-config.schema.json
@@ -69,7 +70,7 @@ COPY migration /usr/lib/wootc/migration
 RUN chmod 0755 /usr/libexec/bootsahi-agent /usr/bin/fisherman \
         /usr/lib/dracut/modules.d/95bootsahi/*.sh && \
     chmod 0644 /usr/libexec/bootsahi-agent-recipe.sh /usr/libexec/bootsahi-agent-policy.sh \
-        /usr/libexec/bootsahi-agent-device.sh && \
+        /usr/libexec/bootsahi-agent-device.sh /usr/libexec/bootsahi-agent-bootc.sh && \
     printf 'intel-mac\n' > /usr/share/bootsahi/platform
 
 ARG BOOTSTRAP_REVISION=unknown
@@ -86,7 +87,7 @@ RUN mkdir -p /out/bootsahi /out/EFI/BOOT && \
     printf 'sysloglvl=0\n' > /etc/dracut.conf.d/99-bootsahi.conf && \
     dracut --force --no-hostonly \
         --add "network kernel-modules kernel-modules-extra bootsahi" \
-        --add-drivers "xfs btrfs ext4 vfat exfat nvme ahci virtio_blk virtio_scsi virtio_net e1000e" \
+        --add-drivers "overlay xfs btrfs ext4 vfat exfat nvme ahci virtio_blk virtio_scsi virtio_net e1000e" \
         --kernel-cmdline "rd.neednet=1 ip=dhcp" \
         /out/bootsahi/initramfs.img "$KERNEL_VER" && \
     cp "/lib/modules/$KERNEL_VER/vmlinuz" /out/bootsahi/vmlinuz && \
@@ -95,7 +96,7 @@ RUN mkdir -p /out/bootsahi /out/EFI/BOOT && \
 # dracut's inst_multiple drops a missing entry with no error (the deployer
 # lost podman that way once), so assert the pieces the install needs.
 RUN for bin in bootsahi-agent fisherman podman skopeo conmon crun cosign jq sgdisk blkid \
-        partx mkfs.ext4 mkfs.xfs mkfs.vfat sfdisk wipefs chpasswd useradd qemu-ga shred \
+        partx mkfs.ext4 mkfs.xfs mkfs.btrfs mkfs.vfat sfdisk wipefs chpasswd useradd chroot fstrim qemu-ga shred \
         nmcli mount umount; do \
         lsinitrd /out/bootsahi/initramfs.img | grep -qE "(bin|libexec)/${bin}( -> .*)?$" || \
             { echo "FATAL: ${bin} missing from initramfs"; exit 1; }; \
@@ -103,6 +104,7 @@ RUN for bin in bootsahi-agent fisherman podman skopeo conmon crun cosign jq sgdi
     for f in usr/share/bootsahi/platform usr/share/bootsahi/install-config.schema.json \
              usr/share/bootsahi/trusted-signers.json usr/libexec/bootsahi-agent-policy.sh \
              usr/libexec/bootsahi-agent-device.sh usr/libexec/bootsahi-agent-recipe.sh \
+             usr/libexec/bootsahi-agent-bootc.sh \
              usr/libexec/bootsahi-intel etc/pki/tls/certs/ca-bundle.crt \
              etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem etc/containers/policy.json \
              usr/lib/dracut/hooks/initqueue/settled/99-bootsahi.sh etc/mke2fs.conf usr/libexec/podman/netavark \

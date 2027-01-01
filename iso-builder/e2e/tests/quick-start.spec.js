@@ -2,11 +2,10 @@
 // single button takes, and that a browser build carries each desktop's
 // default apps. The engine and registry are stubbed; catalog admission is real.
 const { test, expect } = require("@playwright/test");
-const { qualifiedCatalogFixture, serveCatalog } = require("./qualified-catalog-fixture");
+const { qualifiedCatalogFixture, serveCatalog, withoutResults } = require("./qualified-catalog-fixture");
 const config = require("../../app/public/builder-config.json");
 const snapshot = require("../../app/public/catalog-snapshot.json");
-// A GNOME target with its real, complete receipt, as the catalog had it before
-// the target went on hold (scripts/held-targets.json).
+// A GNOME target with its real, complete receipt, as the catalog had it.
 const qualifiedTarget = require("./fixtures/qualified-gnome-target.json");
 
 // The deployment default is builder-config's default_selection. The deployed
@@ -24,7 +23,7 @@ if (DEFAULT_DESKTOP !== "gnome" || qualifiedTarget.targetKey !== QUALIFIED_FOR_S
 // The quick view's desktop cards (the full builder repeats the names).
 const pickDesktop = (page, name) => page.locator("#quick-desktops").getByText(name, { exact: true }).click();
 async function unqualifiedCatalog(page) {
-  const doc = structuredClone(snapshot);
+  const doc = withoutResults(structuredClone(snapshot));
   for (const entry of doc.targets) {
     if (entry.targetKey === QUALIFIED_FOR_SPECS) { Object.assign(entry, structuredClone(qualifiedTarget)); continue; }
     entry.qualification = { browser: null, qualifiedAt: null, reason: "no-qualification-receipt",
@@ -524,7 +523,8 @@ test.describe("a browser build, start to cancel", () => {
     await expect(page.locator("#quick-meta")).toHaveText(new RegExp(
       `^Built in this browser tab, for 64-bit Intel and AMD PCs\\. First you choose where to save the file\\. Then this tab downloads about ${(size / 1e9).toFixed(1)} GB and builds the ISO, roughly \\d+ to \\d+ minutes on a home connection\\. Keep the tab open until it finishes\\.$`));
     // The helper's storage check (helper/internal/engine/space.go Requirement).
-    const need = Math.ceil((size * 16 + 1342177280) / 1e9);
+    const knee = 2147483648;
+    const need = Math.ceil((2 * (8 * Math.min(size, knee) + 4 * Math.max(size - knee, 0)) + 1342177280) / 1e9);
     await expect(page.locator("#quick-space")).toHaveText(
       `Building it needs about ${need} GB of free disk space, in this tab or in the app.`);
   });

@@ -1,4 +1,4 @@
-"""Runs the host commands of "Move this computer to TunaOS" and feeds the
+"""Runs the host commands of "Move this computer to a new system" and feeds the
 results into MigrateFlow. The window only calls the public methods here.
 
 - probe: `bootc status --json`, unprivileged first; bootc needs root on a
@@ -9,13 +9,17 @@ results into MigrateFlow. The window only calls the public methods here.
   The NVIDIA graphics cards come from /sys, without a command.
 - check: `bootc-rebase scan --json IMAGE` (a package host: `rebase
   --target-image IMAGE --dry-run`, its readiness report) and `bootc-rebase
-  rebase --target-image IMAGE --plan`, unprivileged, side by side.
+  rebase --target-image IMAGE --plan`, unprivileged, side by side. A bootc
+  host also runs `bootc-rebase preflight --json`; the review waits for it.
 - migrate: `pkexec bootc-rebase rebase --target-image IMAGE`, output
   streamed line by line, with the flags that the review settled
   (MigrateFlow.move_flags).
 - The plan and the move name the backend of the picked system
   (`--target-backend`). The tool cannot tell it from the image: without the
   flag it turns every bootc host into a composefs one.
+- listings: `tunaos-media-helper moves` (the app's own helper, not a host
+  command), beside the probe. It gives the Bootables name, look and Preview
+  mark of the offers; without it the list is as bundled.
 - reboot: `systemctl reboot`.
 - way back: on a booted bootc system, `bootc-rebase status` (unprivileged:
   it reads report files) says whether a package host switched to it and
@@ -23,6 +27,9 @@ results into MigrateFlow. The window only calls the public methods here.
   --reboot`, which makes that entry the default and restarts. Removing it
   runs `pkexec bootc-rebase commit --apply --yes`. After a change from
   ostree to composefs, going back runs `rollback --reboot` instead.
+  `bootc-rebase status` also shows a move that has not started yet, on a
+  bootc host and on a package host. When it fails, or reports unfinished
+  work on stderr, the app does not promise that the old system starts.
 """
 
 from __future__ import annotations
@@ -32,8 +39,8 @@ from typing import Callable
 
 from gi.repository import GLib
 
-from . import strings
-from .helper import LineProcess
+from . import protocol, strings
+from .helper import HelperProcess, LineProcess
 from .host import PKEXEC_DISMISSED, PKEXEC_NOT_AUTHORIZED, Host
 from .migrate import (
     CATALOG_PATH,
@@ -44,18 +51,23 @@ from .migrate import (
     Offer,
     PlanResult,
     ScanResult,
+    booted_composefs,
     booted_image,
     failure_reason,
     last_line,
     load_offers,
     nvidia_gpus,
     package_source,
+    parse_host_report,
     parse_package_readiness,
     parse_scan,
     parse_way_back,
     plan_implemented,
     plan_route,
+    reports_move_not_started,
+    reports_unfinished_work,
     scan_progress,
+    stages_another_system,
 )
 
 
@@ -67,10 +79,14 @@ def _denied(code: int, stderr: list[str]) -> bool:
 
 
 class MigrateController:
-    def __init__(self, flow: MigrateFlow, host: Host, catalog_path: str = CATALOG_PATH) -> None:
+    def __init__(self, flow: MigrateFlow, host: Host, catalog_path: str = CATALOG_PATH,
+                 helper_argv: list[str] | None = None) -> None:
         self.flow = flow
         self.host = host
         self._catalog_path = catalog_path
+        self._helper_argv = helper_argv
+        self._listings: HelperProcess | None = None
+        self._listed = False  # `moves` answered
         self.details: list[str] = []
         self._probed = False
         self._checks: list[LineProcess] = []
@@ -128,18 +144,58 @@ class MigrateController:
             self.probe()
 
     def probe(self) -> None:
+        if self.flow.rules.migrate_off:
+            return
         self._probed = True
+        self._fetch_listings()
         self.flow.probe_started()
         self._status(privileged=False)
+
+    # -- listings ----------------------------------------------------
+    @property
+    def fetching_listings(self) -> bool:
+        return self._listings is not None and self._listings.running
+
+    def _fetch_listings(self) -> None:
+        """Ask the helper for the Bootables listings; nothing waits for it.
+        A failure leaves a line in the details, and the next probe asks again."""
+        if self._helper_argv is None or self._listed or self.fetching_listings:
+            return
+        events: list[protocol.Moves] = []
+        errors: list[protocol.Error] = []
+
+        def on_event(event: protocol.Event) -> None:
+            if isinstance(event, protocol.Moves):
+                events.append(event)
+            elif isinstance(event, protocol.Error):
+                errors.append(event)
+
+        def on_exit(code: int) -> None:
+            if code == 0 and events:
+                self._listed = True
+                self.flow.set_listed(events[-1].listed)
+            else:
+                why = f": {errors[-1].kind}: {errors[-1].message}" if errors else ""
+                self.details.append(f"moves: no listings from the helper (exit {code}){why}")
+
+        proc = HelperProcess(self._helper_argv + ["moves"], on_event, on_exit)
+        try:
+            proc.start()
+        except GLib.Error as exc:
+            self.details.append(f"moves: {exc.message}")
+            return
+        self._listings = proc
 
     def _status(self, privileged: bool) -> None:
         def on_exit(code: int, out: list[str], err: list[str]) -> None:
             if code == 0:
+                if stages_another_system("\n".join(out)):
+                    self.flow.another_system_staged()
                 booted = booted_image("\n".join(out))
                 if booted is None:
                     self._probe_package()
                 else:
-                    self._probe_way_back(booted)
+                    self._probe_way_back(booted, booted_composefs("\n".join(out)))
             elif not privileged:
                 self._status(privileged=True)
             elif _denied(code, err):
@@ -173,7 +229,7 @@ class MigrateController:
 
         def on_exit(code: int, out: list[str], _err: list[str]) -> None:
             if code == 0 and package_source("\n".join(out)):
-                self.flow.probed(None, offers, package_host=True, nvidia_gpus=self._nvidia_gpus())
+                self._probe_package_status(offers)
             else:
                 self._finish_probe(None)
 
@@ -181,15 +237,42 @@ class MigrateController:
                      on_exit) is None:
             self._finish_probe(None)
 
-    def _probe_way_back(self, booted: str) -> None:
+    def _probe_package_status(self, offers: list[Offer]) -> None:
+        """A package host: did a move install a system that does not run yet?"""
+
+        def finish() -> None:
+            self.flow.probed(None, offers, package_host=True, nvidia_gpus=self._nvidia_gpus())
+
+        def on_exit(code: int, out: list[str], err: list[str]) -> None:
+            self._check_status(code, err, HostKind.PACKAGE)
+            if code == 0 and reports_move_not_started("\n".join(out), composefs=False, package_host=True):
+                self.flow.another_system_staged()
+            finish()
+
+        if self._run(self.host.argv(self._rebase("status")), on_exit) is None:
+            self.flow.another_system_staged()
+            finish()
+
+    def _probe_way_back(self, booted: str, composefs: bool) -> None:
         """A booted bootc system: did a move keep the old system beside it?
         Any failure means no way back is offered."""
 
-        def on_exit(code: int, out: list[str], _err: list[str]) -> None:
-            self._finish_probe(booted, way_back=parse_way_back("\n".join(out)) if code == 0 else None)
+        def on_exit(code: int, out: list[str], err: list[str]) -> None:
+            self._check_status(code, err, HostKind.BOOTC)
+            status = "\n".join(out) if code == 0 else ""
+            if reports_move_not_started(status, composefs=composefs, package_host=False):
+                self.flow.another_system_staged()
+            self._finish_probe(booted, way_back=parse_way_back(status))
 
         if self._run(self.host.argv(self._rebase("status")), on_exit) is None:
+            self.flow.another_system_staged()
             self._finish_probe(booted)
+
+    def _check_status(self, code: int, stderr: list[str], host: HostKind) -> None:
+        """A failed `status` leaves the state unknown. One that answers can
+        still report unfinished work, on stderr."""
+        if code != 0 or any(reports_unfinished_work(line, host) for line in stderr):
+            self.flow.another_system_staged()
 
     def _finish_probe(self, booted: str | None, denied: bool = False, way_back=None) -> None:
         offers = self._load_offers() if booted is not None else []
@@ -201,7 +284,8 @@ class MigrateController:
 
     # -- check -------------------------------------------------------
     def select(self, offer: Offer) -> None:
-        self.flow.select(offer)
+        if not self.flow.select(offer):
+            return
         self._check_generation += 1
         generation = self._check_generation
 
@@ -234,6 +318,13 @@ class MigrateController:
             else:
                 self.flow.planned(PlanResult(text, True, route=plan_route(text)))
 
+        def preflighted(code: int, out: list[str], err: list[str]) -> None:
+            if not current():
+                return
+            report = parse_host_report("\n".join(out)) if code == 0 else None
+            error = "" if report else f"preflight (exit {code}): {last_line(err) or last_line(out)}"
+            self.flow.preflighted(report, error)
+
         def progressed(percent: int) -> None:
             if current():
                 self.flow.scan_progressed(percent)
@@ -241,18 +332,21 @@ class MigrateController:
         self._checks = []
         check = ((*self._target(offer), "--dry-run", *self.flow.move_flags) if package
                  else ("scan", "--json", self.flow.effective_image_ref(offer)))
-        for args, done in (
-            (check, scanned),
-            ((*self._target(offer), "--plan"), planned),
-        ):
+        commands = [(check, scanned), ((*self._target(offer), "--plan"), planned)]
+        if not package:
+            self.flow.preflight_started()
+            commands.append((("preflight", "--json"), preflighted))
+        for args, done in commands:
             proc = self._run(self.host.argv(self._rebase(*args)), done, progressed)
             if proc is None:
                 if not current():
                     return
                 if done is scanned:
                     self.flow.scanned(ScanResult(None, error=strings.ERROR_HELPER_MISSING))
-                else:
+                elif done is planned:
                     self.flow.planned(PlanResult("", False, strings.ERROR_HELPER_MISSING))
+                else:
+                    self.flow.preflighted(None, strings.ERROR_HELPER_MISSING)
             else:
                 self._checks.append(proc)
 
@@ -275,7 +369,8 @@ class MigrateController:
 
     # -- migrate -----------------------------------------------------
     def start(self, confirmation: str) -> None:
-        self.flow.start(confirmation)
+        if not self.flow.start(confirmation):
+            return
         offer = self.flow.selected
         stderr: list[str] = []
 
@@ -313,14 +408,15 @@ class MigrateController:
 
         def on_exit(code: int, _out: list[str], err: list[str]) -> None:
             if code == 0:
-                return  # the computer is restarting
+                self.flow.go_back_finished()  # the computer is restarting
+                return
             if _denied(code, err):
-                self.flow.go_back_failed(strings.MIGRATE_GO_BACK_PERMISSION)
+                self.flow.go_back_failed(strings.MIGRATE_GO_BACK_PERMISSION, changed=False)
             else:
                 self.flow.go_back_failed(failed)
 
         if self._run(self.host.argv(self._rebase(way_back.command, "--reboot"), privileged=True), on_exit) is None:
-            self.flow.go_back_failed(failed)
+            self.flow.go_back_failed(failed, changed=False)
 
     def remove_previous(self) -> None:
         """Delete the previous system for good."""
@@ -330,13 +426,13 @@ class MigrateController:
             if code == 0:
                 self.flow.remove_finished(True, strings.MIGRATE_REMOVE_DONE)
             elif _denied(code, err):
-                self.flow.remove_finished(False, strings.MIGRATE_REMOVE_PERMISSION)
+                self.flow.remove_finished(False, strings.MIGRATE_REMOVE_PERMISSION, changed=False)
             else:
                 self.flow.remove_finished(False, strings.MIGRATE_REMOVE_FAILED)
 
         argv = self.host.argv(self._rebase("commit", "--apply", "--yes"), privileged=True)
         if self._run(argv, on_exit) is None:
-            self.flow.remove_finished(False, strings.MIGRATE_REMOVE_FAILED)
+            self.flow.remove_finished(False, strings.MIGRATE_REMOVE_FAILED, changed=False)
 
     def reboot(self) -> None:
         def on_exit(code: int, _out: list[str], _err: list[str]) -> None:
@@ -347,5 +443,7 @@ class MigrateController:
             self.flow.notify(strings.MIGRATE_REBOOT_FAILED)
 
     def shutdown(self) -> None:
-        # Only the read-only checks: a running migration is not interrupted.
+        # Only the read-only commands: a running migration is not interrupted.
         self._stop_checks()
+        if self._listings is not None:
+            self._listings.signal(signal.SIGTERM)

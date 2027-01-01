@@ -46,6 +46,9 @@ on:
       # Empty/auto = the deployer's own default (xfs unsealed, ext4 sealed).
       # The btrfs matrix cell uses this to prove #35.
       filesystem: { type: string, default: '' }
+      # Test only (docs/adr/0001): bootc adds wootc.backend=bootc.
+      # Empty/auto = the deployer's own default (fisherman).
+      backend: { type: string, default: '' }
       # The GUI arm of Phase 1 uses the shipped Windows shell (drive mode);
       # setup-wootc.ps1 still owns the OEM boot-chain handoff and, on native
       # runs, silently stages the production setup before reboot. The shell is
@@ -99,6 +102,11 @@ on:
       # its 80G C:, which cannot hold the room beside root.disk.
       replace_windows: { type: boolean, default: false }
       remove_windows: { type: boolean, default: false }
+      # none | cancel | power-loss (#949): with remove_windows. cancel: first
+      # start the removal without a confirmation and check that nothing
+      # changed. power-loss: hard-reset the VM during the confirmed removal,
+      # before Windows is deleted, and check that both systems start.
+      interrupt_removal: { type: string, default: 'none' }
       # Let the first MokManager countdown run out (#286): GRUB refuses the
       # kernel and starts Windows, Continue writes the key request again,
       # the blue screen returns and is enrolled. See tests/e2e/lib/mok.sh.
@@ -144,6 +152,10 @@ on:
       # Secure Boot on. Needs a composefs image on the signed-GRUB chain and
       # the script path. See tests/e2e/lib/stage1.sh.
       stage1: { type: boolean, default: false }
+      # "Switch and keep" (#948): install with wootc.switch=keep, then prove
+      # that Linux is the default start and Windows is still listed. The script
+      # path only. See tests/e2e/lib/switch-keep.sh.
+      switch_keep: { type: boolean, default: false }
       # Run `ujust check-anticheat` on the installed Bazzite and publish its
       # output (#112). A failed requirement is a warning that names it; a run
       # without a complete result fails.
@@ -825,6 +837,8 @@ jobs:
           WOOTC_E2E_BOOTLOADER: ${{ inputs.bootloader }}
           # Empty string → the deployer's own filesystem default.
           WOOTC_E2E_FILESYSTEM: ${{ inputs.filesystem }}
+          # Empty string → the deployer's own default backend (fisherman).
+          WOOTC_E2E_BACKEND: ${{ inputs.backend }}
           # WOOTC_E2E_SNAPSHOT_IN is set by the pull step above on a cache hit.
           # Drive mode gate for the app's E2E bindings (inert otherwise).
           WOOTC_E2E_GUI_DOCUMENTS: ${{ inputs.gui_documents && '1' || '0' }}
@@ -859,11 +873,13 @@ jobs:
           WOOTC_E2E_FIRMWARE_DB: ${{ inputs.firmware_db }}
           WOOTC_E2E_OWN_KERNEL: ${{ inputs.own_kernel && '1' || '0' }}
           WOOTC_E2E_STAGE1: ${{ inputs.stage1 && '1' || '0' }}
+          WOOTC_E2E_SWITCH_KEEP: ${{ inputs.switch_keep && '1' || '0' }}
           WOOTC_E2E_WINDOWS_STYLE: ${{ inputs.windows_style }}
           WOOTC_E2E_WINDOWS_LANGUAGE: ${{ inputs.windows_language }}
           WOOTC_E2E_ANTICHEAT: ${{ inputs.anticheat_check && '1' || '0' }}
           LUKS_PASSPHRASE_INSTALL: ${{ inputs.luks_passphrase }}
           SMALL_ESP_REFUSAL_RUN: ${{ inputs.small_esp_refusal }}
+          WOOTC_E2E_INTERRUPT_REMOVAL: ${{ inputs.interrupt_removal }}
         run: |
           cd tests/e2e
           FLAGS=()
@@ -1050,6 +1066,27 @@ jobs:
           text=${text//$'\r'/%0D}
           text=${text//$'\n'/%0A}
           printf '::error title=Phase 2 guest agent silent::%s\n' "$text"
+
+      # The record exists only when the stage 3 Graduation boot timed out (#949).
+      # It is guest text: no workflow command runs from it.
+      - name: Show why the Graduation boot was silent
+        if: always() && steps.safe_logs.outcome == 'success'
+        run: |
+          run_id=$(sed -n 's/^run_id=//p' /tmp/evidence/run-e2e.current 2>/dev/null | head -1 || true)
+          record="/tmp/evidence/$run_id/graduation-boot-silent.txt"
+          [ -s "$record" ] || exit 0
+          token=$(cat /proc/sys/kernel/random/uuid)
+          echo "::stop-commands::$token"
+          cat "$record"
+          printf '\n::%s::\n' "$token"
+          { echo '### Graduation boot silent'; echo; sed 's/^/    /' "$record"; } >> "$GITHUB_STEP_SUMMARY"
+          text=$(cat "$record")
+          # Cut before escaping, so that no escape is split.
+          text=${text:0:3000}
+          text=${text//'%'/%25}
+          text=${text//$'\r'/%0D}
+          text=${text//$'\n'/%0A}
+          printf '::error title=Graduation boot silent::%s\n' "$text"
 
       # The own-kernel boot check (#717): which kernel ran, and why it is wrong.
       # It is guest text: one escaped annotation.
@@ -1305,6 +1342,20 @@ jobs:
           retention-days: 90
           if-no-files-found: warn
 
+      # The record and screens of the stage 3 Graduation boot (#949), apart from
+      # the very large evidence artifact, so that a person can open them.
+      - name: Upload the Graduation boot records
+        if: always() && inputs.replace_windows && steps.safe_logs.outcome == 'success'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: graduation-boot-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            /tmp/evidence/*/results.jsonl
+            /tmp/evidence/*/graduation-boot-*
+            /tmp/evidence/*/linux-graduation*
+          retention-days: 90
+          if-no-files-found: ignore
+
       # The small records and captures of the startup stage run (ADR 0007, #715),
       # apart from the very large evidence artifact, so that a person can open
       # them.
@@ -1342,11 +1393,14 @@ jobs:
           name: msix-results-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             /tmp/evidence/*/msix-checklist.txt
+            /tmp/evidence/*/msix-checklist-reasons.txt
             /tmp/evidence/*/results.jsonl
             /tmp/evidence/*/msix-usb-evidence.txt
             /tmp/evidence/msix-package-version.txt
             /tmp/evidence/*/msix-usb-boot/screen.png
             /tmp/evidence/*/msix-usb-boot/screen.ppm
+            /tmp/evidence/*/msix-gui-*.png
+            /tmp/evidence/*/msix-gui-*.ppm
           retention-days: 90
           if-no-files-found: warn
 

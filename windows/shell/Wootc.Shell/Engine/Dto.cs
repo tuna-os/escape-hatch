@@ -111,7 +111,7 @@ public class NativeConfigurationImage
 
     /// <summary>
     /// Experimental: the image has not passed an install test, and this
-    /// channel offers it only to a person who turns on "Show experimental"
+    /// channel offers it only to a person who turns on "Show untested systems"
     /// (#313). Such an image is not Admitted; a plan that sets
     /// AllowExperimental may still name it.
     /// </summary>
@@ -210,7 +210,8 @@ public class ManagedPolicy
     public bool DisableWriteMedia { get; set; }
 
     /// <summary>
-    /// AllowedImages holds catalog ids and exact image refs. Empty means no
+    /// AllowedImages holds catalog ids, their Bootables listings and exact
+    /// image refs. Empty means no
     /// restriction. Never null on the wire.
     /// </summary>
     [JsonPropertyName("allowedImages")]
@@ -320,7 +321,7 @@ public class InstallSpace
 
     /// <summary>
     /// BundleGiB is the offline copy of the image still to be downloaded to
-    /// the drive before the reboot (0 when preload is off or already staged).
+    /// the drive before the reboot (0 when it is already staged, or when nothing downloads it here).
     /// </summary>
     [JsonPropertyName("bundleGiB")]
     public int BundleGiB { get; set; }
@@ -718,6 +719,13 @@ public class Image
     [JsonPropertyName("id")]
     public string Id { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Listing is the Bootables OWNER/ID of this system. Links and policy
+    /// accept it where they accept ID. Empty when Bootables has no listing.
+    /// </summary>
+    [JsonPropertyName("listing")]
+    public string? Listing { get; set; }
+
     [JsonPropertyName("name")]
     public string Name { get; set; } = string.Empty;
 
@@ -876,7 +884,16 @@ public class InstallConfig
     public bool ReplaceWindows { get; set; }
 
     /// <summary>
-    /// AllowExperimental is the person's "Show experimental" choice (#313).
+    /// SwitchKeep is "switch and keep the old system" (#948): after its first
+    /// good boot, the installed Linux puts its firmware entry first in
+    /// BootOrder. Windows stays in the list. Default false: Windows stays the
+    /// default. The app does not offer it yet, and no VM run has proven it.
+    /// </summary>
+    [JsonPropertyName("switchKeep")]
+    public bool SwitchKeep { get; set; }
+
+    /// <summary>
+    /// AllowExperimental is the person's "Show untested systems" choice (#313).
     /// On a channel that offers only tested images, it lets the plan name one
     /// of the brand's own catalog entries that has not passed an install test
     /// yet. It never admits a custom ref, an image an organization does not
@@ -1628,6 +1645,14 @@ public class LifecycleState
 
     [JsonPropertyName("error")]
     public string? Error { get; set; }
+
+    /// <summary>
+    /// RetryBlocked: the deployer could not put its boot files back on the
+    /// ESP after a failed staging, so arming it again would start nothing
+    /// (#716). Repair boot stages them again and clears this.
+    /// </summary>
+    [JsonPropertyName("retryBlocked")]
+    public bool RetryBlocked { get; set; }
 
     [JsonPropertyName("updatedAt")]
     public string UpdatedAt { get; set; } = string.Empty;

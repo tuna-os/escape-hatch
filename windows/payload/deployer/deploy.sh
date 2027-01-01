@@ -17,6 +17,8 @@
 #   wootc.debug                                      (optional, verbose consoles and a shell on failure)
 #   wootc.debug=1                                    (optional, the same, and accepts the staged debug SSH key)
 #   wootc.debug_ssh_key=<base64 pubkey>              (optional, enables root SSH)
+#   wootc.backend=fisherman|bootc                    (bootc is test only and
+#                                                     UNPROVEN, docs/adr/0001)
 #   wootc.stage1_sha256=<64 hex>                     (test only: deliver the small
 #                                                     startup stage, ADR 0007; its
 #                                                     failure paths are UNPROVEN)
@@ -36,6 +38,8 @@ source /usr/libexec/wootc-lifecycle.sh
 source /usr/libexec/wootc-migration-diagnostics.sh
 # shellcheck source=payload/deployer/flatpak-install.sh
 source "${WOOTC_FLATPAK_INSTALL_FILE:-/usr/libexec/wootc-flatpak-install.sh}"
+# shellcheck source=payload/deployer/deploy-bootc.sh
+source "${WOOTC_DEPLOY_BOOTC_FILE:-/usr/libexec/wootc-deploy-bootc.sh}"
 
 # Set once the Windows NTFS volume is mounted. Keep this log append-only so a
 # failed reboot or a later deployment attempt cannot erase the evidence from
@@ -338,6 +342,21 @@ read_cmdline() {
     echo "$default"
 }
 
+# stage_keep_default <deploy root> [source dir]: "switch and keep the old
+# system" (wootc.switch=keep). Without the option nothing is installed, so the
+# installed system never writes BootOrder.
+stage_keep_default() {
+    local root="$1" source="${2:-/usr/lib/wootc/migration}"
+    [[ "$(read_cmdline wootc.switch "")" == "keep" ]] || return 0
+    install -D -m755 "$source/wootc-keep-default" \
+        "$root/var/usrlocal/bin/wootc-keep-default"
+    install -D -m644 "$source/wootc-keep-default.service" \
+        "$root/etc/systemd/system/wootc-keep-default.service"
+    mkdir -p "$root/etc/systemd/system/multi-user.target.wants"
+    ln -sf ../wootc-keep-default.service \
+        "$root/etc/systemd/system/multi-user.target.wants/wootc-keep-default.service"
+}
+
 # debug_flag [cmdline file]: the value of wootc.debug=<value>, or 1 for the
 # bare word wootc.debug that the debug menu entry passes. An observed run
 # ignores the bare word: the E2E debug entry carries it too, and that run
@@ -381,6 +400,9 @@ FAULT="$(read_cmdline wootc.fault)"
 # Test only (ADR 0007): "-" means no switch. Nothing in the product sets it. An
 # empty or malformed value is not "-", so it fails the deploy at delivery.
 STAGE1_SHA256="$(read_cmdline wootc.stage1_sha256 -)"
+# Who installs (ADR 0001). "bootc" is test only: nothing in the product sets it.
+INSTALL_BACKEND="$(read_cmdline wootc.backend fisherman)"
+bootc_check_backend "$INSTALL_BACKEND"
 
 # ── Observed vs product mode ────────────────────────────────────────────────
 # The E2E harness arms the deployer with console=ttyS0 so it can watch the
@@ -1598,6 +1620,58 @@ target_python_imports() {  # <module>...
     fi
 }
 
+# inject_deployer_ntfs3g — copy the deployer's own ntfs-3g and the libraries
+# the deployment lacks into $DEPLOY_ROOT, as /usr/local/sbin/ntfs-3g.
+inject_deployer_ntfs3g() {
+    local _ntfs_src _lib
+    _ntfs_src="$(command -v ntfs-3g 2>/dev/null || true)"
+    [[ -n "$_ntfs_src" && -x "$_ntfs_src" ]] || return 1
+    mkdir -p "$DEPLOY_ROOT/usr/local/sbin"
+    cp -L --preserve=mode --remove-destination \
+        "$_ntfs_src" "$DEPLOY_ROOT/usr/local/sbin/ntfs-3g" 2>/dev/null || return 1
+    # Carry its shared libraries too: dracut resolves an installed binary's
+    # deps INSIDE the chroot, so a bare copy would be installed and then fail
+    # to run for want of libntfs-3g.
+    # `|| true` is load-bearing under `set -o pipefail`: dso_closure returns 1
+    # for a binary with no closure, and a missing ntfs-3g closure must not
+    # abort the deploy.
+    # -L: the soname (libntfs-3g.so.N) is usually a link; copying only the
+    # link leaves it dangling (run 53022970060).
+    { dso_closure "$_ntfs_src" || true; } | \
+    while read -r _lib; do
+        [[ -e "$DEPLOY_ROOT$_lib" ]] && continue
+        mkdir -p "$DEPLOY_ROOT${_lib%/*}" 2>/dev/null || continue
+        cp -L --preserve=mode --remove-destination "$_lib" "$DEPLOY_ROOT$_lib" 2>/dev/null || true
+    done
+    log "  Injected the deployer's own ntfs-3g into the deployment (the image had none)"
+}
+
+# deployment_has_ntfs3 — kernel $KVER of $DEPLOY_ROOT can mount NTFS itself. A
+# built-in ntfs3 has no .ko file: modules.builtin or the config records it.
+deployment_has_ntfs3() {
+    local mods="$DEPLOY_ROOT/usr/lib/modules/$KVER"
+    find "$mods" -name 'ntfs3.ko*' -print -quit 2>/dev/null | grep -q . ||
+        grep -q '/ntfs3\.ko$' "$mods/modules.builtin" 2>/dev/null ||
+        grep -qx 'CONFIG_NTFS3_FS=y' "$mods/config" 2>/dev/null
+}
+
+# check_phase2_ntfs3g <path in the deployment, or ""> — without a kernel ntfs3,
+# Phase 2 depends on this binary, so it must exist and execute in $DEPLOY_ROOT.
+check_phase2_ntfs3g() {
+    local bin="$1" out
+    deployment_has_ntfs3 && return 0
+    if [[ -z "$bin" ]]; then
+        err "  [FAIL] no NTFS driver for Phase 2: the image has no ntfs-3g and kernel $KVER has no ntfs3"
+        err "         Phase 2 could not mount the Windows volume that holds root.disk."
+        err "         Refusing to finish a deployment that cannot boot."
+        return 1
+    fi
+    out=$(timeout 60 chroot "$DEPLOY_ROOT" "$bin" --version 2>&1) && return 0
+    err "  [FAIL] $bin cannot execute in the deployment: $(printf '%s' "$out" | tail -c 400 | tr '\n' ' ')"
+    err "         Kernel $KVER has no ntfs3, so Phase 2 could not mount the Windows volume."
+    return 1
+}
+
 ensure_ntfs_support() {
     # Pull BEFORE probing. `podman run` on an image that is not local pulls it,
     # and a multi-GB image cannot pull inside a probe bound, so the probe used
@@ -1909,6 +1983,12 @@ if [[ "${ROOTFS_SEALED:-0}" == 1 || "$COMPOSEFS" == 1 ]] && \
     log "  composefs-sealed rootfs → ext4 (fs-verity, proven); btrfs available via wootc.filesystem=btrfs on supported kernels"
 fi
 
+# The bootc path takes one case only. Refuse the rest here, where the backend
+# and filesystem are known and nothing on the target disk is written.
+if [[ "$INSTALL_BACKEND" == bootc ]]; then
+    bootc_preflight
+fi
+
 # ── btrfs preflight: can the TARGET kernel actually LOAD btrfs? ─────────────
 # Knowable here in seconds, otherwise it costs a full deploy plus a Phase-2
 # emergency shell to discover. bluefin-lts-win11pro-btrfs (hosted matrix run
@@ -2116,7 +2196,9 @@ recipe_user_json() {
         '{username: $u, password: $p, groups: ["wheel"]} + (if $f == "" then {} else {fullname: $f} end)'
 }
 USER_JSON=""
-if [[ -n "$VAULT_USER" && -n "$VAULT_PASSWORD_HASH" ]]; then
+# Only fisherman reads the recipe: the bootc path leaves the hash out of it, so
+# that it is in no argv and no log.
+if [[ "$INSTALL_BACKEND" == fisherman && -n "$VAULT_USER" && -n "$VAULT_PASSWORD_HASH" ]]; then
     USER_JSON=",\"user\": $(recipe_user_json "$VAULT_USER" "$VAULT_PASSWORD_HASH" "$VAULT_FULL_NAME")"
     if [[ -n "$VAULT_FULL_NAME" ]]; then
         log "  account full name from Windows: ${VAULT_FULL_NAME}"
@@ -2179,14 +2261,19 @@ EOF
 
 log "Fisherman recipe:"
 # The serial console and journal are persisted for E2E diagnostics. Never put
-# the disk-unlock secret in either one.
-jq 'if .encryption.passphrase then .encryption.passphrase = "<redacted>" else . end' "$RECIPE"
+# the disk-unlock secret or the password hash in either one.
+jq 'if .encryption.passphrase then .encryption.passphrase = "<redacted>" else . end | if .user.password then .user.password = "<redacted>" else . end' "$RECIPE"
 
 # ── Run fisherman ───────────────────────────────────────────────────────────
 phase "fisherman"
 check_fault_injection "fisherman"
-log "Running fisherman — this pulls the image and deploys it..."
-fisherman "$RECIPE"
+if [[ "$INSTALL_BACKEND" == bootc ]]; then
+    log "Running bootc install (wootc.backend=bootc, unproven) — fisherman is not used..."
+    bootc_install
+else
+    log "Running fisherman — this pulls the image and deploys it..."
+    fisherman "$RECIPE"
+fi
 
 losetup -d "$LOOP_DEV"
 LOOP_DEV=""
@@ -2645,39 +2732,14 @@ if [[ -n "$VERIFY_ROOT" ]]; then
         #   wootc: EXIT: cannot mount host NTFS rw (no ntfs3, no ntfs-3g)
         #   /proc/filesystems ntfs3=0 ntfs-3g=no
         # 91 minutes to discover something knowable at deploy time.
-        if (( ${#NTFS_BINS[@]} == 0 )); then
-            _ntfs_src="$(command -v ntfs-3g 2>/dev/null || true)"
-            if [[ -n "$_ntfs_src" && -x "$_ntfs_src" ]]; then
-                mkdir -p "$DEPLOY_ROOT/usr/local/sbin"
-                if cp -a "$_ntfs_src" "$DEPLOY_ROOT/usr/local/sbin/ntfs-3g" 2>/dev/null; then
-                    # Carry its shared libraries too: dracut resolves an
-                    # installed binary's deps INSIDE the chroot, so a bare copy
-                    # would be installed and then fail to run for want of
-                    # libntfs-3g.
-                    # `|| true` is load-bearing under `set -o pipefail`:
-                    # dso_closure returns 1 for a binary with no closure, and
-                    # a missing ntfs-3g closure must not abort the deploy.
-                    { dso_closure "$_ntfs_src" || true; } | \
-                    while read -r _lib; do
-                        [[ -e "$DEPLOY_ROOT$_lib" ]] && continue
-                        mkdir -p "$DEPLOY_ROOT${_lib%/*}" 2>/dev/null || continue
-                        cp -a "$_lib" "$DEPLOY_ROOT$_lib" 2>/dev/null || true
-                    done
-                    NTFS_BINS+=("/usr/local/sbin/ntfs-3g")
-                    log "  Injected the deployer's own ntfs-3g into the deployment (the image had none)"
-                fi
-            fi
+        if (( ${#NTFS_BINS[@]} == 0 )) && inject_deployer_ntfs3g; then
+            NTFS_BINS+=("/usr/local/sbin/ntfs-3g")
         fi
 
         # Fail CLOSED. Without an NTFS driver Phase 2 cannot reach root.disk, so
         # deploying is guaranteed to end in an emergency shell. Say so now.
-        if (( ${#NTFS_BINS[@]} == 0 )) && \
-           ! find "$DEPLOY_ROOT/usr/lib/modules/$KVER" -name 'ntfs3.ko*' -print -quit 2>/dev/null | grep -q .; then
-            err "  [FAIL] no NTFS driver for Phase 2: the image has no ntfs-3g and kernel $KVER has no ntfs3"
-            err "         Phase 2 could not mount the Windows volume that holds root.disk."
-            err "         Refusing to finish a deployment that cannot boot."
-            exit 1
-        fi
+        # The first entry is the one wootc-attach tries first.
+        check_phase2_ntfs3g "${NTFS_BINS[0]:-}" || exit 1
 
         DRACUT_INSTALL_ARGS=()
         if (( ${#NTFS_BINS[@]} > 0 )); then
@@ -3187,8 +3249,9 @@ QGAEOF
 
     # First-boot hold (#265): an image that restarts during its first boot
     # (Bazzite adds kernel arguments and reboots) lands in Linux again, not in
-    # Windows; once the boot settles the next boot is Windows's again. Only
-    # BootNext is written, never BootOrder (see wootc-boot-hold).
+    # Windows; once the boot settles the next boot is Windows's again. The
+    # hold writes BootNext, never BootOrder (see wootc-boot-hold). Only
+    # stage_keep_default below, on request, installs a BootOrder writer.
     install -m755 /usr/lib/wootc/migration/wootc-boot-hold \
         "$DEPLOY_ROOT/var/usrlocal/bin/wootc-boot-hold"
     install -m644 /usr/lib/wootc/migration/wootc-boot-hold.service \
@@ -3200,16 +3263,17 @@ QGAEOF
         "$DEPLOY_ROOT/etc/systemd/system/sysinit.target.wants/wootc-boot-hold.service"
     ln -sf ../wootc-boot-hold-release.service \
         "$DEPLOY_ROOT/etc/systemd/system/multi-user.target.wants/wootc-boot-hold-release.service"
+    stage_keep_default "$DEPLOY_ROOT"
 
     # Preserve Windows descriptors when Linux atomically replaces metadata.
     install -m755 /usr/bin/wootc-ntfs-state-write \
         "$DEPLOY_ROOT/var/usrlocal/bin/wootc-ntfs-state-write"
 
-    # Bind boot evidence to the reference the installed system boots. This can be
-    # a local NTFS-injected derivative; the selected registry source remains
+    # Bind boot evidence to the reference the installed system boots. With
+    # fisherman this can be a local NTFS-injected derivative; the selected registry source remains
     # separate in host-esp.conf for Windows's installation-plan cross-check.
     mkdir -p "$DEPLOY_ROOT/etc/wootc"
-    printf '%s\n' "$IMAGE" > "$DEPLOY_ROOT/etc/wootc/installed-image-ref"
+    installed_image_ref > "$DEPLOY_ROOT/etc/wootc/installed-image-ref"
     # Only a verified offline bundle has a digest to carry over.
     if [[ "$WOOTC_OFFLINE" == 1 ]]; then
         wootc_record_installed_digest /mnt/verify "$DEPLOY_ROOT" \
@@ -3296,6 +3360,9 @@ QGAEOF
     # first time an initramfs without the payload met it — a missing welcome
     # screen is never worth a dead migration. module-setup.sh now ships the
     # files, and the landing bats pin both sides of that contract.
+    # "Check Your New System" (#1133): the welcome opens it; the app grid reopens it.
+    mig_opt 755 wootc-first-boot-check "$DEPLOY_ROOT/var/usrlocal/bin/wootc-first-boot-check"
+    mig_opt 644 wootc-first-boot-check.desktop "$DEPLOY_ROOT/var/usrlocal/share/applications/wootc-first-boot-check.desktop"
     mig_opt 755 wootc-welcome "$DEPLOY_ROOT/var/usrlocal/bin/wootc-welcome"
     mig_opt 644 wootc-welcome.desktop "$DEPLOY_ROOT/etc/xdg/autostart/wootc-welcome.desktop"
     # Slurped Windows look (wallpaper/theme), if the installer collected it.

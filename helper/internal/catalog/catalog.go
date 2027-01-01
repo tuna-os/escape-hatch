@@ -42,6 +42,7 @@ type Snapshot struct {
 	SchemaVersion  int     `json:"schemaVersion"`
 	Kind           string  `json:"kind"`
 	SnapshotDigest string  `json:"snapshotDigest"`
+	GeneratedAt    string  `json:"generatedAt"`
 	Targets        []Entry `json:"targets"`
 }
 
@@ -70,6 +71,10 @@ type Entry struct {
 	// catalog carries one. It is raw JSON: InstallerForEntry validates it,
 	// so a malformed pin reads as no pin instead of failing the catalog.
 	Installer json.RawMessage `json:"installer,omitempty"`
+	// Offer says whether the apps offer the target. Nil in an older snapshot.
+	Offer *struct {
+		App *Offer `json:"app"`
+	} `json:"offer,omitempty"`
 }
 
 // Installer is a pinned prepared installer image for the entry's cell: the
@@ -139,19 +144,26 @@ type BuilderConfig struct {
 	} `json:"selection"`
 }
 
+// Leaf is one guided-catalog entry.
+type Leaf struct {
+	ID     string `json:"id"`
+	Source struct {
+		Kind      string `json:"kind"`
+		TargetKey string `json:"targetKey"`
+	} `json:"source"`
+	Facets map[string][]string `json:"facets"`
+}
+
 // Guided is GuidedCatalog v1 (only the fields the helper reads).
 type Guided struct {
 	SchemaVersion  int    `json:"schemaVersion"`
 	Kind           string `json:"kind"`
 	SnapshotDigest string `json:"snapshotDigest"`
-	Leaves         []struct {
-		ID     string `json:"id"`
-		Source struct {
-			Kind      string `json:"kind"`
-			TargetKey string `json:"targetKey"`
-		} `json:"source"`
-		Facets map[string][]string `json:"facets"`
-	} `json:"leaves"`
+	Leaves         []Leaf `json:"leaves"`
+	// WithheldLeaves are the targets that are never offered. They are apart
+	// from Leaves so that an app from before this field, which offers every
+	// leaf, does not offer them.
+	WithheldLeaves []Leaf `json:"withheldLeaves"`
 }
 
 // Desktop, Base and Target are the protocol `catalog` event entries.
@@ -180,16 +192,42 @@ type Target struct {
 	// catalog carries one. The apps fetch it with `medium` instead of
 	// building an ISO for the target. Absent when there is no pin.
 	Installer *Installer `json:"installer,omitempty"`
+	// Tested is "passed" or "untested"; absent when the catalog does not say.
+	// The apps label an untested target "Not tested".
+	Tested string `json:"tested,omitempty"`
+	// TestNote is the reason, as a sentence for the person.
+	TestNote string `json:"testNote,omitempty"`
+	// Variant names what sets the target apart from the standard image for a
+	// 64-bit PC, e.g. "NVIDIA". Absent for that image.
+	Variant string `json:"variant,omitempty"`
+}
+
+// Withheld is a target the apps never offer, so that a link to it can say why.
+type Withheld struct {
+	ID   string `json:"id"`
+	Note string `json:"note"`
+}
+
+// Unoffered is an image of the snapshot that no target installs.
+type Unoffered struct {
+	Image    string `json:"image"`
+	Platform string `json:"platform"`
 }
 
 // Event is the protocol `catalog` event.
 type Event struct {
-	Event          string    `json:"event"`
-	SnapshotDigest string    `json:"snapshotDigest"`
-	DefaultTarget  string    `json:"defaultTarget"`
-	Desktops       []Desktop `json:"desktops"`
-	Bases          []Base    `json:"bases"`
-	Targets        []Target  `json:"targets"`
+	Event          string `json:"event"`
+	SnapshotDigest string `json:"snapshotDigest"`
+	// GeneratedAt is when the images and test results were last read.
+	GeneratedAt   string     `json:"generatedAt,omitempty"`
+	DefaultTarget string     `json:"defaultTarget"`
+	Desktops      []Desktop  `json:"desktops"`
+	Bases         []Base     `json:"bases"`
+	Targets       []Target   `json:"targets"`
+	Withheld      []Withheld `json:"withheld,omitempty"`
+	// Unoffered lists the images that `build --bootables` and `--image`
+	// refuse as TunaOS images although no target installs them.
+	Unoffered []Unoffered `json:"unoffered,omitempty"`
 }
 
 // Catalog is the parsed, cross-checked document set.
@@ -368,7 +406,8 @@ var pinnedDesktops = []Desktop{
 // pinnedDesktops leaf is selectable too when it has a pinned installer image:
 // that image is fetched, not built, so it needs no builder configuration.
 // The siblings the snapshot does not list follow, on bases after the
-// configured ones.
+// configured ones. A target whose test failed is not among the targets but in
+// Withheld; an untested one is marked.
 func (c *Catalog) Model() Event {
 	facets := map[string]map[string]int{}
 	var desktopLabels, baseLabels map[string]Desktop
@@ -408,8 +447,8 @@ func (c *Catalog) Model() Event {
 		}
 		return ""
 	}
-	ev := Event{Event: "catalog", SnapshotDigest: c.Snapshot.SnapshotDigest, Desktops: []Desktop{}, Bases: []Base{}, Targets: []Target{}}
-	for _, leaf := range c.Guided.Leaves {
+	ev := Event{Event: "catalog", SnapshotDigest: c.Snapshot.SnapshotDigest, GeneratedAt: c.Snapshot.GeneratedAt, Desktops: []Desktop{}, Bases: []Base{}, Targets: []Target{}}
+	for _, leaf := range append(append([]Leaf{}, c.Guided.Leaves...), c.Guided.WithheldLeaves...) {
 		if leaf.Source.Kind != "target" || leaf.ID != leaf.Source.TargetKey {
 			continue
 		}
@@ -429,7 +468,7 @@ func (c *Catalog) Model() Event {
 				continue
 			}
 		}
-		ev.Targets = append(ev.Targets, Target{
+		t := Target{
 			ID:               leaf.ID,
 			Base:             e.Target.Variant,
 			Desktop:          desktop,
@@ -440,7 +479,16 @@ func (c *Catalog) Model() Event {
 			CompressedSize:   e.Facts.CompressedSize,
 			BrowserQualified: Qualification(e).Status == "qualified",
 			Installer:        installer,
-		})
+		}
+		t.Variant = c.variant(t.Edition, t.Hardware, t.Platform)
+		if offer, ok := offerOf(e); ok {
+			if offer.State == withheld {
+				ev.Withheld = append(ev.Withheld, Withheld{ID: t.ID, Note: offer.Note(t.Platform)})
+				continue
+			}
+			t.Tested, t.TestNote = offer.judge(e, installer != nil)
+		}
+		ev.Targets = append(ev.Targets, t)
 	}
 	for _, s := range siblings {
 		if _, listed := c.entries[s.target.ID]; !listed {
@@ -456,6 +504,18 @@ func (c *Catalog) Model() Event {
 		}
 		return a.ID < b.ID
 	})
+	named := map[Unoffered]bool{}
+	for _, t := range ev.Targets {
+		named[Unoffered{t.Image, t.Platform}] = true
+	}
+	for _, e := range c.Snapshot.Targets {
+		u := Unoffered{e.Publication.Ref, e.Target.Platform}
+		base := e.Target.Flavor == "base" || strings.HasPrefix(e.Target.Flavor, "base-")
+		if u.Image != "" && SupportedPlatforms[u.Platform] && !base && !named[u] {
+			named[u] = true
+			ev.Unoffered = append(ev.Unoffered, u)
+		}
+	}
 	seenD, seenB := map[string]bool{}, map[string]bool{}
 	for _, t := range ev.Targets {
 		seenD[t.Desktop], seenB[t.Base] = true, true
@@ -480,13 +540,31 @@ func (c *Catalog) Model() Event {
 			ev.Bases = append(ev.Bases, b)
 		}
 	}
+	// The configured default, else its desktop on another base, else the first
+	// standard image: never an untested one while a tested one is there. A
+	// sibling does not count.
+	def := strings.SplitN(c.Config.DefaultSelection.LeafID, ":", 3)
+	best := 0
 	for _, t := range ev.Targets {
-		if c.Config.DefaultSelection.Kind == "leaf" && t.ID == c.Config.DefaultSelection.LeafID {
-			ev.DefaultTarget = t.ID
+		score := 1
+		if _, listed := c.entries[t.ID]; !listed {
+			continue // a sibling is an extra, never what the app opens on
 		}
-	}
-	if ev.DefaultTarget == "" && len(ev.Targets) > 0 {
-		ev.DefaultTarget = ev.Targets[0].ID
+		if t.Tested != untested {
+			score += 16
+		}
+		if c.Config.DefaultSelection.Kind == "leaf" && t.ID == c.Config.DefaultSelection.LeafID {
+			score += 8
+		}
+		if t.Variant == "" {
+			score += 4
+		}
+		if len(def) == 3 && t.Desktop == def[1] {
+			score += 2
+		}
+		if score > best {
+			best, ev.DefaultTarget = score, t.ID
+		}
 	}
 	return ev
 }
@@ -499,4 +577,14 @@ func (c *Catalog) Lookup(id string) (Target, bool) {
 		}
 	}
 	return Target{}, false
+}
+
+// WithheldNote returns why the apps never offer the target with id.
+func (c *Catalog) WithheldNote(id string) (string, bool) {
+	for _, w := range c.Model().Withheld {
+		if w.ID == id {
+			return w.Note, true
+		}
+	}
+	return "", false
 }

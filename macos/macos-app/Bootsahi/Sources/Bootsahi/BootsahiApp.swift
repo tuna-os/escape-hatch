@@ -23,7 +23,7 @@ struct BootsahiApp: App {
         let policy = ManagedPolicy.read()
         _flow = StateObject(wrappedValue: InstallFlowViewModel(policy: policy))
         // Drive mode (E2EDrive) scripts the Mac install, so it starts there.
-        _app = StateObject(wrappedValue: AppModeModel(screen: E2EDrive.isEnabled ? .install : .welcome,
+        _app = StateObject(wrappedValue: AppModeModel(screen: E2EDrive.isEnabled ? .install : .chooser,
                                                       policy: policy,
                                                       hasInstallBackend: InstallBackend.locate()?.canStart() ?? false))
         _writer = StateObject(wrappedValue: options.makeWriter())
@@ -43,7 +43,9 @@ struct BootsahiApp: App {
                 .environmentObject(flow)
                 .environmentObject(app)
                 .environmentObject(writer)
-                .frame(minWidth: 720, minHeight: 560)
+                .frame(minWidth: 480, minHeight: 520)
+                .onReceive(flow.$step) { appDelegate.moveIsRunning = $0 == .installing }
+                .onReceive(writer.$state) { appDelegate.writeIsRunning = $0.step == .progress }
                 // CFBundleURLTypes (Packaging/Info.plist) registers the
                 // scheme; a link opened while the app runs arrives here too.
                 .onOpenURL { app.open(link: $0, writer: writer, install: flow, installStep: flow.step) }
@@ -57,20 +59,67 @@ struct BootsahiApp: App {
                 }
         }
         .windowResizability(.contentMinSize)
-        .defaultSize(width: 820, height: 620)
+        // The Linux app's window.
+        .defaultSize(width: 640, height: 720)
         .commands {
-            CommandGroup(replacing: .newItem) {}
+            CommandGroup(replacing: .newItem) {
+                Button(Strings.openRequestButton) { app.openingRequest = true }
+                    .keyboardShortcut("o")
+                    .disabled(app.screen != .write || writer.state.step != .choose || writer.state.catalog == nil)
+            }
+            // The app has no help book, so macOS's own Help item only says
+            // that help isn't available. The guide is the help.
+            CommandGroup(replacing: .help) {
+                Link(Strings.installDocsLink, destination: Strings.installDocsURL)
+                Link(Strings.startFromUSBLink, destination: Strings.startFromUSBURL)
+            }
         }
     }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// A job that quitting would stop part way through.
+    @MainActor var moveIsRunning = false { didSet { updateCloseButton() } }
+    @MainActor var writeIsRunning = false { didSet { updateCloseButton() } }
+
+    /// Closing the only window quits the app, and by then there is no window
+    /// left to go back to. So the window can't close while a job runs; Quit
+    /// asks.
+    @MainActor private func updateCloseButton() {
+        let busy = moveIsRunning || writeIsRunning
+        for window in NSApp.windows where window.styleMask.contains(.titled) && window.sheetParent == nil {
+            if busy { window.styleMask.remove(.closable) } else { window.styleMask.insert(.closable) }
+        }
+    }
+
+    @MainActor func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard moveIsRunning || writeIsRunning else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = Strings.quitHeading
+        alert.informativeText = moveIsRunning ? Strings.quitMoveBody : Strings.quitWriteBody
+        alert.addButton(withTitle: Strings.quitKeep)
+        alert.addButton(withTitle: Strings.quitButton).hasDestructiveAction = true
+        return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
 
 /// The window's content: whichever screen `AppModeModel` says.
 struct AppRootView: View {
     @EnvironmentObject private var app: AppModeModel
+    @EnvironmentObject private var flow: InstallFlowViewModel
+    @EnvironmentObject private var writer: FlowController
+
+    /// The picked system, whose look the window takes. Neutral before that.
+    private var brand: Listing? {
+        switch app.screen {
+        case .write: return writer.state.brand
+        case .install where flow.step != .welcome && flow.step != .catalog:
+            return flow.selectedEntry.flatMap { flow.listing(for: $0, in: writer.state.listings) }
+        default: return nil
+        }
+    }
 
     var body: some View {
         Group {
@@ -82,6 +131,18 @@ struct AppRootView: View {
             }
         }
         .animation(.easeInOut(duration: 0.18), value: app.screen)
+        .branded(brand)
+        .environment(\.listings, writer.state.listings)
+        // The install list takes its logos from the writer's catalog.
+        .onChange(of: app.screen) {
+            if $0 == .install { writer.start() }
+            // A read that failed (offline) is tried again.
+            if $0 == .installCheck || $0 == .install { writer.loadMoves() }
+        }
+        // The Move list's Bootables names and logos, also for a user who
+        // never opens the writer.
+        .task { writer.loadMoves() }
+        .onReceive(writer.$moves) { flow.show(moves: $0) }
         .alert(Strings.linkErrorTitle, isPresented: Binding(
             get: { app.linkRefusal != nil },
             set: { if !$0 { app.linkRefusal = nil } })
@@ -96,8 +157,8 @@ struct AppRootView: View {
     private var screen: some View {
         Group {
             switch app.screen {
-            case .welcome: WelcomeView()
             case .chooser: ModeChooserView()
+            case .installCheck: InstallCheckView()
             case .install: ContentView()
             case .write: WriteRootView()
             case .turnedOff: TurnedOffView()

@@ -64,6 +64,10 @@ const bundleMediaType = "application/vnd.dev.sigstore.bundle"
 // maxBundleBytes caps a fetched Sigstore bundle. Real bundles are a few KiB.
 const maxBundleBytes = 4 << 20
 
+// predicateAnnotation is what cosign writes on a referrer to say what its
+// bundle states.
+const predicateAnnotation = "dev.sigstore.bundle.predicateType"
+
 // maxCandidates caps how many referrer bundles are tried. An image has one
 // signature per build; a long list is junk.
 const maxCandidates = 32
@@ -178,6 +182,11 @@ type Checker struct {
 	KeyBase string
 	// HTTP fetches key files; nil means http.DefaultClient.
 	HTTP *http.Client
+	// Platform is the build that Resolve picks, "linux/amd64" or
+	// "linux/arm64". An image that is one manifest must then be for that
+	// processor. "" picks the Platform constant and does not read what a
+	// single manifest is for.
+	Platform string
 }
 
 // NewChecker parses a Sigstore trusted root JSON document.
@@ -464,6 +473,13 @@ func FetchBundles(ctx context.Context, cl *registry.Client, repo, digest string)
 		if len(bundles) >= maxCandidates {
 			break
 		}
+		// An attestation, such as an SBOM, is stored the same way as a
+		// signature and can be many MiB. The index says what each one is, so
+		// only signatures are downloaded. A wrong label can only hide a
+		// referrer, which the registry can also do by not listing it.
+		if p := d.Annotations[predicateAnnotation]; p != "" && p != SignPredicateType {
+			continue
+		}
 		// A referrer or bundle that does not match its digest can prove
 		// nothing, but the image is not unsigned. Any other failure ends
 		// the search, so that a network fault is never mistaken for a
@@ -483,6 +499,12 @@ func FetchBundles(ctx context.Context, cl *registry.Client, repo, digest string)
 		}
 		for _, l := range m.Layers {
 			if !strings.HasPrefix(l.MediaType, bundleMediaType) {
+				continue
+			}
+			// A registry that gives no label: too large to be a signature,
+			// which leaves the other referrers to be read.
+			if l.Size > maxBundleBytes {
+				malformed = firstMalformed(malformed, "signature bundle", l.Digest, errors.New("it is too large"))
 				continue
 			}
 			b, err := byDigest(ctx, cl, repo, "blobs/", l.Digest, "*/*")

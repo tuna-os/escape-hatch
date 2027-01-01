@@ -14,6 +14,16 @@
     <Style x:Key="SecondaryBodyTextBlockStyle" TargetType="TextBlock" BasedOn="{StaticResource BodyTextBlockStyle}">
       <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
     </Style>
+    <Style x:Key="PreviewTagStyle" TargetType="Border">
+      <Setter Property="HorizontalAlignment" Value="Left" />
+      <Setter Property="Padding" Value="6,1" />
+      <Setter Property="CornerRadius" Value="{StaticResource ControlCornerRadius}" />
+      <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style x:Key="PreviewTagTextStyle" TargetType="TextBlock" BasedOn="{StaticResource CaptionTextBlockStyle}">
+      <Setter Property="Foreground" Value="{ThemeResource SystemFillColorCautionBrush}" />
+    </Style>
     <!-- The square that holds a system's mark in the list of systems. Theme
          brushes only, so the selected state and high contrast stay correct. -->
     <Style x:Key="SystemTileStyle" TargetType="Border">
@@ -64,7 +74,7 @@
          A tunaos-media-writer:// link or the target argument opens its mode
          past this page. Policy can turn either mode off, and then refuses links. -->
     <StackPanel x:Name="ModePage" Visibility="Collapsed" Spacing="12" AutomationProperties.AutomationId="ModePage">
-      <RadioButtons x:Name="ModeChoice" MaxColumns="2" AutomationProperties.AutomationId="ModeChoice">
+      <RadioButtons x:Name="ModeChoice" MaxColumns="1" AutomationProperties.AutomationId="ModeChoice">
         <RadioButton x:Name="MigrateModeChoice" AutomationProperties.AutomationId="MigrateMode" />
         <RadioButton x:Name="WriteModeChoice" AutomationProperties.AutomationId="WriteMode" />
       </RadioButtons>
@@ -76,7 +86,7 @@
     <InfoBar x:Name="PolicyLinkRefusal" Severity="Warning" IsOpen="False" IsClosable="False" AutomationProperties.AutomationId="PolicyLinkRefusal" />
     <writer:MediaWriterView x:Name="WriterView" Visibility="Collapsed" />
 
-    <!-- "Move this PC": one step per page. MigrateFlow.Page chooses the page. -->
+    <!-- "Move This Computer": one step per page. MigrateFlow.Page chooses the page. -->
     <StackPanel x:Name="MigratePanel" Spacing="16" AutomationProperties.AutomationId="MigratePanel">
     <TextBlock x:Name="PreviewStatus" TextWrapping="Wrap" AutomationProperties.AutomationId="PreviewStatus" />
 
@@ -97,13 +107,20 @@
       <!-- No system is chosen for the person: focus does not select. The
            list scrolls inside its own box, so however many systems the
            catalog lists, Next stays on screen. -->
-      <!-- "Show experimental" (#313): shown only when the engine lists
+      <!-- "Show untested systems" (#313): shown only when the engine lists
            systems that have not passed an install test. Off by default;
            once on, a warning stays above the list. -->
+      <TextBlock x:Name="ThisComputerHeading" Style="{StaticResource BodyStrongTextBlockStyle}" AutomationProperties.HeadingLevel="Level3" AutomationProperties.AutomationId="ForThisComputer" />
       <ToggleSwitch x:Name="ShowExperimentalSwitch" Visibility="Collapsed" Toggled="ShowExperimental_Toggled" AutomationProperties.AutomationId="ShowExperimental" />
       <InfoBar x:Name="ExperimentalWarning" Severity="Warning" IsClosable="False" IsOpen="False" AutomationProperties.AutomationId="ExperimentalWarning" />
       <ListView x:Name="ImageChoice" SelectionMode="Single" SingleSelectionFollowsFocus="False" MinHeight="64" MaxHeight="360" Padding="0,4,0,4" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="{StaticResource ControlCornerRadius}" AutomationProperties.Name="System" SelectionChanged="ConfigurationChanged" AutomationProperties.AutomationId="ImageChoice" />
       <TextBlock x:Name="SystemProblem" TextWrapping="Wrap" AutomationProperties.AutomationId="SystemProblem" />
+      <Button x:Name="SystemWriteUsbButton" Visibility="Collapsed" Click="SystemWriteUsb_Click" AutomationProperties.AutomationId="SystemWriteUsb" />
+      <StackPanel x:Name="OtherComputerPanel" Visibility="Collapsed" Spacing="8" AutomationProperties.AutomationId="ForOtherComputer">
+        <TextBlock x:Name="OtherComputerHeading" Style="{StaticResource BodyStrongTextBlockStyle}" AutomationProperties.HeadingLevel="Level3" />
+        <TextBlock x:Name="OtherComputerDetail" TextWrapping="Wrap" />
+        <Button x:Name="OtherComputerButton" Click="OtherComputer_Click" AutomationProperties.AutomationId="OtherComputerWrite" />
+      </StackPanel>
       <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
         <Button x:Name="SystemBackButton" Click="SystemBack_Click" AutomationProperties.AutomationId="SystemBack" />
         <Button x:Name="SystemNextButton" Style="{StaticResource AccentButtonStyle}" Click="SystemNext_Click" IsEnabled="False" AutomationProperties.AutomationId="SystemNext" />
@@ -246,6 +263,10 @@
       <TextBlock x:Name="DoneSafety" TextWrapping="Wrap" AutomationProperties.AutomationId="DoneSafety" />
       <StackPanel x:Name="DoneHardwareWarnings" Spacing="8" AutomationProperties.AutomationId="DoneHardwareWarnings" />
       <TextBlock x:Name="DoneWayBack" TextWrapping="Wrap" AutomationProperties.AutomationId="DoneWayBack" />
+      <StackPanel Spacing="8">
+        <TextBlock x:Name="RestartGuideTitle" Style="{StaticResource SubtitleTextBlockStyle}" TextWrapping="Wrap" AutomationProperties.HeadingLevel="Level3" AutomationProperties.AutomationId="RestartGuideTitle" />
+        <StackPanel x:Name="RestartGuideSections" Spacing="8" />
+      </StackPanel>
       <TextBlock x:Name="DoneSaveWork" TextWrapping="Wrap" AutomationProperties.AutomationId="DoneSaveWork" />
       <CheckBox x:Name="MokReady" Visibility="Collapsed" Checked="MokReady_Changed" Unchecked="MokReady_Changed" AutomationProperties.AutomationId="MokReady" />
       <InfoBar x:Name="RebootFailure" Severity="Error" IsOpen="False" IsClosable="False" AutomationProperties.AutomationId="RebootFailure" />

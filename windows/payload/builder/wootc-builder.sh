@@ -222,6 +222,22 @@ verify_disk() {
     [ -n "$DISK_ID" ] || failed 'installed disk has no partition identity'
 }
 
+# The image's own tools run in this guest, and an EL10 image needs x86-64-v3.
+# The serial log shows which CPU the accelerator gave the guest.
+report_cpu() {
+    awk '
+        /^model name/ && model == "" { model = $0; sub(/^[^:]*: */, "", model) }
+        /^flags/ && !seen { seen = 1; for (i = 3; i <= NF; i++) has[$i] = 1 }
+        END {
+            n = split("cx16 lahf_lm popcnt pni sse4_1 sse4_2 ssse3 avx avx2 bmi1 bmi2 f16c fma abm movbe xsave", need, " ")
+            for (i = 1; i <= n; i++) if (!(need[i] in has)) missing = missing (missing == "" ? "" : ",") need[i]
+            if (!seen) missing = "unknown"
+            printf "wootc-builder: cpu=%s x86-64-v3-missing=%s\n", (model == "" ? "unknown" : model), (missing == "" ? "none" : missing)
+        }
+    ' "${CPUINFO:-/proc/cpuinfo}" 2>/dev/null ||
+        printf 'wootc-builder: cpu=unknown x86-64-v3-missing=unknown\n'
+}
+
 builder_main() {
     # PID 1 may inherit only /usr/bin:/bin. Target admin tools need sbin too.
     export PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -260,6 +276,7 @@ builder_main() {
         *) failed 'unsupported helper operation' ;;
     esac
     read_account
+    report_cpu
     stage storage
     prepare_storage
     stage network

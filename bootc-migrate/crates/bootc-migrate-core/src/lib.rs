@@ -24,8 +24,10 @@
 //! - [`xattr`] — xattr-preserving copy helpers
 //! - [`ostree`] — OSTree object scanning and hashing
 //! - [`composefs`] — composefs image operations (via `bootc internals cfs`)
-//! - [`image_signature`] — keyless cosign signature check of the target image before a migration
+//! - [`image_signature`] — cosign signature check of the target image before a move
+//! - [`bootables_catalog`] — who must have signed an image, from the signed Bootables catalog
 //! - [`registry`] — disk-bounded, layer-at-a-time file extraction from OCI images
+//! - [`host_report`] — read-only, unprivileged report of the starting system
 //! - [`preflight`] — system introspection and migration readiness checks
 //! - [`migration`] — the phase 0–5 migration pipeline, bootloader/BLS handling,
 //!   kernel command-line construction, and os-release parsing
@@ -38,6 +40,7 @@
 pub mod app_mapping;
 pub mod boot_audit;
 pub mod boot_cleanup;
+pub mod bootables_catalog;
 pub mod composefs;
 pub mod composefs_karg;
 #[cfg(feature = "composefs-native")]
@@ -49,11 +52,13 @@ pub mod de_controller;
 pub mod de_detect;
 pub mod de_migrate;
 pub mod etc_conflict;
+pub mod firmware_name;
 pub mod firstboot_repair;
 pub mod firstboot_verify;
 pub mod flatpak_preinstall;
 pub mod hardware;
 pub mod host_overview;
+pub mod host_report;
 pub mod identity_supplement;
 pub mod image_signature;
 pub mod kmsg;
@@ -74,6 +79,8 @@ pub mod rebase_controller;
 pub mod rebase_plan;
 pub mod reflink;
 pub mod registry;
+mod registry_http;
+mod registry_proxy;
 pub mod remap;
 pub mod rpmdb_sqlite;
 pub mod scan;

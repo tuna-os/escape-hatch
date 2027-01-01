@@ -47,6 +47,7 @@
     {
       "image": {
         "id": "bluefin",
+        "listing": "ublue-os/bluefin",
         "name": "Bluefin Classic",
         "emoji": "🐟",
         "logo": "https://raw.githubusercontent.com/projectbluefin/common/cc74c4edd754ab269c6be49e6265a42f690e30e7/system_files/bluefin/usr/share/pixmaps/fedora-logo-icon.png",
@@ -263,6 +264,7 @@
     {
       "image": {
         "id": "aurora",
+        "listing": "ublue-os/aurora",
         "name": "Aurora",
         "emoji": "🌌",
         "logo": "https://raw.githubusercontent.com/ublue-os/aurora-docs/deea4b76ed2bed2afecce872a242959dc5890cc1/static/img/aurora-logo.svg",
@@ -391,7 +393,7 @@
         "desktop": "gnome",
         "desktopName": "GNOME",
         "imageRef": "ghcr.io/projectbluefin/dakota-nvidia:stable",
-        "description": "Bluefin for NVIDIA graphics cards, with the NVIDIA driver. Experimental: not fully tested yet.",
+        "description": "Bluefin for NVIDIA graphics cards, with the NVIDIA driver. Not tested yet.",
         "bootloader": "systemd-boot",
         "composeFs": true,
         "family": "custom",
@@ -399,7 +401,7 @@
         "minDiskGiB": 40
       },
       "admitted": false,
-      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show experimental to choose it anyway.",
+      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show untested systems to choose it anyway.",
       "requiresMokEnrollment": false,
       "contentVerified": false,
       "experimental": true
@@ -422,7 +424,7 @@
         "status": "experimental"
       },
       "admitted": false,
-      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show experimental to choose it anyway.",
+      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show untested systems to choose it anyway.",
       "requiresMokEnrollment": false,
       "contentVerified": false,
       "experimental": true
@@ -446,7 +448,7 @@
         "status": "experimental"
       },
       "admitted": false,
-      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show experimental to choose it anyway.",
+      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show untested systems to choose it anyway.",
       "requiresMokEnrollment": false,
       "contentVerified": false,
       "experimental": true
@@ -470,7 +472,7 @@
         "status": "experimental"
       },
       "admitted": false,
-      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show experimental to choose it anyway.",
+      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show untested systems to choose it anyway.",
       "requiresMokEnrollment": false,
       "contentVerified": false,
       "experimental": true
@@ -494,7 +496,7 @@
         "status": "experimental"
       },
       "admitted": false,
-      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show experimental to choose it anyway.",
+      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show untested systems to choose it anyway.",
       "requiresMokEnrollment": false,
       "contentVerified": false,
       "experimental": true
@@ -519,7 +521,7 @@
         "minDiskGiB": 45
       },
       "admitted": false,
-      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show experimental to choose it anyway.",
+      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show untested systems to choose it anyway.",
       "requiresMokEnrollment": true,
       "contentVerified": false,
       "experimental": true
@@ -544,7 +546,7 @@
         "minDiskGiB": 45
       },
       "admitted": false,
-      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show experimental to choose it anyway.",
+      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show untested systems to choose it anyway.",
       "requiresMokEnrollment": true,
       "contentVerified": false,
       "experimental": true
@@ -569,7 +571,7 @@
         "minDiskGiB": 40
       },
       "admitted": false,
-      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show experimental to choose it anyway.",
+      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show untested systems to choose it anyway.",
       "requiresMokEnrollment": true,
       "contentVerified": false,
       "experimental": true
@@ -593,7 +595,7 @@
         "status": "experimental"
       },
       "admitted": false,
-      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show experimental to choose it anyway.",
+      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show untested systems to choose it anyway.",
       "requiresMokEnrollment": false,
       "contentVerified": false,
       "experimental": true
@@ -617,7 +619,7 @@
         "mokEnroll": "universalblue"
       },
       "admitted": false,
-      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show experimental to choose it anyway.",
+      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show untested systems to choose it anyway.",
       "requiresMokEnrollment": true,
       "contentVerified": false,
       "experimental": true
@@ -641,7 +643,7 @@
         "mokEnroll": "universalblue"
       },
       "admitted": false,
-      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show experimental to choose it anyway.",
+      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show untested systems to choose it anyway.",
       "requiresMokEnrollment": true,
       "contentVerified": false,
       "experimental": true
@@ -666,7 +668,7 @@
         "minDiskGiB": 55
       },
       "admitted": false,
-      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show experimental to choose it anyway.",
+      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show untested systems to choose it anyway.",
       "requiresMokEnrollment": true,
       "contentVerified": false,
       "experimental": true
@@ -691,7 +693,7 @@
         "minDiskGiB": 45
       },
       "admitted": false,
-      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show experimental to choose it anyway.",
+      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show untested systems to choose it anyway.",
       "requiresMokEnrollment": true,
       "contentVerified": false,
       "experimental": true
@@ -716,7 +718,7 @@
         "minDiskGiB": 45
       },
       "admitted": false,
-      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show experimental to choose it anyway.",
+      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show untested systems to choose it anyway.",
       "requiresMokEnrollment": true,
       "contentVerified": false,
       "experimental": true

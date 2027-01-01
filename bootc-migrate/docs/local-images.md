@@ -12,8 +12,12 @@ A migration reads the target image in two different ways:
   podman selected. The migration stops if podman cannot refresh the image.
   The tool refuses a stale local copy on purpose. The rootfs and the boot
   artifacts must always come from one generation of the image.
-- **An HTTP or HTTPS registry endpoint.** The tool uses `curl` to read
-  single files from the image through the registry `/v2/` API. The capability
+- **An HTTP or HTTPS registry endpoint.** The tool reads single files from
+  the image through the registry `/v2/` API, with its own HTTP client. It
+  needs no `curl`. It uses the CA store of the system. It reads the proxy
+  variables as `curl` does, SOCKS proxies included: `https_proxy`,
+  `HTTPS_PROXY`, `http_proxy` (lower case only), `ALL_PROXY` and `NO_PROXY`.
+  The capability
   scan (`bootc-rebase scan`), the cross-base gate, and desktop detection use
   only this path. Phases 4 and 5 use it as a fallback when a file is absent
   from the mounted image.
@@ -22,6 +26,17 @@ An image that exists only in podman storage, such as `localhost/my-image`,
 satisfies the first requirement but not the second. Therefore, push the
 image to a registry that the machine can reach. A registry on your own
 network is enough. The registry does not have to be public.
+
+## Allow an image without a known signature
+
+Every move refuses an image that no known signer signed (see
+[Image signature check](../README.md#image-signature-check)). Your own image
+has no such signature. Therefore, each command on this page that moves the
+computer, also as a dry run, sets `BOOTC_MIGRATE_ALLOW_UNSIGNED=1`. The tool
+then prints a warning and continues. Write the variable after `sudo`, because
+`sudo` drops variables that you set before it.
+
+Set it only for an image that you built or that you trust for another reason.
 
 ## 1. Build the image
 
@@ -89,8 +104,8 @@ the same as a clean result.
 ## 5. Dry-run, then migrate
 
 ```bash
-sudo bootc-migrate --target-image 192.168.1.10:5000/my-dakota:test --dry-run
-sudo bootc-migrate --target-image 192.168.1.10:5000/my-dakota:test
+sudo BOOTC_MIGRATE_ALLOW_UNSIGNED=1 bootc-migrate --target-image 192.168.1.10:5000/my-dakota:test --dry-run
+sudo BOOTC_MIGRATE_ALLOW_UNSIGNED=1 bootc-migrate --target-image 192.168.1.10:5000/my-dakota:test
 ```
 
 Everything else is the same as a migration to a published image. Refer to
@@ -114,20 +129,21 @@ A machine that already boots from composefs does not run the conversion
 pipeline. The tool stages the new image with `bootc switch` instead:
 
 ```bash
-sudo bootc-rebase rebase \
+sudo BOOTC_MIGRATE_ALLOW_UNSIGNED=1 bootc-rebase rebase \
   --source-backend composefs \
   --target-backend composefs \
   --target-image 192.168.1.10:5000/my-dakota:test
 ```
 
-This route does not scan the target image, so it does not read the image
-through the registry API. The target reference goes to `bootc switch`
-unchanged. Any reference that your `bootc` accepts is therefore valid here.
+This route does not scan the target image. It reads the digest of the image
+from the registry, and stages that digest. If it cannot read the registry, the
+opt-out lets the target reference go to `bootc switch` unchanged. Any reference
+that your `bootc` accepts is therefore valid here.
 This includes a `containers-storage:` reference to an image that only
 podman holds, if your `bootc` supports that transport:
 
 ```bash
-sudo bootc-rebase rebase \
+sudo BOOTC_MIGRATE_ALLOW_UNSIGNED=1 bootc-rebase rebase \
   --source-backend composefs --target-backend composefs \
   --target-image containers-storage:localhost/my-dakota:test
 ```
@@ -140,6 +156,7 @@ and it cannot see a local-only image.
 
 | Symptom | Cause | Fix |
 |---|---|---|
+| The tool stops with "is not signed by a trusted signer" | Your image has no signature of a known signer | Set [the opt-out](#allow-an-image-without-a-known-signature) after `sudo` |
 | Phase 2 stops with "podman could not refresh" | Podman cannot reach the registry, or it rejects the TLS configuration | Do [step 3](#3-let-podman-pull-over-plain-http), then pull manually to confirm |
 | `scan` or Phase 4 reports "could not reach registry" | The registry is down, or the machine has no route to it | Start the registry again; check the address you tagged the image with |
 | The cross-base gate refuses with "Cannot determine whether this is a cross-base re-base" | The scan could not read the target image | Make the registry reachable. Use `--accept-cross-base` only when you already know that the two images share a base |

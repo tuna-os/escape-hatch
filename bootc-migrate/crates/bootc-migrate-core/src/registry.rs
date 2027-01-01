@@ -13,12 +13,15 @@
 use anyhow::{Context, Result, anyhow, bail};
 use sha2::{Digest, Sha256};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use crate::preflight::secure_boot::{
     TargetBootloader, TargetBootloaderKind, inspect_target_bootloader,
 };
+use crate::registry_http::Get;
 
 /// Where layer blobs are staged while they are being unpacked. `/var/tmp` is
 /// disk-backed (unlike `/tmp`, which is a tmpfs on bootc systems and far too
@@ -1066,8 +1069,8 @@ pub struct RawCosignSignature {
 }
 
 /// Fetch the classic cosign signatures stored beside `image_ref` for
-/// `manifest_digest`, under the tag `sha256-<hex>.sig`. An image without
-/// signatures is an error: the caller refuses what it cannot verify.
+/// `manifest_digest`, under the tag `sha256-<hex>.sig`. The list is empty
+/// when the registry has none; an error means that it could not be read.
 pub fn fetch_cosign_signatures(
     image_ref: &str,
     manifest_digest: &str,
@@ -1075,9 +1078,12 @@ pub fn fetch_cosign_signatures(
     let hex = sha256_digest_hex(manifest_digest)?;
     let (host, repo, _) = parse_image_ref(image_ref)?;
     let endpoint = RegistryEndpoint::resolve(&format!("{host}/{repo}:sha256-{hex}.sig"))?;
-    let manifest = endpoint
-        .fetch_manifest(&endpoint.reference)
-        .with_context(|| format!("no cosign signature found for {repo}@{manifest_digest}"))?;
+    let Some(manifest) = endpoint
+        .fetch_manifest_if_present(&endpoint.reference)
+        .with_context(|| format!("reading the signatures of {repo}@{manifest_digest}"))?
+    else {
+        return Ok(Vec::new());
+    };
     let layers = manifest
         .get("layers")
         .and_then(|v| v.as_array())
@@ -1124,14 +1130,18 @@ const MAX_SIGNATURE_REFERRERS: usize = 16;
 /// `sha256-<hex>`, an index of the referrers, because ghcr.io has no
 /// referrers API. Nothing is verified here except the blob digests. Bundles
 /// that are attestations (an SBOM, provenance) are returned too; the
-/// signature check tells them apart.
+/// signature check tells them apart. The list is empty when the registry has
+/// none; an error means that it could not be read.
 pub fn fetch_sigstore_bundles(image_ref: &str, manifest_digest: &str) -> Result<Vec<Vec<u8>>> {
     let hex = sha256_digest_hex(manifest_digest)?;
     let (host, repo, _) = parse_image_ref(image_ref)?;
     let endpoint = RegistryEndpoint::resolve(&format!("{host}/{repo}:sha256-{hex}"))?;
-    let index = endpoint
-        .fetch_manifest(&endpoint.reference)
-        .with_context(|| format!("no Sigstore bundle found for {repo}@{manifest_digest}"))?;
+    let Some(index) = endpoint
+        .fetch_manifest_if_present(&endpoint.reference)
+        .with_context(|| format!("reading the signature bundles of {repo}@{manifest_digest}"))?
+    else {
+        return Ok(Vec::new());
+    };
     let scratch = tempfile::tempdir_in(LAYER_SCRATCH_DIR)
         .or_else(|_| tempfile::tempdir())
         .context("failed to create a scratch directory for signatures")?;
@@ -1179,29 +1189,87 @@ fn bundle_layers(manifest: &serde_json::Value) -> Vec<&str> {
         .collect()
 }
 
-/// The digest of the manifest podman selects for `image_ref` on this
-/// architecture.
-#[cfg(test)]
-pub(crate) fn platform_manifest_digest(image_ref: &str) -> Result<String> {
+/// What an image reference names in its registry at one moment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageDigests {
+    /// The manifest that the reference names: an index, or a single image.
+    pub top: String,
+    /// The image for this computer's architecture: an entry of the index, or
+    /// `top` again. The index holds this digest, so a signature of `top`
+    /// covers it.
+    pub platform: String,
+}
+
+/// Read once what `image_ref` names. The digests come from the bytes that the
+/// registry sent, never from a header.
+pub fn resolve_image_digests(image_ref: &str) -> Result<ImageDigests> {
     let endpoint = RegistryEndpoint::resolve(image_ref)?;
-    let body = endpoint.fetch_manifest_bytes(&endpoint.reference)?;
-    let manifest: serde_json::Value = serde_json::from_slice(&body)?;
-    if endpoint.is_manifest_index(&manifest) {
-        let arch = if cfg!(target_arch = "aarch64") {
-            "arm64"
-        } else {
-            "amd64"
-        };
-        return manifest["manifests"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|m| m["platform"]["architecture"] == arch)
-            .and_then(|m| m["digest"].as_str())
-            .map(str::to_string)
-            .ok_or_else(|| anyhow!("{image_ref} has no image for {arch}"));
+    let body = endpoint
+        .fetch_manifest_bytes(&endpoint.reference)
+        .with_context(|| format!("failed to fetch the manifest of {image_ref}"))?;
+    image_digests(&body, host_oci_arch()).with_context(|| format!("reading {image_ref}"))
+}
+
+/// This computer's architecture as an OCI index names it.
+fn host_oci_arch() -> &'static str {
+    match std::env::consts::ARCH {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        other => other,
     }
-    Ok(format!("sha256:{}", sha256_hex(&body)))
+}
+
+/// [`ImageDigests`] of a manifest's bytes, for the architecture `arch`.
+fn image_digests(body: &[u8], arch: &str) -> Result<ImageDigests> {
+    let manifest: serde_json::Value =
+        serde_json::from_slice(body).context("failed to parse manifest JSON")?;
+    let top = format!("sha256:{}", sha256_hex(body));
+    if !is_manifest_index(&manifest) {
+        return Ok(ImageDigests {
+            platform: top.clone(),
+            top,
+        });
+    }
+    let platform = manifest["manifests"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|m| m["platform"]["architecture"] == arch)
+        .and_then(|m| m["digest"].as_str())
+        .ok_or_else(|| anyhow!("the index has no image for {arch}"))?;
+    sha256_digest_hex(platform)?;
+    Ok(ImageDigests {
+        platform: platform.to_string(),
+        top,
+    })
+}
+
+/// Download a small file over HTTPS. At most `max_bytes` are accepted. With
+/// `redirects` false, an answer that points elsewhere is an error.
+pub(crate) fn fetch_https_file(url: &str, max_bytes: usize, redirects: bool) -> Result<Vec<u8>> {
+    let response = Get {
+        url,
+        max_redirects: if redirects { 5 } else { 0 },
+        timeout: Some(Duration::from_secs(120)),
+        ..Get::default()
+    }
+    .send()
+    .with_context(|| format!("failed to fetch {url}"))?;
+    let status = response.status().as_u16();
+    if status != 200 {
+        bail!("failed to fetch {url}: HTTP {status}");
+    }
+    let mut body = Vec::new();
+    response
+        .into_body()
+        .into_reader()
+        .take(max_bytes as u64 + 1)
+        .read_to_end(&mut body)
+        .with_context(|| format!("failed to fetch {url}"))?;
+    if body.len() > max_bytes {
+        bail!("{url} is larger than {max_bytes} bytes");
+    }
+    Ok(body)
 }
 
 /// Resolved registry endpoint: base URL (scheme + host), repository, reference, and
@@ -1226,7 +1294,7 @@ impl RegistryEndpoint {
         let candidates = registry_schemes(&host);
 
         // Keep every scheme's failure. Discarding them (this used to be
-        // `Err(_) => continue`) collapsed curl-not-installed, DNS failure, a
+        // `Err(_) => continue`) collapsed a missing client, DNS failure, a
         // TLS rejection, a proxy's 403, and a 401 with no challenge into one
         // indistinguishable "could not reach registry" — which is precisely
         // the information needed to fix any of them. See bootc-migrate#187:
@@ -1255,45 +1323,64 @@ impl RegistryEndpoint {
         serde_json::from_slice(&body).context("failed to parse manifest JSON")
     }
 
+    /// [`Self::fetch_manifest`], or `None` when the registry answers that it
+    /// has no such manifest. Every other failure is an error.
+    fn fetch_manifest_if_present(&self, reference: &str) -> Result<Option<serde_json::Value>> {
+        let Some(body) = self.request_manifest(reference)? else {
+            return Ok(None);
+        };
+        serde_json::from_slice(&body)
+            .map(Some)
+            .context("failed to parse manifest JSON")
+    }
+
     fn fetch_manifest_bytes(&self, reference: &str) -> Result<Vec<u8>> {
+        self.request_manifest(reference)?.ok_or_else(|| {
+            anyhow!(
+                "manifest fetch failed: the registry has no {}:{reference} (HTTP 404)",
+                self.repo
+            )
+        })
+    }
+
+    /// The bytes of a manifest, or `None` for HTTP 404.
+    fn request_manifest(&self, reference: &str) -> Result<Option<Vec<u8>>> {
         let url = format!("{}/v2/{}/manifests/{}", self.base_url, self.repo, reference);
-        let mut args: Vec<String> = vec![
-            "-sSL".into(),
-            "--fail".into(),
-            "-H".into(),
-            "Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.docker.distribution.manifest.list.v2+json".into(),
-        ];
-        if let Some(token) = &self.bearer {
-            args.push("-H".into());
-            args.push(format!("Authorization: Bearer {}", token));
+        let response = Get {
+            url: &url,
+            allow_plain_http: self.base_url.starts_with("http://"),
+            accept: Some(MANIFEST_ACCEPT),
+            bearer: self.bearer.as_deref(),
+            max_redirects: MAX_REDIRECTS,
+            ..Get::default()
         }
-        args.push("--url".into());
-        args.push(url);
-        let out = registry_curl(self.base_url.starts_with("http://"))
-            .args(&args)
-            .output()
-            .context("failed to invoke curl for manifest fetch")?;
-        if !out.status.success() {
-            return Err(anyhow!(
-                "curl manifest fetch failed: {}",
-                String::from_utf8_lossy(&out.stderr)
-            ));
+        .send()
+        .context("manifest fetch failed")?;
+        let status = response.status().as_u16();
+        if status == 404 {
+            return Ok(None);
         }
+        if status != 200 {
+            bail!("manifest fetch failed: HTTP {status} from {url}");
+        }
+        let mut body = Vec::new();
+        response
+            .into_body()
+            .into_reader()
+            .read_to_end(&mut body)
+            .with_context(|| format!("manifest fetch failed: {url}"))?;
         // A digest reference (every index -> manifest hop, and any
         // `image@sha256:...` ref) is content-addressed: check the body
         // against it before trusting a single byte of the JSON.
         if reference.contains(':') {
-            verify_sha256(reference, &sha256_hex(&out.stdout))
+            verify_sha256(reference, &sha256_hex(&body))
                 .with_context(|| format!("manifest {reference} failed integrity check"))?;
         }
-        Ok(out.stdout)
+        Ok(Some(body))
     }
 
     fn is_manifest_index(&self, m: &serde_json::Value) -> bool {
-        match m.get("mediaType").and_then(|v| v.as_str()) {
-            Some(mt) => mt.contains("manifest.list") || mt.contains("image.index"),
-            None => m.get("manifests").is_some(),
-        }
+        is_manifest_index(m)
     }
 
     /// Fetch one blob and verify it against `digest` before returning. The
@@ -1318,49 +1405,38 @@ impl RegistryEndpoint {
             .with_context(|| format!("failed to decompress zstd blob {digest}"))
     }
 
-    /// One attempt to fetch a blob into `dst` and check its digest. The blob
-    /// comes through a pipe, not `curl -o`: curl then stops by itself when
-    /// this process ends, and the digest needs no second read of the file.
+    /// One attempt to fetch a blob into `dst` and check its digest. The digest
+    /// is computed on the way, so it needs no second read of the file.
     fn try_download_blob(&self, digest: &str, dst: &Path) -> Result<()> {
-        use std::io::{Read, Write};
-        let mut command = registry_curl(self.base_url.starts_with("http://"));
-        command.args(["-sSL", "--fail"]);
-        // Give up on a connection that sends nothing for a minute.
-        command.args(["--connect-timeout", "30"]);
-        command.args(["--speed-limit", "1", "--speed-time", "60"]);
-        if let Some(token) = &self.bearer {
-            command.args(["-H", &format!("Authorization: Bearer {token}")]);
+        use std::io::Write;
+        let response = Get {
+            url: &format!("{}/v2/{}/blobs/{digest}", self.base_url, self.repo),
+            allow_plain_http: self.base_url.starts_with("http://"),
+            bearer: self.bearer.as_deref(),
+            max_redirects: MAX_REDIRECTS,
+            ..Get::default()
         }
-        let mut child = command
-            .arg("--url")
-            .arg(format!("{}/v2/{}/blobs/{digest}", self.base_url, self.repo))
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .context("failed to invoke curl for blob fetch")?;
-        let mut body = child.stdout.take().expect("stdout is piped");
-        let copied = (|| -> Result<String> {
-            let mut file = fs::File::create(dst)
-                .with_context(|| format!("failed to create {}", dst.display()))?;
-            let mut hasher = Sha256::new();
-            let mut buf = vec![0u8; 1 << 16];
-            loop {
-                let n = body.read(&mut buf).context("failed to read the blob")?;
-                if n == 0 {
-                    break;
-                }
-                hasher.update(&buf[..n]);
-                file.write_all(&buf[..n])
-                    .with_context(|| format!("failed to write {}", dst.display()))?;
+        .send()
+        .with_context(|| format!("blob fetch failed for {digest}"))?;
+        let status = response.status().as_u16();
+        if status != 200 {
+            bail!("blob fetch failed for {digest}: HTTP {status}");
+        }
+        let mut body = response.into_body().into_reader();
+        let mut file =
+            fs::File::create(dst).with_context(|| format!("failed to create {}", dst.display()))?;
+        let mut hasher = Sha256::new();
+        let mut buf = vec![0u8; 1 << 16];
+        loop {
+            let n = body.read(&mut buf).context("failed to read the blob")?;
+            if n == 0 {
+                break;
             }
-            Ok(to_hex(&hasher.finalize()))
-        })();
-        drop(body);
-        let status = child.wait().context("failed to wait for curl")?;
-        let actual = copied?;
-        if !status.success() {
-            bail!("curl blob fetch failed for {digest}");
+            hasher.update(&buf[..n]);
+            file.write_all(&buf[..n])
+                .with_context(|| format!("failed to write {}", dst.display()))?;
         }
-        verify_sha256(digest, &actual)
+        verify_sha256(digest, &to_hex(&hasher.finalize()))
     }
 
     /// Resolve a (possibly multi-arch) manifest to the concrete image manifest
@@ -1394,6 +1470,22 @@ impl RegistryEndpoint {
         self.fetch_manifest(digest)
     }
 }
+
+fn is_manifest_index(m: &serde_json::Value) -> bool {
+    match m.get("mediaType").and_then(|v| v.as_str()) {
+        Some(mt) => mt.contains("manifest.list") || mt.contains("image.index"),
+        None => m.get("manifests").is_some(),
+    }
+}
+
+/// What a manifest request accepts.
+const MANIFEST_ACCEPT: &str = "application/vnd.oci.image.manifest.v1+json, \
+    application/vnd.oci.image.index.v1+json, \
+    application/vnd.docker.distribution.manifest.v2+json, \
+    application/vnd.docker.distribution.manifest.list.v2+json";
+
+/// A registry can redirect a manifest or a blob, mostly to its storage.
+const MAX_REDIRECTS: u32 = 10;
 
 /// The hex part of an OCI `sha256:<64 lowercase hex>` digest.
 ///
@@ -1457,25 +1549,6 @@ fn registry_schemes(host: &str) -> &'static [&'static str] {
     }
 }
 
-/// Do not let redirects or a user curlrc weaken the registry transport policy.
-/// Local development endpoints may start over HTTP, but redirects and bearer
-/// token endpoints must use HTTPS, even for a local registry.
-fn registry_curl(allow_plain_http: bool) -> Command {
-    let mut command = Command::new("curl");
-    command.args([
-        "--disable",
-        "--proto",
-        if allow_plain_http {
-            "=http,https"
-        } else {
-            "=https"
-        },
-        "--proto-redir",
-        "=https",
-    ]);
-    command
-}
-
 /// Build the failure message for a registry we could not reach, naming what
 /// each scheme actually did.
 ///
@@ -1500,59 +1573,33 @@ fn unreachable_registry_message(host: &str, failures: &[(String, String)]) -> St
 /// on transport failure.
 fn probe_v2(base_url: &str, repo: &str) -> Result<Option<String>> {
     let url = format!("{}/v2/", base_url);
-    let out = registry_curl(base_url.starts_with("http://"))
-        .args([
-            "-sS",
-            "-o",
-            "/dev/null",
-            "-D",
-            "-",
-            "--max-time",
-            "10",
-            "--url",
-            &url,
-        ])
-        .output()
-        .with_context(|| {
-            format!("could not execute `curl` to probe {url} (is curl installed in this image?)")
-        })?;
-    if !out.status.success() {
-        return Err(anyhow!(
-            "curl probe to {} failed: {}",
-            url,
-            String::from_utf8_lossy(&out.stderr)
-        ));
+    let response = Get {
+        url: &url,
+        allow_plain_http: base_url.starts_with("http://"),
+        timeout: Some(Duration::from_secs(10)),
+        ..Get::default()
     }
-    let headers = String::from_utf8_lossy(&out.stdout);
-    let status_code = final_status_code(&headers);
-    if status_code.starts_with("2") {
+    .send()
+    .with_context(|| format!("probe of {url} failed"))?;
+    let status = response.status();
+    if status.is_success() {
         return Ok(None);
     }
-    if status_code == "401" {
+    if status.as_u16() == 401 {
         // Parse Www-Authenticate: Bearer realm="...",service="...",scope="..."
-        let challenge = headers
-            .lines()
-            .find(|l| l.to_lowercase().starts_with("www-authenticate:"))
+        let challenge = response
+            .headers()
+            .get("www-authenticate")
+            .and_then(|v| v.to_str().ok())
             .ok_or_else(|| anyhow!("registry returned 401 with no Www-Authenticate header"))?;
         let token = fetch_bearer_token(challenge, repo)?;
         return Ok(Some(token));
     }
-    Err(anyhow!("unexpected status from {}: {}", url, status_code))
-}
-
-/// The status of the *final* response in a `curl -D -` header dump.
-///
-/// Not the first line. Through an HTTP proxy curl emits the CONNECT reply
-/// first — `HTTP/1.1 200 Connection Established` — and reading that instead of
-/// the real response makes an authenticated registry look anonymous: the probe
-/// concludes 2xx, never fetches a bearer token, and every subsequent request
-/// 401s. Redirect chains have the same shape.
-fn final_status_code(headers: &str) -> &str {
-    headers
-        .lines()
-        .rfind(|l| l.starts_with("HTTP/"))
-        .and_then(|l| l.split_whitespace().nth(1))
-        .unwrap_or("")
+    Err(anyhow!(
+        "unexpected status from {}: {}",
+        url,
+        status.as_u16()
+    ))
 }
 
 /// Build the token-endpoint URL for pull access to `repo`.
@@ -1569,16 +1616,12 @@ fn token_url(realm: &str, service: Option<&str>, repo: &str) -> String {
     url
 }
 
-/// Parse a `Www-Authenticate: Bearer realm="...",service="...",scope="..."` line and
-/// fetch an anonymous token. If the challenge didn't include a scope, build one for
+/// Parse the value `Bearer realm="...",service="...",scope="..."` of a
+/// `Www-Authenticate` header and fetch an anonymous token. If the challenge didn't include a scope, build one for
 /// pull access to `repo`.
 fn fetch_bearer_token(challenge: &str, repo: &str) -> Result<String> {
     let bearer_part = challenge
-        .split_once(':')
-        .map(|x| x.1)
-        .map(|s| s.trim())
-        .unwrap_or("");
-    let bearer_part = bearer_part
+        .trim()
         .strip_prefix("Bearer ")
         .ok_or_else(|| anyhow!("Www-Authenticate is not a Bearer challenge: {}", challenge))?;
 
@@ -1612,18 +1655,20 @@ fn fetch_bearer_token(challenge: &str, repo: &str) -> Result<String> {
     let _ = scope;
     let url = token_url(&realm, service.as_deref(), repo);
 
-    let out = registry_curl(false)
-        .args(["-sSL", "--fail", "--url", &url])
-        .output()
-        .context("curl token fetch failed")?;
-    if !out.status.success() {
-        return Err(anyhow!(
-            "token fetch failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        ));
+    let response = Get {
+        url: &url,
+        max_redirects: MAX_REDIRECTS,
+        timeout: Some(Duration::from_secs(120)),
+        ..Get::default()
     }
-    let body: serde_json::Value =
-        serde_json::from_slice(&out.stdout).context("token endpoint did not return JSON")?;
+    .send()
+    .context("token fetch failed")?;
+    let status = response.status().as_u16();
+    if status != 200 {
+        bail!("token fetch failed: HTTP {status}");
+    }
+    let body: serde_json::Value = serde_json::from_reader(response.into_body().into_reader())
+        .context("token endpoint did not return JSON")?;
     let token = body
         .get("token")
         .or_else(|| body.get("access_token"))
@@ -2073,33 +2118,6 @@ lrwxrwxrwx root/root         0 2026-09-01 00:00 etc/os-release -> ../usr/lib/os-
         );
     }
 
-    /// Through an HTTP proxy, `curl -D -` emits the CONNECT reply first:
-    ///
-    ///     HTTP/1.1 200 Connection Established
-    ///     HTTP/2 401
-    ///
-    /// Reading the FIRST status line makes an authenticated registry look
-    /// anonymous — the probe concludes 2xx, skips the bearer token, and every
-    /// later request 401s. The final status is the real one.
-    #[test]
-    fn status_parsing_reads_the_final_response_not_a_proxy_connect() {
-        let proxied = "HTTP/1.1 200 Connection Established\r\n\r\nHTTP/2 401 \r\nwww-authenticate: Bearer realm=\"https://ghcr.io/token\"\r\n";
-        assert_eq!(
-            final_status_code(proxied),
-            "401",
-            "must see the registry's 401, not the proxy's 200"
-        );
-
-        // Direct (no proxy) still works.
-        assert_eq!(final_status_code("HTTP/2 401 \r\n"), "401");
-        assert_eq!(final_status_code("HTTP/1.1 200 OK\r\n"), "200");
-        // Redirect chains report where they landed.
-        assert_eq!(
-            final_status_code("HTTP/1.1 301 Moved\r\n\r\nHTTP/1.1 200 OK\r\n"),
-            "200"
-        );
-        assert_eq!(final_status_code("garbage"), "");
-    }
     #[test]
     #[ignore]
     fn live_ghcr_scan_smoke() {
@@ -2164,11 +2182,11 @@ lrwxrwxrwx root/root         0 2026-09-01 00:00 etc/os-release -> ../usr/lib/os-
         let failures = vec![
             (
                 "https".to_string(),
-                "could not execute `curl` to probe https://ghcr.io/v2/ (is curl installed in this image?): No such file or directory (os error 2)".to_string(),
+                "probe of https://ghcr.io/v2/ failed: certificate verify failed".to_string(),
             ),
             (
                 "http".to_string(),
-                "curl probe to http://ghcr.io/v2/ failed: Could not resolve host".to_string(),
+                "probe of http://ghcr.io/v2/ failed: Could not resolve host".to_string(),
             ),
         ];
         let msg = unreachable_registry_message("ghcr.io", &failures);
@@ -2184,8 +2202,8 @@ lrwxrwxrwx root/root         0 2026-09-01 00:00 etc/os-release -> ../usr/lib/os-
             "must attribute the http failure: {msg}"
         );
         assert!(
-            msg.contains("is curl installed"),
-            "a missing curl must stay legible rather than reading as a network fault: {msg}"
+            msg.contains("certificate verify failed"),
+            "the first scheme's cause must stay legible: {msg}"
         );
         assert!(
             msg.contains("Could not resolve host"),
@@ -2199,6 +2217,37 @@ lrwxrwxrwx root/root         0 2026-09-01 00:00 etc/os-release -> ../usr/lib/os-
     fn unreachable_registry_message_is_explicit_when_nothing_was_tried() {
         let msg = unreachable_registry_message("example.test", &[]);
         assert!(msg.contains("no scheme was attempted"), "{msg}");
+    }
+
+    #[test]
+    fn image_digests_pick_the_entry_of_this_architecture() {
+        let hex = |c: char| format!("sha256:{}", c.to_string().repeat(64));
+        let single = br#"{"mediaType":"application/vnd.oci.image.manifest.v1+json"}"#;
+        let own = format!("sha256:{}", sha256_hex(single));
+        assert_eq!(
+            image_digests(single, "amd64").unwrap(),
+            ImageDigests {
+                top: own.clone(),
+                platform: own
+            }
+        );
+        let index = |digest: &str| {
+            serde_json::json!({
+                "mediaType": "application/vnd.oci.image.index.v1+json",
+                "manifests": [
+                    {"digest": hex('a'), "platform": {"architecture": "arm64"}},
+                    {"digest": digest, "platform": {"architecture": "amd64"}},
+                ],
+            })
+            .to_string()
+            .into_bytes()
+        };
+        let body = index(&hex('b'));
+        let got = image_digests(&body, "amd64").unwrap();
+        assert_eq!(got.platform, hex('b'));
+        assert_eq!(got.top, format!("sha256:{}", sha256_hex(&body)));
+        assert!(image_digests(&body, "riscv64").is_err());
+        assert!(image_digests(&index("sha256:short"), "amd64").is_err());
     }
 
     #[test]
@@ -2300,37 +2349,6 @@ lrwxrwxrwx root/root         0 2026-09-01 00:00 etc/os-release -> ../usr/lib/os-
         ] {
             assert_eq!(registry_schemes(host), expected, "{host}");
         }
-    }
-
-    #[test]
-    fn curl_policy_disables_config_and_plaintext_redirects() {
-        for (local, protocols) in [(false, "=https"), (true, "=http,https")] {
-            let command = registry_curl(local);
-            let args: Vec<_> = command.get_args().collect();
-            assert_eq!(
-                args,
-                ["--disable", "--proto", protocols, "--proto-redir", "=https"]
-            );
-        }
-    }
-
-    #[test]
-    fn curl_rejects_plaintext_token_realms_before_connecting() {
-        // Port 1 need not exist: a protocol-policy failure must happen before
-        // any connection, not merely fail because the endpoint is unavailable.
-        let output = registry_curl(false)
-            .args([
-                "--silent",
-                "--show-error",
-                "--url",
-                "http://127.0.0.1:1/token",
-            ])
-            .output()
-            .expect("curl is required for registry access");
-        assert_eq!(output.status.code(), Some(1));
-        let error = String::from_utf8_lossy(&output.stderr);
-        assert!(error.contains("disabled"), "{error}");
-        assert!(error.contains("http"), "{error}");
     }
 
     #[test]

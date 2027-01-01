@@ -2,16 +2,81 @@
 
 Keep jargon off the main path: no "OCI", "bootc", "EROFS", "layer". Tool
 output goes under "Technical details" or "Show details", never on the page.
+
+No text names TunaOS before the user has picked a TunaOS system: the app
+offers other systems too, and other projects can ship it. After the choice,
+texts take the name of that system (flow.Source.os_name, migrate.Offer.title).
 """
 
 import gettext
+from typing import NamedTuple
+
+# The words that the Windows and macOS apps share, from brand/strings.json:
+# the three switch modes, the start page, the two labels and the warnings.
+from .switch_strings import (  # noqa: F401
+    MODE_MIGRATE, MODE_WRITE, NOT_TESTED, PREVIEW, START_TITLE, SWITCH_MODE_TEXT,
+    WARNING_ERASE_BODY, WARNING_ERASE_DRIVES, WARNING_KEEP_COMPUTER_ON, WARNING_KEEP_STICK_IN,
+    WARNING_UNTESTED,
+)
 
 _translation = gettext.translation("tunaos-media-writer", fallback=True)
 _ = _translation.gettext
 ngettext = _translation.ngettext
 
 APP_NAME = _("Escape Hatch")
+# The system of the catalog on step 1. Not translated: it is a name.
+TUNAOS = "TunaOS"
 INSTALL_DOCS_URL = "https://tunaos.org/docs/intro"
+
+
+class MediumText(NamedTuple):
+    """The texts that say what the USB stick or file is for."""
+
+    save: str
+    save_dialog: str
+    building: str
+    packing: str  # the last build phase, "iso"
+    done_drive: str
+    done_file: str
+    failed: str
+
+
+INSTALLER_TEXT = MediumText(
+    save=_("Save the Installer as a File…"),
+    save_dialog=_("Save the installer file"),
+    building=_("Making the installer"),
+    packing=_("Making the installer file"),
+    done_drive=_("To install {name}, start your computer from the USB stick"),
+    done_file=_("The installer file is saved"),
+    failed=_("Could not make the installer"),
+)
+# A Bootables listing or the user's own image, when the helper adds no installer.
+TRY_TEXT = MediumText(
+    save=_("Save the System as a File…"),
+    save_dialog=_("Save the system file"),
+    building=_("Making the system to try"),
+    packing=_("Making the system file"),
+    done_drive=_("To try {name}, start your computer from the USB stick"),
+    done_file=_("The system file is saved"),
+    failed=_("Could not make the system to try"),
+)
+TRY_ONLY = _("This starts the system so that you can try it. It may have no installer.")
+
+# An organization's settings (policy.py)
+TURNED_OFF = _("Turned off by your organization.")
+APP_TURNED_OFF = _("Your organization turned off this app.")
+IMAGE_NOT_ALLOWED = _("Your organization does not allow this image.")
+NO_ALLOWED_IMAGES = _("Your organization allows none of these systems")
+MIGRATE_DEFAULT_GROUP = _("Suggested by Your Organization")
+
+# "Try first" in a window: why this computer cannot do it (kvm.Problem)
+TRY_VM_PROBLEMS = {
+    "missing": _("This computer cannot run the new system in a window. Virtualization is turned off "
+                 "in its firmware settings, or the processor does not have it."),
+    "denied": _("Your account is not allowed to run the new system in a window. "
+                "An administrator can give it access to virtualization."),
+    "broken": _("Virtualization on this computer does not work, so the new system cannot run in a window."),
+}
 
 # Step 1: choose
 CATALOG_LOADING = _("Loading the list of systems…")
@@ -19,12 +84,16 @@ CHOOSE_TITLE = _("Choose your desktop")
 CHOOSE_DESCRIPTION = _("Pick how your computer should look and feel")
 BASE_GROUP = _("System")
 BASE_ROW = _("Based on")
+# NOT_TESTED shows next to a system that no test has installed, PREVIEW next
+# to a system that its own project calls a preview.
+TESTED_ON = _("Test results from {date}")
 CONTINUE = _("Continue")
 # A menu item: a file that iso.tunaos.org saves with the choices made there.
 OPEN_REQUEST = _("Open a File From iso.tunaos.org…")
 OPEN_REQUEST_TITLE = _("Open a file from iso.tunaos.org")
 # The write-mode system: "TunaOS GNOME · based on Fedora 44".
 SOURCE_LABEL = _("TunaOS {desktop} · based on {base}")
+SOURCE_VARIANT = _("{source} · {variant}")
 REQUEST_FILTER = _("Files from iso.tunaos.org")
 REQUEST_UNREADABLE = _("The app cannot read that file. Use a file that iso.tunaos.org saved.")
 NO_TARGETS_FOR_HOST = _("No systems are available for this computer")
@@ -32,18 +101,21 @@ NO_TARGETS_FOR_HOST = _("No systems are available for this computer")
 # Links from iso.tunaos.org (--target / tunaos-media-writer://build?target=)
 LINK_INVALID = _("That link could not be read.")
 LINK_UNKNOWN_TARGET = _("The system in that link is not available.")
+# The helper's sentence with the reason follows.
+LINK_WITHHELD = _("The system in that link is not offered.")
 LINK_BUSY = _("Finish or cancel the current job, then open the link again.")
 # Links from the Bootables site (tunaos-media-writer://build?bootables=OWNER/ID)
 LINK_BOOTABLES_CHECKING = _("Checking the system from Bootables…")
 LINK_BOOTABLES_FAILED = _("The app could not check the system in that link.")
+LISTING_NOT_OFFERED = _("This system is not offered.")
 # Step 2 for a Bootables listing or a typed image: "ublue-os/bazzite" is the repository.
-BOOTABLES_IMAGE = _("This system does not come from TunaOS. {signer} built and signed it.")
+BOOTABLES_IMAGE = _("{signer} built and signed this system. The signature shows who built it, not that it is safe or that it starts.")
 
 # Step 1: an image that the user names, with the repository that signed it
 IMAGE_OPEN = _("Use Your Own Image…")
 IMAGE_TITLE = _("Use Your Own Image")
 IMAGE_INTRO = _("Write the image as ghcr.io/owner/name:tag or quay.io/owner/name:tag. Then write the GitHub repository that must have signed it, as owner/name or owner/name@branch.")
-IMAGE_WARNING = _("The image does not come from TunaOS. The signature shows only who built it, not that it is safe or that it starts.")
+IMAGE_WARNING = _("The signature shows only who built the image, not that it is safe or that it starts.")
 IMAGE_ROW = _("Image")
 IMAGE_SIGNER_ROW = _("Signed by GitHub repository")
 IMAGE_CHECK = _("Check the Image")
@@ -56,32 +128,51 @@ IMAGE_BUSY = _("Finish or cancel the current job, then check the image again.")
 # Step 1: image-based systems that are not bootc images (Vanilla OS, ...)
 SYSTEMS_ROW = _("Other Image-Based Systems")
 SYSTEMS_ROW_SUBTITLE = _("Put another project's own installer on a USB stick")
-SYSTEMS_INTRO = _("These systems do not come from TunaOS. The app downloads the installer from the project and compares it with the checksum that the project publishes.")
+SYSTEMS_INTRO = _("Each of these systems comes from its own project. The app downloads the installer from the project and compares it with the checksum that the project publishes.")
 SYSTEMS_EMPTY = _("No systems are available now")
 SYSTEMS_FAILED = _("Could not load the list")
 SYSTEM_SIZE = _("{size} download")
+
+# Step 1: the systems of Bootables, in the words of the macOS app.
+PICK_TITLE = _("Try a new desktop")
+PICK_SUBTITLE = _("These are complete Linux desktops. Pick one you like. Each one is signed by the people who build it.")
+NEW_HERE = _("New Here?")
+NEW_HERE_BODY = _("A good first desktop. Start with the standard version.")
+PICK_SEARCH = _("Search desktops and bases")
+PICK_DESKTOP = _("Desktop")
+PICK_ANY_DESKTOP = _("Any Desktop")
+PICK_NO_MATCH = _("No desktop matches.")
+PICK_SOURCE = _("From the Bootables catalog")
+BOOTABLES_URL = "https://bootables.org"
+GOOD_FIRST_DESKTOP = _("Good First Desktop")
+# The page of one system.
+VERSION_LABEL = _("Version")
+VERSION_STANDARD = _("Standard")
+COMPUTER_TYPE_LABEL = _("Computer type")
+PLATFORM_LABELS = {"linux/amd64": _("Intel or AMD PC"), "linux/arm64": _("ARM PC")}
+SEE_SCREENSHOTS = _("See Screenshots on Bootables")
+CHECKING_SIGNATURE = _("Checking who signed it…")
 
 # Step 2: destination
 DESTINATION_TITLE = _("Choose a USB Stick")
 CELL_IMAGE = _("Installer image: {digest}")
 DRIVES_GROUP = _("USB Sticks")
-DRIVES_GROUP_DESCRIPTION = _("Everything on the USB stick you pick will be erased")
+DRIVES_GROUP_DESCRIPTION = WARNING_ERASE_DRIVES
 NO_DRIVES_TITLE = _("Plug In a USB Stick")
 NO_DRIVES_SUBTITLE = _("It will show up here. 8 GB or larger works best.")
 NO_DRIVES_SUBTITLE_SIZE = _("It will show up here. It must hold at least {size}.")
 DRIVE_TOO_SMALL = _("Too small: {name} needs {size}")
 # "github.com/canonical/ubuntu-core-desktop" is the place.
-SYSTEM_IMAGE = _("{name} does not come from TunaOS. Its installer comes from {place}. The app compares it with the checksum that the project publishes.")
+SYSTEM_IMAGE = _("The {name} installer comes from {place}. The app compares it with the checksum that the project publishes.")
 SAVE_GROUP = _("Or")
-SAVE_ISO = _("Save the Installer as a File…")
 SAVE_ISO_SUBTITLE = _("An ISO file. Write it to a USB stick later with a different app.")
-SAVE_DIALOG_TITLE = _("Save the installer file")
 ERASE_HEADING = _("Erase {name} ({size})?")
-ERASE_BODY = _("Everything on it will be deleted.")
+ERASE_BODY = WARNING_ERASE_BODY
 ERASE_BODY_CONTENTS = _("{summary}. Everything on it will be deleted.")
+ERASE_UNTESTED = WARNING_UNTESTED
 ERASE_CELL = _("The installer image is {digest}.")
-ERASE_BOOTABLES = _("The system does not come from TunaOS. {signer} built and signed it.")
-ERASE_SYSTEM = _("{name} does not come from TunaOS. Its installer comes from {place}.")
+ERASE_BOOTABLES = _("{signer} built and signed the system.")
+ERASE_SYSTEM = _("The {name} installer comes from {place}.")
 ERASE = _("Erase")
 CANCEL = _("Cancel")
 DRIVE_FALLBACK_NAME = _("USB drive")
@@ -97,6 +188,12 @@ DRIVE_CONTAINS_NOTHING = _("contains no files")
 DRIVE_CONTAINS_ONE = _("contains {first}")
 
 
+def base_not_tested(base: str) -> str:
+    """A choice in the base picker that no test has installed, with the shared
+    label in lower case."""
+    return _("{base} ({label})").format(base=base, label=NOT_TESTED.lower())
+
+
 def drive_contains_more(first: str, others: int) -> str:
     return ngettext("contains {first} and {count} other item", "contains {first} and {count} other items",
                     others).format(first=first, count=others)
@@ -104,9 +201,8 @@ def drive_contains_more(first: str, others: int) -> str:
 
 # Step 3: progress
 STAGE_PREPARING = _("Getting ready")
-STAGE_DOWNLOADING = _("Downloading TunaOS")
+STAGE_DOWNLOADING = _("Downloading the system")
 STAGE_DOWNLOADING_NAMED = _("Downloading {name}")
-STAGE_BUILDING = _("Making the installer")
 STAGE_WAITING_PERMISSION = _("Waiting for permission")
 STAGE_WRITING = _("Writing to the USB stick")
 STAGE_VERIFYING = _("Checking the USB stick")
@@ -118,15 +214,15 @@ PART_WRITE = _("Write")
 PART_CHECK = _("Check")
 PART_DONE = _("Done")
 PART_NOW = _("Now")
+# The last phase, "iso", is MediumText.packing.
 BUILD_PHASES = {
     "unpack": _("Unpacking the system"),
     "overlay": _("Adding the live session"),
     "erofs": _("Packing the system"),
     "esp": _("Making the start-up files"),
-    "iso": _("Making the installer file"),
 }
 BUILD_HINT = _("This step can take 10 minutes or more")
-PROGRESS_KEEP_PLUGGED = _("Keep the USB stick plugged in until this finishes")
+PROGRESS_KEEP_PLUGGED = WARNING_KEEP_STICK_IN
 PROGRESS_SAVE = _("Saving to {path}")
 PROGRESS_PERCENT = _("{percent}%")
 PROGRESS_BYTES = _("{current} of {total}")
@@ -142,24 +238,23 @@ CANCELLED = _("Canceled")
 
 # Step 4: done
 DONE_DRIVE_TITLE = _("Your USB stick is ready")
-DONE_DRIVE_BODY = _("To install TunaOS, start your computer from the USB stick")
-DONE_DRIVE_BODY_NAMED = _("To install {name}, start your computer from the USB stick")
-DONE_FILE_TITLE = _("The installer file is saved")
 DONE_FILE_BODY = _("Saved to {path}")
 SHOW_IN_FILES = _("Show in Files")
+# Only after a TunaOS stick: the link goes to its guide.
 INSTALL_DOCS = _("How to Install TunaOS")
 START_OVER = _("Make Another")
 
 # Errors
+# The title of "engine" is MediumText.failed.
 ERROR_TITLE = {
-    "network": _("Could not download TunaOS"),
+    # Before a system is picked, only the list of systems downloads.
+    "network": _("Could not load the list of systems"),
     "storage": _("Not enough space"),
     "permission": _("Permission was not granted"),
     "device-changed": _("The USB stick changed"),
     "verify-mismatch": _("The USB stick did not verify"),
     "image-mismatch": _("This system is being updated"),
     "image-changed": _("The image changed"),
-    "engine": _("Could not make the installer"),
     "usage": _("Something went wrong"),
 }
 ERROR_TITLE_FALLBACK = _("Something went wrong")
@@ -186,6 +281,13 @@ ERROR_PERMISSION = _("Writing to the USB stick needs your permission. Try again 
 DETAILS_TITLE = _("Details")
 COPY = _("Copy")
 COPIED = _("Copied")
+REPORT_BUTTON = _("Make a Report")
+REPORT_TITLE = _("Diagnostic Report")
+REPORT_NOTE = _("Nothing is sent. Private data is removed, but some can be missed. "
+                "Read the report before you share it.")
+REPORT_SAVE = _("Save…")
+REPORT_SAVED = _("Report saved")
+REPORT_SAVE_FAILED = _("Could not save the report.")
 ABOUT = _("About Escape Hatch")
 MAIN_MENU = _("Main Menu")
 QUIT_HEADING = _("Quit while working?")
@@ -194,19 +296,25 @@ QUIT_KEEP = _("Keep Working")
 QUIT = _("Quit")
 
 # Start page: pick a mode
-START_TITLE = _("What would you like to do?")
-MODE_MIGRATE = _("Move This Computer to TunaOS")
 MODE_MIGRATE_SUBTITLE = _("Switch the system this computer runs. Your files stay.")
 # The header bar title of the move pages: short, so it fits at 360 px.
-MIGRATE_PAGE_TITLE = _("Move to TunaOS")
-MODE_WRITE = _("Write a USB Installer")
-MODE_WRITE_SUBTITLE = _("Make a USB stick that installs TunaOS on any computer")
+MIGRATE_PAGE_TITLE = _("Move Computer")
+MODE_WRITE_SUBTITLE = _("Make a USB stick that installs a new system on any computer")
 BACK_TO_START = _("Back to the Start")
 
-# Move this computer to TunaOS
+# This computer and a different one: each list of systems says which computer
+# it is for, and leads to the other list.
+FOR_THIS_COMPUTER = _("For This Computer")
+FOR_OTHER_COMPUTER = _("For a Different Computer")
+THIS_COMPUTER_ROW_SUBTITLE = _("Switch to a new system without a USB stick. Your files stay.")
+OTHER_COMPUTER_ROW_SUBTITLE = _("Put a system on a USB stick for a different computer")
+OTHER_COMPUTER_PC = _("Put one on a USB stick for an Intel or AMD PC. The stick also starts this computer, for a fresh install.")
+OTHER_COMPUTER_ARM = _("Put one on a USB stick for an ARM computer of the same kind as this one.")
+
+# Move this computer to a new system
 MIGRATE_PROBING = _("Checking this computer…")
-MIGRATE_UNAVAILABLE_TITLE = _("This computer cannot move to TunaOS from here")
-MIGRATE_NOT_BOOTC = _("This computer runs a system that cannot switch to TunaOS directly. Make a USB installer instead.")
+MIGRATE_UNAVAILABLE_TITLE = _("This computer cannot move to a new system from here")
+MIGRATE_NOT_BOOTC = _("This computer runs a system that cannot switch to a new one directly. Make a USB installer instead.")
 MIGRATE_PROBE_PERMISSION = _("Checking this computer needs your permission. Try again and confirm when asked.")
 MIGRATE_CHOOSE_TITLE = _("Choose a system")
 MIGRATE_CHOOSE_DESCRIPTION = _("This computer switches to the system you pick the next time it restarts.")
@@ -217,6 +325,9 @@ MIGRATE_OTHERS_GROUP = _("Other Systems")
 MIGRATE_LINK_RUNNING = _("This computer already runs {name}.")
 MIGRATE_LINK_KEEPS_OLD = _("This app always keeps your current system, so that you can go back to it.")
 MIGRATE_LINK_USB_ONLY = _("This computer cannot move to {name} directly. Make a USB installer instead.")
+MIGRATE_USB_ONLY_TITLE = _("This computer cannot move to {name} directly")
+MIGRATE_PACKAGE_OSTREE_ONLY = _("This computer runs a package-based system. It can move only to a system that is an ostree image, and {name} is not one.")
+MIGRATE_MAKE_USB = _("Make a USB Installer")
 MIGRATE_LINK_AFTER_MOVE = _("Restart to finish the move first. Then open the link again.")
 # One system in the list (catalog/README.md "Display names"). A TunaOS
 # image: "TunaOS GNOME (Fedora base)" over "Based on Fedora 44", with the
@@ -229,8 +340,8 @@ OFFER_CODE_NAME = _("Code name: {name}")
 OFFER_BASED_ON = _("Based on {base}")
 OFFER_PRODUCT_SUBTITLE = _("{desktop}, based on {base}")
 MIGRATE_NO_OFFERS = _("No Other Systems Available")
-MIGRATE_EXPERIMENTAL = _("Experimental")
-MIGRATE_EXPERIMENTAL_DESCRIPTION = _("Nobody has tested these systems from start to finish yet")
+MIGRATE_UNTESTED = NOT_TESTED
+MIGRATE_UNTESTED_DESCRIPTION = _("No move from this app to these systems is proven for this kind of computer yet")
 # On a computer with an NVIDIA card (MigrateFlow.gpu_warning).
 MIGRATE_NO_NVIDIA_DRIVER = _("This computer has an NVIDIA graphics card, but this system has no NVIDIA driver. The desktop can be slow or fail to start.")
 MIGRATE_NVIDIA_CHOOSE = _("Choose {name} instead.")
@@ -245,6 +356,29 @@ MIGRATE_INCOMPATIBLE_BODY = _("{name} cannot replace the system on this computer
 MIGRATE_UNCHECKED = _("Could Not Check This System")
 MIGRATE_UNCHECKED_BODY = _("Check your internet connection, then go back and try again.")
 MIGRATE_CHECK_FAILED = _("The check stopped unexpectedly.")
+# The computer check (`bootc-rebase preflight`) on the review page.
+MIGRATE_COMPUTER_TITLE = _("This Computer")
+MIGRATE_COMPUTER_DISTRO = _("Distribution")
+MIGRATE_COMPUTER_HOST = _("System type")
+MIGRATE_COMPUTER_HOSTS = {
+    "ostree": _("bootc system (OSTree)"),
+    "composefs": _("bootc system (composefs)"),
+    "package": _("Package-managed system, not bootc"),
+}
+MIGRATE_COMPUTER_ROOT_FS = _("Root filesystem")
+MIGRATE_COMPUTER_LUKS = _("Disk encryption (LUKS)")
+MIGRATE_COMPUTER_LVM = _("Logical volumes (LVM)")
+MIGRATE_COMPUTER_ESP = _("EFI system partition")
+MIGRATE_COMPUTER_ESP_AT = _("Mounted at {path}")
+MIGRATE_YES = _("Yes")
+MIGRATE_NO = _("No")
+MIGRATE_UNKNOWN = _("Unknown")
+MIGRATE_COMPUTER_WARNINGS = _("Warnings")
+MIGRATE_COMPUTER_REFUSALS = _("Why this computer cannot move now")
+MIGRATE_COMPUTER_UNREAD = _("Could not read the computer check")
+MIGRATE_COMPUTER_UNREAD_BODY = _("The move still checks this computer before it changes anything.")
+MIGRATE_REFUSED = _("This Computer Cannot Move Yet")
+MIGRATE_REFUSED_BODY = _("See the reasons under “This Computer”.")
 MIGRATE_PLAN_TITLE = _("What Will Happen")
 MIGRATE_SUMMARY = (
     _("Your files and settings stay"),
@@ -280,7 +414,7 @@ MIGRATE_CONFIRM_BODY = _("This computer will switch to {name}. Type “{word}”
 MIGRATE_CONFIRM_ENTRY = _("Type here")
 MIGRATE_START = _("Move to {name}")
 MIGRATE_RUNNING = _("Moving to {name}")
-MIGRATE_RUNNING_HINT = _("Keep this computer on and plugged in. This can take a while.")
+MIGRATE_RUNNING_HINT = WARNING_KEEP_COMPUTER_ON
 # The stages of a running move, in order.
 MIGRATE_STAGES = (
     _("Checking this computer"),
@@ -293,12 +427,115 @@ MIGRATE_DONE_BODY = _("{name} starts the next time this computer restarts.")
 MIGRATE_WAY_BACK = _("Your current system stays in the boot menu as the previous entry. Pick it there to go back.")
 # From ostree to composefs, the old system starts through the firmware.
 MIGRATE_WAY_BACK_COMPOSEFS = _("Your current system stays on this computer. To go back, open this app in the new system and choose “Go Back”.")
+# From composefs to ostree, the new system starts once (BootNext) until the move is
+# committed. With /boot on an encrypted root it is instead the default in the menu
+# of "Linux Boot Manager", so the user must pick the old system there.
+MENU_STEP = _("If a menu lists several systems, pick the one that you had before the move.")
+MIGRATE_WAY_BACK_OSTREE = _("Your current system stays on this computer. To go back after the new system has started, "
+                            "restart the computer and watch the screen. If your current system does not start, "
+                            "restart again and pick “Linux Boot Manager” in the firmware boot menu. "
+                            "{menu} This applies after both restarts.").format(menu=MENU_STEP)
 MIGRATE_WAY_BACK_PACKAGE = _("Your current system stays in the boot menu as “Previous system”. Pick it there to go back.")
+# The go-back sheet (go_back_sheet.py): read without this app, often on paper.
+SUPPORT_URL = "https://github.com/tuna-os/escape-hatch/blob/main/docs/support.md"
+SUPPORT_LINK = _("How to Get Help")
+SHEET_HINT = _("Save the instructions for going back. Then print them, or copy them to a phone or another drive. "
+               "A file that is only on this computer cannot help if it does not start.")
+SHEET_SAVE = _("Save Go-Back Instructions…")
+SHEET_SAVE_DIALOG = _("Save the go-back instructions")
+SHEET_FILE_NAME = "go-back-instructions.txt"
+SHEET_SAVED = _("Saved. Now print it, or copy it to a phone or another drive.")
+SHEET_SAVE_FAILED = _("Could not save the file. Try another folder or drive.")
+SHEET_CURRENT_UNKNOWN = _("your current system")
+SHEET_TITLE = _("How to go back to your old system")
+SHEET_FACTS = _("Made on: {date}\nOld system: {current}\nNew system: {target}")
+SHEET_UNPROVEN = _("Keep this away from this computer: print it, or copy it to a phone or another drive. "
+                   "These steps are not proven on a real computer or with a real user.")
+SHEET_HEADINGS = (
+    _("If the new system starts"),
+    _("If the new system does not start"),
+    _("What you may not see after going back"),
+    _("To keep the way back, never do this"),
+    _("Your files"),
+    _("Help"),
+)
+SHEET_ASK = _("Ask for help, and keep the drive of this computer unchanged.")
+SHEET_FIRMWARE_KEY = _("Turn the computer on and press the key for the firmware boot menu again and again. "
+                       "The key differs between computers. It is often F12, F8 or Esc. "
+                       "The manual of the computer names it.")
+# The two first sections of each route (migrate.Route).
+SHEET_STARTS_PACKAGE = (
+    _("Open Escape Hatch in the new system. Install it again if it is not there."),
+    _("Choose “Go Back” above the list of systems, and confirm. The computer restarts."),
+    _("If there is no “Go Back”, restart and pick “Previous system” in the boot menu."),
+)
+SHEET_FAILS_PACKAGE = (
+    _("Restart the computer. In the boot menu, pick “Previous system”."),
+    _("If you see no boot menu, or no “Previous system” in it, stop. {ask}"),
+)
+SHEET_STARTS_COMPOSEFS = (
+    _("Open Escape Hatch in the new system. Install it again if it is not there."),
+    _("Choose “Go Back” above the list of systems, and confirm. The computer restarts."),
+    _("The old system is not in the new boot menu. If there is no “Go Back”, follow the next section."),
+)
+SHEET_FAILS_COMPOSEFS = (
+    SHEET_FIRMWARE_KEY,
+    _("Pick the entry of your old system. It is often named “Fedora”."),
+    _("A second menu can show your old system. Start it."),
+    _("If you find no such entry, or it does not start, stop. {ask}"),
+)
+SHEET_STARTS_OSTREE = (
+    _("The app has no “Go Back” button for this kind of move."),
+    _("To go back, follow the next section."),
+)
+SHEET_FAILS_OSTREE = (
+    _("Turn the computer off and on again, and watch the screen. {menu} "
+      "If there is no menu, your old system should start, as long as the move is not committed."),
+    _("If the new system starts again, or nothing starts, turn the computer off again."),
+    SHEET_FIRMWARE_KEY,
+    _("Pick “Linux Boot Manager”. {menu}"),
+    _("If you find no such entry, or your old system does not start, stop. {ask}"),
+)
+SHEET_STARTS_OTHER = (
+    _("The app has no “Go Back” button for this kind of move."),
+    _("Restart the computer. In the boot menu, pick the previous entry, which is your old system."),
+    _("If you see no boot menu, or no previous entry, follow the next section."),
+)
+SHEET_FAILS_OTHER = (
+    _("Restart the computer. In the boot menu, pick the previous entry, which is your old system."),
+    _("If you see no boot menu, try the firmware boot menu. The key differs between computers; "
+      "the manual of the computer names it."),
+    _("If you find no previous entry, or it does not start, stop. {ask}"),
+)
+SHEET_CHANGES = _("Files and settings that you make or change in the new system may not be there after you go back.")
+SHEET_CHANGES_PACKAGE = _("Files in your home folder stay, because both systems use the same one. "
+                          "Other things that you change in the new system may not be there after you go back.")
+SHEET_NEVER = (
+    _("Do not remove the old system, in this app or with another tool."),
+    _("Do not erase, format or repartition the drive, and do not install another system on it."),
+)
+SHEET_NEVER_OSTREE = _("Do not run a “commit” or cleanup step in the new system before you decide to stay.")
+# The boot menu keeps one previous system.
+SHEET_NEVER_OTHER = _("Do not update the new system or move again before you decide to stay. "
+                      "That can replace the previous entry.")
+SHEET_COPY = _("Nothing replaces a copy of your important files on another drive.")
+SHEET_HELP = _("Read this page, on a phone too:")
+
 MIGRATE_REBOOT = _("Restart Now")
 MIGRATE_RESTART_LATER = _("Restart Later")
 MIGRATE_REBOOT_FAILED = _("Could not restart. Restart from the system menu.")
 MIGRATE_FAILED_TITLE = _("Moving to {name} failed")
 MIGRATE_FAILED_FALLBACK = _("The move stopped before it finished.")
+MIGRATE_FAILED_NEXT = _("Try again.")
+MIGRATE_SEND_DETAILS = _("If it fails again, keep the text under Technical details "
+                         "and send it when you ask for help.")
+# Under every failure: does the old system still start? (MigrateFlow.unfinished)
+MIGRATE_OLD_SYSTEM_STARTS = _("The move stopped before it changed how this computer starts. "
+                              "Your current system still starts as before.")
+MIGRATE_OLD_SYSTEM_UNSURE = _("This computer may have changes that affect which system starts next, so this app "
+                              "cannot promise that your current system starts as before. Before you restart, "
+                              "copy the files that you cannot lose to another drive.")
+MIGRATE_PHOTO_DETAILS = _("Also take a photo of the Technical details.")
 MIGRATE_NO_SPACE_TITLE = _("Not enough space")
 MIGRATE_NO_SPACE = _("This computer does not have enough free space for {name}. Free up space and try again.")
 MIGRATE_NETWORK = _("Could not download {name}. Check your internet connection and try again.")

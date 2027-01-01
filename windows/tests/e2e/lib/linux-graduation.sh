@@ -25,20 +25,183 @@
 
 LINUX_GRADUATION_HOST='/run/initramfs/wootc-host/wootc/install'
 
+# graduation_screen_changed: whether the captures of the Graduation boot differ.
+graduation_screen_changed() {
+    local shot first="" count=0 changed=no
+    for shot in "$ARTIFACT_DIR"/graduation-boot-{wait-*,timeout}.{png,ppm}; do
+        [ -f "$shot" ] || continue
+        count=$((count + 1))
+        if [ -z "$first" ]; then first="$shot"; elif ! cmp -s "$first" "$shot"; then changed=yes; fi
+    done
+    [ "$count" -ge 2 ] || changed=unknown
+    echo "$changed"
+}
+
+# Run 52968101581: the initramfs of the Graduation boot could not mount the
+# Windows drive, threw away ntfs-3g's error and waited for root.disk without a
+# limit. The functions below get that error out of the stuck guest. They only
+# collect evidence.
+
+# graduation_arm_debug_shell — from Windows, after `wootc.exe graduate`: give
+# the Graduation boot a root shell on tty9. An initrd honors only
+# rd.systemd.debug_shell, which the booted system ignores.
+#
+# Change only EFI/wootc/grubenv. wootc-esp-control keeps a hash of the menus
+# and refuses to write the native entry if one of them changed. The menus put
+# ${wootc_graduate_args}, built from wootc_graduate, on the Phase 2 line
+# unquoted, so GRUB splits it into arguments; it clears the variable first, so
+# the shell lasts for this boot only.
+graduation_arm_debug_shell() {
+    local script
+    # shellcheck source=tests/e2e/lib/engine-install.sh
+    declare -F engine_install_esp_ps >/dev/null \
+        || . "$(dirname "${BASH_SOURCE[0]}")/engine-install.sh"
+    # shellcheck disable=SC2016  # PowerShell variables
+    script='$ErrorActionPreference = "Stop"
+'"$(engine_install_esp_ps)"'
+    $path = $espRoot + "EFI/wootc/grubenv"
+    $old = [IO.File]::ReadAllText($path)
+    $new = $old -replace "(?m)^(wootc_graduate=[^\n]+)", "`$1 rd.systemd.debug_shell vconsole.keymap=us"
+    # The block keeps its size: drop as much of the padding as was added.
+    $added = $new.Length - $old.Length
+    if ($added -gt 0 -and $old.Length -eq 1024 -and $new.EndsWith("#" * $added)) {
+        [IO.File]::WriteAllText($path, $new.Substring(0, 1024))
+        Write-Output "DEBUGSHELL=grubenv"
+    }
+'"$(engine_install_esp_release_ps)"
+    qga_powershell "$script" 2>/dev/null | tr -d '\r' | grep '^DEBUGSHELL=' \
+        || info "Graduation boot: no debug shell was armed; a silent boot will not name its mount error"
+}
+
+# graduation_keys <text> — the QEMU key names that type <text> and Enter, on a
+# US keyboard, one per line. Prints nothing if a character has no key: a part
+# of a line, without Enter, would run into the next one.
+graduation_keys() {
+    local text="$1" i c
+    local -a names=()
+    local -A key=([' ']=spc ['-']=minus ['=']=equal ['/']=slash ['.']=dot [',']=comma
+        [';']=semicolon [':']=shift-semicolon ["'"]=apostrophe ['?']=shift-slash
+        ['>']=shift-dot ['&']=shift-7 ['$']=shift-4 ['(']=shift-9
+        [')']=shift-0 ['|']=shift-backslash ['_']=shift-minus [*]=shift-8)
+    for ((i = 0; i < ${#text}; i++)); do
+        c="${text:i:1}"
+        case "$c" in
+            [a-z0-9]) names+=("$c") ;;
+            [A-Z]) names+=("shift-${c,,}") ;;
+            *) [ -n "${key[$c]:-}" ] || return 1; names+=("${key[$c]}") ;;
+        esac
+    done
+    printf '%s\n' "${names[@]}" ret
+}
+
+# graduation_probe_mount — in the debug shell of a stuck Graduation boot, mount
+# the Windows drive as wootc-attach did and send what the guest says to the
+# serial console. Writes graduation-boot-probe.txt. The guest commands keep to
+# what the initramfs has: it has sed, but cat and tail are not guaranteed.
+graduation_probe_mount() {
+    local line typed keys probe="$ARTIFACT_DIR/graduation-boot-probe.txt" out notes=""
+    demo_sendkeys ctrl-alt-f9 || notes+=$'the switch to the debug shell was not sent\n'
+    sleep 5
+    # shellcheck disable=SC2016  # expanded in the guest
+    for line in 'exec >/dev/ttyS0 2>&1' \
+        'echo wootc-probe-begin; mkdir -p /run/p' \
+        'for d in $(blkid -t TYPE=ntfs -o device); do echo $d; ntfs-3g -o rw,umask=000,nosuid,nodev $d /run/p; echo rc=$?; umount /run/p; done' \
+        'p=$(command -v ntfs-3g); echo $p; ls -l $p /usr/lib*/libntfs-3g* /usr/lib/*/libntfs-3g*' \
+        'ls -l /dev/fuse; sed -n p /proc/cmdline; dmesg | sed -e :a -e '\''$q;N;16,$D;ba'\' \
+        'journalctl -b --no-pager -o short-monotonic -u wootc-attach'; do
+        if ! typed=$(graduation_keys "$line"); then
+            notes+="no key for a character, not typed: $line"$'\n'
+            continue
+        fi
+        mapfile -t keys <<< "$typed"
+        demo_sendkeys "${keys[@]}" || notes+="not all keys were sent: $line"$'\n'
+        sleep 15
+    done
+    vm_screendump graduation-boot-shell || true
+    snapshot_serial || notes+=$'the serial console could not be copied again\n'
+    out=$(tail -c 65536 "$PTY" 2>/dev/null \
+        | LC_ALL=C sed -E $'s/\x1b(\\[[0-9;?]*[A-Za-z]|\\(B)//g' \
+        | LC_ALL=C tr -cd '\n\40-\176' | sed -n '/^wootc-probe-begin/,$p' | fold -w 200 | head -n 120 || true)
+    printf '%s%s\n' "$notes" "${out:-no output from the debug shell (see graduation-boot-shell)}" > "$probe"
+}
+
+# graduation_windows_record <reset-command> <storage-root> — after a silent
+# Graduation boot, reset to Windows and add what it saw of the drive and of the
+# move to the record. The one-time boot is used up, so Windows starts.
+graduation_windows_record() {
+    local root="$2" out="$ARTIFACT_DIR/graduation-boot-windows.txt" script
+    local silent="$ARTIFACT_DIR/graduation-boot-silent.txt"
+    "$1" || { echo '--- Windows not asked: the reset failed ---' >> "$silent" || true; return 0; }
+    WOOTC_WINDOWS_WAIT_REPORT=info qga_wait_windows 600 \
+        || { echo '--- Windows not asked: it did not answer after the reset ---' >> "$silent" || true; return 0; }
+    # shellcheck disable=SC2016  # PowerShell variables
+    script='fsutil dirty query C:
+"HiberbootEnabled=" + (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power").HiberbootEnabled
+Get-WinEvent -FilterHashtable @{LogName="System","Application"; StartTime=(Get-Date).AddHours(-2)} -ErrorAction SilentlyContinue |
+    Where-Object { $_.ProviderName -match "Ntfs|Chkdsk|Wininit" -or $_.Id -in 1074, 6008 } | Select-Object -First 30 |
+    ForEach-Object { "{0:o} {1} {2} {3}" -f $_.TimeCreated, $_.ProviderName, $_.Id, ($_.Message -replace "\s+", " ") }
+foreach ($n in "json", "log") {
+    $p = "'"$root"'\wootc\install\linux-graduation." + $n
+    "--- $p"
+    if (Test-Path -LiteralPath $p) { Get-Content -LiteralPath $p -Tail 30 } else { "absent" }
+}'
+    qga_powershell "$script" 2>/dev/null | tr -d '\r' | cut -c1-300 > "$out" || true
+    { echo '--- Windows after a reset ---'; cat "$out"; } >> "$silent" || true
+}
+
+# graduation_silent_record — what the host can see of a Graduation boot that
+# never answered (#949), in graduation-boot-silent.txt. The mount retry and the
+# serial come first: CI shows only the start of the record. It never stops the run.
+graduation_silent_record() {
+    local record="$ARTIFACT_DIR/graduation-boot-silent.txt" snapshot=ok serial
+    vm_screendump graduation-boot-timeout || true
+    snapshot_serial || snapshot=failed
+    # Before the probe: it copies the serial console again, with its own output.
+    serial=$(tail -c 65536 "$PTY" 2>/dev/null \
+        | LC_ALL=C sed -E $'s/\x1b(\\[[0-9;?]*[A-Za-z]|\\(B)//g' \
+        | LC_ALL=C tr -cd '\n\40-\176' | grep '[^ ]' | tail -n 15 | cut -c1-160 || true)
+    graduation_probe_mount || true
+    {
+        printf 'screen_changed=%s\nserial_snapshot=%s\n' "$(graduation_screen_changed)" "$snapshot"
+        echo '--- mount retried in the debug shell ---'
+        cat "$ARTIFACT_DIR/graduation-boot-probe.txt" 2>/dev/null || true
+        echo '--- serial: last 15 lines ---'
+        printf '%s\n' "$serial"
+        echo '--- host storage and QEMU monitor ---'
+        host_status_report | LC_ALL=C tr -cd '\n\40-\176' || true
+    } > "$record" || { warn "Could not write $record"; return 0; }
+    info "Graduation boot: no agent; recorded in $record"
+}
+
 # graduation_wait_linux <label> <seconds> — after a restart: Linux, or fail.
+# The Graduation boot keeps a screen every 450 s. GRADUATION_SILENT says that
+# Windows went down for it and then no agent answered.
 graduation_wait_linux() {
-    local label="$1" budget="$2" deadline seen=""
+    local label="$1" budget="$2" deadline seen="" next="" shot=0
+    GRADUATION_SILENT=false
     qga_wait_down "$label" 300 || return 1
     deadline=$(deadline_in "$budget")
+    if [ "$label" = "Graduation boot" ]; then next=$(deadline_in 450); fi
     while ! past_deadline "$deadline"; do
         if qga_linux_probe; then seen=linux; break; fi
         if qga_windows_probe; then seen=windows; break; fi
+        if [ -n "$next" ] && past_deadline "$next"; then
+            shot=$((shot + 1))
+            vm_screendump "graduation-boot-wait-$shot" || true
+            next=$(deadline_in 450)
+        fi
         sleep 10
     done
     case "$seen" in
         linux) pass "$label: Linux agent identified" ;;
         windows) product_fail "$label did not happen: Windows answered after the one-time boot"; return 2 ;;
-        *) infra_fail "$label: no agent identified itself within $((budget / 60)) minutes"; return 1 ;;
+        *)
+            infra_fail "$label: no agent identified itself within $((budget / 60)) minutes"
+            if [ -n "$next" ]; then
+                GRADUATION_SILENT=true
+                graduation_silent_record || true
+            fi
+            return 1 ;;
     esac
 }
 
@@ -83,6 +246,7 @@ linux_graduation_check() {
         product_fail "Replace Windows: wootc.exe graduate did not arm the move"
         return 0
     fi
+    graduation_arm_debug_shell || true
     if ! graduation_restart_into_linux "$guid" "$root"; then
         product_fail "Replace Windows: the move was armed without a one-time boot of the wootc entry"
         return 0
@@ -92,7 +256,12 @@ linux_graduation_check() {
     #    this boot can take many minutes longer than a plain Phase 2 boot.
     rc=0
     graduation_wait_linux "Graduation boot" 2700 || rc=$?
-    [ "$rc" -ne 1 ] || return 1
+    if [ "$rc" -eq 1 ]; then
+        # Only a silent boot has used up the one-time boot. A reset at any
+        # other failure could start the armed move.
+        [ "$GRADUATION_SILENT" != true ] || graduation_windows_record "$reset" "$root" || true
+        return 1
+    fi
     [ "$rc" -eq 0 ] || return 0
     qga_call exec /bin/sh -c "cat $LINUX_GRADUATION_HOST/linux-graduation.json" > "$record" 2>/dev/null || true
     qga_call exec /bin/sh -c "cat $LINUX_GRADUATION_HOST/linux-room.json" > "$room" 2>/dev/null || true

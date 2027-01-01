@@ -56,14 +56,16 @@ wootc_report_failure() {
 
 # "; MSIX checklist: 4=PASS 6=PASS 6 boot=FAIL" from the lines that msix_item
 # recorded (lib/msix.sh), or nothing. A FAIL stays when an item is recorded
-# again. "6 boot" is the boot claim of item 6, apart from its write claims.
+# again. "6 boot" is the boot claim of item 6, apart from its write claims; "N gui" is
+# the check of item N on the VM desktop.
 wootc_msix_checklist_summary() {
     [ -f "${WOOTC_MSIX_CHECKLIST:-}" ] || return 0
     awk -F= '
-        /^[1-9][0-9]?( boot)?=(PASS|FAIL|NOT_RUN)$/ { if (seen[$1] != "FAIL") seen[$1] = $2 }
+        /^[1-9][0-9]?( boot| gui)?=(PASS|FAIL|NOT_RUN)$/ { if (seen[$1] != "FAIL") seen[$1] = $2 }
         END {
             for (i = 1; i < 100; i++) {
                 if (i in seen) out = out " " i "=" seen[i]
+                if ((i " gui") in seen) out = out " " i " gui=" seen[i " gui"]
                 if ((i " boot") in seen) out = out " " i " boot=" seen[i " boot"]
             }
             if (out != "") printf "; MSIX checklist:%s", out
@@ -258,6 +260,18 @@ print(value if isinstance(value, str) else json.dumps(value), end=".")' "$2" 2>/
         value="${value%.}"
     fi
     wootc_annotation_field "$value"
+}
+
+# The error of the GUI drive report $1 as one line of at most 500 characters,
+# for a failure message: guest text, so no control characters and no password.
+wootc_drive_error_line() {
+    local text
+    text=$(printf '%s' "$1" | python3 -c 'import json,sys
+value = str(json.load(sys.stdin)["error"])
+print(" ".join("".join(c if c.isprintable() else " " for c in value).split()))' 2>/dev/null \
+        | python3 "$WOOTC_SAFE_LOG" 2>/dev/null) || { printf '(error text unreadable)'; return 0; }
+    text=$(wootc_redact_fixture_password "$text")
+    printf '%s' "${text:0:500}"
 }
 
 # The GUI drive loop reached its deadline: one ::warning:: line that says where

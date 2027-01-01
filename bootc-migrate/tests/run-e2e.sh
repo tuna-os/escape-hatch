@@ -467,8 +467,11 @@ capture_health_baseline() {
 hold_timed_updaters() {
     ssh $SSH_OPTS root@localhost '
         systemctl mask uupd.timer fwupd-refresh.timer
+        # Not every systemctl labels its mask (albacore:gnome, #912), and the
+        # move would carry that label into the health check.
+        command -v restorecon >/dev/null && restorecon /etc/systemd/system/uupd.timer /etc/systemd/system/fwupd-refresh.timer
         systemctl stop uupd.timer uupd.service fwupd-refresh.timer fwupd-refresh.service 2>/dev/null
-        ls -l /etc/systemd/system/uupd.timer /etc/systemd/system/fwupd-refresh.timer' \
+        ls -lZ /etc/systemd/system/uupd.timer /etc/systemd/system/fwupd-refresh.timer' \
         2>&1 | sed 's/^/[updaters] /' || true
     if [ "$IS_PACKAGE_INSTALL" = true ]; then
         # Who owns the user's ~/.config before the migration: on the target
@@ -726,6 +729,8 @@ assert_package_install() {
         "test -f /etc/pam.d/system-auth || test -f /etc/pam.d/common-auth" || {
         soft_fail "target PAM configuration is missing"; }
 
+    # First: a health failure ends the cell.
+    assert_follows_target_tag
     assert_system_healthy "package-install target"
 
     step "=== package-install: L2 status, desktop prompt and commit reminder ==="
@@ -774,6 +779,17 @@ assert_package_install() {
             ssh $SSH_OPTS root@localhost \
                 "! grep -ril 'previous system' /boot/loader/entries /boot/grub2/custom.cfg /boot/grub/custom.cfg 2>/dev/null | grep -q ." || {
                 soft_fail "$when: a Previous system boot entry is still present"; }
+            # #1048: the old system's firmware entry is gone too. Every shim or
+            # GRUB entry on a disk must now carry the target's os-release NAME.
+            local name nvram entries left
+            name=$(ssh $SSH_OPTS root@localhost '. /etc/os-release && printf %s "$NAME"')
+            nvram=$(ssh $SSH_OPTS root@localhost "efibootmgr -v")
+            echo "  firmware entries $when:"
+            printf '%s\n' "$nvram" | sed 's/^/    [nvram] /'
+            entries=$(printf '%s\n' "$nvram" | grep -i '^Boot[0-9A-F]\{4\}.*HD(.*\\\(shim\|grub\)[^\\]*\.efi' || true)
+            left=$(printf '%s\n' "$entries" | sed 's/^Boot[0-9A-F]\{4\}[* ] //; s/\t.*//' | grep -vxF "$name" || true)
+            [ -n "$entries" ] || soft_fail "$when: no shim or GRUB firmware entry was found"
+            [ -z "$left" ] || soft_fail "$when: firmware entries of the old system are left: $left"
             local marker
             marker=$(ssh $SSH_OPTS root@localhost "cat /var/home/realuser/home-package-marker 2>/dev/null")
             [ "$marker" = "package-home-data" ] || {
@@ -2289,6 +2305,71 @@ fi
 # src/migration/registry.rs::probe_v2). No local registry mirror: mirroring both
 # ~9 GB images cost ~35 min in CI and timed the job out before the e2e ran.
 VM_TARGET_IMAGE="$TARGET_IMAGE"
+
+# Every route refuses an image that no known signer signed (#485, #940).
+# TunaOS, the two Dakota images, Universal Blue and three bootcrew images have
+# known signers (the Bootables catalog, bootables_catalog.rs), so they always
+# take the strict check that users get (#656). If it refuses one, users are
+# refused too: do not opt out to hide it. For any other third-party image,
+# opt out on the guest command, as a user would. This script decides from the
+# target, so no caller has to export anything.
+case "$VM_TARGET_IMAGE" in
+    ghcr.io/tuna-os/*) SIGNATURE_ENV="" ;;
+    ghcr.io/projectbluefin/dakota[:@]* | ghcr.io/projectbluefin/dakota-nvidia[:@]*) SIGNATURE_ENV="" ;;
+    ghcr.io/ublue-os/*) SIGNATURE_ENV="" ;;
+    ghcr.io/bootcrew/arch-bootc[:@]* | ghcr.io/bootcrew/debian-bootc[:@]* | ghcr.io/bootcrew/opensuse-bootc[:@]*) SIGNATURE_ENV="" ;;
+    *) SIGNATURE_ENV="BOOTC_MIGRATE_ALLOW_UNSIGNED=1 " ;;
+esac
+
+# #940: the route that this cell runs refuses an unsigned image and an image
+# that somebody else signed, and changes nothing. fedora-bootc has no
+# signature. Utah has one, from a project that is not listed for it.
+# Usage: assert_signer_refusals <command up to the image reference>
+UNSIGNED_IMAGE=quay.io/fedora/fedora-bootc:43
+OTHER_SIGNER_IMAGE=ghcr.io/projectbluefin/utah:testing
+assert_signer_refusals() {
+    local command="$1" image why before after rc
+    step "=== signature: the route refuses an unsigned image and another signer (#940) ==="
+    before=$(boot_state_snapshot)
+    for image in "$UNSIGNED_IMAGE" "$OTHER_SIGNER_IMAGE"; do
+        why="has no signature bundle"
+        [ "$image" = "$OTHER_SIGNER_IMAGE" ] && why="is not trusted"
+        rc=0
+        ssh $SSH_OPTS root@localhost "$command $image" > /tmp/signer-refusal.log 2>&1 || rc=$?
+        sed 's/^/[signer-refusal] /' /tmp/signer-refusal.log
+        [ "$rc" != 0 ] || { echo "FAIL: $image was accepted"; exit 1; }
+        if ! grep -q "is not signed by a trusted signer" /tmp/signer-refusal.log \
+            || ! grep -q "$why" /tmp/signer-refusal.log; then
+            echo "FAIL: $image was refused for another reason than its signature"; exit 1
+        fi
+    done
+    after=$(boot_state_snapshot)
+    if ! diff -u <(printf '%s\n' "$before") <(printf '%s\n' "$after"); then
+        echo "FAIL: a refused image changed the boot state (diff above)"; exit 1
+    fi
+    echo "OK: both images were refused by their signature, and nothing changed."
+}
+
+# #940: the new system was staged by digest, and must follow the tag again.
+assert_follows_target_tag() {
+    local image
+    image=$(ssh $SSH_OPTS root@localhost "bootc status --json" \
+        | jq -r '.status.booted.image.image.image // empty')
+    [ "$image" = "$VM_TARGET_IMAGE" ] || {
+        echo "FAIL: the new system follows '$image', not '$VM_TARGET_IMAGE'"; exit 1; }
+    if ! ssh $SSH_OPTS root@localhost "bootc upgrade --check" 2>&1 | sed 's/^/[upgrade-check] /'; then
+        ssh $SSH_OPTS root@localhost '
+            echo "--- resolver"; ls -l /etc/resolv.conf /run/systemd/resolve 2>&1; cat /etc/resolv.conf 2>&1
+            systemctl status --no-pager --lines 20 systemd-resolved.service NetworkManager.service systemd-networkd.service 2>&1
+            echo "--- resolv.conf origin"; ls -l /usr/etc/resolv.conf /sysroot/ostree/deploy/*/deploy/*/etc/resolv.conf /sysroot/ostree/deploy/*/deploy/*/usr/etc/resolv.conf 2>&1
+            grep -r resolv.conf /usr/lib/tmpfiles.d 2>&1
+            echo "--- CA store"; ls -ld /etc/ssl /etc/ssl/certs /etc/ssl/ca-bundle.pem /var/lib/ca-certificates /var/lib/ca-certificates/* 2>&1
+            systemctl status --no-pager --lines 20 bootc-migrate-ca-store.service ca-certificates-setup.service 2>&1' \
+            2>&1 | sed 's/^/[upgrade-check] /' || true
+        echo "FAIL: bootc upgrade --check failed on the new system"; exit 1
+    fi
+    echo "OK: the new system follows $image, and bootc upgrade can check it."
+}
 step "=== Target image: ${VM_TARGET_IMAGE} (pulled directly by the migration) ==="
 
 # Tracer mode (#63): verify bootc-rebase route resolution on a real
@@ -2689,7 +2770,7 @@ CROSSFIX
     # "Pending OSTree transaction".
     step "=== ostree-rebase: asserting the cross-base/cross-family gate refuses without opt-in (#191/#259) ==="
     GATE_OUT=$(ssh $SSH_OPTS root@localhost \
-        "/var/tmp/bootc-rebase --target-image '$VM_TARGET_IMAGE' --target-backend ostree --dry-run" 2>&1 || true)
+        "${SIGNATURE_ENV}/var/tmp/bootc-rebase --target-image '$VM_TARGET_IMAGE' --target-backend ostree --dry-run" 2>&1 || true)
     if echo "$GATE_OUT" | grep -q "Cross-family re-base detected"; then
         echo "OK: target scanned cleanly and the pair IS cross-family; gate refused (#259)."
         CROSS_BASE_EXECUTED=0
@@ -2802,9 +2883,10 @@ CROSSBASEFIX
 
     capture_health_baseline
     hold_timed_updaters
+    assert_signer_refusals "/var/tmp/bootc-rebase --target-backend ostree --accept-cross-base --target-image"
     step "=== ostree-rebase: running bootc-rebase --target-backend ostree ==="
     if ! ssh $SSH_OPTS root@localhost \
-        "/var/tmp/bootc-rebase --target-image '$VM_TARGET_IMAGE' --target-backend ostree $REBASE_FLAGS" \
+        "${SIGNATURE_ENV}/var/tmp/bootc-rebase --target-image '$VM_TARGET_IMAGE' --target-backend ostree $REBASE_FLAGS" \
         > /tmp/rebase-out.log 2>&1; then
         sed 's/^/[rebase] /' /tmp/rebase-out.log
         echo "FAIL: bootc-rebase exited nonzero"
@@ -2831,7 +2913,7 @@ STATEROOT=$(echo "$DEPLOY_LINE" | awk '{print $1}')
 CKSUM_SERIAL=$(echo "$DEPLOY_LINE" | awk '{print $2}')
 DEPLOY_ROOT="/ostree/deploy/${STATEROOT}/deploy/${CKSUM_SERIAL}"
 DEPLOY_ETC="${DEPLOY_ROOT}/etc"
-test -f "$DEPLOY_ROOT/bootc-migrate-cross-family-report.json" \
+test -f "/ostree/deploy/${STATEROOT}/var/lib/bootc-rebase/bootc-migrate-cross-family-report.json" \
     || { echo "FAIL: cross-family report missing after finalization"; exit 1; }
 # The target default wins; the source edit is beside it.
 grep -q "e2e cross-family edit" "$DEPLOY_ETC/default/useradd" \
@@ -3452,6 +3534,7 @@ DERESTORE
     fi
 
     assert_system_healthy "ostree-rebase"
+    assert_follows_target_tag
 
     step "=== ostree-rebase PASSED ==="
     exit 0
@@ -3499,15 +3582,24 @@ REVFIX
     seed_ownership_fixture
     capture_health_baseline
     hold_timed_updaters
+    assert_signer_refusals "/var/tmp/bootc-rebase --target-backend ostree --accept-cross-base --target-image"
     step "=== composefs-to-ostree: running bootc-rebase --target-backend ostree ==="
     # Streamed, not buffered: the pull and the OSTree import are the long
     # steps of this mode, and a job that stops inside them must leave progress.
     FAULT_ENV=""
     [ -n "$E2E_BOOT_TXN_FAULT" ] \
         && FAULT_ENV="BOOTC_REBASE_FAULT_POINT='$E2E_BOOT_TXN_FAULT'"
+    # The wiped-ESP case boots the source again and checks its health. The
+    # harness image enables sshd.service and sshd.socket beside its own
+    # e2e-sshd.socket, and only one can hold port 22 (#912). Mask them: the
+    # image also wants sshd.service from /usr/lib, which `disable` leaves in
+    # place. A mask also works for a unit that the base does not ship.
+    if [ "$E2E_BOOT_TXN_FAULT" = after-esp-wipe ]; then
+        ssh $SSH_OPTS root@localhost "systemctl mask sshd.service sshd.socket"
+    fi
     set +e
     ssh $SSH_OPTS root@localhost \
-        "$FAULT_ENV /var/tmp/bootc-rebase --target-image '$VM_TARGET_IMAGE' --target-backend ostree --accept-cross-base" 2>&1 \
+        "$SIGNATURE_ENV$FAULT_ENV /var/tmp/bootc-rebase --target-image '$VM_TARGET_IMAGE' --target-backend ostree --accept-cross-base" 2>&1 \
         | tee /tmp/rebase-out.log \
         | awk '{ print "[rebase] " $0; fflush() }'
     REBASE_RC=${PIPESTATUS[0]}
@@ -3524,7 +3616,7 @@ REVFIX
         step "=== boot transaction: restarting after $E2E_BOOT_TXN_FAULT ==="
         set +e
         ssh $SSH_OPTS root@localhost \
-            "/var/tmp/bootc-rebase --target-image '$VM_TARGET_IMAGE' --target-backend ostree --accept-cross-base" 2>&1 \
+            "${SIGNATURE_ENV}/var/tmp/bootc-rebase --target-image '$VM_TARGET_IMAGE' --target-backend ostree --accept-cross-base" 2>&1 \
             | tee /tmp/rebase-resume.log \
             | awk '{ print "[rebase-resume] " $0; fflush() }'
         RESUME_RC=${PIPESTATUS[0]}
@@ -3567,8 +3659,9 @@ RECOVERYASSERT
             done
             [ "$FAULT_BOOT_OK" = yes ] || { echo "FAIL: recovered composefs boot did not return"; exit 1; }
             assert_boot_id_changed "$PRE_FAULT_RECOVERY_BOOT_ID" "boot transaction recovery reboot"
-            ssh $SSH_OPTS root@localhost "grep -qE '(^| )composefs=' /proc/cmdline" || {
-                echo "FAIL: recovered boot did not return to composefs"; exit 1; }
+            RECOVERY_CMDLINE=$(ssh $SSH_OPTS root@localhost "cat /proc/cmdline")
+            echo "$RECOVERY_CMDLINE" | grep -qE "$CFS_KARG_RE" || {
+                echo "FAIL: recovered boot did not return to composefs (cmdline: $RECOVERY_CMDLINE)"; exit 1; }
             assert_system_healthy "boot transaction recovery"
             step "=== composefs-to-ostree fault recovery PASSED ==="
             exit 0
@@ -3606,8 +3699,22 @@ test -f "$J" || { echo "FAIL: boot transaction journal missing"; exit 1; }
 test "$(jq -r .phase "$J")" = committed || { echo "FAIL: boot transaction is not committed"; cat "$J"; exit 1; }
 TARGET=$(jq -r .target_entry "$J")
 ROLLBACK=$(jq -r .rollback_entry "$J")
-NEXT=$(efibootmgr | sed -n 's/^BootNext: *//p')
-FIRST=$(efibootmgr | sed -n 's/^BootOrder: *\([0-9A-Fa-f]\{4\}\).*/\1/p')
+# This runs on the source, which may ship no efibootmgr (marlin, #912), so
+# read the firmware variables: 4 attribute bytes, then 16-bit little-endian
+# entry numbers. Read the whole variable: `od -j` returned nothing here (#912).
+efi_first_entry() {
+    local file="/sys/firmware/efi/efivars/$1-8be4df61-93ca-11d2-aa0d-00e098032b8c" entry
+    entry=$(od -An -v -t u1 "$file" |
+        awk '{ for (i = 1; i <= NF; i++) b[++n] = $i } END { if (n >= 6) printf "%04X", b[6] * 256 + b[5] }')
+    if [ -z "$entry" ]; then
+        echo "FAIL: cannot read $1" >&2
+        ls -l "$file" >&2 || true
+        return 1
+    fi
+    echo "$entry"
+}
+NEXT=$(efi_first_entry BootNext)
+FIRST=$(efi_first_entry BootOrder)
 [ "${NEXT,,}" = "${TARGET,,}" ] || { echo "FAIL: BootNext=$NEXT, target=$TARGET"; exit 1; }
 [ "${FIRST,,}" = "${ROLLBACK,,}" ] || { echo "FAIL: BootOrder starts $FIRST, rollback=$ROLLBACK"; exit 1; }
 echo "OK: journal committed only after BootNext=Boot$TARGET was observed; rollback Boot$ROLLBACK remains first."
@@ -3784,6 +3891,7 @@ echo "(missing: $(comm -23 /tmp/usr-etc.txt /tmp/etc.txt | wc -l) of $(wc -l < /
 VARDIAG
 
     assert_system_healthy "composefs-to-ostree"
+    assert_follows_target_tag
 
     # Commit (#315): reclaim the composefs state now that the OSTree
     # deployment booted. The dry run must list the old world and delete
@@ -3924,7 +4032,7 @@ SWAPFIX
         # Hummingbird-based Utah) must be refused until the operator opts in.
         step "=== image-swap: asserting the cross-family gate refuses without opt-in ==="
         if ssh $SSH_OPTS root@localhost \
-            "/var/tmp/bootc-rebase --target-image '$VM_TARGET_IMAGE' --target-backend composefs" \
+            "${SIGNATURE_ENV}/var/tmp/bootc-rebase --target-image '$VM_TARGET_IMAGE' --target-backend composefs" \
             > /tmp/rebase-refusal.log 2>&1; then
             sed 's/^/[refusal] /' /tmp/rebase-refusal.log
             echo "FAIL: a cross-family image swap ran without --accept-cross-base"; exit 1
@@ -3939,16 +4047,22 @@ SWAPFIX
     seed_ownership_fixture
     capture_health_baseline
     hold_timed_updaters
+    assert_signer_refusals "/var/tmp/bootc-rebase --target-backend composefs --accept-cross-base --target-image"
     step "=== image-swap: running bootc-rebase --target-backend composefs ${SWAP_FLAGS} ==="
     # Streamed, not buffered: the target pull inside `bootc switch` is the
     # long step of this mode, and a job that times out inside it must leave
     # the progress in the log.
+    set +e
     ssh $SSH_OPTS root@localhost \
-        "/var/tmp/bootc-rebase --target-image '$VM_TARGET_IMAGE' --target-backend composefs $SWAP_FLAGS" 2>&1 \
+        "${SIGNATURE_ENV}/var/tmp/bootc-rebase --target-image '$VM_TARGET_IMAGE' --target-backend composefs $SWAP_FLAGS" 2>&1 \
         | tee /tmp/rebase-out.log \
         | awk '{ print "[rebase] " $0; fflush() }'
     REBASE_RC=${PIPESTATUS[0]}
+    set -e
     if [ "$REBASE_RC" != "0" ]; then
+        # A pull can end early (#912): show the space left and the guest's log.
+        ssh $SSH_OPTS root@localhost 'df -h /sysroot /var /var/tmp; journalctl -b --no-pager -n 60' 2>&1 \
+            | sed 's/^/[swap-failure] /' || true
         echo "FAIL: bootc-rebase exited nonzero ($REBASE_RC)"
         exit 1
     fi
@@ -4151,6 +4265,7 @@ SWAPSSH
     echo "OK: base deployment kept as rollback."
 
     assert_system_healthy "image-swap"
+    assert_follows_target_tag
 
     step "=== image-swap PASSED ==="
     exit 0
@@ -4476,18 +4591,8 @@ else
     MIGRATE_CMD="/var/tmp/bootc-migrate --debug-boot --target-image $VM_TARGET_IMAGE --force --skip-import"
 fi
 
-# Phase 2 refuses an image that no trusted signer signed (#485). TunaOS and
-# the two Dakota repositories have accepted signers (REPOSITORY_SIGNERS in
-# image_signature.rs), so they always take the strict check that users get
-# (#656). If it refuses one, users are refused too: do not opt out to hide it.
-# For any other third-party image, opt out on the guest command, as a user
-# would. This script decides from the target, so no caller has to export
-# anything.
-case "$VM_TARGET_IMAGE" in
-    ghcr.io/tuna-os/*) ;;
-    ghcr.io/projectbluefin/dakota[:@]* | ghcr.io/projectbluefin/dakota-nvidia[:@]*) ;;
-    *) MIGRATE_CMD="BOOTC_MIGRATE_ALLOW_UNSIGNED=1 $MIGRATE_CMD" ;;
-esac
+# SIGNATURE_ENV holds the opt-out for a target without a known signer.
+MIGRATE_CMD="$SIGNATURE_ENV$MIGRATE_CMD"
 
 # #256: the gate must REFUSE a cross-family target without an explicit
 # opt-in — and --force is deliberately not one (it waives warnings; this
@@ -4511,6 +4616,12 @@ if [ "$E2E_CROSS_FAMILY" = "1" ] && [ "$IS_PACKAGE_INSTALL" != true ]; then
         exit 1
     fi
     MIGRATE_CMD="$MIGRATE_CMD --accept-cross-base"
+fi
+
+if [ "$IS_PACKAGE_INSTALL" = true ]; then
+    assert_signer_refusals "/var/tmp/bootc-rebase --source-backend package --target-backend ostree --force --accept-cross-base --target-image"
+else
+    assert_signer_refusals "/var/tmp/bootc-migrate --force --skip-import --accept-cross-base --target-image"
 fi
 
 if [ "$E2E_EXPECT_REFUSAL" = 1 ] || [ "$E2E_FIRMWARE" = secureboot ]; then
@@ -5070,6 +5181,7 @@ fi
 echo "OK: Booted backend is ComposeFS."
 
 assert_system_healthy "post-migration"
+assert_follows_target_tag
 assert_l2_present "post-migration" "/var/tmp/bootc-migrate" "ostree -> composefs via CoreMigration"
 assert_anaconda_mounts "post-migration"
 if [ "$E2E_FIRMWARE" = secureboot ]; then
@@ -5423,7 +5535,7 @@ if [ "$E2E_RERUN" = 1 ]; then
     step "=== re-run: a second migration changes nothing (#167 E4) ==="
     RERUN_BEFORE=$(boot_state_snapshot; ssh $SSH_OPTS root@localhost "bootc status --json | jq -c '[.status.booted.image.image.image, .status.staged, .status.rollback.image.image.image]'")
     RERUN_RC=0
-    ssh $SSH_OPTS root@localhost "/var/tmp/bootc-migrate --target-image $VM_TARGET_IMAGE --skip-import" 2>&1 \
+    ssh $SSH_OPTS root@localhost "${SIGNATURE_ENV}/var/tmp/bootc-migrate --target-image $VM_TARGET_IMAGE --skip-import" 2>&1 \
         | sed 's/^/[rerun] /' || RERUN_RC=$?
     RERUN_AFTER=$(boot_state_snapshot; ssh $SSH_OPTS root@localhost "bootc status --json | jq -c '[.status.booted.image.image.image, .status.staged, .status.rollback.image.image.image]'")
     if ! diff -u <(printf '%s\n' "$RERUN_BEFORE") <(printf '%s\n' "$RERUN_AFTER"); then
@@ -5453,8 +5565,10 @@ if echo "$CFS_CMDLINE" | grep -qE '(^| )ostree=' ; then
 fi
 
 CFS_SRC=$(ssh $SSH_OPTS root@localhost \
-    "/var/tmp/bootc-migrate --dry-run --target-image $TARGET_IMAGE 2>&1" || {
-    echo "FAIL: bootc-migrate exited non-zero on a composefs host"; exit 1; })
+    "${SIGNATURE_ENV}/var/tmp/bootc-migrate --dry-run --target-image $TARGET_IMAGE 2>&1") || {
+    # Outside $( ): there the output and this line were lost (#912).
+    echo "$CFS_SRC" | sed 's/^/  /'
+    echo "FAIL: bootc-migrate exited non-zero on a composefs host"; exit 1; }
 echo "$CFS_SRC" | sed 's/^/  /'
 
 # The exact refusal from the bug report must be gone.
@@ -5661,9 +5775,23 @@ ROLLBACK_BOOTORDER="$FEDORA_BOOTNUM,$SDBOOT_BOOTNUM"
 for entry in $(echo "$ORIG_BOOTORDER" | tr ',' ' '); do
     case ",$ROLLBACK_BOOTORDER," in *",$entry,"*) ;; *) ROLLBACK_BOOTORDER="$ROLLBACK_BOOTORDER,$entry" ;; esac
 done
-step "rollback: reordering BootOrder to $ROLLBACK_BOOTORDER (was $ORIG_BOOTORDER)"
 PRE_ROLLBACK_BOOT_ID=$(capture_boot_id)
-ssh $SSH_OPTS root@localhost "efibootmgr --bootorder $ROLLBACK_BOOTORDER >/dev/null && systemctl reboot" || true
+if [ -n "${E2E_APP_FLATPAK:-}" ]; then
+    # The app's own "Go back" row and dialog. It runs `bootc-rebase rollback
+    # --reboot`, which sets BootOrder and restarts the system itself.
+    step "rollback: the app goes back (BootOrder was $ORIG_BOOTORDER)"
+    APP_OUT=$(app_way_back probe)
+    echo "$APP_OUT"
+    fetch_app_shots
+    echo "$APP_OUT" | grep -q "RESULT ok" || { echo "FAIL: the app on the migrated system offers no way back"; exit 1; }
+    APP_OUT=$(app_way_back go-back)
+    echo "$APP_OUT"
+    echo "$APP_OUT" | grep -q "go-back started" || { echo "FAIL: the app's Go back row did not start the way back"; exit 1; }
+    if echo "$APP_OUT" | grep -q "RESULT fail"; then echo "FAIL: the app did not go back"; exit 1; fi
+else
+    step "rollback: reordering BootOrder to $ROLLBACK_BOOTORDER (was $ORIG_BOOTORDER)"
+    ssh $SSH_OPTS root@localhost "efibootmgr --bootorder $ROLLBACK_BOOTORDER >/dev/null && systemctl reboot" || true
+fi
 
 sleep 3
 wait_for_ssh_with_msg "OSTree rollback boot SSH" 360 "vm-rollback" || {
@@ -5690,6 +5818,23 @@ if [ -z "$WP_AFTER_ROLLBACK" ] || [ "$WP_AFTER_ROLLBACK" = "0" ]; then
     echo "FAIL: Bluefin /var wallpaper missing after rollback ($WP_AFTER_ROLLBACK bytes)"; exit 1
 fi
 echo "OK: Bluefin /var preserved through rollback ($WP_AFTER_ROLLBACK bytes)."
+
+if [ -n "${E2E_APP_FLATPAK:-}" ]; then
+    # Going back is permanent: one more restart must stay on the old system.
+    PRE_AGAIN_BOOT_ID=$(capture_boot_id)
+    ssh $SSH_OPTS root@localhost "systemctl reboot" || true
+    sleep 3
+    wait_for_ssh_with_msg "second OSTree boot SSH" 360 "vm-rollback" || {
+        echo "FAIL: SSH did not answer after the second restart on the old system"
+        exit 1
+    }
+    assert_boot_id_changed "$PRE_AGAIN_BOOT_ID" "second restart after Go back"
+    AGAIN_CMDLINE=$(ssh $SSH_OPTS root@localhost "cat /proc/cmdline")
+    if echo "$AGAIN_CMDLINE" | grep -qE "$CFS_KARG_RE" || ! echo "$AGAIN_CMDLINE" | grep -q 'ostree='; then
+        echo "FAIL: the second restart left the old system (cmdline: $AGAIN_CMDLINE)"; exit 1
+    fi
+    echo "OK: the second restart stays on the old system."
+fi
 
 # #266: Inspect base system state on rollback before return trip
 step "rollback: inspecting OSTree base system state before return trip (#266)"

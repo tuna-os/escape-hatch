@@ -3,8 +3,8 @@
 //
 // Adapted from tuna-os/iso-builder desktop/macos/Sources/TunaOSMediaWriter/Views.swift
 // (b7774cf) under the Apache License, Version 2.0 (see LICENSE-APACHE-2.0 at
-// the root of this Swift package). Modified in Bootsahi: every step is a
-// `WizardPage`, Back on step 1 returns to the mode chooser, cell links show
+// the root of this Swift package). Modified in Bootsahi: the pages have the
+// shape and the words of the Linux app, Back on step 1 returns to the start, cell links show
 // their installer image and cannot be saved as an ISO, and the UI-smoke hooks
 // are gone. Distributed as part of Bootsahi (Escape Hatch for macOS,
 // GPL-3.0).
@@ -51,143 +51,150 @@ struct WriteRootView: View {
 private struct WriteChooseView: View {
     @EnvironmentObject private var app: AppModeModel
     @EnvironmentObject private var writer: FlowController
-    @State private var importing = false
     @State private var importError: String?
-    @State private var showCatalogDetails = false
 
     private var state: FlowState { writer.state }
 
     var body: some View {
-        WizardPage(
-            symbol: "externaldrive.badge.plus",
-            title: Strings.chooseTitle,
-            subtitle: Strings.chooseSubtitle
-        ) {
-            if state.catalog == nil {
-                catalogPlaceholder
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        desktopGrid
-                        options
-                        otherSystems
-                    }
-                    .padding(.vertical, 4)
+        page
+            // File > Open a File From iso.tunaos.org… sets this.
+            .fileImporter(isPresented: $app.openingRequest, allowedContentTypes: [.json]) { result in
+                do {
+                    writer.send(.openRequest(try BuildRequestFile.load(try result.get())))
+                } catch let failure as HelperFailure {
+                    importError = failure.message
+                } catch {
+                    importError = error.localizedDescription
                 }
             }
-        } actions: {
-            Button(Strings.backButton) { app.leaveWrite(writer: writer) }
-                .secondaryAction()
-            Button(Strings.openRequestButton) { importing = true }
-                .secondaryAction()
-                .disabled(state.catalog == nil && state.catalogError == nil)
-            Button(Strings.continueButton) { writer.send(.continueToDestination) }
-                .primaryAction()
-                .disabled(state.source == nil)
-        }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
-            do {
-                writer.send(.openRequest(try BuildRequestFile.load(try result.get())))
-            } catch let failure as HelperFailure {
-                importError = failure.message
-            } catch {
-                importError = error.localizedDescription
+            .alert(Strings.requestUnreadable, isPresented: Binding(
+                get: { importError != nil }, set: { if !$0 { importError = nil } })
+            ) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(importError == Strings.requestUnreadable ? "" : importError ?? "")
             }
-        }
-        .alert(Strings.requestUnreadable, isPresented: Binding(
-            get: { importError != nil }, set: { if !$0 { importError = nil } })
-        ) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(importError ?? "")
+    }
+
+    @ViewBuilder private var page: some View {
+        // An organization that limits the systems gets the builder instead of
+        // the list.
+        if writer.offersOtherSystems {
+            SystemPickerView()
+        } else if state.catalog != nil {
+            WizardPage(title: Text(Strings.chooseTitle), subtitle: Text(Strings.chooseSubtitle), back: back) {
+                VStack(spacing: Metrics.groupSpacing) {
+                    desktopGrid
+                    options
+                }
+            } actions: {
+                Button(Strings.continueButton) { writer.send(.continueToDestination) }
+                    .primaryAction()
+                    .disabled(state.source == nil)
+            }
+        } else if let failure = state.catalogError {
+            StatusPage(symbol: "wifi.exclamationmark", title: Text(Strings.catalogFailedTitle),
+                       message: Text(failure.message), back: back) {
+                Button(Strings.retryButton) { writer.send(.reloadCatalog) }
+                    .primaryAction()
+                DetailsButton(text: failure.details)
+            }
+        } else {
+            LoadingPage(title: Text(Strings.loadingCatalog), back: back)
         }
     }
 
-    @ViewBuilder private var catalogPlaceholder: some View {
-        VStack(spacing: Metrics.sectionSpacing) {
-            Spacer()
-            if let failure = state.catalogError {
-                Image(systemName: "wifi.exclamationmark")
-                    .font(.system(size: 40))
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                Text(Strings.catalogFailedTitle).font(.title2.weight(.semibold))
-                Text(failure.message)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .textSelection(.enabled)
-                Button(Strings.retryButton) { writer.send(.reloadCatalog) }
-                    .buttonStyle(.borderedProminent)
-                WriteDetailsDisclosure(isExpanded: $showCatalogDetails, text: failure.details)
-                    .frame(maxWidth: 520)
-            } else {
-                ProgressView()
-                Text(Strings.loadingCatalog).foregroundStyle(.secondary)
-            }
-            Spacer()
-        }
-        .frame(maxWidth: .infinity)
-    }
+    private func back() { app.leaveWrite(writer: writer) }
 
     private var desktopGrid: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: Metrics.sectionSpacing)],
-                  spacing: Metrics.sectionSpacing) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: Metrics.itemSpacing)],
+                  spacing: Metrics.itemSpacing) {
             ForEach(state.availableDesktops) { desktop in
-                WriteDesktopCard(desktop: desktop, selected: desktop.id == state.desktopID) {
+                WriteDesktopCard(desktop: desktop, selected: desktop.id == state.desktopID,
+                                 untested: state.isUntested(desktop: desktop.id)) {
                     writer.send(.selectDesktop(desktop.id))
                 }
             }
         }
     }
 
-    /// Systems that are not bootc images. Picking one goes on to step 2.
-    @ViewBuilder private var otherSystems: some View {
-        if !state.systems.isEmpty {
-            VStack(alignment: .leading, spacing: Metrics.rowSpacing) {
-                Text(Strings.otherSystemsLabel).font(.headline)
-                Text(Strings.otherSystemsNote)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Menu(Strings.otherSystemsButton) {
-                    ForEach(state.systems) { system in
-                        Button(system.name) { writer.send(.openSystem(system)) }
-                    }
-                }
-                .fixedSize()
+    /// Linux offers only its own processor type. A Mac makes the stick for
+    /// another computer, so here the type is a choice too.
+    private var options: some View {
+        RowGroup(title: Text(Strings.baseGroup), description: testResults.map { Text($0) }) {
+            optionRow(Strings.baseLabel, selection: Binding(
+                get: { state.baseID ?? "" },
+                set: { writer.send(.selectBase($0)) }),
+                choices: state.availableBases.map { ($0.id, state.label(of: $0)) })
+            if state.availablePlatforms.count > 1 {
+                Divider()
+                optionRow(Strings.computerTypeLabel, selection: Binding(
+                    get: { state.platform },
+                    set: { writer.send(.selectPlatform($0)) }),
+                    choices: state.availablePlatforms.map { ($0, Strings.platformLabel($0)) })
             }
         }
     }
 
-    @ViewBuilder private var options: some View {
-        Form {
-            Picker(Strings.baseLabel, selection: Binding(
-                get: { state.baseID ?? "" },
-                set: { writer.send(.selectBase($0)) })
-            ) {
-                ForEach(state.availableBases) { base in
-                    Text(base.label).tag(base.id)
-                }
+    /// What was tested on the chosen image, or why it counts as not tested.
+    private var testResults: String? {
+        let lines = [state.selectedTarget?.testNote, state.testedOn.map(Strings.testedOn)]
+            .compactMap { $0 }.filter { !$0.isEmpty }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    }
+
+    private func optionRow(_ label: String, selection: Binding<String>, choices: [(String, String)]) -> some View {
+        HStack {
+            Text(label)
+                .accessibilityHidden(true)
+            Spacer(minLength: Metrics.itemSpacing)
+            Picker(label, selection: selection) {
+                ForEach(choices, id: \.0) { Text($0.1).tag($0.0) }
             }
             .pickerStyle(.menu)
-            .frame(maxWidth: 460)
-
-            if state.availablePlatforms.count > 1 {
-                DisclosureGroup(Strings.moreOptions) {
-                    Picker(Strings.computerTypeLabel, selection: Binding(
-                        get: { state.platform },
-                        set: { writer.send(.selectPlatform($0)) })
-                    ) {
-                        ForEach(state.availablePlatforms, id: \.self) { platform in
-                            Text(Strings.platformLabel(platform)).tag(platform)
-                        }
-                    }
-                    .pickerStyle(.radioGroup)
-                    .padding(.top, 6)
-                }
-                .frame(maxWidth: 460, alignment: .leading)
-            }
+            .labelsHidden()
+            .fixedSize()
         }
+        .padding(.horizontal, Metrics.sectionSpacing)
+        .padding(.vertical, Metrics.itemSpacing)
+    }
+}
+
+struct OtherSystemsSheet: View {
+    let systems: [OtherSystem]
+    let pick: (OtherSystem) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text(Strings.otherSystemsLabel)
+                .font(.headline)
+                .padding(Metrics.sectionSpacing)
+            ScrollView {
+                RowGroup(description: Text(Strings.otherSystemsNote)) {
+                    ForEach(Array(systems.enumerated()), id: \.element.id) { index, system in
+                        if index > 0 { Divider() }
+                        NavigationRow(title: Text(system.name), lines: [
+                            system.from,
+                            system.bytes > 0 ? Strings.systemSize(Format.bytes(system.bytes)) : "",
+                        ], action: {
+                            dismiss()
+                            pick(system)
+                        }) { SystemLogo(name: system.name, listing: system.look) }
+                    }
+                }
+                .padding(.horizontal, Metrics.margin)
+                .padding(.bottom, Metrics.margin)
+            }
+            Divider()
+            HStack {
+                Spacer()
+                Button(Strings.cancelButton) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+            }
+            .padding(Metrics.itemSpacing)
+        }
+        .frame(width: 480, height: 480)
     }
 }
 
@@ -195,34 +202,27 @@ private struct WriteDesktopCard: View {
     // Qualified: Bootsahi's own `Catalog` is the Mac install catalog.
     let desktop: MediaWriterCore.Catalog.Desktop
     let selected: Bool
+    /// Every image of this desktop is untested.
+    let untested: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: Metrics.rowSpacing) {
+            VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text(desktop.label).font(.headline)
-                    Spacer()
-                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(selected ? Color.accentColor : Color.secondary)
-                        .font(.title3)
-                        .accessibilityHidden(true)
+                    if untested { Tag(text: Text(Strings.notTested), tint: .orange) }
                 }
                 Text(desktop.description ?? "")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .lineLimit(3)
                     .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
+                    .frame(maxWidth: .infinity, minHeight: 34, alignment: .topLeading)
             }
-            .padding(Metrics.sectionSpacing)
-            .background(
-                RoundedRectangle(cornerRadius: Metrics.cornerRadius, style: .continuous)
-                    .fill(selected ? Color.accentColor.opacity(0.10) : Color(nsColor: .controlBackgroundColor)))
-            .overlay(
-                RoundedRectangle(cornerRadius: Metrics.cornerRadius, style: .continuous)
-                    .strokeBorder(selected ? Color.accentColor : Color(nsColor: .separatorColor),
-                                  lineWidth: selected ? 2 : 1))
+            .padding(.horizontal, Metrics.sectionSpacing)
+            .padding(.vertical, Metrics.itemSpacing)
+            .cardSurface(selected: selected)
             .contentShape(RoundedRectangle(cornerRadius: Metrics.cornerRadius, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -232,20 +232,17 @@ private struct WriteDesktopCard: View {
 
 // MARK: - 2. Destination
 
-private struct WriteDestinationView: View {
-    @EnvironmentObject private var writer: FlowController
-
-    private var state: FlowState { writer.state }
-
-    private var sourceSummary: String {
-        switch state.source {
+private extension FlowState {
+    /// What goes on the stick, in words.
+    func label(of source: BuildSource?) -> String {
+        switch source {
         case .request(_, let summary, _)?:
             return "\(Strings.fromRequestLabel): \(summary)"
         case .target(let target)?, .cell(let target, _, _)?:
-            let desktop = state.catalog?.desktops.first { $0.id == target.desktop }?.label ?? target.desktop
-            let base = state.catalog?.bases.first { $0.id == target.base }?.label ?? target.base
-            return "TunaOS \(desktop) · based on \(base) · \(Strings.platformLabel(target.platform))"
-        case .bootables(_, let displayName, _)?:
+            return Strings.sourceLabel(
+                desktop: catalog?.desktops.first { $0.id == target.desktop }?.label ?? target.desktop,
+                base: catalog?.bases.first { $0.id == target.base }?.label ?? target.base)
+        case .bootables(_, let displayName, _, _, _)?:
             return displayName
         case .system(let system)?:
             return system.name
@@ -254,82 +251,96 @@ private struct WriteDestinationView: View {
         }
     }
 
-    /// A Bootables image does not come from TunaOS: say who built it. The
-    /// same for another system: say where its installer comes from.
-    private var bootablesNotice: String? {
-        if let system = state.source?.otherSystem {
-            return [Strings.systemSource(name: system.name, from: system.from), Strings.systemChecksum, system.note]
-                .filter { !$0.isEmpty }.joined(separator: " ")
+    /// The picked system's name, where it has a short one.
+    func systemName(of source: BuildSource?) -> String? {
+        switch source {
+        case .bootables?, .system?: return label(of: source)
+        case .target?, .cell?: return Strings.tunaOS
+        case .request?, nil: return nil
         }
-        guard case .bootables(_, _, let signedBy)? = state.source else { return nil }
-        return Strings.bootablesImage(signer: signedBy)
+    }
+}
+
+private struct WriteDestinationView: View {
+    @EnvironmentObject private var writer: FlowController
+
+    private var state: FlowState { writer.state }
+
+    private var medium: MediumText { state.source?.mediumText ?? .installer }
+
+    /// Under "USB Sticks": the warning, or where the system comes from when
+    /// that is not TunaOS. The erase question repeats the warning.
+    private var drivesDescription: String {
+        let about = [medium.note, sourceDescription].filter { !$0.isEmpty }.joined(separator: " ")
+        return state.isUntestedSource ? "\(Strings.untestedWarning) \(about)" : about
     }
 
-    /// The prepared image a cell link names: its pinned manifest when the
-    /// link has one, else the reference.
-    private var cellImage: String? {
-        guard case .cell(_, let ref, let digest)? = state.source else { return nil }
-        return Strings.cellImage(digest.isEmpty ? ref : digest)
+    private var sourceDescription: String {
+        switch state.source {
+        case .cell(_, let ref, let digest)?:
+            return Strings.cellImage(digest.isEmpty ? ref : digest)
+        case .bootables(_, _, let signedBy, _, _)?:
+            return Strings.bootablesImage(signer: signedBy)
+        case .system(let system)?:
+            return [Strings.systemSource(name: system.name, from: system.from), Strings.systemChecksum, system.note]
+                .filter { !$0.isEmpty }.joined(separator: " ")
+        default:
+            return Strings.drivesGroupDescription
+        }
+    }
+
+    /// "TunaOS GNOME · based on Fedora 44", and for which computer: on a Mac
+    /// that is a choice of the step before.
+    private var sourceSummary: String {
+        let label = state.label(of: state.source)
+        switch state.source {
+        case .target(let target)?, .cell(let target, _, _)?:
+            return "\(label) · \(Strings.platformLabel(target.platform))"
+        case .bootables(_, _, _, let platform?, _)? where platform == "linux/arm64":
+            return "\(label) · \(Strings.platformLabel(platform))"
+        default:
+            return label
+        }
     }
 
     var body: some View {
-        WizardPage(
-            symbol: "externaldrive",
-            title: Strings.destinationTitle,
-            subtitle: Strings.destinationSubtitle
-        ) {
-            VStack(alignment: .leading, spacing: Metrics.itemSpacing) {
-                Label(sourceSummary, systemImage: "shippingbox")
-                    .foregroundStyle(.secondary)
-                if let cellImage {
-                    Text(cellImage)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                        .lineLimit(2)
-                        .truncationMode(.middle)
-                }
-                if let bootablesNotice {
-                    Label(bootablesNotice, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+        WizardPage(windowTitle: Strings.destinationTitle, windowSubtitle: sourceSummary,
+                   back: { writer.send(.back) }) {
+            VStack(alignment: .leading, spacing: Metrics.groupSpacing) {
+                BrandLogo()
+                    .frame(maxWidth: .infinity)
                 if let notice = state.notice {
                     Label(notice, systemImage: "info.circle")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                driveList
+                RowGroup(title: Text(Strings.drivesGroup), description: Text(drivesDescription)) {
+                    if state.drives.isEmpty {
+                        noDrives
+                    }
+                    ForEach(Array(state.drives.enumerated()), id: \.element.id) { index, drive in
+                        if index > 0 { Divider() }
+                        row(drive)
+                    }
+                }
                 if let error = state.drivesError {
                     // A symbol as well as red: colour alone does not carry
                     // meaning for everyone.
-                    Label {
-                        Text(error)
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill")
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if state.canSaveISO {
+                    RowGroup(title: Text(Strings.saveGroup)) {
+                        NavigationRow(title: Text(medium.save), lines: [Strings.saveISOSubtitle, medium.note],
+                                      action: saveISO) { RowIcon(symbol: "square.and.arrow.down") }
                     }
-                    .font(.callout)
-                    .foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
-        } actions: {
-            Button(Strings.backButton) { writer.send(.back) }
-                .secondaryAction()
-            if state.canSaveISO {
-                Button(Strings.saveISOButton, action: saveISO)
-                    .secondaryAction()
-            }
-            Button(Strings.writeButton) { writer.send(.requestErase) }
-                .primaryAction()
-                .disabled(!state.canWrite)
         }
-        .confirmationDialog(
-            eraseTitle,
-            isPresented: Binding(
-                get: { writer.state.pendingErase != nil },
-                set: { if !$0 { writer.send(.dismissErase) } }),
-            titleVisibility: .visible
+        .alert(eraseTitle, isPresented: Binding(
+            get: { writer.state.pendingErase != nil },
+            set: { if !$0 { writer.send(.dismissErase) } })
         ) {
             Button(Strings.eraseButton, role: .destructive) { writer.send(.confirmErase) }
             Button(Strings.cancelButton, role: .cancel) { writer.send(.dismissErase) }
@@ -338,9 +349,46 @@ private struct WriteDestinationView: View {
         }
     }
 
+    private var noDrives: some View {
+        let needs = state.source?.otherSystem?.bytes ?? 0
+        return RowLabel(title: Text(Strings.noDrivesTitle),
+                        lines: [needs > 0 ? Strings.noDrives(size: Format.bytes(needs)) : Strings.noDrives]) {
+            RowIcon(symbol: "externaldrive")
+        } trailing: {
+            ProgressView().controlSize(.small)
+        }
+    }
+
+    private func row(_ drive: Drive) -> some View {
+        let tooSmall = state.isTooSmall(drive)
+        var lines = [volumes(on: drive), "\(Format.bytes(drive.sizeBytes)) · \(Strings.driveBus(drive.bus))"]
+        if tooSmall, let system = state.source?.otherSystem {
+            lines.append(Strings.driveTooSmall(name: system.name, size: Format.bytes(system.bytes)))
+        }
+        return NavigationRow(title: Text(drive.name), lines: lines, action: {
+            writer.send(.selectDrive(drive.id))
+            writer.send(.requestErase)
+        }) { RowIcon(symbol: drive.bus == "sd" ? "sdcard" : "externaldrive") }
+            .disabled(tooSmall)
+    }
+
+    /// The names a person knows the stick by. Its files stay unread: macOS
+    /// would ask for permission first.
+    private func volumes(on drive: Drive) -> String {
+        (drive.mounted ?? []).map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: ", ")
+    }
+
     private var eraseMessage: String {
-        guard let system = state.source?.otherSystem else { return Strings.eraseMessage }
-        return "\(Strings.eraseMessage) \(Strings.systemSource(name: system.name, from: system.from))"
+        let names = state.pendingErase.map(volumes(on:)) ?? ""
+        var parts = [names.isEmpty ? Strings.eraseMessage : Strings.eraseMessage(volumes: names)]
+        if state.isUntestedSource { parts.insert(Strings.untestedWarning, at: 0) }
+        switch state.source {
+        case .system(let system)?: parts.append(Strings.systemSource(name: system.name, from: system.from))
+        case .bootables(_, _, let signer, _, _)?: parts.append(Strings.bootablesImage(signer: signer))
+        default: break
+        }
+        if !medium.note.isEmpty { parts.append(medium.note) }
+        return parts.joined(separator: " ")
     }
 
     private var eraseTitle: String {
@@ -348,47 +396,9 @@ private struct WriteDestinationView: View {
         return Strings.eraseTitle(name: drive.name, size: Format.bytes(drive.sizeBytes))
     }
 
-    @ViewBuilder private var driveList: some View {
-        if state.drives.isEmpty {
-            HStack(spacing: Metrics.itemSpacing) {
-                ProgressView().controlSize(.small)
-                Text(Strings.noDrives).foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, minHeight: 180)
-            .background(
-                RoundedRectangle(cornerRadius: Metrics.cornerRadius, style: .continuous)
-                    .fill(Color(nsColor: .controlBackgroundColor)))
-        } else {
-            List(state.drives, selection: Binding(
-                get: { writer.state.selectedDriveID },
-                set: { writer.send(.selectDrive($0)) })
-            ) { drive in
-                HStack(spacing: Metrics.itemSpacing) {
-                    Image(systemName: drive.bus == "sd" ? "sdcard.fill" : "externaldrive.fill")
-                        .font(.title2)
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(drive.name).font(.headline)
-                        Text(Format.bytes(drive.sizeBytes)).font(.callout).foregroundStyle(.secondary)
-                        if let system = state.source?.otherSystem, state.isTooSmall(drive) {
-                            Text(Strings.driveTooSmall(name: system.name, size: Format.bytes(system.bytes)))
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .padding(.vertical, 4)
-                .tag(drive.id)
-            }
-            .listStyle(.bordered(alternatesRowBackgrounds: false))
-            .frame(minHeight: 180)
-        }
-    }
-
     private func saveISO() {
         let panel = NSSavePanel()
-        panel.message = Strings.savePanelMessage
+        panel.message = medium.savePanel
         panel.nameFieldStringValue = state.defaultISOFilename
         panel.allowedContentTypes = [UTType(filenameExtension: "iso") ?? .diskImage]
         panel.canCreateDirectories = true
@@ -413,44 +423,87 @@ private struct WriteProgressView: View {
     private var state: FlowState { writer.state }
 
     var body: some View {
-        WizardPage(
-            symbol: "arrow.down.circle",
-            title: state.job?.writesDrive == false ? Strings.progressTitleISO : Strings.progressTitleUSB
-        ) {
-            VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
-                Spacer()
-                Text(state.stage.label).font(.title2.weight(.medium))
-                if let fraction = state.fraction, state.stage != .waitingForPermission {
+        VStack(spacing: Metrics.itemSpacing) {
+            BrandLogo(size: 72)
+                .padding(.bottom, Metrics.itemSpacing)
+            Text(stageLabel)
+                .font(.title.weight(.bold))
+                .accessibilityAddTraits(.isHeader)
+            if stageLabel != Strings.phaseDownloading(name: state.label(of: state.job?.source)) {
+                Text(state.label(of: state.job?.source))
+                    .foregroundStyle(.secondary)
+            }
+            Group {
+                if let fraction {
                     ProgressView(value: fraction)
-                        .progressViewStyle(.linear)
+                    Text(fraction.formatted(.percent.precision(.fractionLength(0))))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
                 } else {
                     ProgressView()
-                        .progressViewStyle(.linear)
                 }
-                HStack {
-                    if let done = state.bytesDone, let total = state.bytesTotal, total > 0 {
-                        Text(Strings.bytesProgress(current: Format.bytes(done), total: Format.bytes(total)))
-                    }
-                    Spacer()
-                    if let fraction = state.fraction, state.stage != .waitingForPermission {
-                        Text(fraction.formatted(.percent.precision(.fractionLength(0))))
-                    }
-                }
-                .font(.callout.monospacedDigit())
-                .foregroundStyle(.secondary)
-                if state.stage == .waitingForPermission {
-                    Label(Strings.permissionHint, systemImage: "lock")
-                        .foregroundStyle(.secondary)
-                } else if state.job?.writesDrive == true {
-                    Label(Strings.keepPluggedIn, systemImage: "bolt.horizontal")
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
             }
-        } actions: {
+            .progressViewStyle(.linear)
+            .padding(.top, Metrics.rowSpacing)
+            // Bytes only for the download, as in the Linux app: they count
+            // one step, and the bar counts the whole job.
+            if state.stage == .downloading, let done = state.bytesDone, let total = state.bytesTotal, total > 0 {
+                Text(Strings.bytesProgress(current: Format.bytes(done), total: Format.bytes(total)))
+                    .monospacedDigit()
+            }
+            Text(hint)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            parts
+                .padding(.top, Metrics.rowSpacing)
             Button(Strings.cancelButton) { writer.cancel() }
                 .secondaryAction()
                 .keyboardShortcut(.cancelAction)
+                .padding(.top, Metrics.itemSpacing)
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: 420)
+        .padding(Metrics.groupSpacing)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .wizardWindow(title: Strings.appName, subtitle: "", back: nil)
+    }
+
+    private var fraction: Double? { state.stage == .waitingForPermission ? nil : state.fraction }
+
+    private var stageLabel: String {
+        if state.stage == .downloading, let name = state.systemName(of: state.job?.source) {
+            return Strings.phaseDownloading(name: name)
+        }
+        if state.stage == .building, let source = state.job?.source { return source.mediumText.building }
+        return state.stage.label
+    }
+
+    private var hint: String {
+        switch (state.stage, state.job?.destination) {
+        case (.waitingForPermission, _): return Strings.permissionHint
+        case (.building, _): return Strings.buildHint
+        case (_, .isoFile(let url)?): return Strings.savingTo(path: url.path)
+        default: return Strings.keepPluggedIn
+        }
+    }
+
+    /// Download ✓ · Build ✓ · Write ● · Check ○
+    private var parts: some View {
+        let parts = state.job?.parts ?? []
+        let now = state.stage.part.flatMap { parts.firstIndex(of: $0) } ?? -1
+        return HStack(spacing: Metrics.sectionSpacing) {
+            ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
+                HStack(spacing: 6) {
+                    Image(systemName: index < now ? "checkmark" : index == now ? "circle.fill" : "circle")
+                        .font(.caption)
+                        .foregroundStyle(index < now ? AnyShapeStyle(.green) : index == now ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                    Text(part.label)
+                        .fontWeight(index == now ? .semibold : .regular)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(part.label))
+                .accessibilityValue(Text(index < now ? Strings.partDone : index == now ? Strings.partNow : ""))
+            }
         }
     }
 }
@@ -459,99 +512,67 @@ private struct WriteProgressView: View {
 
 private struct WriteDoneView: View {
     @EnvironmentObject private var writer: FlowController
-    @State private var showDetails = false
+
+    private var state: FlowState { writer.state }
 
     var body: some View {
-        WizardPage(symbol: symbol, title: title) {
-            VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
-                switch writer.state.outcome {
-                case .wroteDrive?:
-                    if let system = otherSystem {
-                        Text(Strings.doneMessageUSB(name: system.name))
-                        if !system.note.isEmpty { Text(system.note) }
-                    } else {
-                        Text(Strings.doneMessageUSB)
-                        Link(Strings.installDocsLink, destination: Strings.installDocsURL)
-                    }
-                case .savedISO(let url)?:
-                    Text(url.lastPathComponent)
-                        .font(.callout.monospaced())
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                    Text(Strings.doneMessageISO)
-                    HStack(spacing: 16) {
-                        Button(Strings.showInFinder) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-                        if otherSystem == nil {
-                            Link(Strings.installDocsLink, destination: Strings.installDocsURL)
-                        }
-                    }
-                case .failed(let message)?:
-                    Text(message)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: 520, alignment: .leading)
-                    WriteDetailsDisclosure(isExpanded: $showDetails, text: writer.state.log)
-                        .frame(maxWidth: 560)
-                case nil:
-                    EmptyView()
+        switch state.outcome {
+        case .wroteDrive?:
+            StatusPage(branded: true, symbol: "checkmark", tint: .green, title: Text(Strings.doneTitleUSB), message: Text(usbMessage)) {
+                Link(Strings.startFromUSBLink, destination: Strings.startFromUSBURL).brandText()
+                if isTunaOS {
+                    Link(Strings.installDocsLink, destination: Strings.installDocsURL).brandText()
                 }
+                startOver
             }
-        } actions: {
-            Button(Strings.startOver) {
-                showDetails = false
-                writer.send(.startOver)
+        case .savedISO(let url)?:
+            StatusPage(branded: true, symbol: "checkmark", tint: .green, title: Text(medium.doneFile),
+                       message: Text(withNote(Strings.doneMessageISO(path: url.path)))) {
+                Button(Strings.showInFinder) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                    .secondaryAction()
+                startOver
             }
-            .secondaryAction()
-            if case .failed? = writer.state.outcome {
-                Button(Strings.tryAgain) {
-                    showDetails = false
-                    writer.send(.tryAgain)
-                }
-                .primaryAction()
-            } else {
-                Button(Strings.quitButton) { NSApp.terminate(nil) }
+        case .failed(let message)?:
+            StatusPage(symbol: "minus.circle.fill", title: Text(failedTitle), message: Text(message)) {
+                Button(Strings.tryAgain) { writer.send(.tryAgain) }
                     .primaryAction()
+                Button(Strings.chooseAnother) { writer.send(.startOver) }
+                    .secondaryAction()
+                DetailsButton(text: state.log)
             }
+        case nil:
+            LoadingPage(title: Text(""))
         }
     }
 
-    private var otherSystem: OtherSystem? { writer.state.job?.source.otherSystem }
-
-    private var symbol: String {
-        if case .failed? = writer.state.outcome { return "exclamationmark.triangle.fill" }
-        return "checkmark.circle.fill"
+    private var startOver: some View {
+        Button(Strings.startOver) { writer.send(.startOver) }
+            .primaryAction()
     }
 
-    private var title: String {
-        switch writer.state.outcome {
-        case .wroteDrive?: return Strings.doneTitleUSB
-        case .savedISO?: return Strings.doneTitleISO
-        case .failed?: return Strings.failedTitle
-        case nil: return ""
+    private var systemName: String? { state.systemName(of: state.job?.source) }
+
+    private var medium: MediumText { state.job?.source.mediumText ?? .installer }
+
+    private func withNote(_ body: String) -> String {
+        [body, medium.note].filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+
+    private var isTunaOS: Bool {
+        switch state.job?.source {
+        case .target?, .cell?: return true
+        default: return false
         }
     }
-}
 
-private struct WriteDetailsDisclosure: View {
-    @Binding var isExpanded: Bool
-    let text: String
+    private var usbMessage: String {
+        let body = withNote(medium.doneDrive(systemName))
+        let note = state.job?.source.otherSystem?.note ?? ""
+        return note.isEmpty ? body : "\(body)\n\n\(note)"
+    }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: Metrics.rowSpacing) {
-            Button(isExpanded ? Strings.hideDetails : Strings.showDetails) { isExpanded.toggle() }
-                .buttonStyle(.link)
-            if isExpanded {
-                ScrollView {
-                    Text(text.isEmpty ? Strings.noDetails : text)
-                        .font(.caption.monospaced())
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(8)
-                }
-                .frame(height: 150)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
-            }
-        }
+    private var failedTitle: String {
+        Strings.failedTitle(kind: state.failureKind, name: systemName,
+                            downloading: state.failureStage == .downloading, medium: medium)
     }
 }

@@ -44,6 +44,7 @@ install() {
     inst_simple /usr/libexec/wootc-lifecycle.sh
     inst_simple /usr/libexec/wootc-migration-diagnostics.sh
     inst_simple /usr/libexec/wootc-flatpak-install.sh
+    inst_simple /usr/libexec/wootc-deploy-bootc.sh
     # dracut defines moddir before invoking module install hooks.
     # shellcheck disable=SC2154
     inst "$moddir/deploy-hook.sh" /usr/lib/dracut/hooks/initqueue/online/99-wootc-deploy.sh
@@ -99,7 +100,8 @@ install() {
     # cmd/fisherman/main.go plus its runner.Run call sites) needs sfdisk,
     # mkfs.fat, partprobe, blockdev, fsfreeze, fstrim, wipefs, lsblk, mkswap,
     # swapon/swapoff, fuser, useradd, chpasswd, restorecon. deploy.sh itself
-    # needs install, mountpoint, udevadm, jq.
+    # needs install, mountpoint, udevadm, jq. deploy-bootc.sh calls the same
+    # tools, and chmod, setfattr and getfattr.
     inst_multiple \
         podman skopeo conmon crun wootc-json-check \
         parted sfdisk partprobe wipefs \
@@ -110,7 +112,7 @@ install() {
         curl dhclient ip NetworkManager \
         mount umount mountpoint reboot sleep cat sed grep cut sync tr \
         shred chroot install mv udevadm jq truncate fallocate dd df awk qemu-ga journalctl \
-        tee which basename date chown cp ln ls mkdir head wc tail stat sha256sum mktemp rm find \
+        tee which basename date chown chmod cp ln ls mkdir head wc tail stat sha256sum mktemp rm find setfattr getfattr timeout \
         gzip zstd xz lz4
 
     # restorecon (policycoreutils) may not be installed in the build container.
@@ -192,6 +194,9 @@ install() {
     chmod 0644 "$initdir/usr/lib/wootc/migration/wootc-boot-hold" || return 1
     inst /usr/lib/wootc/migration/wootc-boot-hold.service || return 1
     inst /usr/lib/wootc/migration/wootc-boot-hold-release.service || return 1
+    inst_simple /usr/lib/wootc/migration/wootc-keep-default || return 1
+    chmod 0644 "$initdir/usr/lib/wootc/migration/wootc-keep-default" || return 1
+    inst /usr/lib/wootc/migration/wootc-keep-default.service || return 1
     inst /usr/lib/wootc/migration/wootc-cfs-boot || return 1
     inst_simple /usr/lib/wootc/migration/wootc-shim-trust || return 1
     chmod 0644 "$initdir/usr/lib/wootc/migration/wootc-shim-trust" || return 1
@@ -229,6 +234,8 @@ install() {
     # here while deploy.sh stages it is exactly how the whole 7d45616 smoke
     # matrix died ("ABORT: line 2616: install ... wootc-welcome"): the file
     # was referenced by every deploy and present in none of the initramfses.
+    inst /usr/lib/wootc/migration/wootc-first-boot-check
+    inst /usr/lib/wootc/migration/wootc-first-boot-check.desktop
     inst /usr/lib/wootc/migration/wootc-welcome
     inst /usr/lib/wootc/migration/wootc-welcome.desktop
     inst /usr/lib/wootc/migration/wootc-identity

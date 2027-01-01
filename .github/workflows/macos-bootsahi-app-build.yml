@@ -29,6 +29,8 @@ on:
     paths:
       - "macos/macos-app/**"
       - "helper/**"
+      - "catalog/go.mod"
+      - "catalog/embed.go"
       - "brand/**"
       - "macos/scripts/build-media-helper.sh"
       - "macos/scripts/build-app.sh"
@@ -199,7 +201,7 @@ jobs:
           BOOTSAHI_CAPTURE_DIR: ${{ runner.temp }}/capture-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           rm -rf "$BOOTSAHI_CAPTURE_DIR"
-          swift test --filter ScreenshotCaptureTests
+          swift test --filter 'ScreenshotCaptureTests|WriterScreenshotTests'
       # The capture test SKIPS itself when BOOTSAHI_CAPTURE_DIR is unset, and a
       # skipped XCTest still exits 0. The verifier therefore trusts only the
       # receipt this run's test wrote (state complete, bound to this commit,
@@ -223,7 +225,8 @@ jobs:
         if: always()
         with:
           name: gui-screenshots
-          # Bounded: only the receipt and the images/GIF it names. Publishing
+          # Bounded: only the receipt, the images/GIF it names and the USB
+          # writer's pictures for the install guide (writer-*.png). Publishing
           # these into docs/screenshots stays a separate, manual maintainer step.
           path: |
             ${{ runner.temp }}/capture-${{ github.run_id }}-${{ github.run_attempt }}/capture-receipt.json

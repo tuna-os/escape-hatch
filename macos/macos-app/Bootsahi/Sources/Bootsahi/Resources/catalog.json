@@ -14,6 +14,7 @@
       "cosignIssuer": "https://token.actions.githubusercontent.com",
       "description": "GNOME on Fedora, made for Macs with Apple silicon.",
       "verified": true,
+      "listing": "tuna-os/bonito-gnome",
       "distinguisher": "Fedora"
     },
     {
@@ -29,6 +30,7 @@
       "cosignIssuer": "https://token.actions.githubusercontent.com",
       "description": "GNOME on Ubuntu 26.04 LTS, made for Macs with Apple silicon.",
       "verified": true,
+      "listing": "tuna-os/grouper-gnome",
       "distinguisher": "Ubuntu"
     }
   ]

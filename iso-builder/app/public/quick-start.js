@@ -24,8 +24,9 @@
  *                stick, has a release for this operating system.
  *   5. local:    none of the above; the full builder's build-on-your-computer
  *                instructions.
- * An image on hold (heldText in app.js) has no route. The page says so and
- * offers no app: Escape Hatch would build it with the same installer.
+ * An image that failed its test (heldText in app.js) has no route. The page
+ * says so and offers no app. An image without a test that counts keeps its
+ * route and gets the label "Not tested" (untestedText).
  * On a phone there is no route: it says a PC and a USB stick are needed and
  * offers to send the link to that computer.
  * For an installer cell there is no "Customize settings": CI bakes
@@ -164,12 +165,17 @@
   const gb = (bytes) => `${(bytes / 1e9).toFixed(1)} GB`;
   // Free disk space a build needs, in whole GB, rounded up. This is the
   // helper's storage check (helper/internal/engine/space.go Requirement) for
-  // the usual case of one disk: the ISO is about IsoRatio × the compressed
-  // image, the work files stay about the ISO size while the ISO is written,
-  // and 1 GiB + 256 MiB is headroom. Change both together.
+  // the usual case of one disk: the ISO is about ISO_RATIO × the compressed
+  // image up to ISO_KNEE_BYTES and ISO_RATIO_ABOVE × the rest, the work files
+  // stay about the ISO size while the ISO is written, and 1 GiB + 256 MiB is
+  // headroom. Change both together.
   const ISO_RATIO = 8;
+  const ISO_RATIO_ABOVE = 4;
+  const ISO_KNEE_BYTES = 2147483648;
   const BUILD_HEADROOM_BYTES = 1342177280;
-  const buildSpaceGB = (compressed) => Math.ceil((2 * compressed * ISO_RATIO + BUILD_HEADROOM_BYTES) / 1e9);
+  const isoBytes = (compressed) => Math.min(compressed, ISO_KNEE_BYTES) * ISO_RATIO +
+    Math.max(compressed - ISO_KNEE_BYTES, 0) * ISO_RATIO_ABOVE;
+  const buildSpaceGB = (compressed) => Math.ceil((2 * isoBytes(compressed) + BUILD_HEADROOM_BYTES) / 1e9);
 
   // Plain, generic, amd64 images only: hardware-specific and driver editions
   // need a choice the full builder explains.
@@ -387,9 +393,26 @@
         ? `${blocked} You can build it on your computer instead.`
         : 'Not available as a one-click download yet. You can build it on your computer.';
     }
+    const untested = r.kind === 'held' || r.kind === 'mobile' ? null : untestedText(leaf?.entry);
+    $q('quick-untested').hidden = !untested;
+    $q('quick-untested-why').textContent = untested || '';
     renderSpace(leaf, r);
+    renderCatalogDate();
     // Keep the full builder on the same image, so Customize starts from it.
     if (leaf?.selectable && !busy && guidedPicker && guidedPicker.getSelection()?.id !== leaf.id) guidedPicker.select(leaf.id);
+  }
+
+  // How old the test results are that decide what is offered. The refresh
+  // keeps the last good catalog when it cannot read them.
+  const LATE_AFTER_DAYS = 3;
+  function renderCatalogDate() {
+    const line = $q('quick-catalog-date');
+    const read = Date.parse(catalogSnapshot?.generatedAt);
+    line.hidden = !Number.isFinite(read) || !catalogSnapshot.targets.some((e) => e.offer?.app);
+    if (line.hidden) return;
+    const day = new Date(read).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+    const late = Date.now() - read > LATE_AFTER_DAYS * 86400000;
+    line.textContent = `Test results from ${day}.${late ? ' Newer results have not arrived.' : ''}`;
   }
 
   // Next to Download ISO and the app: the free disk space a build needs. The

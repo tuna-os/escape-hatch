@@ -155,6 +155,20 @@ This guide asserts no RC SHA for the retained image.*
 *Historical Wails/mock progress illustration; current native controls and RC
 screenshots need their own retained evidence.*
 
+If the app warns you about BitLocker when you confirm the install, save your recovery key first.
+Then check **I have saved my BitLocker recovery key**. The install button stays unavailable until you do.
+
+Before **Restart now**, the final screen tells you what to expect:
+
+- **At the restart:** the PC starts the installer by itself. Keep the PC plugged in and do not turn it off.
+  After the installation, the PC restarts again, into Linux or into Windows.
+- **To go back to Windows:** Windows stays the default system. Restart the PC.
+  If a startup menu appears, choose **Windows**. It waits only a few seconds.
+  During the first setup, Linux can restart and start Linux again.
+- **If Linux does not appear:** if Windows starts, open the app and follow what it shows.
+  If the PC stops on a black or frozen screen, turn it off and on again.
+  If Windows does not start, open your PC's boot menu and choose **Windows Boot Manager**.
+
 Restart when you are ready. The one-time boot starts the deployer.
 Windows remains the default after that entry expires.
 If the install fails, the app names the step that stopped and what it changed outside the installation folder.
@@ -170,7 +184,7 @@ A failed install can need recovery or cleanup. A one-time entry does not guarant
 The deployer installs the chosen image into the disk file.
 Windows normally returns after that one-time boot.
 Before the first Linux boot, the app opens when you sign in to Windows. The Manage screen shows **Continue**. Click it to start Linux one time.
-After the first Linux boot, the Manage screen shows **Restart into &lt;distro&gt; →** for the same thing.
+After the first Linux boot, choose **Read installation details** on the Manage screen. It then shows **Restart into &lt;distro&gt; →** for the same thing.
 
 Linux then boots directly from the disk file on the Windows drive.
 Its bootc image provides the installed system and update mechanism.
@@ -178,6 +192,44 @@ The boot files on the Windows ESP also need their own update checks.
 
 The boot menu includes Windows. Native installation does not remove Windows.
 On the KVM E2E rig, tests passed for some native cycles. See [current status](status.md) for their limits.
+
+### Before you restart: what to do if something is wrong
+
+Print this part, or keep it on your phone.
+On the first login, **Check Your New System** opens. You can open it again from your apps.
+It checks the internet, your Windows folders, the Windows boot entry and updates.
+It works without the internet, keeps its result on your PC and sends nothing.
+
+- **Linux does not start:** hold the power button until the PC is off, then turn it on.
+  Press your PC's boot menu key while it starts (often F12, F11, F9 or Esc) and choose **Windows Boot Manager**.
+  In Windows, open wootc. To try Linux again, choose **Continue** if it shows.
+  If not, choose **Read installation details**, allow the administrator prompt, then **Restart into &lt;distro&gt; →**.
+  To remove Linux instead, choose **Read installation details**, then **Uninstall &lt;distro&gt;**.
+  Your Linux files stay unless you tick **Also delete my Linux data**.
+  If the app offers to delete Linux and give its space back to Windows, removing it deletes your Linux files. Ask for help first.
+  If wootc says that it could not finish setting up, choose **Read installation details**, then **Keep Windows only**.
+- **Go back to Windows:** restart. If a menu shows, choose **Windows**. If no menu shows, Windows starts by itself.
+- **Come back to Linux:** Windows stays the default, unless you chose to keep Linux first.
+  So each restart below can start Windows. Open wootc there and choose **Continue** if it shows.
+  If not, choose **Read installation details**, allow the administrator prompt, then **Restart into &lt;distro&gt; →**.
+  Do not choose **Reinstall**.
+- **No internet or Wi-Fi:** open the menu in the corner of the screen, turn Wi-Fi on and choose your network.
+  A network cable, or your phone's internet shared by USB, also works.
+- **Files are missing:** do not delete or reinstall anything. Restart once.
+  Then open the file manager, choose **Windows drive** and look in **Users**.
+  If you do not see **Windows drive** or **Users**, for example with BitLocker, start Windows to see your files.
+  A folder that you turned off in **Bring Over From Windows** is not connected, and that is expected.
+- **Password refused:** check Caps Lock and the keyboard language on the sign-in screen.
+  Your Windows files are not affected, and you can go back to Windows.
+- **Windows is not on the startup list:** do not erase any drive.
+  Restart: Windows may start by itself, or a menu may show **Windows**.
+  If not, try **Windows Boot Manager** in the boot menu of the PC.
+  If neither is there, ask for help before you change anything.
+- **Updates fail:** connect to the internet, leave the PC on for a while, restart and check again.
+
+After **Remove Windows**, the steps that start Windows no longer apply. **Check Your New System** leaves them out.
+**Remove Windows** copies only the folders that are connected at that time.
+A folder that was turned off or not connected then is not copied.
 
 ## 4. Bring your stuff over
 
@@ -379,7 +431,10 @@ account, then stop/start that disk through the managed QEMU/WHPX runtime.
 It does not yet establish the complete desktop journey for consumers:
 `desktopReady` remains false without independent guest evidence.
 The app hides this path. To test it, start the app with the environment
-variable `WOOTC_EXPERIMENTAL_VM=1`.
+variable `WOOTC_EXPERIMENTAL_VM=1`. On the review page of a first installation,
+the panel has the heading "Try first". There, if the PC cannot run the VM, it
+says why and offers a trial with a restart instead; Windows stays the default. This is unproven (unit tests
+only, no Windows run).
 
 Use only a matching signed runtime and an explicitly admitted image.
 See [managed VM requirements and lifecycle](managed-vm.md) before you try it.
@@ -584,7 +639,8 @@ Uninstall does not undo work that you made on a graduated native disk.
   wootc also disables **Try again** and **Repair boot** when the account details for Linux are no longer on the PC.
   Then remove the installation and install again.
   From a command prompt, `wootc.exe recover --inspect` shows the same report and changes nothing.
-  Each check saves its evidence in `C:\wootc\install\repair\`. Attach that folder to a bug report.
+  Each check saves its evidence in `C:\wootc\install\repair\`, in a folder named after the date and time.
+  Attach the newest folder to a bug report. See [Check the folder before you attach it](#check-the-folder-before-you-attach-it).
 - **An import asks you to sign in:** authenticate again in the destination app.
   Browser profile transfer and account credentials have different limits.
 - **No TPM:** review the passphrase and unencrypted choices under **Advanced**.
@@ -601,6 +657,23 @@ Uninstall does not undo work that you made on a graduated native disk.
   To see the same result in a terminal, run `wootc.exe recover --classify`.
 - **Windows asks to scan a drive:** a power cut or forced shutdown can leave it unclean.
   Complete the Windows check and inspect its result. Do not assume every file survived a failed shutdown.
+
+### Check the folder before you attach it
+
+Nothing is sent from your PC. You attach the folder yourself.
+
+wootc replaces these with `<redacted>` in the copies: passwords and password hashes,
+BitLocker recovery keys, tokens and private keys, Wi-Fi names and keys, email addresses,
+user names, the computer name and the names in user-profile paths. Your own files do not change.
+The removal looks for known shapes and names, so it can miss one.
+
+1. Open the newest folder in `C:\wootc\install\repair\`.
+2. Open each file in Notepad. Look for your name, your passwords and anything else that you do not want to publish.
+3. Delete what you find, or do not attach that file.
+4. Compress the folder to a ZIP file and attach it to the [issue](https://github.com/tuna-os/escape-hatch/issues).
+
+`diagnostics.json` holds the app version, the preflight results, the phase that setup reached and the error.
+`index.txt` lists the files that were copied or missing. Say in the issue what you did and what you saw.
 
 For support, retain the exact release/build SHA, frontend, selected image,
 `C:\wootc\state.json` (or the selected drive's install root) and relevant

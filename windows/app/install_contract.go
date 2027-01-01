@@ -6,9 +6,12 @@ package main
 
 // Image is one bootable variant from the catalog.
 type Image struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Emoji string `json:"emoji"`
+	ID string `json:"id"`
+	// Listing is the Bootables OWNER/ID of this system. Links and policy
+	// accept it where they accept ID. Empty when Bootables has no listing.
+	Listing string `json:"listing,omitempty"`
+	Name    string `json:"name"`
+	Emoji   string `json:"emoji"`
 	// Logo and LogoDark link the project's official logo (LogoDark for dark
 	// backgrounds), and Color is its brand colour as #rrggbb, all from its
 	// bootables.org listing (catalog/README.md, "Logos and colours"). The
@@ -85,7 +88,12 @@ type InstallConfig struct {
 	// it, a 2 GiB /boot and a DiskSizeGB root, for a later move off root.disk
 	// (linux_room.go). Windows and root.disk stay as before.
 	ReplaceWindows bool `json:"replaceWindows"`
-	// AllowExperimental is the person's "Show experimental" choice (#313).
+	// SwitchKeep is "switch and keep the old system" (#948): after its first
+	// good boot, the installed Linux puts its firmware entry first in
+	// BootOrder. Windows stays in the list. Default false: Windows stays the
+	// default. The app does not offer it yet, and no VM run has proven it.
+	SwitchKeep bool `json:"switchKeep,omitempty"`
+	// AllowExperimental is the person's "Show untested systems" choice (#313).
 	// On a channel that offers only tested images, it lets the plan name one
 	// of the brand's own catalog entries that has not passed an install test
 	// yet. It never admits a custom ref, an image an organization does not
@@ -112,6 +120,10 @@ type InstallConfig struct {
 	SignedBy    string `json:"signedBy,omitempty"`
 	SignedByKey string `json:"signedByKey,omitempty"`
 	KeySHA256   string `json:"keySha256,omitempty"`
+	// requireBundle is set only by the engine, when the image step checked
+	// the image or found it in an offline installer: the deployer then
+	// installs only the bundle on this PC (requireBundleCmdline).
+	requireBundle bool
 	// newVolume is set only by the engine, from the observed storage the
 	// plan is bound to (nativeInstallPlanBinding.apply), never from a
 	// request: the install first makes a new, unencrypted volume from free

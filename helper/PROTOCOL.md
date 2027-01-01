@@ -86,6 +86,47 @@ Error kinds with extra fields:
    builder-config facet order. GUIs show standard/generic targets for the host
    architecture by default.
 
+   The event also says what was tested. tunaOS computes `offer.app` in the
+   snapshot from its installation tests (`docs/build-pipeline.md` there). The
+   helper adds one rule: a pass counts only for the installer that was tested.
+   The nightly test uses a prepared installer image, so its pass counts only
+   for a target with `installer`. For the other targets the app builds the
+   installer, and only a browser receipt of that same target counts. A receipt
+   comes from a 64-bit Intel or AMD PC without an NVIDIA driver, so it never
+   counts for ARM, x86-64-v2 or NVIDIA.
+
+   ```
+   {"event":"catalog",...,"generatedAt":"2026-12-22T06:00:00Z",
+    "targets":[{...,"tested":"untested","testNote":"No test has installed ...","variant":"NVIDIA"}],
+    "withheld":[{"id":"hummingbird:gnome:linux/amd64","note":"It failed ..."}],
+    "unoffered":[{"image":"ghcr.io/tuna-os/wolffish:tuna","platform":"linux/amd64"}]}
+   ```
+
+   - `tested`: `passed` or `untested`. Absent when the snapshot has no test
+     results: an app then claims nothing and lists the target as before. An
+     app reads any other value as `untested`.
+   - `testNote`: a text for people. It says which test passed and when, and if
+     it installed another build of the image. For an untested target it gives
+     the reason, for example a pass with another installer.
+   - `variant`: what sets the target apart from the standard image for a
+     64-bit PC. Absent for that image.
+   - `withheld`: targets that failed their last test or have a known defect.
+     They are not in `targets`. An app never offers them; `build --target`
+     refuses them with a `usage` error.
+   - `unoffered`: TunaOS images that no target installs. `build --bootables`
+     and `build --image` refuse them with a `usage` error, although
+     `check-image` passes. An app refuses them after the check.
+   - `generatedAt`: when the snapshot was made.
+
+   To make a USB stick, an app lists an untested target like any other, with
+   the label "Not tested" and its `testNote`. It repeats the label before it
+   erases the stick. There is no switch. `defaultTarget` is an untested
+   target only when the website's documents have no tested one. To move a
+   computer, an app is stricter: it hides untested systems until the person
+   asks for them. To install beside macOS, it never offers them. "Not
+   tested" is our word. "Preview" is a project's own word about its system.
+   An app does not use "Experimental" for either.
+
    A target whose snapshot entry carries a pinned prepared installer image
    also carries it, with all six fields:
 
@@ -122,7 +163,7 @@ Error kinds with extra fields:
    (`catalog/README.md`, "Display names"). The `id` is the code name in lower
    case; apps do not show it as a name.
 
-3. `build (--target ID | --request build-request.json | --image REF [SIGNER] | --bootables OWNER/ID) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]`
+3. `build (--target ID | --request build-request.json | --image REF [SIGNER] | --bootables OWNER/ID) --out PATH [--platform linux/amd64|linux/arm64] [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]`
    → builds the ISO with the tacklebox engine exactly as the browser does for
    that catalog target (BuildRequest v1 constructed the same way as
    `buildRequestFromForm` in `app/public/app.js`: pinned resolvedInputs,
@@ -165,10 +206,13 @@ Error kinds with extra fields:
      change.
    - **Free space** (`storage` error, see above). The model is
      `helper/internal/engine/space.go` `Requirement`: the ISO is about
-     8 × the catalog's `compressedSize`. The work folder needs the ISO size
-     plus 1 GiB, and the ISO folder needs the ISO size plus 256 MiB. When
-     both are on the same disk, the sum applies: 16 × `compressedSize` plus
-     1.25 GiB. Downloads kept from an earlier try are already on the disk,
+     8 × the catalog's `compressedSize` for the first 2 GiB and 4 × the rest.
+     The work folder needs the ISO size plus 1 GiB, and the ISO folder needs
+     the ISO size plus 256 MiB. When both are on the same disk, the sum
+     applies. A stick of a custom image or a listing adds the installer,
+     3 GiB, once to each folder. When it starts the TunaOS live system,
+     `compressedSize` in the formula is that system and the image is the
+     addition. Downloads kept from an earlier try are already on the disk,
      so the helper subtracts them. The website shows the same number.
 
    `--image REF [SIGNER]` builds a custom image, one that is not in the
@@ -177,17 +221,41 @@ Error kinds with extra fields:
    event. Then it logs an `info` line that says that the image does not
    come from TunaOS, and names the repository.
 
-   Then the helper builds a `customImage` request for `linux/amd64`.
-   The request sets `resolvedInputs.platformManifestDigest` to the digest
-   that the helper checked, and `indexDigest` for an index. The engine
-   fetches that manifest by digest and does not read the tag again.
-   `--flatpaks default` adds no Flatpaks to a custom image. A custom image
-   has no live overlay and no qualification. The request's `registry` is
-   the registry of `REF`, `https://ghcr.io` or `https://quay.io`.
+   The stick starts the custom image's own desktop, with the TunaOS
+   installer added to it, and installs that same image with no network. The
+   installed computer gets its updates from `REF`. A TunaOS image is
+   refused with a `usage` error: pick its catalog target instead.
+
+   The request is a `customImage` request with an `installerKit`: `source`
+   (the catalog's standard GNOME image), `overlayDigest` and `baseDigest`
+   of its published live overlay, and `name` (what the installer shows).
+   The helper checks the signature of that base first, as for a catalog
+   target. `platformManifestDigest` and `indexDigest` are the digests that
+   the helper checked; the engine fetches that manifest by digest and does
+   not read the tag again. The engine takes only the installer's Flatpak
+   installation and polkit files from the overlay.
+
+   A system with no desktop has nothing to try from the stick. This is a
+   listing whose desktop is `none`, or an image in which the engine finds no
+   desktop or no flatpak, or that ships a Flatpak installation of its own.
+   Its stick starts the TunaOS live system with the TunaOS installer and
+   carries the image: a catalog request with a `payload` (`image`, `name`,
+   `platformManifestDigest`, `indexDigest`).
+   `--platform linux/arm64` builds an ARM stick (item 7). `--platform` goes
+   only with `--image` and `--bootables`. TunaOS publishes no installer for
+   ARM yet. Thus an ARM stick starts the system to try it, its request has
+   no `installerKit` and no `payload`, and it has an installer only if the
+   image has its own.
+   The `signature` event and the `bootables` event of a listing say with
+   `"installer":true` that the stick gets the installer, and with
+   `"installer":false` that it does not (an ARM stick). An app must call the
+   result an installer only when the field is true. A false or missing field
+   means that the app must not (#1000).
 
    `--bootables OWNER/ID` builds the image of a Bootables listing (item 8).
    The helper emits the `bootables` event, and then does the same steps as
-   for `--image`, with the image and the signer that the catalog names.
+   for `--image`, with the image and the signer that the catalog names. The
+   installer shows the listing's `displayName`.
    The helper builds the digest that the catalog names, not the digest
    that the tag names now. The request keeps the tag, so the installed
    system gets its updates from that tag.
@@ -243,7 +311,7 @@ Error kinds with extra fields:
    `Block.OpenDevice("w")` with polkit and passes it). Emits
    `{"event":"done","device":"...","bytes":N,"verified":true}`.
 
-7. `check-image (--image REF [SIGNER] | --bootables OWNER/ID)` → checks that `SIGNER` signed the
+7. `check-image (--image REF [SIGNER] | --bootables OWNER/ID) [--platform linux/amd64|linux/arm64]` → checks that `SIGNER` signed the
    image `REF`. `REF` is `ghcr.io/owner/name[:tag]` or
    `quay.io/owner/name[:tag]`; the tag defaults to `latest`. The helper
    reads no other registry. It downloads only manifests, signatures and the
@@ -263,6 +331,14 @@ Error kinds with extra fields:
    that `--signed-by OWNER/REPO` asks for. An image on `quay.io`, or with
    a longer path, has no default: the helper gives a `usage` error.
 
+   `--platform linux/amd64|linux/arm64` names the processor type of the
+   computer that the stick is for (tuna-os/escape-hatch#946). Without it
+   the helper uses `linux/amd64`. Any other value is a `usage` error. With
+   it, the helper checks the signature for that entry of an index. For an
+   image that is one manifest, the helper also reads the image
+   configuration and checks the processor type. An image without that
+   build is a `usage` error with `reason` `no-amd64` or `no-arm64`.
+
    A branch is one name of letters, digits, `.`, `_` and `-`, with no `/`.
    A path is names of the same letters, with `/` between them. `.` and
    `..` are not names.
@@ -272,8 +348,10 @@ Error kinds with extra fields:
    ```
    {"event":"signature","image":"ghcr.io/owner/name:latest","signedBy":"owner/name",
     "signedByUrl":"https://github.com/owner/name","branch":"main","method":"keyless",
-    "signedDigest":"sha256:...","platformDigest":"sha256:..."}
+    "signedDigest":"sha256:...","platformDigest":"sha256:...","installer":true}
    ```
+
+   `installer` is explained under `build --image` (item 3).
 
    A key signer adds the key fields, and `method` is `key`:
 
@@ -281,7 +359,7 @@ Error kinds with extra fields:
    {"event":"signature","image":"ghcr.io/ublue-os/bluefin:stable","signedBy":"ublue-os/bluefin",
     "signedByUrl":"https://github.com/ublue-os/bluefin","branch":"main","method":"key",
     "keyPath":"cosign.pub","keyUrl":"https://raw.githubusercontent.com/ublue-os/bluefin/refs/heads/main/cosign.pub",
-    "keySha256":"...","signedDigest":"sha256:...","platformDigest":"sha256:..."}
+    "keySha256":"...","signedDigest":"sha256:...","platformDigest":"sha256:...","installer":true}
    ```
 
    Show `signedBy` as the repository that signed the image. For a key,
@@ -291,7 +369,8 @@ Error kinds with extra fields:
    The check for each signer:
 
    - The helper reads the tag once. It checks the manifest that the tag
-     names: an index, or its `linux/amd64` entry when only that is signed.
+     names: an index, or its entry for the processor type (`linux/amd64`
+     without `--platform`) when only that is signed.
    - Keyless: the helper takes the Sigstore bundles that cosign stores as
      referrers of that digest (the referrers API, or the `sha256-<hex>`
      tag). A bundle passes only when it verifies against the Sigstore
@@ -401,7 +480,8 @@ Error kinds with extra fields:
    - `unknown`: the catalog has no such entry, or has it two times.
    - `hidden`: the entry has `hidden` true.
    - `check-failed`: the entry has no `check`, or `check.ok` is false.
-   - `no-amd64`: `architectures` does not have `amd64`.
+   - `no-amd64` or `no-arm64`: `architectures` does not have the processor
+     type of `--platform` (`amd64` without it, item 7).
    - `not-offered`: `escapeHatch.signer` is missing or is not a signer that
      the helper accepts, or `escapeHatch.imageRef` is not
      `IMAGE@sha256:DIGEST` for the entry's own `image`.
@@ -418,13 +498,20 @@ Error kinds with extra fields:
 
    ```
    {"event":"bootables","listing":"ublue-os/bazzite","name":"Bazzite","variant":"GNOME",
-    "displayName":"Bazzite GNOME","image":"ghcr.io/ublue-os/bazzite:stable","digest":"sha256:..."}
+    "displayName":"Bazzite GNOME","image":"ghcr.io/ublue-os/bazzite:stable","digest":"sha256:...",
+    "installer":true}
    ```
 
    `image` is the entry's `image` and `tag`. `digest` is the digest in
    `escapeHatch.imageRef`, which Bootables checked. The helper removes
    control characters from `name` and `variant`, and keeps at most 60
    characters. Show `displayName` as the name of the system.
+
+   When `image` is an image of the TunaOS catalog, `build --bootables` builds
+   it as `build --target` does (item 3). That gives the stick the TunaOS live
+   session and installer, and the digest is the one that the TunaOS catalog
+   pins, not `digest` above. An image that the TunaOS catalog knows but does
+   not offer is a `usage` error.
 
    Security notes:
 
@@ -441,6 +528,74 @@ Error kinds with extra fields:
      checks the image signature, and the key file must have the hash that
      the catalog names.
 
+   `listings` emits every listing that this item does not refuse without
+   `--platform`, project by project in the order of the site. With
+   `--all-platforms` it also emits the listings that have only an `arm64`
+   build. `architectures` names the builds that this item does not refuse:
+   `["amd64"]`, `["arm64"]` or `["amd64","arm64"]`. Pass the one for the
+   stick as `--platform` to `check-image` and `build`:
+
+   ```
+   {"event":"listings","listings":[{"listing":"ublue-os/bazzite","name":"Bazzite","variant":"",
+    "displayName":"Bazzite","summary":"...","variantNote":"...","desktop":"kde","desktopName":"KDE Plasma",
+    "base":"Fedora","family":"universal-blue","familyName":"Universal Blue","familySummary":"...",
+    "experimental":false,"recommended":true,"logo":"https://raw.githubusercontent.com/...",
+    "logoDark":"","color":"#8a2be2","architectures":["amd64","arm64"]}]}
+   ```
+
+   The catalog gets the same check, with the same errors. Servers and base
+   images have the desktop `none`. `logo` and `logoDark` (for a dark
+   background) are `""` unless they are https links to an `.svg` or `.png` on
+   `raw.githubusercontent.com`; an app still checks what it downloads. `color`
+   is `#rrggbb` or `""`. The list only shows what there is: when the user
+   picks a listing, run `check-image --bootables` before step 2.
+
+   `moves` emits the Move catalog (`../catalog/catalog.json`, built into
+   the helper) joined with the Bootables catalog. It takes no filter for an
+   app or a computer, so every app gets the same list. All three apps read
+   it: they take `displayName` (not for TunaOS systems), `logo`,
+   `logoDark`, `color` and `preview`. The Linux app applies them to the
+   systems of its own bundled catalog, by `id`. The Windows app applies an
+   item to a system that its engine offers only when `id`, `listing` and the
+   `windows-x86_64` `imageRef` all match. The macOS app does the same with the
+   entries of its bundled catalog and the `macos-arm64` `imageRef`. A name
+   does not change there during a review or an install.
+
+   ```
+   {"event":"moves","moves":[{"id":"bluefin","listing":"ublue-os/bluefin","noListing":"",
+    "name":"Bluefin Classic","desktopName":"GNOME","distinguisher":"","base":"Universal Blue (Fedora)",
+    "description":"...",
+    "platforms":{"windows-x86_64":{"imageRef":"...","status":"green","evidence":{"ref":"https://...","date":"2026-08-22"}},
+     "macos-arm64":{"imageRef":"...","verified":false},
+     "linux":{"imageRef":"...","proven":[{"host":"bootc","ref":"https://..."}]}},
+    "listed":{"displayName":"Bluefin","logo":"https://raw.githubusercontent.com/...","logoDark":"",
+     "color":"#3550ec","signer":"ublue-os/bluefin","architectures":["amd64","arm64"],"preview":false}}]}
+   ```
+
+   There is one item for each entry that is not `held`, in the order of the
+   catalog. The catalog gets the same check as for `listings`, with the same
+   errors.
+
+   - `id`, `listing`, `noListing`, `name`, `desktopName`, `distinguisher`,
+     `base` and `description` come from the Move catalog. A field that the
+     entry does not have is `""`.
+   - `platforms` has only the platforms of the entry, each with its
+     `imageRef` and its test result as recorded: `status` and `evidence`
+     (Windows), `verified` and `evidence` (macOS), and `proven` for each
+     kind of host (Linux). `evidence` and `proven` are absent when nothing
+     is recorded. The helper does not merge or rank results.
+   - `listed` comes from the Bootables catalog. It is `null` when the entry
+     has no listing, the catalog has no such listing, or has it two times. A
+     listing that this item refuses is still described. `displayName`,
+     `logo`, `logoDark` and `color` follow the rules of `listings`. `signer`
+     is written as for `--signed-by` (`OWNER/REPO[@BRANCH]`), or
+     `OWNER/REPO@BRANCH:PATH` for a key. It is `""` when the catalog names
+     no signer that the helper accepts. `architectures` are the processor
+     types. `preview` is the listing's `experimental`.
+
+   `listed` is for display only. It does not change which signer a build or
+   a move trusts.
+
 9. `systems` and `system --id ID [--out PATH]`: systems of the Bootables
    catalog that are not bootc images, such as Ubuntu Core Desktop and
    Vanilla OS. bootc cannot install them, so there is nothing to build. The
@@ -454,11 +609,13 @@ Error kinds with extra fields:
    ```
    {"event":"systems","systems":[{"id":"vanilla-os","name":"Vanilla OS","summary":"...",
     "desktop":"gnome","base":"Debian","experimental":false,"note":"","from":"github.com/Vanilla-OS/live-iso",
-    "file":"Vanilla-OS-3-stable-amd64.iso","bytes":1756446720}]}
+    "file":"Vanilla-OS-3-stable-amd64.iso","bytes":1756446720,
+    "logo":"https://raw.githubusercontent.com/...","logoDark":""}]}
    ```
 
    `from` is who serves the installer. `note` is what to tell the user
-   before they start from the stick, or `""`. `bytes` is about the size of
+   before they start from the stick, or `""`. `logo` and `logoDark` follow the
+  rules of item 8. `bytes` is about the size of
    the download; 0 means that the catalog does not say.
 
    `system --id ID` emits one of them as a `system` event with the same
@@ -507,7 +664,9 @@ tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64
   with that desktop and base selected when step 1 offers them. Any catalog
   target is accepted, including other editions and platforms than step 1
   shows; the app builds exactly the linked id, or fetches the linked cell
-  (see below).
+  (see below). Test results count here too (item 2): a `withheld` target is
+  refused with its `note`, also when the link names a `cell`. An `untested`
+  one is accepted and labelled "Not tested".
 - The link may name a cell: `...&cell=REF&digest=sha256:...`. `cell` names
   the prepared installer image to fetch instead of an ISO build. `digest`
   its manifest; the app refuses a staged file whose manifest differs. A
@@ -579,8 +738,8 @@ tunaos-media-writer://build?bootables=ublue-os%2Fbazzite
   signer.
 - The app runs `check-image --bootables OWNER/ID`. When the check passes,
   the app shows step 2, as for a `target` link. The app shows the
-  `displayName` of the `bootables` event. It says that the image does not
-  come from TunaOS. It names the repository that signed the image (the
+  `displayName` of the `bootables` event. On Linux and Windows it says that
+  the image does not come from TunaOS. It names the repository that signed the image (the
   `signedBy` of the `signature` event). The app never starts a build or a
   write. The user still picks the drive and confirms the erase.
 - The build is `build --bootables OWNER/ID`. The helper reads the catalog
@@ -597,7 +756,9 @@ tunaos-media-writer://build?bootables=ublue-os%2Fbazzite
   - a listing whose image signature does not pass;
   - any link during a build or a write;
   - on Windows, any `bootables` link when the organization sets
-    `AllowedImages` or the brand hides the custom image field;
+    `AllowedImages` or the brand names its own `catalog`;
+  - on Windows, any `bootables` link on an ARM PC, because the Windows app
+    does not yet pass `--platform` (tuna-os/escape-hatch#946);
   - on macOS, any `bootables` link when the organization sets
     `DisableWriteMedia`, as for a `target` link, or sets `AllowedImages`, as
     on Windows.
@@ -626,7 +787,8 @@ tunaos-media-writer://build?system=vanilla-os
   does not come from TunaOS, where the installer comes from, and the `note`.
   The user still picks the drive and confirms the erase.
 - An app whose choice of systems is limited by policy or by its brand refuses
-  this link, like a `bootables` link, and does not list these systems.
+  this link and does not list these systems. On Windows that is when the
+  organization sets `AllowedImages` or the brand hides the custom image field.
 
 | | Scheme registration | A link while the app runs |
 |---|---|---|
@@ -653,7 +815,9 @@ tunaos-media-writer://migrate?image=ohio
 
 - `image` is a migrate-catalog entry id (the `id` of a
   `catalog/catalog.json` entry, e.g. `ohio`, `bazzite`,
-  `yellowfin-gnome`) or a full OCI ref with a tag
+  `yellowfin-gnome`), the entry's Bootables `listing` (`OWNER/ID` in the
+  form `--bootables` takes, e.g. `ublue-os/bazzite`; the Linux and Windows
+  apps) or a full OCI ref with a tag
   (`ghcr.io/tuna-os/ohio:stable`), URL-encoded in the link. An entry id
   matches `[a-z0-9][a-z0-9._-]*`. An OCI ref has the shape `cell` takes
   above, with a tag and no `@sha256:`, at most 1024 characters, no `..`,
@@ -677,8 +841,8 @@ tunaos-media-writer://migrate?image=ohio
 - Refused, with a visible message and nothing selected:
   - anything that is not `tunaos-media-writer://migrate` with exactly
     one `image`;
-  - an entry id the migrate catalog does not offer, or an OCI ref that
-    names no offered system;
+  - an entry id or listing the migrate catalog does not offer, or an OCI
+    ref that names no offered system;
   - any `digest`, also a blank one, and any OCI ref with `@sha256:`;
   - more than one `switch`, or an unknown `switch` value (for a blank or
     bare parameter, see "Opening the app on a target");

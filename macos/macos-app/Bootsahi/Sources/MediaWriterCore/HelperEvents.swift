@@ -77,6 +77,16 @@ public struct Catalog: Codable, Equatable, Sendable {
     public var desktops: [Desktop]
     public var bases: [Base]
     public var targets: [Target]
+    /// When the test results of this catalog were read (ISO 8601).
+    public var generatedAt: String?
+    /// Targets that failed their test. Never offered.
+    public var withheld: [Withheld]?
+
+    public struct Withheld: Codable, Equatable, Hashable, Sendable {
+        public var id: String
+        /// The helper's sentence with the reason.
+        public var note: String
+    }
 
     public struct Desktop: Codable, Equatable, Hashable, Identifiable, Sendable {
         public var id: String
@@ -103,6 +113,15 @@ public struct Catalog: Codable, Equatable, Sendable {
         /// catalog carries one. The app fetches it with `medium` instead
         /// of building an ISO for the target. Absent when there is no pin.
         public var installer: InstallerPin?
+        /// "passed" or "untested"; absent when the catalog says nothing
+        /// about tests. A value this app does not know is not a pass.
+        public var tested: String?
+        /// The helper's sentence on what was tested, or why nothing was.
+        public var testNote: String?
+        /// What sets it apart from the standard image ("NVIDIA").
+        public var variant: String?
+
+        public var isUntested: Bool { tested != nil && tested != "passed" }
 
         public var isStandardGeneric: Bool {
             (edition ?? "standard") == "standard" && (hardware ?? "generic") == "generic"
@@ -165,12 +184,16 @@ public struct BootablesEvent: Codable, Equatable, Sendable {
     public var displayName: String
     public var image: String
     public var digest: String?
+    /// The helper puts an installer on the stick. A helper without the field
+    /// adds none.
+    public var installer: Bool?
 
-    public init(listing: String, displayName: String, image: String, digest: String? = nil) {
+    public init(listing: String, displayName: String, image: String, digest: String? = nil, installer: Bool? = nil) {
         self.listing = listing
         self.displayName = displayName
         self.image = image
         self.digest = digest
+        self.installer = installer
     }
 }
 
@@ -185,14 +208,23 @@ public struct OtherSystem: Codable, Equatable, Identifiable, Sendable {
     public var from: String
     public var file: String
     public var bytes: Int64
+    /// The project's own logo links, or "".
+    public var logo: String
+    public var logoDark: String
 
-    public init(id: String, name: String, note: String = "", from: String, file: String, bytes: Int64 = 0) {
+    /// Its name and logo, as a list draws them.
+    public var look: Listing { Listing(listing: id, name: name, logo: logo, logoDark: logoDark) }
+
+    public init(id: String, name: String, note: String = "", from: String, file: String, bytes: Int64 = 0,
+                logo: String = "", logoDark: String = "") {
         self.id = id
         self.name = name
         self.note = note
         self.from = from
         self.file = file
         self.bytes = bytes
+        self.logo = logo
+        self.logoDark = logoDark
     }
 }
 
@@ -221,6 +253,8 @@ public enum HelperEvent: Equatable, Sendable {
     case signature(SignatureEvent)
     case system(OtherSystem)
     case systems([OtherSystem])
+    case listings([Listing])
+    case moves([MoveListing])
     /// An event name this app does not know. Ignored, so newer helpers can add
     /// events without breaking older apps.
     case unknown(String)
@@ -236,6 +270,8 @@ extension HelperEvent {
     private struct Envelope: Decodable { var event: String }
     private struct DrivesPayload: Decodable { var drives: [Drive] }
     private struct SystemsPayload: Decodable { var systems: [OtherSystem] }
+    private struct ListingsPayload: Decodable { var listings: [Listing] }
+    private struct MovesPayload: Decodable { var moves: [MoveListing] }
 
     /// Parses one JSON Lines record (without its trailing newline).
     public static func parse(line: String) throws -> HelperEvent {
@@ -263,6 +299,8 @@ extension HelperEvent {
             case "signature": return .signature(try decoder.decode(SignatureEvent.self, from: data))
             case "system": return .system(try decoder.decode(OtherSystem.self, from: data))
             case "systems": return .systems(try decoder.decode(SystemsPayload.self, from: data).systems)
+            case "listings": return .listings(try decoder.decode(ListingsPayload.self, from: data).listings)
+            case "moves": return .moves(try decoder.decode(MovesPayload.self, from: data).moves)
             default: return .unknown(envelope.event)
             }
         } catch {

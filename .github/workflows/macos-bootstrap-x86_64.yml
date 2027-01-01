@@ -30,6 +30,11 @@ on:
         description: "Signed tunaOS x86_64 image to install"
         default: "ghcr.io/tuna-os/yellowfin:gnome"
         type: string
+      filesystem:
+        description: "Root filesystem of the fisherman install (the bootc install stays on ext4)"
+        type: choice
+        options: [ext4, btrfs]
+        default: ext4
 
 permissions:
   contents: read
@@ -44,17 +49,18 @@ defaults:
 
 jobs:
   build-and-boot:
-    runs-on: ubuntu-24.04
-    # p95 30.3 min (26 jobs, 2026-11-22..2026-12-22). Kept above 1.5x p95: with a
-    # slow Fedora mirror the build alone was not done after 46 min (run 50958855637), and
-    # the install wait after it is up to 60.
-    timeout-minutes: 120
+    runs-on: ubuntu-26.04
+    # p95 30.3 min (26 jobs, 2026-11-22..2026-12-22), with one install. Kept well
+    # above it: with a slow Fedora mirror the build alone was not done after
+    # 46 min (run 50958855637), and each of the two install waits after it is up
+    # to 60, plus 15 for the installed system.
+    timeout-minutes: 210
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version: "1.27"
           cache: false
@@ -80,6 +86,7 @@ jobs:
         run: shellcheck -S warning bootstrap-x86_64/dracut/95bootsahi/*.sh scripts/build-bootstrap-x86_64.sh scripts/test-bootstrap-x86_64-boot.sh
 
       - name: Build the Intel bootstrap
+        id: build
         run: ./scripts/build-bootstrap-x86_64.sh /mnt/bootsahi/tunaesp
 
       - uses: actions/upload-artifact@v7.0.2
@@ -92,6 +99,7 @@ jobs:
       - name: Boot it on an Intel-Mac-shaped disk and install
         env:
           IMAGE: ${{ inputs.image || 'ghcr.io/tuna-os/yellowfin:gnome' }}
+          FILESYSTEM: ${{ inputs.filesystem || 'ext4' }}
         run: |
           sudo -E env "PATH=$PATH" ./scripts/test-bootstrap-x86_64-boot.sh \
             /mnt/bootsahi/tunaesp /mnt/bootsahi/boot
@@ -106,5 +114,33 @@ jobs:
             /mnt/bootsahi/boot/install.log
             /mnt/bootsahi/boot/lsblk.txt
             /mnt/bootsahi/boot/screen-*.ppm
+          if-no-files-found: ignore
+          retention-days: 14
+
+      # The second install (bootsahi.backend=bootc, docs/adr/0001) reuses the
+      # built bootstrap. It runs even when the fisherman install failed.
+      - name: Free the first test disk
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: sudo rm -f /mnt/bootsahi/boot/mac-disk.img
+
+      - name: Boot it again and install with the bootc backend
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          IMAGE: ${{ inputs.image || 'ghcr.io/tuna-os/yellowfin:gnome' }}
+          BOOTSAHI_INSTALL_BACKEND: bootc
+        run: |
+          sudo -E env "PATH=$PATH" ./scripts/test-bootstrap-x86_64-boot.sh \
+            /mnt/bootsahi/tunaesp /mnt/bootsahi/boot-bootc
+
+      - name: Keep the serial log of the bootc install
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: bootsahi-bootstrap-x86_64-serial-bootc
+          path: |
+            /mnt/bootsahi/boot-bootc/serial.log
+            /mnt/bootsahi/boot-bootc/install.log
+            /mnt/bootsahi/boot-bootc/lsblk.txt
+            /mnt/bootsahi/boot-bootc/screen-*.ppm
           if-no-files-found: ignore
           retention-days: 14
