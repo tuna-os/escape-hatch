@@ -69,6 +69,15 @@ IMAGE_NOT_ALLOWED = _("Your organization does not allow this image.")
 NO_ALLOWED_IMAGES = _("Your organization allows none of these systems")
 MIGRATE_DEFAULT_GROUP = _("Suggested by Your Organization")
 
+# "Try first" in a window: why this computer cannot do it (kvm.Problem)
+TRY_VM_PROBLEMS = {
+    "missing": _("This computer cannot run the new system in a window. Virtualization is turned off "
+                 "in its firmware settings, or the processor does not have it."),
+    "denied": _("Your account is not allowed to run the new system in a window. "
+                "An administrator can give it access to virtualization."),
+    "broken": _("Virtualization on this computer does not work, so the new system cannot run in a window."),
+}
+
 # Step 1: choose
 CATALOG_LOADING = _("Loading the list of systems…")
 CHOOSE_TITLE = _("Choose your desktop")

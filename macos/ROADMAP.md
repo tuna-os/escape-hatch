@@ -142,6 +142,12 @@ The code is in [`macos-app/MacMove`](macos-app/MacMove), and the
       (`BOOTSAHI_MOVE_PROFILE`). The category list, the space slider and
       the Apple steps with pictures are not done.
 
+## Later: "Try first" in a window
+
+[ADR 0004](docs/adr/0004-try-first-vm.md) proposes a Linux VM on macOS 13 or
+later ([#1160](https://github.com/tuna-os/escape-hatch/issues/1160)). Nothing
+of it is built. It does not change the Alpha gates above.
+
 ## Catalog currency contract
 
 A catalog entry is a recommendation to write a specific image to a user's disk,
