@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "image": "registry.example.org:5000/desktops/bonito@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "image": "ghcr.io/example-org/desktops:gnome",
   "signedBy": "example-org/desktops@main",
   "mode": "try",
   "interaction": "confirm-once",

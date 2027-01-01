@@ -30,6 +30,8 @@ const (
 	reasonConfigModeUnsupported   = "config-mode-unsupported"
 	reasonConfigModeUnavailable   = "config-mode-unavailable"
 	reasonConfigValueInvalid      = "config-value-invalid"
+	reasonConfigSignerRequired    = "config-signer-required"
+	reasonConfigCustomImage       = "config-custom-image-refused"
 )
 
 const maxBootstrapConfigBytes = 64 << 10
@@ -43,6 +45,31 @@ const (
 
 // The same expression is in the schema: a catalog id, a listing or a ref.
 var bootstrapImagePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*(:[0-9]+)?(/[a-z0-9._-]+)*(:[A-Za-z0-9._-]+|@sha256:[0-9a-f]{64})?$`)
+
+// The references that the helper's check-image reads (imagesig.ParseRef):
+// ghcr.io or quay.io, a lowercase OWNER/NAME path and a tag.
+var checkableImagePattern = regexp.MustCompile(`^(ghcr\.io|quay\.io)/[a-z0-9._-]+(/[a-z0-9._-]+)+(:[A-Za-z0-9._-]{1,128})?$`)
+
+// bootstrapImageGates applies to cfg the image rules that `install` applies
+// before it writes data. They are local: the signature itself is not checked.
+// It returns cfg with the signer that an install would require, or a reason.
+func bootstrapImageGates(cfg InstallConfig, sources imageSources, support SupportPolicy) (InstallConfig, *AssessReason) {
+	signed, err := withDefaultSigner(cfg, sources)
+	if err != nil {
+		return cfg, &AssessReason{Code: reasonConfigSignerRequired,
+			Message: fmt.Sprintf("%v. In a config file, signedBy names the repository.", err)}
+	}
+	refused := func(message string) (InstallConfig, *AssessReason) {
+		return signed, &AssessReason{Code: reasonConfigCustomImage, Message: message}
+	}
+	if err := customImageGate(signed, support); err != nil {
+		return refused(err.Error())
+	}
+	if signed.SignedBy != "" && !checkableImagePattern.MatchString(signed.ImageRef) {
+		return refused(fmt.Sprintf("%s cannot be checked: a signed image is on ghcr.io or quay.io, as HOST/owner/name:tag", signed.ImageRef))
+	}
+	return signed, nil
+}
 
 // BootstrapConfig is a version 1 file. It has no field for a secret.
 type BootstrapConfig struct {
@@ -83,7 +110,7 @@ func parseBootstrapConfig(data []byte) (BootstrapConfig, string, error) {
 	// Windows Notepad can add a byte order mark.
 	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
 	var doc map[string]any
-	if !json.Valid(data) || json.Unmarshal(data, &doc) != nil {
+	if !json.Valid(data) || json.Unmarshal(data, &doc) != nil || doc == nil {
 		return fail(reasonConfigNotJSON, "the file is not one JSON object")
 	}
 	// First, because a newer file can have keys that this version lacks.
@@ -113,15 +140,26 @@ func parseBootstrapConfig(data []byte) (BootstrapConfig, string, error) {
 			if !slices.Contains(object.known, key) {
 				return fail(reasonConfigUnknownKey, "unknown key %s%s", object.prefix, key)
 			}
+			// A template that renders no value must not select a default.
+			if object.values[key] == nil {
+				return fail(reasonConfigValueInvalid, "%s%s is null: give a value or remove the key", object.prefix, key)
+			}
 		}
 	}
-	if err := json.Unmarshal(data, &c); err != nil {
+	// The schema takes 64.0 as an integer. A second encoding writes it as 64.
+	normal, err := json.Marshal(doc)
+	if err == nil {
+		err = json.Unmarshal(normal, &c)
+	}
+	if err != nil {
 		return fail(reasonConfigValueInvalid, "a value has the wrong type: %v", err)
 	}
-	if c.Interaction == "" {
+	// A default applies only to an absent key, never to an empty value.
+	has := func(key string) bool { _, ok := doc[key]; return ok }
+	if !has("interaction") {
 		c.Interaction = "confirm-each"
 	}
-	if c.Backup == "" {
+	if !has("backup") {
 		c.Backup = "recommended"
 	}
 	switch {
@@ -137,9 +175,9 @@ func parseBootstrapConfig(data []byte) (BootstrapConfig, string, error) {
 		return fail(reasonConfigValueInvalid, "account.username must be %s", linuxUsernameRule)
 	case sanitizeHostname(c.Account.Hostname) != c.Account.Hostname:
 		return fail(reasonConfigValueInvalid, "account.hostname must be a Linux host name: lowercase letters, digits and -")
-	case c.DiskSizeGB != 0 && (c.DiskSizeGB < policyMinDiskSizeGB || c.DiskSizeGB > policyMaxDiskSizeGB):
+	case has("diskSizeGB") && (c.DiskSizeGB < policyMinDiskSizeGB || c.DiskSizeGB > policyMaxDiskSizeGB):
 		return fail(reasonConfigValueInvalid, "diskSizeGB must be %d to %d", policyMinDiskSizeGB, policyMaxDiskSizeGB)
-	case c.SignedBy != "" && !signerPattern.MatchString(c.SignedBy) && !branchedSignerPattern.MatchString(c.SignedBy):
+	case has("signedBy") && !validSigner(c.SignedBy):
 		return fail(reasonConfigValueInvalid, "signedBy must be owner/name or owner/name@branch")
 	}
 	return c, "", nil

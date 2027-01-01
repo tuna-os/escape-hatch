@@ -14,7 +14,7 @@
     "signedBy": {
       "description": "The GitHub repository that must have signed the image.",
       "type": "string",
-      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}(@[A-Za-z0-9_][A-Za-z0-9._-]{0,99})?$"
+      "pattern": "^(?![^/]*--)(?!.*\\.\\.)(?![^/]*/\\.(@|$))(?!.*@.*(\\.|\\.lock)$)[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}(@[A-Za-z0-9_][A-Za-z0-9._-]{0,99})?$"
     },
     "mode": {"enum": ["try", "switch-keep", "switch-replace"]},
     "interaction": {"enum": ["confirm-each", "confirm-once", "unattended"], "default": "confirm-each"},
@@ -30,7 +30,7 @@
           "pattern": "^[a-z_][a-z0-9_-]{0,31}$",
           "not": {"enum": ["root", "nobody", "daemon", "bin", "sys"]}
         },
-        "hostname": {"type": "string", "pattern": "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)?$"}
+        "hostname": {"type": "string", "maxLength": 63, "pattern": "^([a-z0-9]+(-[a-z0-9]+)*)?$"}
       }
     }
   }

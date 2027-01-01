@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "image": "ghcr.io/tuna-os/bonito:gnome",
-  "mode": "try",
+  "mode": "switch-keep",
   "account": {"username": "alice"}
 }

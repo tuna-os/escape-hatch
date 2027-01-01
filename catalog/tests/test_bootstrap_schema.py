@@ -4,7 +4,6 @@ windows/app/bootstrap_config_test.go reads the same examples with the engine's
 parser.
 """
 
-import copy
 import json
 from pathlib import Path
 
@@ -28,15 +27,24 @@ def test_example_is_valid_and_never_requires_a_backup(path):
     assert example.get("backup", "recommended") == "recommended"
 
 
+# The engine's parser must refuse the same files.
+INVALID = json.loads((ROOT / "tests" / "fixtures" / "bootstrap-invalid.json").read_text())
+
+
+@pytest.mark.parametrize("case", INVALID, ids=lambda c: c["name"])
+def test_schema_refuses(case):
+    assert not VALIDATOR.is_valid(case["config"])
+
+
 @pytest.mark.parametrize("change", [
-    {"schemaVersion": 2},
-    {"wipe": True},
-    {"password": "secret"},
-    {"account": {"username": "alice", "password": "secret"}},
-    {"mode": "wipe"},
-    {"image": "not an image"},
+    {"schemaVersion": 1.0, "diskSizeGB": 64.0},
+    {"account": {"username": "alice", "hostname": ""}},
+    {"account": {"username": "alice", "hostname": "a-b-1"}},
+    {"signedBy": "o/n.lock"},
+    {"signedBy": "my-org/repo.name@release"},
+    {"signedBy": "o-/name@v1.0"},
 ])
-def test_schema_refuses(change):
-    config = copy.deepcopy(json.loads(EXAMPLES[0].read_text()))
+def test_schema_accepts(change):
+    config = json.loads(EXAMPLES[0].read_text())
     config.update(change)
-    assert not VALIDATOR.is_valid(config)
+    VALIDATOR.validate(config)

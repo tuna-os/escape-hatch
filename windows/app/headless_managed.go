@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -102,12 +103,14 @@ type ManagedInstallResult struct {
 // managedDeps are the observations and actions both commands use. Tests
 // replace them; production reads this computer.
 type managedDeps struct {
-	policy       func() (ManagedPolicy, error)
-	catalog      func() ([]Image, error)
-	support      func() SupportPolicy
-	systemInfo   func() SystemInfo
-	account      func() (string, error)
-	checkSpace   func(context.Context, InstallConfig) error
+	policy     func() (ManagedPolicy, error)
+	catalog    func() ([]Image, error)
+	support    func() SupportPolicy
+	systemInfo func() SystemInfo
+	account    func() (string, error)
+	checkSpace func(context.Context, InstallConfig) error
+	// bundle is the offline image bundle on this computer; nil means none.
+	bundle       func() *BundleInfo
 	stdin        io.Reader
 	passwordFile func(string) (string, error)
 	run          func(context.Context, InstallConfig, func(ProgressEvent)) error
@@ -122,6 +125,7 @@ var headlessManagedDeps = func() managedDeps {
 		systemInfo:   headlessSystemInfo,
 		account:      installerAccountCheck,
 		checkSpace:   checkInstallSpace,
+		bundle:       readBundleInfo,
 		stdin:        os.Stdin,
 		passwordFile: readProtectedPasswordFile,
 		run: func(ctx context.Context, cfg InstallConfig, emit func(ProgressEvent)) error {
@@ -189,13 +193,17 @@ func runAssess(args []string, d managedDeps, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		return 2
 	}
-	if *configPath != "" && *image != "" {
+	// A flag that is set to "" is still set: a script with an empty variable
+	// must not pass without a check of its file.
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if set["config"] && set["image"] {
 		fmt.Fprintln(stderr, "assess: -config names the image; remove -image")
 		return 2
 	}
 	var report AssessReport
 	var code int
-	if *configPath != "" {
+	if set["config"] {
 		report, code = assessBootstrap(context.Background(), d, *configPath)
 	} else {
 		report, code = assess(context.Background(), d, *image, nil)
@@ -210,6 +218,9 @@ func runAssess(args []string, d managedDeps, stdout, stderr io.Writer) int {
 		if p := report.Plan; p != nil {
 			fmt.Fprintf(stdout, "Plan (nothing was changed): mode %s, image %s, %d GB, user %s on %s, backup %s, %s.\n",
 				p.Mode, p.ImageRef, p.DiskSizeGB, p.Username, p.Hostname, p.Backup, p.Interaction)
+			if p.SignedBy != "" {
+				fmt.Fprintf(stdout, "Required signer: %s. The image signature was not checked.\n", p.SignedBy)
+			}
 			fmt.Fprintln(stdout, "The file is not signed. This release cannot install from it.")
 		}
 	}
@@ -301,8 +312,15 @@ func assess(ctx context.Context, d managedDeps, imageFlag string, config *Bootst
 			hostname = suggestHostname("")
 		}
 		report.Plan = &ConfigPlan{Mode: config.Mode, Interaction: config.Interaction, Backup: config.Backup,
-			ImageRef: cfg.ImageRef, SignedBy: config.SignedBy, DiskSizeGB: cfg.DiskSizeGB,
+			ImageRef: cfg.ImageRef, DiskSizeGB: cfg.DiskSizeGB,
 			Username: config.Account.Username, Hostname: hostname}
+		cfg.SignedBy = config.SignedBy
+		signed, refusal := bootstrapImageGates(cfg,
+			imageSources{catalog: d.catalog, bundle: d.bundle, managed: d.policy}, d.support())
+		report.Plan.SignedBy = signed.SignedBy
+		if refusal != nil {
+			machine = append(machine, *refusal)
+		}
 		if config.Mode == modeSwitchReplace {
 			machine = append(machine, AssessReason{Code: reasonConfigModeUnavailable,
 				Message: "This release cannot replace Windows from a config file."})
