@@ -32,6 +32,8 @@ sys.path.append(os.path.dirname(HERE))
 os.environ.setdefault("GSK_RENDERER", "cairo")
 # The app keeps "a move did not finish" here; an earlier walk must not count.
 os.environ["XDG_STATE_HOME"] = tempfile.mkdtemp(prefix="mw-smoke-state-")
+# No stored answer about step counts, so the app asks.
+os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp(prefix="mw-smoke-config-")
 os.environ["FAKE_HELPER_DELAY"] = "0.1"
 os.environ["FAKE_HELPER_ISO_BYTES"] = str(8 * 1024 * 1024)
 os.environ["FAKE_HELPER_DIR"] = tempfile.mkdtemp(prefix="mw-smoke-drives-")
@@ -48,7 +50,7 @@ for _name in ("BOOTC", "BOOTED", "PKEXEC", "SCAN", "REBASE", "REBOOT", "DELAY", 
     os.environ.pop(f"FAKE_HOST_{_name}", None)
 
 import tunaos_media_writer  # noqa: E402
-from tunaos_media_writer import logos, strings  # noqa: E402
+from tunaos_media_writer import funnel, logos, strings  # noqa: E402
 from tunaos_media_writer.app import Application  # noqa: E402
 from tunaos_media_writer.flow import Part, Stage, Step  # noqa: E402
 from tunaos_media_writer.host import Host  # noqa: E402
@@ -70,6 +72,17 @@ def load_policy() -> Policy:
     the window without it."""
     _policy_gate.wait(TIMEOUT)
     return Policy()
+
+
+class FakeCounts(funnel.Funnel):
+    """The real choice and rules; the names stay here, never on the network."""
+
+    def __init__(self):
+        super().__init__(os.path.join(os.environ["XDG_CONFIG_HOME"], "funnel"), "http://invalid.invalid/count")
+        self.names = []
+
+    def _request(self, name):
+        self.names.append(name)
 
 
 def launch_again(*args: str) -> subprocess.Popen:
@@ -189,6 +202,14 @@ def scenario(app: Application, out: str):
     shown = []
     add_toast = win.toasts.add_toast
     win.toasts.add_toast = lambda toast: (toasts.append(toast.get_title()), shown.append(toast), add_toast(toast))
+
+    # The first start asks about step counts, and the default is no.
+    yield lambda: win.funnel_dialog is not None and win.funnel_dialog.get_mapped()
+    assert not app.counts.enabled and win.funnel_dialog.get_default_response() == "no"
+    shot("0-funnel-question")
+    win.funnel_dialog.close()
+    yield lambda: not win.funnel_dialog.get_mapped()
+    assert not app.counts.enabled and not app.counts.should_ask and not app.counts.names
 
     # Until the policy is here, neither choice of the start page takes a click.
     assert not flow.rules.loaded
@@ -555,7 +576,12 @@ def scenario(app: Application, out: str):
     os.environ["FAKE_HOST_BOOTC"] = "missing"
     win.modes.set(Mode.START)
     yield None
+    assert win.funnel_row.get_visible() and not win.funnel_row.get_active()
     shot("7-start")
+    win.funnel_row.set_active(True)
+    assert app.counts.enabled
+    win.funnel_row.set_active(False)
+    assert not app.counts.enabled
     win.mode_rows[Mode.MIGRATE].emit("activated")
     yield lambda: migrate.flow.step is MigrateStep.UNAVAILABLE
     assert migrate.flow.unavailable_message == strings.MIGRATE_NOT_BOOTC
@@ -907,7 +933,7 @@ def main() -> int:
     os.makedirs(out, exist_ok=True)
     print(f"testing {tunaos_media_writer.__file__}", flush=True)
 
-    app = Application(load_policy=load_policy)
+    app = Application(load_policy=load_policy, counts=FakeCounts())
     state = {"steps": None, "wait": None, "since": 0.0, "deadline": 0.0, "failed": None}
 
     def tick() -> bool:
@@ -946,7 +972,7 @@ def main() -> int:
     status = app.run([sys.argv[0], "--fake-helper", helper, "--target", LAUNCH_TARGET])
     if state["failed"] is not None:
         return 1
-    expected = {"0-link-destination", "1-choose", "1-choose-end", "1-list-filtered", "1-system", "1-system-end", "1-system-arm", "1-cards", "1-cards-untested",
+    expected = {"0-funnel-question", "0-link-destination", "1-choose", "1-choose-end", "1-list-filtered", "1-system", "1-system-end", "1-system-arm", "1-cards", "1-cards-untested",
                 "6-bootables-page",
                 "2-destination-untested", "2-confirm-erase-untested", "2-destination", "2-confirm-erase", "3-progress-downloading",
                 "3-progress-building", "3-quit-confirm", "3-progress-writing",
