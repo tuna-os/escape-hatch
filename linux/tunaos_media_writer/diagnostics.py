@@ -82,6 +82,10 @@ _RULES = (
     _rule(rf"({_ACCOUNT_FILES})(?!<redacted>)[^\r\n]+", r"\1"),
     # The helper's drive id is path|size|serial.
     _rule(r"""(\|\d+\|)(?:'"'"'|'(?=\w)|[^\r\n"'])+""", r"\1"),
+    # The helper's device-changed cause prints both drives' serials as
+    # "identity %q != %q" (helper/internal/drives/drives.go:111). The rest of
+    # the line goes: %q escapes quotes.
+    _rule(r"""(\bidentity )(?=\\*")[^\r\n]+""", r"\1"),
     _rule(r"""(/dev/disk/by-[\w-]+/)[^\s"',]+""", r"\1"),
     # Names of files and volumes can hold quotes and colons, so the rest of
     # the line goes. Mounted volumes: the user name and the volume label.

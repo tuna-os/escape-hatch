@@ -113,6 +113,9 @@ PLANTED = [
     ("auth token:s3cr3t", "s3cr3t"),
     ('token=Get "s3cr3t"', "s3cr3t"),
     ('{"token": "s3cr3t"}', "s3cr3t"),
+    # The drive that replaced the chosen one.
+    ('error: The USB drive changed. Choose it again.: identity "NEW5300012345" != "OLDSER99"', "NEW5300012345"),
+    (r'identity "NEW\"QUOTE777" != "OLD\"QUOTE888"', "QUOTE777"),
 ]
 
 
