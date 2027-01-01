@@ -1,4 +1,5 @@
 import Foundation
+import MacMoveCore
 import MediaWriterCore
 
 /// Which half of Escape Hatch is on screen: the start page (the mode
@@ -10,6 +11,13 @@ import MediaWriterCore
 /// the Mac install.
 @MainActor
 final class AppModeModel: ObservableObject {
+    struct ListPlace: Equatable {
+        var search = ""
+        var desktop = ""
+        /// The system they opened last; the list scrolls back to it.
+        var opened: String?
+    }
+
     enum Screen: Equatable {
         /// The start page.
         case chooser
@@ -37,6 +45,9 @@ final class AppModeModel: ObservableObject {
     /// A link the app refused before it reached the writer. Shown as an
     /// alert on any screen; the writer shows its own refusals.
     @Published var linkRefusal: String?
+    /// Where the person is in the list of systems, kept while they look at one
+    /// and come back. Leaving the USB writer forgets it.
+    @Published var listPlace = ListPlace()
     /// The writer's file picker is open (File menu).
     @Published var openingRequest = false
     /// The organization's managed preferences, read once at launch.
@@ -46,11 +57,18 @@ final class AppModeModel: ObservableObject {
     /// it, every install ends in a failure after the whole form, so the app
     /// says so on the check page instead.
     let hasInstallBackend: Bool
+    /// What the probes read on this Mac (`checkThisMac`). nil until they end.
+    @Published private(set) var macProfile: MacProfile?
+    private let collectProfile: @Sendable () -> MacProfile
 
     /// A start screen the policy turns off falls back to the chooser; with
     /// both modes off, the app shows only the turned-off screen.
     init(screen: Screen = .chooser, policy: ManagedPolicy = ManagedPolicy(),
-         hasInstallBackend: Bool = true) {
+         hasInstallBackend: Bool = true,
+         macProfile: MacProfile? = nil,
+         collectProfile: @escaping @Sendable () -> MacProfile = { MacProfileCollector.live().collect() }) {
+        self.macProfile = macProfile
+        self.collectProfile = collectProfile
         self.policy = policy
         self.hasInstallBackend = hasInstallBackend
         switch screen {
@@ -89,12 +107,45 @@ final class AppModeModel: ObservableObject {
         screen = .chooser
     }
 
+    /// Reads this Mac once. The probes run commands, so off the main thread.
+    func checkThisMac() async {
+        guard macProfile == nil else { return }
+        let collect = collectProfile
+        macProfile = await Task.detached(priority: .userInitiated) { collect() }.value
+    }
+
+    /// What the check page says: whether and how Linux will work on this
+    /// Mac with this copy of the app and its policy. nil while the check runs.
+    func compatibility(hardware: HardwareGate.Status) -> MacCompatibility? {
+        let installBlock: MacCompatibility.Reason?
+        switch installChoice(hardware: hardware) {
+        case .turnedOff: installBlock = .installTurnedOff
+        case .missingBackend: installBlock = .appCannotInstall
+        case .available, .unsupportedHardware: installBlock = nil
+        }
+        return macCheck(hardware: hardware, installBlock: installBlock,
+                        canWrite: writeChoice == .available)
+    }
+
+    /// `MacCompatibility` for this Mac; by default the Mac alone.
+    private func macCheck(hardware: HardwareGate.Status, installBlock: MacCompatibility.Reason? = nil,
+                          canWrite: Bool = true) -> MacCompatibility? {
+        var modelListed = false
+        if case .supported = hardware { modelListed = true }
+        return macProfile.map {
+            MacCompatibility.evaluate($0, modelListed: modelListed,
+                                      installBlock: installBlock, canWrite: canWrite)
+        }
+    }
+
     /// Enters the Mac install, only through the hardware gate: a listed Apple
-    /// Silicon model whose caution the user acknowledged. Returns whether the
-    /// install flow is now showing.
+    /// Silicon model whose caution the user acknowledged. The check of this
+    /// Mac must also be done and must not refuse an install beside macOS.
+    /// Returns whether the install flow is now showing.
     @discardableResult
     func chooseInstall(gate: HardwareGate.Status, acknowledged: Bool) -> Bool {
         guard screen == .installCheck, installChoice(hardware: gate) == .available,
+              let check = macCheck(hardware: gate), check.beside.verdict != .noGo,
               HardwareGate.canContinue(gate, acknowledged: acknowledged) else {
             return false
         }
@@ -120,6 +171,7 @@ final class AppModeModel: ObservableObject {
     /// is being chosen: those steps have their own Back.
     func leaveWrite(writer: FlowController) {
         guard screen == .write, writer.state.step == .choose else { return }
+        listPlace = ListPlace()
         screen = .chooser
     }
 
@@ -219,7 +271,9 @@ final class AppModeModel: ObservableObject {
             return
         }
         guard hasInstallBackend else {
-            linkRefusal = Self.missingBackendText
+            // Never offer a USB installer that the policy turns off.
+            linkRefusal = writeChoice == .available
+                ? Self.missingBackendText : MoveCopy.reason(.appCannotInstall)
             return
         }
         install.open(migrate: link)
@@ -227,8 +281,8 @@ final class AppModeModel: ObservableObject {
         screen = .installCheck
     }
 
-    /// Shown on the check page, and for a migrate link, when the app has no
-    /// installer backend.
+    /// Shown in the writer, and for a migrate link, when the app has no
+    /// installer backend and may write a USB installer.
     static let missingBackendText = String(localized: "This version of the app can't install a system on a Mac yet. Make a USB installer instead.")
 
     private func route(_ link: LaunchLink.Link, writer: FlowController, installStep: InstallFlowViewModel.Step) {

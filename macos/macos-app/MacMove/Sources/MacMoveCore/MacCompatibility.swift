@@ -20,6 +20,12 @@ public struct MacCompatibility: Equatable {
         case noIntelInstaller
         /// The app's list of supported models does not have this Mac.
         case modelNotListed
+        /// This copy of the app has no install backend.
+        case appCannotInstall
+        /// The organization's policy turns off the install.
+        case installTurnedOff
+        /// The organization's policy turns off writing a USB installer.
+        case writeTurnedOff
         case move(MoveRefusal)
     }
 
@@ -78,8 +84,13 @@ public struct MacCompatibility: Equatable {
     /// What to offer when there is no install beside macOS.
     public var alternatives: [Alternative]
 
-    /// - Parameter modelListed: the app's model list has this Mac.
-    public static func evaluate(_ profile: MacProfile, modelListed: Bool) -> MacCompatibility {
+    /// - Parameters:
+    ///   - modelListed: the app's model list has this Mac.
+    ///   - installBlock: why the app itself cannot install beside macOS,
+    ///     whatever the Mac is.
+    ///   - canWrite: the app may write a USB installer.
+    public static func evaluate(_ profile: MacProfile, modelListed: Bool,
+                                installBlock: Reason? = nil, canWrite: Bool = true) -> MacCompatibility {
         let move = MoveEligibility.evaluate(profile, driveMode: false)
         let generation = move.macClass.generation
 
@@ -92,6 +103,7 @@ public struct MacCompatibility: Equatable {
             .filter { [.virtualMac, .virtualUnknown, .generationUnknown].contains($0) }
             .map(Reason.move)
         if generation == .appleSilicon { usbReasons.append(.noUSBBoot) }
+        if !canWrite { usbReasons.append(.writeTurnedOff) }
         let security: [Step] = generation == .intelT2 ? [.startupSecurityNone, .allowExternalBoot] : []
         let usb = usbReasons.isEmpty
             ? Route(.notTested, steps: fileVault + security + [.optionKeyBoot])
@@ -104,6 +116,7 @@ public struct MacCompatibility: Equatable {
             // Said next to every other refusal: fixing that one is no help here.
             besideReasons.append(.modelNotListed)
         }
+        if let installBlock { besideReasons.insert(installBlock, at: 0) }
         let beside = besideReasons.isEmpty
             ? Route(.go, steps: fileVault + [.recoveryApproval])
             : Route(.noGo, reasons: besideReasons)
@@ -126,7 +139,8 @@ public struct MacCompatibility: Equatable {
         if beside.verdict == .noGo {
             if besideReasons == [.move(.macOSTooOld)] { alternatives.append(.updateMacOS) }
             if usb.verdict != .noGo { alternatives.append(.usbStickOnThisMac) }
-            alternatives += [.writeForAnotherComputer, .keepMacOS]
+            if canWrite { alternatives.append(.writeForAnotherComputer) }
+            alternatives.append(.keepMacOS)
         }
         return MacCompatibility(usb: usb, beside: beside, hardware: hardware, alternatives: alternatives)
     }

@@ -131,7 +131,8 @@ password prompt); `--catalog-base-url URL` is passed to `helper catalog`.
   check of this Mac, install, write), the install choice's gate, and link routing.
 - `Views/` — one view per install step (catalog, options, disk-slider/
   progress, recoveryOS walkthrough), `ModeChooserView`
-  (start page and check), and
+  (start page and check; the check page shows `MacCompatibility` through
+  `MoveCompatibilityView`, and no real Mac has proven its results), and
   `WriteFlowView.swift` (the writer's four steps).
 - `Models/AppResources.swift` — finds `catalog.json` and
   `supported-models.json` in `Contents/Resources` in the .app, and in
