@@ -16,6 +16,9 @@ The app runs the real command lines (flatpak-spawn --host pkexec
                        unknown (default) | package (a Fedora/Ubuntu/Arch host)
     FAKE_HOST_READY    the package host readiness: ready (default) | refused
     FAKE_HOST_SCAN     yes (default) | no | fail
+    FAKE_HOST_PREFLIGHT  what `bootc-rebase preflight --json` answers: ready
+                       (default) | warning | refused | failed (exits 1) |
+                       garbage (prints no report)
     FAKE_HOST_CHANGES  what the move changes: any of base,desktop,hardware
     FAKE_HOST_REBASE   ok (default) | fail | unsigned
     FAKE_HOST_REBOOT   exit status of systemctl reboot (default 0)
@@ -152,6 +155,8 @@ def bootc_rebase(args):
             return 1
         _say(sys.stdout, "Successfully set UEFI BootOrder to: 0001,0000")
         return 0
+    if args == ["preflight", "--json"]:
+        return _preflight()
     if args[:2] == ["scan", "--json"] and len(args) == 3:
         return _scan(args[2])
     package = os.environ.get("FAKE_HOST_SOURCE", "unknown") == "package"
@@ -168,6 +173,27 @@ def bootc_rebase(args):
     if args[:2] == ["rebase", "--target-image"] and len(args) >= 3:
         return _bootc_rebase(args[2], args[3:])
     return 2
+
+
+def _preflight():
+    """`preflight --json`: the HostReport of an ostree host."""
+    mode = os.environ.get("FAKE_HOST_PREFLIGHT", "ready")
+    if mode == "failed":
+        _say(sys.stderr, "Error: unrecognized subcommand 'preflight'")
+        return 1
+    if mode == "garbage":
+        _say(sys.stdout, "not a report")
+        return 0
+    report = {"host": "ostree", "distro": "Bluefin", "root_fs": "btrfs", "luks": False, "lvm": False,
+              "esp": "/boot/efi", "decision": mode, "refusals": [], "warnings": []}
+    if mode == "warning":
+        report.update(luks=None, lvm=None, esp="unknown",
+                      warnings=["whether /sysroot is on LUKS or LVM could not be read",
+                                "`ostree admin status` failed, so a pending update cannot be ruled out"])
+    if mode == "refused":
+        report.update(refusals=["staged deployment; complete or undeploy it first"])
+    _say(sys.stdout, json.dumps(report, indent=2))
+    return 0
 
 
 def _changes():
