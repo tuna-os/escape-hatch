@@ -527,6 +527,7 @@ gn_load_bootc_lib() {
 
 # Prints GRUB or SEALED for an image whose bootupd ships grub (the probe of
 # deploy.sh), and nothing for any other. $1 is the image's root.
+# shellcheck disable=SC2016  # expanded by the `sh -c` that runs it
 GN_BOOTC_PROBE='r=$1
 ls "$r"/usr/lib/bootupd/updates/EFI/*/grubx64.efi >/dev/null 2>&1 || {
     test -f "$r/usr/lib/bootupd/updates/EFI.json" &&
@@ -587,8 +588,12 @@ gn_bootc_preflight() {
 gn_bootc_install() {
     local mnt="${WOOTC_GN_TARGET_MNT:-/run/wootc-native-target}" probe
     gn_load_bootc_lib
+    # The sourced helpers read these.
+    # shellcheck disable=SC2034
     LOOP_DEV=$1 IMAGE=$2 SOURCE_IMAGE=$2 FILESYSTEM=$3
+    # shellcheck disable=SC2034
     COMPOSEFS=0 BOOTLOADER=grub2 GENERIC_IMAGE=0 LUKS_TYPE=none
+    # shellcheck disable=SC2034
     WOOTC_BOOTC_VARTMP=/var/fisherman-tmp/var-tmp
     # The tag may be newer than the running system: ask the image itself.
     probe=$(timeout 120 podman run --rm --network=none "$IMAGE" sh -c "$GN_BOOTC_PROBE" probe "") || probe=""
@@ -601,6 +606,7 @@ gn_bootc_install() {
         bootc_run_install "$mnt"
         fstrim "$mnt" || log "WARN: fstrim failed"
         umount -R "$mnt"
+        # shellcheck disable=SC2034  # read by bootc_unmount in the trap
         BOOTC_MOUNTED=0
     )
 }
@@ -609,7 +615,10 @@ gn_bootc_install() {
 # <hash> <flatpak count>: what fisherman writes into the new system.
 gn_bootc_configure() {
     local dep=$1 var=$2 settings=$4 etc=${WOOTC_GN_ETC:-/etc} json variant model keymap option
+    # The sourced helpers read these.
+    # shellcheck disable=SC2034
     local HOSTNAME=$3 VAULT_USER=$5 VAULT_FULL_NAME=$6 VAULT_PASSWORD_HASH=$7
+    # shellcheck disable=SC2034
     local COMPOSEFS=0 SETTINGS_JSON=$settings
     printf '%s\n' "$HOSTNAME" >"$dep/etc/hostname"
     bootc_create_user "$dep" "$var"
@@ -640,6 +649,16 @@ gn_bootc_configure() {
         cp -a "${WOOTC_GN_FLATPAK_DIR:-/var/lib/flatpak}/." "$var/lib/flatpak/" \
             || log "WARN: the Flatpak installation was not copied completely"
     fi
+}
+
+# The bootc path's EXIT trap while this system writes into the new disk. A
+# disk left mounted is refused as in use on the next attempt.
+GN_TARGET_MOUNT=""
+gn_release_target() {
+    [[ -n "$GN_TARGET_MOUNT" ]] || return 0
+    umount -R "$GN_TARGET_MOUNT" 2>/dev/null || umount -Rl "$GN_TARGET_MOUNT" 2>/dev/null ||
+        log "WARN: cannot unmount $GN_TARGET_MOUNT"
+    GN_TARGET_MOUNT=""
 }
 
 # gn_bootc_efi_entry <disk> <ESP partition> <ESP PARTUUID>: bootupd may have
@@ -1097,7 +1116,8 @@ graduate_to_disk_execute() {
     if [[ "$backend" == bootc ]]; then
         # A link such as /dev/disk/by-id/... must not pass for another disk.
         target=$(readlink -f "$target")
-        windows=$(readlink -f "$DISK")
+        windows=$(readlink -f "$DISK") \
+            || die "cannot tell which disk is Windows; nothing was downloaded or written"
     fi
     [[ "$target" != "$windows" ]] || die "refusing to install onto the Windows disk ($DISK)"
     img=$(bootc_local_imgref)
@@ -1123,7 +1143,9 @@ graduate_to_disk_execute() {
     guser=$(first_person_account)
     if [[ -n "$guser" ]]; then
         gfull=$(getent passwd "$guser" | cut -d: -f5)
-        ghash=$(awk -F: -v u="$guser" '$1 == u {print $2}' "${WOOTC_GN_SHADOW:-/etc/shadow}" 2>/dev/null)
+        # The bootc path goes on to its own message when the file cannot be read.
+        ghash=$(awk -F: -v u="$guser" '$1 == u {print $2}' "${WOOTC_GN_SHADOW:-/etc/shadow}" 2>/dev/null) \
+            || [[ "$backend" == bootc ]]
         [[ "$ghash" == \$* ]] || ghash=""
         if [[ "$backend" == bootc ]]; then
             [[ -n "$ghash" ]] || die "cannot read a password hash for $guser; nothing was downloaded or written"
@@ -1175,8 +1197,14 @@ graduate_to_disk_execute() {
     [[ -n "$newroot" ]] || die "native install produced no root partition on $target"
     log "Migrating /home to the native install on $newroot…"
     mkdir -p "$mnt"; mount "$newroot" "$mnt" || die "cannot mount $newroot"
+    if [[ "$backend" == bootc ]]; then
+        GN_TARGET_MOUNT=$mnt
+        trap gn_release_target EXIT
+    fi
     local dest="$mnt/home"
-    local dep; dep=$(ls -d "$mnt"/ostree/deploy/*/deploy/*.0 2>/dev/null | head -1)
+    # Without a deployment `ls` fails; the bootc path goes on to say so below.
+    local dep; dep=$(ls -d "$mnt"/ostree/deploy/*/deploy/*.0 2>/dev/null | head -1) \
+        || [[ "$backend" == bootc ]]
     [[ -n "$dep" ]] && dest="$(dirname "$(dirname "$dep")")/var/home"
     # The native deployment's /var: the stateroot's on ostree, the shared
     # state var on composefs-native.
@@ -1572,6 +1600,10 @@ UNIT
         fi
     fi
     sync; umount "$mnt" 2>/dev/null || true
+    if [[ "$backend" == bootc ]]; then
+        trap - EXIT
+        GN_TARGET_MOUNT=""
+    fi
 
     # fisherman already created a UEFI boot entry for the new disk. Schedule it
     # as the next-boot entry (BootNext) so the first reboot lands on the native

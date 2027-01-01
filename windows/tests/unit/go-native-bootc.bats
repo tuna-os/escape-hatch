@@ -48,7 +48,7 @@ EOF
         *" probe "*) echo "${IMAGE_PROBE-GRUB}" ;;
         *"install to-filesystem"*)
             [ -z "${BOOTC_FAILS:-}" ] || exit 1
-            "$BIN/deployment" ;;
+            [ -n "${NO_DEPLOYMENT:-}" ] || "$BIN/deployment" ;;
     esac'
     stub chroot 'root=$1; shift 3
         case "$1" in
@@ -206,6 +206,42 @@ refused() {
     grep -qxF "umount -R /var/fisherman-tmp" "$CALLS"
 }
 
+@test "bootc unmounts the new disk when a step after the install fails" {
+    stub chroot 'exit 9'
+    graduate
+    [ "$status" -ne 0 ]
+    [ "$(grep -cxF "mount /dev/fake3 $T/mnt" "$CALLS")" -eq 1 ]
+    grep -qxF "umount -R $T/mnt" "$CALLS"
+    absent '^efibootmgr -n'
+}
+
+@test "bootc says so, and unmounts, when the install left no deployment" {
+    export NO_DEPLOYMENT=1
+    graduate
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"no ostree deployment"* ]]
+    grep -qxF "umount -R $T/mnt" "$CALLS"
+}
+
+@test "deploy.sh installs the bootc helpers where the installed wootc-go-native finds them" {
+    local deploy="$REPO_ROOT/payload/deployer/deploy.sh"
+    export DEPLOY_ROOT="$T/installed"
+    mkdir -p "$T/migration"
+    cp "$GN" "$T/migration/wootc-go-native"
+    : >"$T/fisherman"
+    # deploy.sh's own install step: mig_opt, then the Phase 3 files.
+    {
+        sed -n '/^    mig_opt() {/,/^    }/p' "$deploy"
+        sed -n '/install .*\/usr\/bin\/fisherman /,/mig_opt 755 wootc-go-native-gui /p' "$deploy"
+    } | sed "s#/usr/lib/wootc/migration#$T/migration#g; s#/usr/bin/fisherman#$T/fisherman#g" >"$T/install.sh"
+    WOOTC_DEPLOY_BOOTC_FILE="$REPO_ROOT/payload/deployer/deploy-bootc.sh" \
+        bash -euo pipefail -c 'log() { :; }; source "$T/install.sh"'
+    run bash -c 'source "$DEPLOY_ROOT/var/usrlocal/bin/wootc-go-native"
+        gn_load_bootc_lib && declare -F bootc_partition'
+    echo "$output"
+    [ "$status" -eq 0 ]
+}
+
 @test "bootc refuses composefs before any pull or write" {
     echo 'composefs=abc rw' >"$T/cmdline"
     graduate
@@ -246,6 +282,17 @@ refused() {
     : >"$T/shadow"
     graduate
     refused "cannot read a password hash"
+}
+
+@test "bootc says why when there is no shadow file to read" {
+    rm "$T/shadow"
+    graduate
+    refused "cannot read a password hash"
+}
+
+@test "bootc refuses when it cannot tell which disk is Windows" {
+    run bash -c 'source "$GN"; gn_is_block() { true; }; DISK=; graduate_to_disk_execute /dev/fake'
+    refused "cannot tell which disk is Windows"
 }
 
 @test "bootc refuses a target that is not a block device" {
