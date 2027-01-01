@@ -114,3 +114,12 @@ The first gate-equivalent run to pass the full suite was probe
 [44911373316](https://github.com/tuna-os/wootc/actions/runs/44911373316)
 (`main` at `4e715a1c`, 2026-11-21): every Phase-2 and native-disk check above
 passed, with 0 failures.
+
+## Arrival check on the installed system
+
+`run-e2e.sh` runs `wootc-first-boot-check --json` as the user `wootc` while
+Phase 2 is up, and saves `first-boot-check.json`, `first-boot-check.stderr` and
+`first-boot-check-report.txt` in the run's artifacts. `tests/e2e/lib/first_boot_check_report.py`
+lists each check and any mismatch with what the harness knows. It is
+report-only: it never fails the run, and a missing command, a timeout or bad
+JSON is reported as "not run". Unproven until a VM run id is cited here.
