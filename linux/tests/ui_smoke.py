@@ -148,19 +148,35 @@ def assert_icons_exist() -> None:
     assert names and not [name for name in names if not theme.has_icon(name)], sorted(names)
 
 
-def real_host_remove(app: Application):
-    """The Remove of the real-host proof (bootc-migrate's app E2E, which a pull
-    request does not run) answers this dialog too: run it against the fake host."""
+def way_back_driver():
+    """The driver of the real-host proof (bootc-migrate's app E2E, which a pull
+    request does not run)."""
     path = os.path.join(HERE, "..", "..", "bootc-migrate", "tests", "app-way-back-driver.py")
     spec = importlib.util.spec_from_file_location("app_way_back_driver", path)
     driver = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(driver)
+    return driver
+
+
+def real_host_remove(app: Application):
+    """The Remove of the real-host proof answers this dialog too: run it
+    against the fake host."""
+    driver = way_back_driver()
     win = app.window
     add_toast = win.toasts.add_toast  # the driver wraps it
     win.migrate.remove_dialog = None
     result: dict = {}
     yield from driver.scenario(app, "remove", tempfile.mkdtemp(prefix="mw-smoke-driver-"), result)
     win.toasts.add_toast = add_toast
+    assert "ok" in result, result
+
+
+def real_host_move(app: Application):
+    """The move of the real-host proof answers every page up to the last one:
+    run it against the fake host."""
+    result: dict = {}
+    for step in way_back_driver().move(app, tempfile.mkdtemp(prefix="mw-smoke-driver-"), result):
+        yield step[0] if isinstance(step, tuple) else step  # the driver's longer time limits
     assert "ok" in result, result
 
 
@@ -836,6 +852,11 @@ def scenario(app: Application, out: str):
     del os.environ["FAKE_HOST_DELAY"]
     assert migrate.restart_later_button.get_visible()
     shot("7-migrate-done")
+
+    migrate.flow.step = MigrateStep.PROBING  # the fake run is over: a new host
+    migrate.controller.open_link("dakota", "keep")
+    migrate.flow.probed("ghcr.io/ublue-os/bluefin:stable", migrate.controller._load_offers())
+    yield from real_host_move(app)
 
     # A package host and a link to a system that only a USB stick can
     # install there: the page says why, and the button never starts a job.
