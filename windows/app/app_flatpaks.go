@@ -15,8 +15,9 @@ import (
 // app-flatpaks.json is the one table that maps a Windows program to its
 // Flathub counterpart (SPEC §4.3). The engine embeds it to offer those apps
 // on the install form; the deployer and payload/migration/wootc-detect-apps
-// read the same file. `match` entries are lowercase substrings of an
-// Uninstall-key DisplayName; the first app whose substring matches wins.
+// read the same file. `match` entries are lowercase words or phrases that an
+// Uninstall-key DisplayName holds as whole words; the first app that matches
+// wins.
 //
 //go:embed data/app-flatpaks.json
 var appFlatpaksJSON []byte
@@ -125,11 +126,32 @@ func detectAppsFromDisplayNames(table appFlatpakMap, displayNames []string) []De
 
 func matchesAny(lower string, matches []string) bool {
 	for _, match := range matches {
-		if strings.Contains(lower, match) {
+		if containsWord(lower, match) {
 			return true
 		}
 	}
 	return false
+}
+
+// containsWord reports whether word is in s with no ASCII letter or digit
+// directly before or after it, so "teams" is not in "teamspeak".
+func containsWord(s, word string) bool {
+	for start := 0; start+len(word) <= len(s); start++ {
+		at := strings.Index(s[start:], word)
+		if at < 0 {
+			return false
+		}
+		start += at
+		end := start + len(word)
+		if (start == 0 || !isASCIIAlnum(s[start-1])) && (end == len(s) || !isASCIIAlnum(s[end])) {
+			return true
+		}
+	}
+	return false
+}
+
+func isASCIIAlnum(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
 }
 
 // detectInstalledApps reads this computer's Uninstall keys and maps them.

@@ -161,6 +161,9 @@ jobs:
           - 'bootc-migrate/**'
           # tunaos_media_writer/data/catalog.json must stay equal to it (tests/test_migrate.py).
           - 'catalog/**'
+          # Its linux-keep column is copied into the app
+          # (tests/test_migrate.py, test_the_kept_statuses_are_those_of_the_contract).
+          - 'docs/data-contract.json'
           - 'brand/**'
           - '.github/workflows/linux.yml'
         macos-bootsahi-app-build:

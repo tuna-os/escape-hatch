@@ -37,6 +37,22 @@ from .rules import CATALOG_PATH, Rules
 
 CONFIRM_WORD = "migrate"
 
+# The "linux-keep" column of docs/data-contract.json (tests/test_migrate.py
+# fails when they differ). Its evidence covers one case only: see keep_proven.
+LINUX_KEEP = {
+    "files": "carried",
+    "account": "carried",
+    "password": "carried",
+    "wifi": "carried",
+    "wallpaper": "unproven",
+    "browser": "unproven",
+    "apps": "unproven",
+    "dotfiles": "carried",
+    "ssh": "unproven",
+}
+# PRETTY_NAME of Bluefin, "Bluefin (Version: …)". Not "Bluefin LTS".
+_BLUEFIN = re.compile(r"Bluefin( \(.*)?")
+
 
 class MigrateStep(enum.Enum):
     PROBING = "probing"
@@ -620,6 +636,49 @@ def reports_move_not_started(stdout: str, composefs: bool, package_host: bool) -
             or (package_host and route.endswith("via PackageInstall")))
 
 
+@dataclass(frozen=True)
+class RemovalPlan:
+    """What `bootc-rebase commit --plan-json` says Remove would do. refusal
+    set means it would do nothing."""
+
+    old_system: str | None
+    refusal: str | None
+    delete: tuple[tuple[str, int], ...]  # (path, bytes)
+    keep: tuple[tuple[str, str], ...]  # (path, reason)
+    firmware: tuple[str, ...]
+    total_bytes: int
+
+
+def parse_removal_plan(stdout: str) -> RemovalPlan | None:
+    """The plan object among the lines of the tool; None when there is none,
+    or a field is missing or has the wrong type."""
+
+    def typed(value: object, *types: type):
+        if type(value) not in types:  # exact: a bool is not a size
+            raise TypeError(value)
+        return value
+
+    for line in stdout.splitlines():
+        try:
+            data = json.loads(line)
+            typed(data, dict)
+        except (ValueError, TypeError):
+            continue  # a warning or another line
+        try:
+            return RemovalPlan(
+                old_system=typed(data["old_system"], str, type(None)),
+                refusal=typed(data["refusal"], str, type(None)),
+                delete=tuple((typed(t["path"], str), typed(t["bytes"], int))
+                             for t in typed(data["delete"], list)),
+                keep=tuple((typed(k["path"], str), typed(k["reason"], str))
+                           for k in typed(data["keep"], list)),
+                firmware=tuple(typed(f, str) for f in typed(data["firmware"], list)),
+                total_bytes=typed(data["total_bytes"], int))
+        except (KeyError, TypeError):
+            return None
+    return None
+
+
 def parse_way_back(stdout: str) -> WayBack | None:
     """`bootc-rebase status`: a package host that switched reports a
     `Rollback entry:`, and `Migrated from:` names the old system. After a
@@ -712,6 +771,8 @@ class MigrateFlow:
         self.error = ""  # the raw reason of a failure (failure_reason())
         self.failure: Failure | None = None
         self.way_back_to: WayBack | None = None  # the old system this computer can go back to
+        self.planning_removal = False
+        self.removal_plan: RemovalPlan | None = None  # what Remove may now delete
         self.going_back = False  # `bootc-rebase undo` is running
         self.removing = False  # `bootc-rebase commit` is running
         self.nvidia_gpus: tuple[int, ...] = ()  # PCI device ids, see nvidia_gpus()
@@ -862,6 +923,27 @@ class MigrateFlow:
         if self.plan is not None and self.plan.route == ("ostree", "composefs"):
             return strings.MIGRATE_SUMMARY_COMPOSEFS
         return strings.MIGRATE_SUMMARY
+
+    @property
+    def keep_proven(self) -> bool:
+        """This move is the one that the contract's evidence covers: Bluefin
+        to Dakota, starting from ostree, btrfs on LUKS."""
+        report = self.preflight
+        return (report is not None and self.selected is not None and self.selected.id == "dakota"
+                and report.host == "ostree" and _BLUEFIN.fullmatch(report.distro) is not None
+                and report.root_fs == "btrfs" and report.luks is True)
+
+    @property
+    def keep_statuses(self) -> dict[str, str]:
+        """The status of each class of data for this move."""
+        return dict(LINUX_KEEP) if self.keep_proven else dict.fromkeys(LINUX_KEEP, "unproven")
+
+    @property
+    def lost_programs(self) -> str:
+        """The programs of this computer that no move carries."""
+        if self.host_kind is HostKind.PACKAGE:
+            return strings.MIGRATE_KEEP_PACKAGES
+        return strings.MIGRATE_KEEP_LAYERED
 
     @property
     def route(self) -> Route:
@@ -1316,7 +1398,7 @@ class MigrateFlow:
         """`bootc-rebase undo --reboot` runs; the computer restarts when it
         succeeds."""
         self._require(MigrateStep.CHOOSE)
-        if self.way_back_to is None or self.removing:
+        if self.way_back_to is None or self.removing or self.planning_removal:
             raise InvalidTransition("there is no previous system to go back to")
         self.going_back = True
         self._begin_change()
@@ -1332,6 +1414,21 @@ class MigrateFlow:
             self._undo_change()
         self.going_back = False
         self.notify(message)
+
+    def removal_plan_started(self) -> None:
+        """`bootc-rebase commit --plan-json` runs; it changes nothing."""
+        self._require(MigrateStep.CHOOSE)
+        if self.way_back_to is None or not self.way_back_to.removable or self.busy or self.planning_removal:
+            raise InvalidTransition("there is no previous system to remove now")
+        self.planning_removal = True
+        self.removal_plan = None
+        self._changed()
+
+    def removal_planned(self, plan: RemovalPlan | None) -> None:
+        """Only a plan that the tool does not refuse allows the removal."""
+        self.planning_removal = False
+        self.removal_plan = plan if plan is not None and plan.refusal is None else None
+        self._changed()
 
     def remove_started(self) -> None:
         """`bootc-rebase commit --apply --yes` runs: the previous system is
