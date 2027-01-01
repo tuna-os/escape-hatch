@@ -75,9 +75,9 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      # For the result ledger. Without it a failed run gives no result.
+      # For the result ledger and booted-image.json. Without them a run gives
+      # no result.
       - uses: actions/download-artifact@v8.0.2
-        if: needs.e2e.result == 'failure'
         continue-on-error: true
         with:
           name: e2e-t2-golden-${{ github.run_attempt }}-${{ github.run_id }}
@@ -93,10 +93,12 @@ jobs:
         run: |
           set -euo pipefail
           after=$(skopeo inspect --no-tags --format '{{.Digest}}' "docker://$IMAGE")
+          # For an index, the guest reports the digest of its amd64 child.
+          skopeo inspect --raw "docker://${IMAGE%:*}@$DIGEST" > "$RUNNER_TEMP/manifest.json"
           # The step conclusions say whether the harness ran.
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json"
           python3 .github/scripts/t2_matrix.py record "$DIGEST" "$BEFORE" "$after" "$E2E_RESULT" "$FLAKE" \
-            "$RUNNER_TEMP/jobs.json" "$RUNNER_TEMP/evidence" > "$RUNNER_TEMP/t2-result.json"
+            "$RUNNER_TEMP/jobs.json" "$RUNNER_TEMP/evidence" "$RUNNER_TEMP/manifest.json" > "$RUNNER_TEMP/t2-result.json"
           cat "$RUNNER_TEMP/t2-result.json"
           if [ -s "$RUNNER_TEMP/t2-result.json" ]; then echo "written=true" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/upload-artifact@v7.0.2
