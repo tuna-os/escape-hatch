@@ -13,7 +13,7 @@ setup() {
     log() { echo "$*"; }
     err() { echo "$*"; }
     # shellcheck disable=SC1090
-    source <(sed -n '/^inject_deployer_ntfs3g()/,/^}/p;/^deployment_has_ntfs3()/,/^}/p;/^check_phase2_ntfs3g()/,/^}/p' "$DEPLOY")
+    source <(sed -n '/^inject_ntfs3g_closure()/,/^}/p;/^inject_deployer_ntfs3g()/,/^}/p;/^deployment_has_ntfs3()/,/^}/p;/^check_phase2_ntfs3g()/,/^}/p' "$DEPLOY")
 }
 
 @test "a symlinked library and binary arrive as files, not dangling links" {
@@ -106,5 +106,24 @@ deployed_ntfs3g() {
     [[ "$output" == *"[FAIL]"* ]]
     echo kernel/fs/ntfs3/ntfs3.ko > "$DEPLOY_ROOT/usr/lib/modules/$KVER/modules.builtin"
     run check_phase2_ntfs3g ""
+    [ "$status" -eq 0 ]
+}
+
+# The deployer's libc is newer than the deployment's: a binary copied into
+# /usr/local/sbin loads the deployment's libc and dies, so the closure must
+# run through its own loader.
+@test "an injected ntfs-3g runs through its own loader, not the deployment's libc" {
+    stub_chroot
+    # Re-root the wrapper's absolute paths, as a real chroot would.
+    printf '#!/bin/sh\nr=$1; shift; b=$1; shift; exec sh -c "$(sed "s#/usr/local#$r/usr/local#g" "$r$b")" sh "$@"\n' > "$T/bin/chroot"
+    printf 'real\n' > "$HOST/bin/ntfs-3g"
+    chmod +x "$HOST/bin/ntfs-3g"
+    printf '#!/bin/sh\n[ "$1" = --library-path ] || { echo "GLIBC_2.42 not found" >&2; exit 1; }\nshift 2; exit 0\n' > "$HOST/lib64/ld-linux-test.so.2"
+    printf 'libc\n' > "$HOST/lib64/libc.so.6"
+    dso_closure() { printf '%s\n' "$HOST/lib64/libc.so.6" "$HOST/lib64/ld-linux-test.so.2"; }
+    PATH="$HOST/bin:$PATH" inject_deployer_ntfs3g
+    [ -x "$DEPLOY_ROOT/usr/local/lib/wootc-ntfs3g/ld-linux-test.so.2" ]
+    [ -f "$DEPLOY_ROOT/usr/local/lib/wootc-ntfs3g/libc.so.6" ]
+    run check_phase2_ntfs3g /usr/local/sbin/ntfs-3g
     [ "$status" -eq 0 ]
 }

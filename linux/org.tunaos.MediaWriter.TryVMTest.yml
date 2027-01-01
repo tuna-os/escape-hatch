@@ -1,0 +1,40 @@
+# Test-only: QEMU and virtiofsd next to the app's Python code, to see whether
+# the "Try first" VM can run inside the Flatpak sandbox (docs/adr/0004-linux-try-vm.md).
+# linux-try-vm.yml builds it. It is not released, and org.tunaos.MediaWriter.yml
+# does not include try-vm-modules.yml, so the product bundle does not grow.
+#
+# The permissions are the product's, less the ones that this check does not
+# use. There is no --filesystem. The job adds folders with
+# `flatpak run --filesystem=...` for the test only; that is not the portal
+# folder path, which stays unproven.
+id: org.tunaos.MediaWriter.TryVMTest
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: tunaos-media-writer
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --device=kvm
+  # The test guest image.
+  - --share=network
+  # Only for genisoimage, which the runtime lacks: the job starts it outside
+  # the sandbox with flatpak-spawn --host, as the app starts bootc.
+  - --talk-name=org.freedesktop.Flatpak
+modules:
+  - try-vm-modules.yml
+  - name: tunaos-media-writer
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 bin/tunaos-media-writer /app/bin/tunaos-media-writer
+      - install -Dm644 -t /app/share/tunaos-media-writer/tunaos_media_writer tunaos_media_writer/*.py
+      - python3 -m compileall -q /app/share/tunaos-media-writer
+    sources:
+      - type: dir
+        path: tunaos_media_writer
+        dest: tunaos_media_writer
+      - type: file
+        path: bin/tunaos-media-writer
+        dest: bin

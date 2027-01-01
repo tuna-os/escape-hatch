@@ -78,7 +78,7 @@ read-only folder gets `virtiofsd --readonly` (read in the 1.15.0 source; the
 bundled `virtiofsd` must have it).
 
 The app starts none of these commands. QEMU and `virtiofsd` are not in the
-Flatpak, and there are no screens, no product guest image and no removal of
+released Flatpak (only in the test bundle below), and there are no screens, no product guest image and no removal of
 portal grants. The disk that `create_disk` makes is empty, with no GPT.
 
 ### The boot check in CI
@@ -99,8 +99,51 @@ and adds a cloud-init seed and a serial console. It checks that:
 
 A result counts only with the run id of a job that passed.
 
-The job does not check these, so they stay unproven: QEMU and `virtiofsd` inside
-the Flatpak, portal folders, the GTK window, a person's own host, aarch64 and the
+The job does not check these, so they stay unproven: portal folders, a person's
+own host, aarch64 and the direct start. The GTK window is not checked by this
+job (no window); the sandbox job below covered it under Xvfb only.
+
+### The same check inside the Flatpak sandbox
+
+The `linux-try-vm.yml` workflow (path filters, read-only token, no secrets,
+x86_64, a timeout; no release calls it and it is not in the merge gate) asks
+whether the choice above works: QEMU and `virtiofsd` inside the sandbox. It
+does not change the product manifest. It has two jobs:
+
+1. `bundle` builds `linux/org.tunaos.MediaWriter.TryVMTest.yml`. That manifest
+   includes `linux/try-vm-modules.yml` and the app's Python code. Its permissions
+   are the product's without the ones that the check does not use, and no
+   `--filesystem`. The modules build libcap-ng 0.8.5 (for `virtiofsd`'s `capng`
+   crate), QEMU 11.1.4 (`x86_64-softmmu`, KVM, GTK, pixman, vhost-user,
+   `qemu-img`, no network device, no docs) and `virtiofsd` v1.15.0 from its
+   commit with `cargo build --locked`. The QEMU tarball and libcap-ng are
+   pinned by sha256; the QEMU signature was checked against the release key
+   when the pin was made. The Rust toolchain is the one of the `bootc-rebase`
+   module. The GNOME 51 runtime already has GTK 3, pixman, libseccomp and
+   libepoxy. The QEMU and Rust builds use the network at build time.
+2. `boot` installs the bundle on ubuntu-24.04, opens `/dev/kvm` to the runner
+   user, and runs `try_vm_boot_e2e.py` inside the sandbox with the bundle's
+   `qemu-system-x86_64`, `qemu-img` and `virtiofsd`, `-display gtk` under Xvfb
+   and Fedora's stateless OVMF (taken from the Fedora 44 container image, as in
+   `try-vm-boot`). All the guest and host checks of the job above stay. The
+   folders and the work folder reach the sandbox with
+   `flatpak run --filesystem=` for this test only: that is not the portal path.
+   `genisoimage`, which the runtime lacks, runs outside with
+   `flatpak-spawn --host`.
+
+Result: run
+[53199162734](https://github.com/tuna-os/escape-hatch/actions/runs/53199162734)
+passed. It proves that the bundle's QEMU 11.1.4, `qemu-img` and `virtiofsd`
+1.15.0 built and ran inside the Flatpak sandbox on a hosted ubuntu-24.04 x86_64
+runner, with `-display gtk` under Xvfb, Fedora's stateless OVMF and two
+vhost-user-fs folders (one read-write, one read-only). All the guest and host
+checks of `try_vm_boot_e2e.py` passed. The 9p fallback stays only as the
+alternative; it was not needed. The module sizes are in the job summary of run
+53199162734.
+
+Still unproven: portal (document portal) folders (the log shows that the
+document portal did not mount on the runner, and the test used
+`--filesystem`), the screens, a person's own host and desktop, aarch64 and the
 direct start.
 
 The folder rules compare the paths that the sandbox sees. A document portal
