@@ -829,6 +829,31 @@
           "imageRef": "ghcr.io/razorfinos-org/razorfin-dx:stable"
         }
       }
+    },
+    {
+      "id": "bazzite-gnome",
+      "name": "Bazzite (GNOME)",
+      "description": "The Bazzite gaming desktop with GNOME instead of KDE Plasma.",
+      "emoji": "🐧",
+      "base": "Fedora",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-gnome:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue",
+          "minDiskGiB": 35
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-gnome:stable"
+        }
+      },
+      "logo": "https://raw.githubusercontent.com/ublue-os/bazzite/90e2611e76215e414593646712c655e1b0fe5392/system_files/desktop/shared/usr/share/ublue-os/bazzite/logo.svg",
+      "color": "#8a2be2"
     }
   ]
 }
