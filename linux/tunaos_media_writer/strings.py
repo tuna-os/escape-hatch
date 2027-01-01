@@ -582,7 +582,7 @@ HELP_ATTACH = _("Choose “Make a Report”, read all of it, because private dat
                 "Then open the issue and drag the file into the Diagnostics box, or use the attach control there. "
                 "From a phone, copy the file to the phone first.").format(name=REPORT_FILE_NAME)
 HELP_OPEN = _("Open on GitHub")
-HELP_OPEN_FAILED = _("Could not open the browser. Save the draft and the report instead.")
+HELP_OPEN_FAILED = _("No browser opened. Save the draft and report.")
 HELP_SAVE = _("Save Draft…")
 HELP_SAVE_DIALOG = _("Save the draft")
 HELP_FILE_NAME = "help-request.txt"
