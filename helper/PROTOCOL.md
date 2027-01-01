@@ -491,6 +491,12 @@ Error kinds with extra fields:
    control characters from `name` and `variant`, and keeps at most 60
    characters. Show `displayName` as the name of the system.
 
+   When `image` is an image of the TunaOS catalog, `build --bootables` builds
+   it as `build --target` does (item 3). That gives the stick the TunaOS live
+   session and installer, and the digest is the one that the TunaOS catalog
+   pins, not `digest` above. An image that the TunaOS catalog knows but does
+   not offer is a `usage` error.
+
    Security notes:
 
    - The Bootables catalog tells the helper which signer to expect for a

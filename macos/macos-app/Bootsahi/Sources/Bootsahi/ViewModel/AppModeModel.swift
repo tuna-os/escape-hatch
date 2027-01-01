@@ -11,6 +11,13 @@ import MediaWriterCore
 /// the Mac install.
 @MainActor
 final class AppModeModel: ObservableObject {
+    struct ListPlace: Equatable {
+        var search = ""
+        var desktop = ""
+        /// The system they opened last; the list scrolls back to it.
+        var opened: String?
+    }
+
     enum Screen: Equatable {
         /// The start page.
         case chooser
@@ -38,6 +45,9 @@ final class AppModeModel: ObservableObject {
     /// A link the app refused before it reached the writer. Shown as an
     /// alert on any screen; the writer shows its own refusals.
     @Published var linkRefusal: String?
+    /// Where the person is in the list of systems, kept while they look at one
+    /// and come back. Leaving the USB writer forgets it.
+    @Published var listPlace = ListPlace()
     /// The writer's file picker is open (File menu).
     @Published var openingRequest = false
     /// The organization's managed preferences, read once at launch.
@@ -161,6 +171,7 @@ final class AppModeModel: ObservableObject {
     /// is being chosen: those steps have their own Back.
     func leaveWrite(writer: FlowController) {
         guard screen == .write, writer.state.step == .choose else { return }
+        listPlace = ListPlace()
         screen = .chooser
     }
 
