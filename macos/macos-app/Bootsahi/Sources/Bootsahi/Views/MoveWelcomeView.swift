@@ -6,6 +6,7 @@ import SwiftUI
 /// says, in one sentence, what the app can do on this Mac. Then it lists the
 /// steps that Apple forces, all in one place, or the reasons it refuses. An
 /// eligible Intel Mac gets neither, because the app can't install on it yet.
+/// The notes that follow are `shownNotes`.
 ///
 /// Today only Drive mode shows it (`MoveLaunch`). The next screens (the
 /// category list and the space slider) come in later changes.
@@ -28,7 +29,7 @@ struct MoveWelcomeView: View {
                             symbol: "xmark.octagon",
                             lines: eligibility.refusals.map(MoveCopy.refusal))
                 }
-                let notes = eligibility.notes.compactMap {
+                let notes = eligibility.shownNotes.compactMap {
                     MoveCopy.note($0, generation: eligibility.macClass.generation)
                 }
                 if !notes.isEmpty {

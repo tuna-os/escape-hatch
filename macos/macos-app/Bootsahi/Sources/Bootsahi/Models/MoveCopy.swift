@@ -7,6 +7,18 @@ extension MoveEligibility {
     var canContinue: Bool {
         isEligible && macClass.generation == .appleSilicon
     }
+
+
+    /// The notes the move screen shows, without the steps. Two of them tell
+    /// what happens during the move, so a Mac that can't continue omits them.
+    var shownNotes: [MoveNote] {
+        notes.filter { code in
+            switch code {
+            case .fileVaultOn, .localSnapshots: return canContinue
+            default: return MoveCopy.step(code) == nil
+            }
+        }
+    }
 }
 
 /// The words the move flow shows for each code from MacMoveCore. The core
@@ -90,7 +102,7 @@ enum MoveCopy {
     }
 
     /// Notes that change what the person can expect.
-    static func note(_ code: MoveNote, generation: MacGeneration = .unknown) -> String? {
+    static func note(_ code: MoveNote, generation: MacGeneration) -> String? {
         switch code {
         case .broadcomWifi:
             if generation == .intelT2 {
