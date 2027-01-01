@@ -70,6 +70,31 @@ qga_call() {{
         self.assertEqual(calls.splitlines().count('restart'),1)
         self.assertGreaterEqual(count,2)
 
+    def test_reboot_timeout_says_what_the_harness_could_see(self):
+        """A timeout alone cannot tell a dead Windows from a blind harness (#1198)."""
+        body=('qga_reconnect_cycle() { echo reconnect >> "$CALLS"; return "$RECONNECT_RC"; }\n'
+              'qga_restart_windows test 1 || qga_classify_reboot_failure\necho "VERDICT=$WOOTC_QGA_REBOOT_VERDICT"')
+        cases=[('same-boot',dict(AFTER=receipt()),False),
+               ('qga-silent',dict(AFTER_RC='7',PING_RC='1',RECONNECT_RC='1'),True),
+               ('observation-failed',dict(AFTER_RC='7'),False),
+               ('linux',dict(AFTER_RC='7',LINUX='Linux',LINUX_RC='0'),False),
+               # The agent is reachable again and shows a new boot: still a failure.
+               ('new-boot-after-deadline',dict(PING_RC='1',RECONNECT_RC='0',BASELINE_MISSES='0',AFTER_RC='0',LATE='1'),True)]
+        for verdict,env,reconnects in cases:
+            with self.subTest(verdict=verdict):
+                env.setdefault('RECONNECT_RC','1')
+                run=body
+                if env.pop('LATE',None):
+                    # The new boot is readable only once the channel is back.
+                    run=('qga_reconnect_cycle() { echo reconnect >> "$CALLS"; AFTER_RC=0; return 0; }\n'
+                         'AFTER_RC=7\n'+body.split('\n',1)[1])
+                result,calls,_=self.shell(run,**env)
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertIn(f'VERDICT={verdict}\n',result.stdout)
+                self.assertNotIn('PASS',result.stdout)
+                self.assertEqual(calls.splitlines().count('restart'),1)
+                self.assertEqual('reconnect' in calls,reconnects)
+
     def test_unknown_baseline_refuses_request(self):
         for value,status in [(receipt(),'7'),('','0'),('null','0'),(receipt().replace('Windows_NT','Linux'),'0'),
                              (receipt()+ '\nnoise','0')]:
