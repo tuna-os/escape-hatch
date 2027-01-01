@@ -604,10 +604,22 @@ wait_for_package_ssh() {
 # The installed app does the step (E2E_APP_FLATPAK): install the Flatpak and
 # run tests/app-way-back-driver.py on a GTK Broadway display, as root (pkexec
 # then needs no agent). Prints the driver's output; the caller reads its
-# RESULT line.
+# RESULT line. APP_NEEDS_CMD installs what a desktop already has and a cloud
+# image or fedora-bootc lacks.
+APP_NEEDS_CMD='if command -v dnf >/dev/null; then dnf -y install flatpak polkit dbus-daemon; else DEBIAN_FRONTEND=noninteractive apt-get install -y flatpak pkexec polkitd dbus; fi'
 app_drive() {
     local action="$1" args="${2:-}" display
     case "$action" in probe) display=5 ;; go-back) display=6 ;; move) display=8 ;; *) display=7 ;; esac
+    if ! ssh $SSH_OPTS root@localhost "command -v flatpak >/dev/null"; then
+        # A switched system has a read-only /usr. The overlay lasts until the
+        # next restart, and so does the app step.
+        ssh $SSH_OPTS root@localhost "bootc usr-overlay; $APP_NEEDS_CMD; systemctl daemon-reload; systemctl reload dbus" 2>&1 \
+            | tail -5 || true
+        if ! ssh $SSH_OPTS root@localhost "command -v flatpak >/dev/null"; then
+            echo "RESULT fail the VM has no flatpak and it could not be installed, so the app did not run"
+            return 0
+        fi
+    fi
     if ! ssh $SSH_OPTS root@localhost "flatpak info org.tunaos.MediaWriter >/dev/null 2>&1"; then
         ssh $SSH_OPTS root@localhost "cat > /var/tmp/app.flatpak" < "$E2E_APP_FLATPAK"
         ssh $SSH_OPTS root@localhost \
@@ -638,6 +650,15 @@ app_drive() {
 
 app_way_back() {
     app_drive "$1" | sed 's/^/  [app] /'
+}
+
+# Why an app step failed, on one line for the failure message: the driver's
+# RESULT line, or the last line of the output when the driver printed none.
+app_why() {
+    local line
+    line=$(printf '%s\n' "$1" | grep 'RESULT ' | tail -1 || true)
+    [ -n "$line" ] || line=$(printf '%s\n' "$1" | grep -v '^[[:space:]]*$' | tail -1 || true)
+    printf '%s' "${line:-no output}" | sed 's/^ *\[app\] //'
 }
 
 fetch_app_shots() {
@@ -766,7 +787,7 @@ assert_package_install() {
         if [ -n "${E2E_APP_FLATPAK:-}" ]; then
             APP_OUT=$(app_way_back remove)
             echo "$APP_OUT"
-            echo "$APP_OUT" | grep -q "RESULT ok" || soft_fail "the app's Remove row did not remove the previous system"
+            echo "$APP_OUT" | grep -q "RESULT ok" || soft_fail "the app's Remove row did not remove the previous system: $(app_why "$APP_OUT")"
             fetch_app_shots
         else
             ssh $SSH_OPTS root@localhost "/var/tmp/bootc-rebase commit --apply --yes" \
@@ -4704,9 +4725,8 @@ for phase in $E2E_POWER_LOSS; do
 done
 
 if [ "$E2E_APP_MOVE" = 1 ] && [ "$IS_PACKAGE_INSTALL" = true ]; then
-    # What a desktop already has and a cloud image lacks.
     step "=== installing what the app needs on a cloud image ==="
-    ssh $SSH_OPTS root@localhost "if command -v dnf >/dev/null; then dnf -y install flatpak polkit dbus-daemon; else DEBIAN_FRONTEND=noninteractive apt-get install -y flatpak pkexec polkitd dbus; fi" 2>&1 \
+    ssh $SSH_OPTS root@localhost "$APP_NEEDS_CMD" 2>&1 \
         | tail -5 | sed 's/^/  [app] /'
 fi
 

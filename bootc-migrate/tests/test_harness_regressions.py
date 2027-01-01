@@ -944,6 +944,79 @@ ssh() {
         self.assertLess(record, HARNESS.index("bootc-rebase commit --apply --yes\""))
 
 
+class AppStep(unittest.TestCase):
+    """Run 53147824505: the switched system (fedora-bootc) had no Flatpak, so
+    the app never ran and the only failure said the row removed nothing."""
+
+    def drive(self, install_works):
+        start = HARNESS.index("# The installed app does the step")
+        functions = HARNESS[start : HARNESS.index("\napp_way_back() {", start)]
+        # The VM: no flatpak until the harness installs it on a writable /usr.
+        stubs = r"""
+set -euo pipefail
+SSH_OPTS=
+ssh() {
+    local command="${!#}"
+    printf '%s\n---\n' "$command" >> "$STATE/calls"
+    case "$command" in
+        *"dnf -y install flatpak"*) [ "$INSTALL_WORKS" = 1 ] && touch "$STATE/flatpak" ;;
+        "command -v flatpak"*) test -e "$STATE/flatpak" ;;
+        "flatpak info"*) return 1 ;;
+        *"app-way-back-driver.py remove"*) cat >/dev/null; echo "RESULT ok removed" ;;
+        *) cat >/dev/null ;;
+    esac
+}
+"""
+        with tempfile.TemporaryDirectory() as state:
+            bundle = Path(state, "app.flatpak")
+            bundle.write_text("bundle")
+            result = subprocess.run(
+                ["bash", "-c", f"{stubs}{functions}\napp_drive remove"],
+                cwd=ROOT,
+                env={**os.environ, "STATE": state, "E2E_APP_FLATPAK": str(bundle),
+                     "INSTALL_WORKS": "1" if install_works else "0"},
+                capture_output=True,
+                text=True,
+                stdin=subprocess.DEVNULL,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout, Path(state, "calls").read_text()
+
+    def test_a_vm_without_flatpak_gets_it_before_the_app(self):
+        output, calls = self.drive(install_works=True)
+        self.assertIn("RESULT ok removed", output)
+        self.assertLess(calls.index("bootc usr-overlay"), calls.index("flatpak install --system"))
+
+    def test_a_vm_that_cannot_get_flatpak_says_so(self):
+        output, calls = self.drive(install_works=False)
+        (result,) = [line for line in output.splitlines() if line.startswith("RESULT ")]
+        self.assertTrue(result.startswith("RESULT fail "), result)
+        self.assertIn("flatpak", result)
+        self.assertNotIn("flatpak install --system", calls)
+
+    def test_the_remove_failure_repeats_why_the_app_failed(self):
+        start = HARNESS.index("            APP_OUT=$(app_way_back remove)")
+        block = HARNESS[start : HARNESS.index("            fetch_app_shots", start)]
+        why = HARNESS.index("app_why() {")
+        helper = HARNESS[why : HARNESS.index("\n}\n", why) + 3]
+        for output, reason in (
+            ("  [app] RESULT fail no remove dialog: refused\n  [app] later noise", "no remove dialog: refused"),
+            ("  [app] sh: line 4: flatpak: command not found\n\n", "flatpak: command not found"),
+            ("", "no output"),
+        ):
+            with self.subTest(output):
+                result = subprocess.run(
+                    ["bash", "-c", "set -euo pipefail\n" + helper
+                     + 'app_way_back() { printf "%s" "$OUTPUT"; }\nsoft_fail() { echo "FAIL: $*"; }\n' + block],
+                    env={**os.environ, "OUTPUT": output},
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                (failure,) = [line for line in result.stdout.splitlines() if line.startswith("FAIL: ")]
+                self.assertIn(reason, failure)
+
+
 class KnownFlakeSignature(unittest.TestCase):
     """tests/e2e-known-flake.sh decides the one e2e retry (#368)."""
 
