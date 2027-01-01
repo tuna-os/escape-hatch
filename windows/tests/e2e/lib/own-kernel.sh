@@ -619,6 +619,12 @@ own_kernel_native_boot() {
         return 0
     fi
     graduation_wait_linux "Native own-kernel boot" 900 || rc=$?
+    # qga_wait_down records its own failure: the entry was never started.
+    if [ "$rc" -ne 0 ] && [ "$GRADUATION_LEFT" != true ]; then
+        own_kernel_diagnose "Windows did not leave"
+        own_kernel_windows_back
+        return $?
+    fi
     if [ "$rc" -ne 0 ]; then
         [ "$rc" -eq 2 ] || own_kernel_no_linux "the native entry did not reach Linux"
         own_kernel_diagnose "no native Linux from the selected entry" serial-tail
@@ -635,8 +641,11 @@ own_kernel_native_boot() {
         product_fail "Native own-kernel boot: Linux did not start from the native root partition"
         root_ok=false
     fi
-    graduation_back_to_windows "Native own-kernel boot" "$reset" || return 1
+    rc=0
+    graduation_back_to_windows "Native own-kernel boot" "$reset" || rc=$?
+    # Without Windows too: the serial is then the evidence that is left.
     [ "$kernel_rc" -eq 0 ] || own_kernel_diagnose "the native system, kernel check $kernel_rc"
+    [ "$rc" -eq 0 ] || return "$rc"
     if [ "$kernel_rc" -eq 0 ] && [ "$root_ok" = true ]; then
         product_pass native-own-kernel-boot "Native own-kernel boot: the selected entry started the image's own kernel on the native root, and Windows returned"
     fi
