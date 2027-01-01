@@ -17,6 +17,11 @@
 #   - returns to Windows.
 # Records own-kernel-boot.
 #
+# With --replace-windows also, linux_graduation_check (linux-graduation.sh)
+# then tests the entry of the native system, which only the tester marker
+# EFI/wootc/native-own-kernel turns on: own_kernel_native_arm and
+# own_kernel_native_check. Records native-own-kernel-boot.
+#
 # Callers provide the run's QGA helpers, the result API, snapshot_serial,
 # linux-graduation.sh (the restart helpers), engine-install.sh (the ESP mount and size),
 # firmware_vars_from_template, the VM start helpers of vm-start.sh, SCRIPT_DIR,
@@ -36,7 +41,7 @@ own_kernel_options_valid() {
     elif [ "$MOK_MISS_FIRST" = true ]; then why="--mok-miss-first: it needs Secure Boot on"
     elif [ "${WOOTC_E2E_BITLOCKER:-off}" = on ]; then why="WOOTC_E2E_BITLOCKER=on"
     elif [ "$OFFLINE" = true ]; then why="--offline"
-    elif [ "$REPLACE_WINDOWS" = true ] || [ "$REMOVE_WINDOWS" = true ]; then why="--replace-windows: the native system has no such entry"
+    elif [ "$REMOVE_WINDOWS" = true ]; then why="--remove-windows: the run returns to Windows after each boot"
     elif [ "$MSIX_PACKAGE" = true ] || [ "${WOOTC_E2E_NATIVE_INSTALLER:-}" = msix ]; then why="--msix-package"
     elif [ "$ENGINE_INSTALL" = true ]; then why="--engine-install"
     elif [ "${RUN_PHASE3:-false}" = true ]; then why="--phase3: that run does not return to Windows"
@@ -222,12 +227,13 @@ own_kernel_read_esp() {
     own_kernel_split "$1"
 }
 
-# own_kernel_probe <label> — from Windows: add to the menus of <label> the lines
-# that make GRUB print what it read, then read them again. The default stays.
-own_kernel_probe() {
-    local label="$1" rel file script
+# own_kernel_write_esp <operation> <label> <written-label> — from Windows:
+# rewrite the menus of <label> with that operation of own-kernel-check.py, then
+# read them again as <written-label>.
+own_kernel_write_esp() {
+    local operation="$1" label="$2" written="$3" rel file script
     while IFS=$'\t' read -r rel file <&3; do
-        python3 "$SCRIPT_DIR/own-kernel-check.py" probe "$file" "$file.new" || return 1
+        python3 "$SCRIPT_DIR/own-kernel-check.py" "$operation" "$file" "$file.new" || return 1
         # shellcheck disable=SC2016 # PowerShell variables
         script='$ErrorActionPreference = "Stop"
 '"$(engine_install_esp_ps)"'
@@ -237,10 +243,16 @@ own_kernel_probe() {
 '"$(engine_install_esp_release_ps)"
         qga_powershell "$script" >/dev/null || return 1
     done 3< "$ARTIFACT_DIR/own-kernel-esp-$label.list"
-    own_kernel_read_esp "$label-written" || return 1
+    own_kernel_read_esp "$written" || return 1
     while IFS=$'\t' read -r rel file <&3; do
-        cmp -s "$file.new" "$ARTIFACT_DIR/own-kernel-$label-written-${rel//\//-}" || return 1
+        cmp -s "$file.new" "$ARTIFACT_DIR/own-kernel-$written-${rel//\//-}" || return 1
     done 3< "$ARTIFACT_DIR/own-kernel-esp-$label.list"
+}
+
+# own_kernel_probe <label> — add to the menus of <label> the lines that make
+# GRUB print what it read. The default stays.
+own_kernel_probe() {
+    own_kernel_write_esp probe "$1" "$1-written"
 }
 
 # own_kernel_windows_back — after a failure, with nothing to put back (the
@@ -347,7 +359,7 @@ own_kernel_diagnose() {
     snapshot_serial || warn "Own-kernel boot: the serial copy is stale"
     {
         echo "booted: $1"
-        own_kernel_menu_lines before
+        own_kernel_menu_lines "${OWN_KERNEL_BEFORE_LABEL:-before}"
         echo "cmdline: ${cmdline:-<not read from a booted Linux>}"
         own_kernel_menu_lines "$label" "$after"
         own_kernel_try_line "$label" "$after"
@@ -359,7 +371,7 @@ own_kernel_diagnose() {
         if [ "${2:-}" = serial-tail ]; then
             own_kernel_serial_text | grep -v '^[[:space:]]*$' | tail -n 5 | cut -c1-200 | sed 's/^/last-serial: /'
         fi
-    } | sed 's/^/own-kernel-diag: /' > "$out" || true
+    } | sed 's/^/own-kernel-diag: /' >> "$out" || true
     own_kernel_print_diagnosis
 }
 
@@ -534,4 +546,107 @@ own_kernel_boot_check() {
     if [ "$ok" = true ]; then
         product_pass own-kernel-boot "Own-kernel boot: a normal boot started the image's own kernel, its try was cleared, and Windows returned"
     fi
+}
+
+# ── The native system, after "Replace Windows" ──────────────────────────────
+
+# own_kernel_native_arm — on the native boot: put the tester marker on the ESP
+# and run the sync, which then adds the entry.
+own_kernel_native_arm() {
+    local out
+    step "Own kernel: turning the native entry on with EFI/wootc/native-own-kernel (#717)..."
+    # shellcheck disable=SC2016 # expanded in the guest
+    out=$(WOOTC_QGA_CALL_TIMEOUT=600 qga_call exec /bin/sh -c 'uuid=$(sed -n "s/^HOST_ESP_UUID=//p" /etc/wootc/host-esp.conf)
+m=$(mktemp -d /run/wootc-e2e-esp.XXXXXX) || exit 1
+mount -t vfat "/dev/disk/by-uuid/$uuid" "$m" || { rmdir "$m"; exit 1; }
+touch "$m/EFI/wootc/native-own-kernel"; rc=$?
+umount "$m" && rmdir "$m"
+[ "$rc" -eq 0 ] || exit 1
+systemctl restart wootc-esp-sync.service; rc=$?
+journalctl -b -u wootc-esp-sync --no-pager 2>&1 | tail -n 15
+[ "$rc" -ne 0 ] || echo ARMED' 2>/dev/null | tr -d '\r' || true)
+    printf '%s\n' "$out" > "$ARTIFACT_DIR/own-kernel-native-arm.txt"
+    sed 's/^/    esp-sync: /' "$ARTIFACT_DIR/own-kernel-native-arm.txt"
+    grep -qx ARMED <<<"$out" || infra_fail "Native own-kernel boot: could not create the marker and run the sync"
+}
+
+# own_kernel_native_boot <bcd-guid> <storage-root> <reset-command> <record> <room>
+# With Windows booted and the entry on the menu: select it for one boot and
+# require the image's own kernel on the native root. Returns non-zero only when
+# Windows could not be brought back.
+own_kernel_native_boot() {
+    local guid="$1" root="$2" reset="$3" record="$4" room="$5" out rc=0 kernel_rc=0 root_ok=true
+    local facts="$ARTIFACT_DIR/own-kernel-native-root.txt"
+    # own_kernel_diagnose shows these as the menus that GRUB was given.
+    local OWN_KERNEL_BEFORE_LABEL=native-selected
+
+    if ! own_kernel_read_esp native-before; then
+        infra_fail "Native own-kernel boot: could not read the boot menu on the ESP from Windows"
+        return 0
+    fi
+    if ! out=$(own_kernel_check spare native-before 2>&1); then
+        own_kernel_menu_lines native-before
+        product_fail "Native own-kernel boot: the menu does not have one own-kernel entry beside the default: $(head -n 1 <<<"$out")"
+        return 0
+    fi
+    if ! own_kernel_write_esp select native-before native-selected; then
+        infra_fail "Native own-kernel boot: could not select the entry in the boot menu on the ESP"
+        return 0
+    fi
+    snapshot_serial || warn "Own-kernel boot: the serial copy is stale before the restart"
+    OWN_KERNEL_SERIAL_START=$(stat -c%s "$PTY" 2>/dev/null || echo 0)
+    if ! graduation_restart_into_linux "$guid" "$root"; then
+        infra_fail "Native own-kernel boot: BCD bootsequence was not set to $guid"
+        return 0
+    fi
+    graduation_wait_linux "Native own-kernel boot" 900 || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        [ "$rc" -eq 2 ] || own_kernel_no_linux "the native entry did not reach Linux"
+        own_kernel_diagnose "no native Linux from the selected entry" serial-tail
+        qga_windows_probe && return 0
+        "$reset" || true
+        qga_wait_windows 600
+        return $?
+    fi
+
+    own_kernel_linux_checks || kernel_rc=$?
+    graduation_native_observe "$facts"
+    if ! out=$(python3 "$SCRIPT_DIR/linux-graduation-check.py" native "$facts" "$record" "$room" 2>&1); then
+        printf '%s\n' "$out" | sed 's/^/    linux-native: /'
+        product_fail "Native own-kernel boot: Linux did not start from the native root partition"
+        root_ok=false
+    fi
+    graduation_back_to_windows "Native own-kernel boot" "$reset" || return 1
+    [ "$kernel_rc" -eq 0 ] || own_kernel_diagnose "the native system, kernel check $kernel_rc"
+    if [ "$kernel_rc" -eq 0 ] && [ "$root_ok" = true ]; then
+        product_pass native-own-kernel-boot "Native own-kernel boot: the selected entry started the image's own kernel on the native root, and Windows returned"
+    fi
+}
+
+# own_kernel_native_restore — from Windows: take the marker, the kernel copy
+# and the entry off the ESP, so that the later stages run as without the knob.
+own_kernel_native_restore() {
+    local script
+    # shellcheck disable=SC2016 # PowerShell variables
+    script='$ErrorActionPreference = "Stop"
+'"$(engine_install_esp_ps)"'
+    [IO.File]::Delete($espRoot + "EFI/wootc/native-own-kernel")
+    foreach ($f in [IO.Directory]::GetFiles($espRoot + "EFI/wootc", "bootc_composefs-*-vmlinuz*")) { [IO.File]::Delete($f) }
+'"$(engine_install_esp_release_ps)"
+    if qga_powershell "$script" >/dev/null && own_kernel_read_esp native-restore &&
+        own_kernel_write_esp drop native-restore native-restored; then
+        return 0
+    fi
+    infra_fail "Native own-kernel boot: could not put the boot menu and the marker back"
+}
+
+own_kernel_native_check() {
+    local rc=0
+    step "Own kernel: one boot of the native system from the '(own kernel, experimental)' entry (#717)..."
+    # The facts of the Phase 2 boot; the native boot writes the same file.
+    [ ! -f "$ARTIFACT_DIR/own-kernel-boot.txt" ] ||
+        mv "$ARTIFACT_DIR/own-kernel-boot.txt" "$ARTIFACT_DIR/own-kernel-phase2-boot.txt"
+    own_kernel_native_boot "$@" || rc=$?
+    [ "$rc" -ne 0 ] || own_kernel_native_restore
+    return "$rc"
 }

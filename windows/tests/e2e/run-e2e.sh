@@ -588,6 +588,10 @@ if [ "${OWN_KERNEL:-false}" = true ]; then
     else
         RESULT_REQUIRED="own-kernel-boot"
     fi
+    # With Replace Windows, the native system's entry too.
+    if [ "${REPLACE_WINDOWS:-false}" = true ]; then
+        RESULT_REQUIRED="$RESULT_REQUIRED,native-own-kernel-boot"
+    fi
 fi
 # "Switch and keep" (#948): both halves must be observed.
 if [ "${SWITCH_KEEP:-false}" = true ]; then

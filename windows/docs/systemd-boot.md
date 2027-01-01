@@ -81,6 +81,7 @@ The options and the initrds are the same as in the normal entry.
 #### The native entry (testers only, off by default)
 
 The entry has unit tests only. No VM run has booted it, so a VM run is necessary before it can be on by default.
+The VM test can now do that: dispatch `windows-e2e-own-kernel.yml` with `replace_windows` (not run).
 No part of the product creates or deletes the file that turns it on.
 To turn it on, run these commands on the native system, with Secure Boot off:
 
