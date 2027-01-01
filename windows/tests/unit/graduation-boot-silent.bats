@@ -115,7 +115,7 @@ typed_text() {
         n["spc"]=" "; n["minus"]="-"; n["equal"]="="; n["slash"]="/"; n["dot"]="."
         n["comma"]=","; n["semicolon"]=";"; n["apostrophe"]="\047"
         n["shift-semicolon"]=":"; n["shift-slash"]="?"; n["shift-dot"]=">"
-        n["shift-7"]="&"; n["shift-4"]="$"; n["shift-9"]="("; n["shift-0"]=")"
+        n["shift-7"]="&"; n["shift-8"]="*"; n["shift-4"]="$"; n["shift-9"]="("; n["shift-0"]=")"
         n["shift-backslash"]="|"; n["shift-minus"]="_"
     }
     { out=""
@@ -139,6 +139,7 @@ typed_text() {
 exec >/dev/ttyS0 2>&1<ret>
 echo wootc-probe-begin; mkdir -p /run/p<ret>
 for d in $(blkid -t TYPE=ntfs -o device); do echo $d; ntfs-3g -o rw,umask=000,nosuid,nodev $d /run/p; echo rc=$?; umount /run/p; done<ret>
+p=$(command -v ntfs-3g); echo $p; ls -l $p /usr/lib*/libntfs-3g* /usr/lib/*/libntfs-3g*<ret>
 ls -l /dev/fuse; sed -n p /proc/cmdline; dmesg | sed -e :a -e '$q;N;16,$D;ba'<ret>
 journalctl -b --no-pager -o short-monotonic -u wootc-attach<ret>
 EOT
