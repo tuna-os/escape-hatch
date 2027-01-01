@@ -27,6 +27,12 @@ marker="$HOME/.config/wootc/welcomed"
 mkdir -p "$HOME/.config/wootc" 2>/dev/null || exit 0
 : > "$marker"
 
+# The check page (#1133): does the new system work, and what to do if not. In
+# the background, so that the dashboard does not wait for it.
+if command -v wootc-first-boot-check >/dev/null 2>&1; then
+    wootc-first-boot-check &
+fi
+
 if command -v wootc-manifest-gui >/dev/null 2>&1; then
     exec wootc-manifest-gui
 fi
