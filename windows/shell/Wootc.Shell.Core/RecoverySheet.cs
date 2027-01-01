@@ -64,9 +64,16 @@ public static class RecoverySheet
         Paragraph("The way back to Windows is unproven: it has not run on a real PC.");
         Paragraph("Installing does not remove Windows. If BitLocker is on, keep your recovery key at hand.");
 
+        // The restart that follows the save runs the installer first: say so
+        // before any step that turns the PC off.
+        var guide = RestartGuide.For(shown, switchKeep);
+        string FromGuide(string id) => guide.Sections.Single(section => section.Id == id).Text;
+        Section(guide.Title);
+        Paragraph(FromGuide("RestartSee"));
+
         Section($"If {name} does not start");
         Steps(
-            "Hold the power button until the PC is off. Then turn it on.",
+            "Wait while the installation screen shows. After the installation, or if the screen stays black or frozen, hold the power button until the PC is off. Then turn it on.",
             bootMenu,
             $"In Windows, open {app} and follow what it shows.");
         Paragraph($"If {app} says that it could not finish setting up, choose {MaintenanceScreen.ReadDetails}, then {MaintenanceText.KeepWindows}.");
@@ -79,10 +86,7 @@ public static class RecoverySheet
             "If neither is there, ask for help before you change anything.");
 
         Section("How to go back to Windows");
-        Paragraph(switchKeep
-            ? $"After its first good start, {name} is your default system. To use Windows, restart the PC and choose Windows in the startup menu or in your PC's boot menu."
-            : "Windows stays your default system, so restart the PC. If a startup menu appears, choose Windows.");
-        Paragraph($"During the first setup, {name} can restart and start {name} again.");
+        Paragraph(FromGuide("RestartWindows"));
         Paragraph($"When {name} works, you can also open Go Back to Windows from your apps there.");
         Paragraph($"If that does not work: restart. {bootMenu}");
         Paragraph($"To remove {name}, start Windows, open {app}, choose {MaintenanceScreen.ReadDetails}, then {MaintenanceText.Uninstall(shown)}. " +
@@ -96,6 +100,7 @@ public static class RecoverySheet
             $"If not, choose {MaintenanceScreen.ReadDetails}, allow the administrator prompt, then choose {MaintenanceText.RestartInto(shown)}");
 
         Section("What not to do");
+        Item("Do not turn the PC off while the installation screen shows.");
         Item("Do not erase or reformat any drive.");
         Item($"Do not choose {MaintenanceText.Reinstall}.");
 

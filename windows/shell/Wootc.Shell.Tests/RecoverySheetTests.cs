@@ -38,8 +38,6 @@ public sealed class RecoverySheetTests
     public void TheBlueScreenStepsAreThereOnlyForAnImageThatAsksForThem()
     {
         var guide = MokGuide.For(Enrolling, Brand)!;
-        // Wrapping can break a sentence: compare with the words on one line.
-        static string Flat(string text) => string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         string with = Flat(RecoverySheet.Text(Brand, Day, Enrolling));
         Assert.Contains(guide.Password, with, StringComparison.Ordinal);
         Assert.Contains(MokGuide.ShortUrl, with, StringComparison.Ordinal);
@@ -52,9 +50,32 @@ public sealed class RecoverySheetTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheSheetFollowsTheSwitchMode(bool switchKeep)
+    {
+        string sheet = Flat(RecoverySheet.Text(Brand, Day, switchKeep: switchKeep));
+        Assert.Contains(Flat(GuideText("RestartWindows", switchKeep)), sheet, StringComparison.Ordinal);
+        Assert.DoesNotContain(Flat(GuideText("RestartWindows", !switchKeep)), sheet, StringComparison.Ordinal);
+    }
+
+    // The restart runs the installer first: the sheet says so, as the done
+    // screen does, before any step that turns the PC off.
     [Fact]
-    public void TheSheetFollowsTheSwitchMode() =>
-        Assert.NotEqual(RecoverySheet.Text(Brand, Day), RecoverySheet.Text(Brand, Day, switchKeep: true));
+    public void TheSheetSaysWhatTheRestartDoesBeforeAnyPowerStep()
+    {
+        string sheet = Flat(RecoverySheet.Text(Brand, Day));
+        int first = sheet.IndexOf(Flat(GuideText("RestartSee")), StringComparison.Ordinal);
+        Assert.True(first >= 0, sheet);
+        Assert.True(first < sheet.IndexOf("power button", StringComparison.Ordinal), sheet);
+    }
+
+    private static string GuideText(string id, bool switchKeep = false) =>
+        RestartGuide.For(Brand, switchKeep).Sections.Single(section => section.Id == id).Text;
+
+    // Wrapping can break a sentence: compare with the words on one line.
+    private static string Flat(string text) => string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     [Fact]
     public async Task SavingWritesTheChosenFile()
