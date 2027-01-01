@@ -147,9 +147,10 @@ The code is in [`macos-app/MacMove`](macos-app/MacMove), and the
 [ADR 0004](docs/adr/0004-try-first-vm.md) proposes a Linux VM on macOS 13 or
 later ([#1160](https://github.com/tuna-os/escape-hatch/issues/1160)). The
 "Can this Mac try?" check and its fallback offers are in `MacMoveCore`
-(`TryVMEligibility`), tested with fixtures only. No app screen calls it. No VM
-is built, and nothing has run on a real Mac. It does not change the Alpha gates
-above.
+(`TryVMEligibility`), tested with fixtures only. The policy for shared folders
+(`TryVMSharedFolders.swift`) is there too, tested with temporary folders. No app
+screen and no VM uses either one. No VM is built, and nothing has run on a real
+Mac. It does not change the Alpha gates above.
 
 ## Catalog currency contract
 
