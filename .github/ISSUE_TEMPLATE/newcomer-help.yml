@@ -50,5 +50,7 @@ body:
     attributes:
       label: Diagnostics (optional)
       description: >-
-        Paste the text under "Technical Details", or drag a file or a photo here.
-        Remove private information first.
+        If the app can make a report, save it, read all of it, then drag the
+        file here or use the attach control. From a phone, copy the file to the
+        phone first. You can also paste the text under "Technical Details" or
+        add a photo. Remove private information first.
