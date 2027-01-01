@@ -74,13 +74,14 @@ struct InstallCheckView: View {
         case (.turnedOff, _):
             unavailable(ManagedPolicy.turnedOffText)
         case (.missingBackend, _):
-            unavailable(AppModeModel.missingBackendText)
+            // The alternatives in the check say what to do instead.
+            unavailable(MoveCopy.reason(.appCannotInstall))
         case (_, .unsupported(_, let reason)):
             // The reason alone: a model identifier such as "Mac15,3" means
             // nothing to the person reading it.
             unavailable(reason)
         case (.unsupportedHardware, .supported):
-            unavailable(AppModeModel.missingBackendText)
+            unavailable(nil)
         }
     }
 

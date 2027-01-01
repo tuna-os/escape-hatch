@@ -158,7 +158,8 @@ final class MoveWelcomeTests: XCTestCase {
 
     func testEachCompatibilityCodeHasWords() {
         let verdicts: [MacCompatibility.Verdict] = [.go, .noGo, .notTested]
-        var reasons: [MacCompatibility.Reason] = [.noUSBBoot, .noIntelInstaller, .modelNotListed]
+        var reasons: [MacCompatibility.Reason] = [.noUSBBoot, .noIntelInstaller, .modelNotListed,
+                                                  .appCannotInstall, .installTurnedOff, .writeTurnedOff]
         reasons += MoveRefusal.allCases.map { MacCompatibility.Reason.move($0) }
         let steps: [MacCompatibility.Step] = [.fileVaultOn, .fileVaultUnknown, .startupSecurityNone,
                                               .allowExternalBoot, .optionKeyBoot, .recoveryApproval]
@@ -213,10 +214,14 @@ final class MoveWelcomeTests: XCTestCase {
         NSApplication.shared.setActivationPolicy(.regular)
         let out = URL(fileURLWithPath: dir, isDirectory: true)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-        for (name, profile) in Self.checkPages {
+        // A release build has no install backend: that is the page users get.
+        let pages = Self.checkPages.map { (name: $0.name, profile: $0.profile, backend: true) }
+            + [(name: "check-apple-m1-no-backend", profile: Self.generations[2].profile, backend: false)]
+        for (name, profile, backend) in pages {
             let hardware = HardwareGate.classify(model: profile.hardware.model, in: SupportedModels.bundled())
             let view = InstallCheckView(hardware: hardware)
-                .environmentObject(AppModeModel(screen: .installCheck, macProfile: profile))
+                .environmentObject(AppModeModel(screen: .installCheck, hasInstallBackend: backend,
+                                                macProfile: profile))
                 .environmentObject(InstallFlowViewModel())
             let image = try XCTUnwrap(Self.render(AnyView(view), height: 1500), name)
             XCTAssertGreaterThan(Self.ink(image), 0.01, "\(name) rendered blank")

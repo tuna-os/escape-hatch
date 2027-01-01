@@ -61,8 +61,10 @@ happens in Apple's recovery environment after a shutdown.
 Below the steps the app shows the name of your Mac model and a caution for
 that model. Read the caution, then turn on **I have read this and want to
 continue**. **Continue** stays disabled until you turn it on. If your Mac is
-not on the list of supported models, or the check refuses it, the page shows
-the reason and the check instead, with a button to write a USB installer. The list
+not on the list of supported models, the check refuses it, or the app cannot
+install, the page shows the check instead, with no install steps. It has a
+button to write a USB installer, unless your organization turned that off. The
+page then offers no USB installer. The list
 is `macos-app/Bootsahi/Sources/Bootsahi/Resources/supported-models.json`.
 
 ## 2. Choose a system

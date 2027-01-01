@@ -104,11 +104,28 @@ final class AppModeModel: ObservableObject {
         macProfile = await Task.detached(priority: .userInitiated) { collect() }.value
     }
 
-    /// Whether and how Linux will work on this Mac. nil while the check runs.
+    /// What the check page says: whether and how Linux will work on this
+    /// Mac with this copy of the app and its policy. nil while the check runs.
     func compatibility(hardware: HardwareGate.Status) -> MacCompatibility? {
+        let installBlock: MacCompatibility.Reason?
+        switch installChoice(hardware: hardware) {
+        case .turnedOff: installBlock = .installTurnedOff
+        case .missingBackend: installBlock = .appCannotInstall
+        case .available, .unsupportedHardware: installBlock = nil
+        }
+        return macCheck(hardware: hardware, installBlock: installBlock,
+                        canWrite: writeChoice == .available)
+    }
+
+    /// `MacCompatibility` for this Mac; by default the Mac alone.
+    private func macCheck(hardware: HardwareGate.Status, installBlock: MacCompatibility.Reason? = nil,
+                          canWrite: Bool = true) -> MacCompatibility? {
         var modelListed = false
         if case .supported = hardware { modelListed = true }
-        return macProfile.map { MacCompatibility.evaluate($0, modelListed: modelListed) }
+        return macProfile.map {
+            MacCompatibility.evaluate($0, modelListed: modelListed,
+                                      installBlock: installBlock, canWrite: canWrite)
+        }
     }
 
     /// Enters the Mac install, only through the hardware gate: a listed Apple
@@ -118,7 +135,7 @@ final class AppModeModel: ObservableObject {
     @discardableResult
     func chooseInstall(gate: HardwareGate.Status, acknowledged: Bool) -> Bool {
         guard screen == .installCheck, installChoice(hardware: gate) == .available,
-              let check = compatibility(hardware: gate), check.beside.verdict != .noGo,
+              let check = macCheck(hardware: gate), check.beside.verdict != .noGo,
               HardwareGate.canContinue(gate, acknowledged: acknowledged) else {
             return false
         }
@@ -243,7 +260,9 @@ final class AppModeModel: ObservableObject {
             return
         }
         guard hasInstallBackend else {
-            linkRefusal = Self.missingBackendText
+            // Never offer a USB installer that the policy turns off.
+            linkRefusal = writeChoice == .available
+                ? Self.missingBackendText : MoveCopy.reason(.appCannotInstall)
             return
         }
         install.open(migrate: link)
@@ -251,8 +270,8 @@ final class AppModeModel: ObservableObject {
         screen = .installCheck
     }
 
-    /// Shown on the check page, and for a migrate link, when the app has no
-    /// installer backend.
+    /// Shown in the writer, and for a migrate link, when the app has no
+    /// installer backend and may write a USB installer.
     static let missingBackendText = String(localized: "This version of the app can't install a system on a Mac yet. Make a USB installer instead.")
 
     private func route(_ link: LaunchLink.Link, writer: FlowController, installStep: InstallFlowViewModel.Step) {

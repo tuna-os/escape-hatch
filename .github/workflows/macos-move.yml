@@ -43,6 +43,11 @@ on:
       - "macos/scripts/mac-move-*"
       - "windows/payload/migration/**"
       - "macos/macos-app/Bootsahi/**/Move*"
+      - "macos/macos-app/Bootsahi/Sources/Bootsahi/Views/ModeChooserView.swift"
+      - "macos/macos-app/Bootsahi/Sources/Bootsahi/ViewModel/AppModeModel.swift"
+      - "macos/macos-app/Bootsahi/Sources/Bootsahi/Models/HardwareGate.swift"
+      - "macos/macos-app/Bootsahi/Sources/Bootsahi/Models/ManagedPolicy.swift"
+      - "macos/macos-app/Bootsahi/Sources/Bootsahi/Resources/supported-models.json"
       - ".github/workflows/macos-move.yml"
   workflow_dispatch:
 
@@ -262,7 +267,7 @@ jobs:
           swift test --filter MoveWelcomeTests
           ls -l "$BOOTSAHI_MOVE_CAPTURE_DIR"
           [ "$(find "$BOOTSAHI_MOVE_CAPTURE_DIR" -name 'move-*.png' | wc -l)" -eq 5 ]
-          [ "$(find "$BOOTSAHI_MOVE_CAPTURE_DIR" -name 'check-*.png' | wc -l)" -eq 7 ]
+          [ "$(find "$BOOTSAHI_MOVE_CAPTURE_DIR" -name 'check-*.png' | wc -l)" -eq 8 ]
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:

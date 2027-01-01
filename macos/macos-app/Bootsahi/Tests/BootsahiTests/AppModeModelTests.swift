@@ -1,4 +1,5 @@
 import Foundation
+import MacMoveCore
 import MediaWriterCore
 import XCTest
 @testable import Bootsahi
@@ -28,10 +29,38 @@ final class AppModeModelTests: XCTestCase {
         AppModeModel(screen: screen, macProfile: MoveWelcomeTests.generations[2].profile)
     }
 
+    // MARK: The page says what the app can do
+
+    func testAnAppThatCannotInstallShowsNoRouteBesideMacOS() throws {
+        let m1 = MoveWelcomeTests.generations[2].profile
+        let cases = [(AppModeModel(hasInstallBackend: false, macProfile: m1),
+                      MacCompatibility.Reason.appCannotInstall),
+                     (AppModeModel(policy: ManagedPolicy(disableMigrate: true), macProfile: m1),
+                      MacCompatibility.Reason.installTurnedOff)]
+        for (app, reason) in cases {
+            let check = try XCTUnwrap(app.compatibility(hardware: .supported(listed)))
+            XCTAssertEqual(check.beside.verdict, .noGo)
+            XCTAssertEqual(check.beside.reasons, [reason])
+            XCTAssertEqual(check.beside.steps, [])
+            XCTAssertFalse(check.alternatives.isEmpty)
+        }
+    }
+
+    func testWithWritingOffThePageOffersNoStick() throws {
+        let app = AppModeModel(policy: ManagedPolicy(disableWriteMedia: true), hasInstallBackend: false,
+                               macProfile: MoveWelcomeTests.generations[0].profile)
+        let check = try XCTUnwrap(app.compatibility(hardware: .unsupported(model: "x", reason: "x")))
+        XCTAssertEqual(check.usb.verdict, .noGo)
+        XCTAssertEqual(check.alternatives, [.keepMacOS])
+        app.open(link: migrateLink, writer: try makeWriter(), install: try makeInstall(), installStep: .welcome)
+        XCTAssertNotNil(app.linkRefusal)
+        XCTAssertNotEqual(app.linkRefusal, AppModeModel.missingBackendText, "it offers a USB installer")
+    }
+
     // MARK: The install choice keeps the hardware gate
 
     func testAnUnlistedMacCannotEnterTheInstall() {
-        let app = AppModeModel(screen: .installCheck)
+        let app = checkedApp()
         let refused = HardwareGate.Status.unsupported(model: "Mac15,3", reason: "not listed")
         XCTAssertFalse(app.chooseInstall(gate: refused, acknowledged: true))
         XCTAssertEqual(app.screen, .installCheck)
@@ -49,7 +78,7 @@ final class AppModeModelTests: XCTestCase {
     }
 
     func testTheAppOpensOnTheStartPageAndTheFirstRowOpensTheCheck() {
-        let app = AppModeModel()
+        let app = checkedApp(.chooser)
         XCTAssertEqual(app.screen, .chooser)
         XCTAssertFalse(app.chooseInstall(gate: .supported(listed), acknowledged: true),
                        "the start page does not skip the check")
@@ -269,7 +298,7 @@ final class AppModeModelTests: XCTestCase {
 
     func testAMigrateLinkOnARefusedMacStaysOnTheCheck() throws {
         let install = try makeInstall()
-        let app = AppModeModel()
+        let app = checkedApp(.chooser)
         app.open(link: migrateLink, writer: try makeWriter(), install: install, installStep: .welcome)
         let refused = HardwareGate.Status.unsupported(model: "Mac15,3", reason: "not listed")
         XCTAssertFalse(app.chooseInstall(gate: refused, acknowledged: true))
@@ -288,7 +317,8 @@ final class AppModeModelTests: XCTestCase {
     // MARK: A copy of the app with no installer backend
 
     func testWithNoBackendTheInstallIsRefusedBeforeTheForm() throws {
-        let app = AppModeModel(screen: .installCheck, hasInstallBackend: false)
+        let app = AppModeModel(screen: .installCheck, hasInstallBackend: false,
+                               macProfile: MoveWelcomeTests.generations[2].profile)
         XCTAssertEqual(app.installChoice(hardware: .supported(listed)), .missingBackend)
         XCTAssertFalse(app.chooseInstall(gate: .supported(listed), acknowledged: true))
         XCTAssertEqual(app.screen, .installCheck)
