@@ -224,3 +224,33 @@ niri_with_swaybg() {
     [ -f "$HOME/Desktop/org.mozilla.firefox.desktop" ]
     [ -f "$MARKER" ]
 }
+
+# ── friendly names match on whole words ────────────────────────────────────
+
+@test "a 1Password pin and desktop shortcut do not resolve to Writer" {
+    unset WOOTC_DRYRUN
+    printf '{"taskbarApps":[{"exe":"1password.exe","name":"1Password"}],"desktopApps":[{"exe":"1password.exe","name":"1Password"}]}\n' >"$SLURP/slurp.json"
+    install_apps org.libreoffice.LibreOffice-writer Writer
+    mkdir -p "$HOME/Desktop" "$BATS_TEST_TMPDIR/bin"
+    for tool in gsettings gio dconf; do printf '#!/bin/sh\necho "%s $*"\n' "$tool" >"$BATS_TEST_TMPDIR/bin/$tool"; done
+    chmod +x "$BATS_TEST_TMPDIR/bin/"*
+    PATH="$BATS_TEST_TMPDIR/bin:$PATH" XDG_CURRENT_DESKTOP=GNOME run bash "$AL"
+    echo "$output"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"favorite-apps"* ]]
+    [ ! -e "$HOME/Desktop/org.libreoffice.LibreOffice-writer.desktop" ]
+}
+
+@test "a Microsoft Word pin and desktop shortcut still resolve to Writer" {
+    unset WOOTC_DRYRUN
+    printf '{"taskbarApps":[{"exe":"app.exe","name":"Microsoft Word"}],"desktopApps":[{"exe":"app.exe","name":"Word 2016"}]}\n' >"$SLURP/slurp.json"
+    install_apps org.libreoffice.LibreOffice-writer Writer
+    mkdir -p "$HOME/Desktop" "$BATS_TEST_TMPDIR/bin"
+    for tool in gsettings gio dconf; do printf '#!/bin/sh\necho "%s $*"\n' "$tool" >"$BATS_TEST_TMPDIR/bin/$tool"; done
+    chmod +x "$BATS_TEST_TMPDIR/bin/"*
+    PATH="$BATS_TEST_TMPDIR/bin:$PATH" XDG_CURRENT_DESKTOP=GNOME run bash "$AL"
+    echo "$output"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"favorite-apps ['org.libreoffice.LibreOffice-writer.desktop']"* ]]
+    [ -f "$HOME/Desktop/org.libreoffice.LibreOffice-writer.desktop" ]
+}
