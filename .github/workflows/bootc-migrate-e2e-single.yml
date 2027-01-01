@@ -21,7 +21,7 @@ on:
       package_base:
         description: >-
           Official cloud image source for package-install mode
-          (fedora-cloud, fedora-workstation, or ubuntu-cloud).
+          (fedora-cloud, fedora-workstation, ubuntu-cloud, or debian-cloud).
         required: false
         default: ""
       filesystem:

@@ -1,6 +1,7 @@
 """Exercise the harness inputs that failed E2E run 39227338849."""
 
 import configparser
+import hashlib
 import os
 import socket
 import subprocess
@@ -533,6 +534,7 @@ sha256sum() { case "$1" in */grubenv) command sha256sum "$GRUBENV" ;; esac; }
         ]
         for base, expected in [
             ("ubuntu-cloud", "network-manager"),
+            ("debian-cloud", "network-manager"),
             ("fedora-cloud", "NetworkManager"),
             ("fedora-workstation", "NetworkManager"),
         ]:
@@ -547,6 +549,8 @@ sha256sum() { case "$1" in */grubenv) command sha256sum "$GRUBENV" ;; esac; }
                     "UBUNTU_CLOUD_URL": "https://example/ubuntu",
                     "FEDORA_CLOUD_SHA256": "0",
                     "UBUNTU_CLOUD_SHA256": "0",
+                    "DEBIAN_CLOUD_URL": "https://example/debian",
+                    "DEBIAN_CLOUD_SHA512": "0",
                 }
                 subprocess.run(["bash", "-euc", selection + "\n" + seed], env=env, check=True)
                 packages = output.read_text().split("packages:\n", 1)[1].split("runcmd:", 1)[0]
@@ -554,6 +558,56 @@ sha256sum() { case "$1" in */grubenv) command sha256sum "$GRUBENV" ;; esac; }
                     [line.removeprefix("  - ") for line in packages.splitlines()],
                     ["openssh-server", "podman", expected],
                 )
+
+    def test_package_base_checksum_uses_the_published_algorithm(self):
+        # Debian publishes SHA512SUMS only; the other bases pin SHA256.
+        # Run the real selection and verification, with the overrides.
+        selection = BASE[BASE.index('case "$PACKAGE_BASE" in') : BASE.index("\nesac") + 6]
+        verify = next(
+            line for line in BASE.splitlines() if line.endswith('sum -c -') or line.endswith('" -c -')
+        )
+        image = b"image"
+        for base, variable, digest in [
+            ("debian-cloud", "E2E_PACKAGE_BASE_SHA512", hashlib.sha512),
+            ("ubuntu-cloud", "E2E_PACKAGE_BASE_SHA256", hashlib.sha256),
+            ("fedora-cloud", "E2E_PACKAGE_BASE_SHA256", hashlib.sha256),
+        ]:
+            for content, passes in [(image, True), (b"tampered", False)]:
+                with self.subTest(base=base, passes=passes), tempfile.TemporaryDirectory() as directory:
+                    source = Path(directory) / "image.qcow2"
+                    source.write_bytes(content)
+                    env = {
+                        **os.environ,
+                        "PACKAGE_BASE": base,
+                        "SOURCE_PATH": str(source),
+                        "E2E_PACKAGE_BASE_URL": "https://example/image.qcow2",
+                        variable: digest(image).hexdigest(),
+                        **{
+                            f"{distro}_CLOUD_{key}": "0"
+                            for distro in ("FEDORA", "UBUNTU", "DEBIAN")
+                            for key in ("URL", "NAME", "SHA256", "SHA512")
+                        },
+                    }
+                    result = subprocess.run(
+                        ["bash", "-euc", selection + "\n" + verify], env=env, capture_output=True
+                    )
+                    self.assertEqual(result.returncode == 0, passes, result.stderr)
+
+    def test_previous_system_id_matches_the_package_base(self):
+        start = HARNESS.index('    case "$E2E_PACKAGE_BASE" in\n        ubuntu-cloud)')
+        check = HARNESS[start : HARNESS.index("esac", start) + 4]
+        accepted = HARNESS[HARNESS.index('    case "$E2E_PACKAGE_BASE" in') :]
+        accepted = accepted[: accepted.index("esac") + 4]
+        for base, distro in [
+            ("debian-cloud", "debian"),
+            ("ubuntu-cloud", "ubuntu"),
+            ("fedora-cloud", "fedora"),
+            ("fedora-workstation", "fedora"),
+        ]:
+            with self.subTest(base=base):
+                script = 'soft_fail() { echo "$*"; exit 1; }\n' + accepted + "\n" + check
+                env = {**os.environ, "E2E_PACKAGE_BASE": base, "SOURCE_ID": distro}
+                subprocess.run(["bash", "-euc", script], env=env, check=True)
 
     def test_migrations_ask_for_boot_diagnostics_explicitly(self):
         # himachal (2026-12-04): CI=true copied from here to a laptop turned

@@ -74,6 +74,7 @@ The Bluefin sources are `ghcr.io/ublue-os/bluefin:stable` (Fedora 45) and `:lts`
 | Fedora Cloud → `fedora-bootc:43` (`package-install`) | official Fedora Cloud btrfs image → package host → OSTree target, `/home` + `/var` fixtures and Previous system | exploratory (#380) |
 | Fedora Workstation → Bluefin (`package-install`) | Fedora Workstation package layout with separate `/boot`, GNOME/GDM, desktop state and Flatpak fixtures | exploratory (#380) |
 | Ubuntu Cloud → `fedora-bootc:43` (`package-install`) | official Ubuntu ext4/dpkg cloud image, `--accept-cross-base`, and cross-family `/etc` policy | exploratory (#380) |
+| Debian Cloud → `fedora-bootc:43` (`package-install`) | official Debian 13 ext4/dpkg cloud image, `--accept-cross-base`, and cross-family `/etc` policy | not run, non-gating |
 
 The TUI driver aborts a screen wait when `Migration Failed` appears or the
 child exits, reporting its exit status instead of waiting for the timeout.
@@ -83,7 +84,7 @@ and still passes.
 ### Package-based base images (`E2E_MODE=package-install`)
 
 The package cells do not run `bootc install to-disk`. `tests/package-base.sh`
-downloads the official cloud image at its pinned version, verifies its SHA-256, converts it
+downloads the official cloud image at its pinned version, verifies its SHA-256 (SHA-512 for Debian, which publishes no SHA-256), converts it
 to `disk.raw`, grows the root filesystem, and attaches a `cloud-localds` seed.
 The seed installs the root SSH key and the harness socket before the live
 fixture step. `fedora-workstation` starts from the Fedora Cloud image and installs
@@ -91,7 +92,7 @@ the Workstation environment with `dnf`. It creates a separate ext4 `/boot`
 partition. Thus, the test covers a bootloader layout beyond a single btrfs root.
 
 Select the source with `E2E_PACKAGE_BASE=fedora-cloud`,
-`fedora-workstation`, or `ubuntu-cloud`. The Ubuntu cell also sets
+`fedora-workstation`, `ubuntu-cloud`, or `debian-cloud`. The Ubuntu and Debian cells also set
 `E2E_PACKAGE_CROSS_FAMILY=1`, which adds `--accept-cross-base` to the
 package → OSTree command. The matrix skips the base-image `podman pull` for
 these cells but still pulls the target image used by the migration.
@@ -113,8 +114,8 @@ After the target reboot, it checks `bootc status`, health, the software report
 and precedence for the target vendor's `/etc` files. Then it selects the
 generated `Previous system` entry, verifies the old distribution and data,
 and returns to the target.
-The package route (#373–#379) has landed, and the three cells are still
-non-gating. Each has a green `main` run: the Fedora Cloud and Ubuntu Cloud cells
+The package route (#373–#379) has landed, and the package cells are still
+non-gating. The Debian cell has not run. Each of the other three has a green `main` run: the Fedora Cloud and Ubuntu Cloud cells
 in 52616253091 (2026-12-29), and the Fedora Workstation cell in 52846261707
 (2026-12-30). Making the Fedora Cloud cell a required gate is still to do.
 

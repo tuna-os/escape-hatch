@@ -770,7 +770,7 @@ Needs Rust 1.85+ and a Linux host with `libxkbcommon-dev`.
 
 A QEMU-based E2E harness lives in `tests/run-e2e.sh`. It installs an
 OSTree/ComposeFS base image with bootc. In `E2E_MODE=package-install`, it boots
-an official cloud disk from Fedora or Ubuntu. `tests/package-base.sh` prepares
+an official cloud disk from Fedora, Ubuntu or Debian. `tests/package-base.sh` prepares
 that disk. The harness runs the package → OSTree migration, reboots, and
 validates the target plus its `Previous system` entry.
 
