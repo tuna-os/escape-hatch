@@ -32,11 +32,19 @@ podman run --name "$CID" "docker.io/library/alpine:$ALPINE_VERSION" sh -c '
         linux-virt \
         podman fuse-overlayfs \
         util-linux e2fsprogs xfsprogs btrfs-progs dosfstools \
-        parted blkid \
+        parted blkid ntfs-3g \
         busybox jq eudev \
         ca-certificates
     # bootc is not in Alpine repos; it travels inside the OCI image and is
     # invoked via `podman run ... bootc install`, so nothing to add here.
+    # A private ntfs-3g, for a native initramfs of an image that has no NTFS
+    # driver (wootc-export.sh, stage_private_ntfs3g).
+    mkdir /lib/wootc-ntfs3g
+    cp -L "$(command -v ntfs-3g)" /lib/wootc-ntfs3g/ntfs-3g
+    cp -L /lib/ld-musl-x86_64.so.1 /lib/wootc-ntfs3g/
+    for lib in $(ldd /lib/wootc-ntfs3g/ntfs-3g | sed -n "s/.* => \(\/[^ ]*\) .*/\1/p"); do
+        cp -L "$lib" /lib/wootc-ntfs3g/
+    done
     ls /boot/vmlinuz-virt
 '
 
