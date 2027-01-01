@@ -136,6 +136,7 @@ struct DiagnosticReport: Identifiable {
         case .noUSBBoot: return "no-usb-boot"
         case .noIntelInstaller: return "no-intel-installer"
         case .modelNotListed: return "model-not-listed"
+        case .modelUnknown: return "model-unknown"
         case .appCannotInstall: return "app-cannot-install"
         case .installTurnedOff: return "install-turned-off"
         case .writeTurnedOff: return "write-turned-off"
@@ -155,6 +156,8 @@ struct DiagnosticReport: Identifiable {
         let gate: String
         switch hardware {
         case .supported: gate = "supported"
+        // `HardwareGate.status` says "unknown" for a model it could not read.
+        case .unsupported("unknown", _): gate = "model-unknown"
         case .unsupported: gate = hardware.isIntel ? "not-apple-silicon" : "unsupported"
         }
         var fields: [(String, String?)] = [

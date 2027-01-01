@@ -297,6 +297,29 @@ final class DiagnosticReportTests: XCTestCase {
         }
     }
 
+    func testAModelThatCouldNotBeReadIsNotCalledUnsupported() {
+        var profile = MoveWelcomeTests.generations[2].profile
+        profile.hardware.model = ""
+        let report = DiagnosticReport.write(
+            FlowState(), check: MacCompatibility.evaluate(profile, modelListed: false),
+            hardware: HardwareGate.status(arch: "arm64", model: "", in: nil), system: system)
+        XCTAssertEqual(fields(report)["check-beside-reasons"], "model-unknown")
+        XCTAssertEqual(fields(report)["hardware-gate"], "model-unknown")
+    }
+
+    func testEveryCheckReasonIsPrintedByName() {
+        var every = check
+        every.usb.reasons = [.noUSBBoot, .noIntelInstaller, .modelNotListed, .modelUnknown]
+        every.beside.reasons = [.appCannotInstall, .installTurnedOff, .writeTurnedOff]
+            + MoveRefusal.allCases.map(MacCompatibility.Reason.move)
+        let values = fields(.write(FlowState(), check: every, hardware: hardware, system: system))
+        XCTAssertEqual(values["check-usb-reasons"],
+                       "no-usb-boot, no-intel-installer, model-not-listed, model-unknown")
+        XCTAssertEqual(values["check-beside-reasons"],
+                       (["app-cannot-install", "install-turned-off", "write-turned-off"]
+                           + MoveRefusal.allCases.map(\.rawValue)).joined(separator: ", "))
+    }
+
     func testASystemValueOfAnotherShapeIsUnknown() {
         let odd = DiagnosticReport.SystemFacts(
             appVersion: Fake.email, macOSVersion: "15.5\n\(Fake.user)", architecture: nil, model: Fake.serial)
