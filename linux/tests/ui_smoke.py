@@ -400,13 +400,12 @@ def scenario(app: Application, out: str):
     win.system_continue.emit("clicked")
     assert flow.checking_listing and not win.system_continue.get_visible()
     yield lambda: flow.step is Step.DESTINATION and flow.source.bootables
-    # The helper adds the installer for Intel and AMD. The app asks for an ARM
-    # listing on an ARM computer, and that stick is to try only.
-    arm = win.platform == "linux/arm64"
-    medium = strings.TRY_TEXT if arm else strings.INSTALLER_TEXT
+    # The page picks Intel or AMD on every computer, also on an ARM one, and
+    # the helper adds the installer for those.
+    medium = strings.INSTALLER_TEXT
     assert flow.source.bootables == "fake/known-os" and flow.destination is None, flow.source
     about = win.drives_group.get_description()
-    assert strings.BOOTABLES_IMAGE.format(signer="fake/known-os") in about and (strings.TRY_ONLY in about) is arm, about
+    assert strings.BOOTABLES_IMAGE.format(signer="fake/known-os") in about and strings.TRY_ONLY not in about, about
     assert win.save_row.get_title() == medium.save
     shot("6-bootables-link")
     # A listing that the helper refuses: a visible notice, nothing selected.
