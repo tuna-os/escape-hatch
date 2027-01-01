@@ -609,6 +609,16 @@ HELP_DIAGNOSTICS = _("The app attaches nothing and adds no logs here. {attach} B
 HELP_LINK = _("To send it, from this computer or another device, open {url}, sign in and copy this text into "
               "the form.")
 
+# The opt-in step counts (docs/funnel.md).
+FUNNEL_HEADING = _("Share Which Steps You Reach?")
+FUNNEL_BODY = _("This helps to find where people get stuck. Only the names of steps are counted, such as "
+                "“download started”, by the counting service GoatCounter. No files, no names and no "
+                "identifiers are sent. You can turn this off at any time on the start page.")
+FUNNEL_NO = _("Don’t Share")
+FUNNEL_YES = _("Share")
+FUNNEL_SWITCH = _("Share step counts")
+FUNNEL_SWITCH_SUBTITLE = _("Only the names of the steps you reach. No files, names or identifiers.")
+
 MIGRATE_REBOOT = _("Restart Now")
 MIGRATE_RESTART_LATER = _("Restart Later")
 MIGRATE_REBOOT_FAILED = _("Could not restart. Restart from the system menu.")

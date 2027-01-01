@@ -1,0 +1,50 @@
+# Step counts (opt-in)
+
+The Linux app can count the steps that people reach, to show where they stop.
+It is off until the person says yes. The Windows and Mac apps do not count yet.
+
+## What is sent
+
+One request for each step, at most once for each run of the app:
+
+```
+GET https://bootables.goatcounter.com/count?p=funnel/<name>&e=true
+User-Agent: Escape Hatch/app
+```
+
+The request has no other parameter, no cookie, no referrer and no identifier.
+It has no app or system version, no language, no system name, no error text,
+and no file names or contents. As with any request, the server sees the IP
+address that it comes from.
+
+The counts go to GoatCounter, the account that bootables.org also counts into.
+The names start with `app_` to keep them apart from the website's.
+
+| Name | When |
+|---|---|
+| `app_open` | The app starts, with counting already on |
+| `app_image_chosen` | A system is picked, for a USB stick or to move this computer |
+| `app_download_started` | The download for a USB installer starts |
+| `app_download_finished` | That download ends and the next stage starts |
+| `app_preflight_pass` | The check of this computer lets the move go on |
+| `app_preflight_fail` | The check refuses, finds the system unfit, or cannot finish |
+| `app_keep_chosen` | The move is confirmed. Every move of the Linux app keeps the old system |
+| `app_move_finished` | The move ends well, before the restart |
+| `app_move_failed` | The move fails |
+
+Not counted: "Try first" and "replace the old system", which the Linux app does
+not offer, and the first start of the new system and "go back", which happen
+outside this run of the app.
+
+The counts are a sample of the people who said yes. They are not linked
+visits: nothing connects one step to another.
+
+A failed request is dropped. Nothing is queued or sent again. Nothing from
+before the "yes" is sent later.
+
+## Turn it off
+
+The app asks once, at the first start. Closing the question means no. The
+switch **Share step counts** on the start page changes the answer at any time.
+Only the answer is stored, in `tunaos-media-writer/funnel` under
+`XDG_CONFIG_HOME`.
