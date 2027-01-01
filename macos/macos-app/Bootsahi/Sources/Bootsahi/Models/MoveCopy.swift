@@ -1,6 +1,14 @@
 import Foundation
 import MacMoveCore
 
+extension MoveEligibility {
+    /// The app has no install engine for Intel Macs (`noIntelInstaller` on the
+    /// check page), so the move screen stops even on an eligible one.
+    var canContinue: Bool {
+        isEligible && macClass.generation == .appleSilicon
+    }
+}
+
 /// The words the move flow shows for each code from MacMoveCore. The core
 /// returns codes only; this file is the one place that turns them into
 /// sentences, so a test can check that each code has one without pinning it.
@@ -12,9 +20,9 @@ enum MoveCopy {
         }
         switch eligibility.macClass.generation {
         case .intelNoT2:
-            return String(localized: "This Mac can move to Linux. Its security settings stay as they are.")
+            return String(localized: "This app can't install Linux on an Intel Mac yet.")
         case .intelT2:
-            return String(localized: "This Mac can move to Linux. It has a T2 chip, so you change one security setting in macOS Recovery.")
+            return String(localized: "This app can't install Linux on an Intel Mac yet. This includes this Mac, which has a T2 chip.")
         case .appleSilicon:
             return String(localized: "This Mac can move to Linux. You approve Linux once in macOS Recovery with your password.")
         case .unknown:
@@ -82,12 +90,15 @@ enum MoveCopy {
     }
 
     /// Notes that change what the person can expect.
-    static func note(_ code: MoveNote) -> String? {
+    static func note(_ code: MoveNote, generation: MacGeneration = .unknown) -> String? {
         switch code {
         case .broadcomWifi:
+            if generation == .intelT2 {
+                return String(localized: "Wi-Fi on this Mac needs firmware from its own macOS to work in Linux. Keep a network cable or a USB network adapter near.")
+            }
             return String(localized: "Wi-Fi on this Mac can need an extra driver in Linux. Keep a network cable or a USB network adapter near.")
         case .fileVaultOn:
-            return String(localized: "FileVault is on, so Linux also gets disk encryption. Your files wait in a box without encryption until Linux copies them, and then Linux erases the box.")
+            return String(localized: "FileVault is on, but this installer can't encrypt the new system, so Linux gets no disk encryption. Your files wait in a box without encryption until Linux copies them, and then Linux erases the box.")
         case .localSnapshots:
             return String(localized: "Time Machine keeps local snapshots on this Mac. The app removes old ones to make room, after you agree.")
         case .virtualDriveMode:

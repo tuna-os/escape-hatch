@@ -220,6 +220,9 @@ A review of the code, not of a picture, found two more defects. The check called
 an unread chip unsupported, and an unread model not listed. Both are fixed. No
 picture shows them.
 
+The four open results above are the record of run 53129572332. These defects are
+now fixed in code and not yet captured again.
+
 Also seen:
 
 - No refused check page shows install steps or an install button. On the two

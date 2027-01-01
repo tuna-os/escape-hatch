@@ -75,6 +75,18 @@ final class MoveWelcomeTests: XCTestCase {
         XCTAssertNil(seen[MoveCopy.headline(refused)])
     }
 
+    /// No install engine exists for Intel Macs, so an eligible one stops here.
+    func testAnEligibleIntelMacCannotContinue() {
+        for (index, canContinue) in [(0, false), (1, false), (2, true), (4, false)] {
+            let (name, profile) = Self.generations[index]
+            let eligibility = MoveEligibility.evaluate(profile, driveMode: true)
+            XCTAssertTrue(eligibility.isEligible, name)
+            XCTAssertEqual(eligibility.canContinue, canContinue, name)
+        }
+        let refused = MoveEligibility.evaluate(Self.generations[3].profile, driveMode: true)
+        XCTAssertFalse(refused.canContinue)
+    }
+
     // ── Drive mode is the only way in ─────────────────────────────────────
 
     func testLaunchNeedsDriveMode() throws {
