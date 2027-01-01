@@ -3,6 +3,8 @@ import SwiftUI
 
 struct ContentView: View {
     @EnvironmentObject var flow: InstallFlowViewModel
+    @EnvironmentObject private var app: AppModeModel
+    @Environment(\.hardware) private var hardware
 
     var body: some View {
         Group {
@@ -32,6 +34,9 @@ struct ContentView: View {
                 StatusPage(windowTitle: Strings.movePageTitle, symbol: "minus.circle.fill",
                            title: Text(Strings.moveFailedTitle(name: name)), message: Text(Strings.moveFailedBody)) {
                     DetailsButton(text: reason)
+                    ReportButton {
+                        .install(flow, check: app.compatibility(hardware: hardware), hardware: hardware)
+                    }
                     quit
                 }
             }
