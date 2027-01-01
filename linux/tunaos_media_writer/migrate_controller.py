@@ -25,7 +25,8 @@ results into MigrateFlow. The window only calls the public methods here.
   it reads report files) says whether a package host switched to it and
   left a "Previous system". Going back runs `pkexec bootc-rebase undo
   --reboot`, which makes that entry the default and restarts. Removing it
-  runs `pkexec bootc-rebase commit --apply --yes`. After a change from
+  first runs `pkexec bootc-rebase commit --plan-json` and shows that plan,
+  then runs `pkexec bootc-rebase commit --apply --yes`. After a change from
   ostree to composefs, going back runs `rollback --reboot` instead.
   `bootc-rebase status` also shows a move that has not started yet, on a
   bootc host and on a package host. When it fails, or reports unfinished
@@ -50,6 +51,7 @@ from .migrate import (
     MigrateStep,
     Offer,
     PlanResult,
+    RemovalPlan,
     ScanResult,
     booted_composefs,
     booted_image,
@@ -60,6 +62,7 @@ from .migrate import (
     package_source,
     parse_host_report,
     parse_package_readiness,
+    parse_removal_plan,
     parse_scan,
     parse_way_back,
     plan_implemented,
@@ -418,9 +421,43 @@ class MigrateController:
         if self._run(self.host.argv(self._rebase(way_back.command, "--reboot"), privileged=True), on_exit) is None:
             self.flow.go_back_failed(failed, changed=False)
 
-    def remove_previous(self) -> None:
-        """Delete the previous system for good."""
+    def plan_removal(self, done: Callable[[RemovalPlan | None, str], None]) -> None:
+        """Ask what removing the previous system would delete.
+        done(plan, "") or done(None, why not); not called when the password
+        prompt was refused."""
+        self.flow.removal_plan_started()
+
+        def answer(plan: RemovalPlan | None, problem: str) -> None:
+            self.flow.removal_planned(plan)
+            done(plan, problem)
+
+        def on_exit(code: int, out: list[str], err: list[str]) -> None:
+            # A refused plan exits non-zero and still prints the plan.
+            plan = parse_removal_plan("\n".join(out))
+            if plan is not None and plan.refusal is not None:
+                answer(None, strings.MIGRATE_REMOVE_REFUSED.format(why=plan.refusal))
+            elif plan is not None and code == 0:
+                answer(plan, "")
+            elif _denied(code, err):
+                self.flow.removal_planned(None)
+                self.flow.notify(strings.MIGRATE_REMOVE_PERMISSION)
+            # 2 is a usage error: a tool that does not know the flag.
+            elif code not in (0, 2) and (why := failure_reason(err)):
+                answer(None, strings.MIGRATE_REMOVE_REFUSED.format(why=why))
+            else:
+                answer(None, strings.MIGRATE_REMOVE_PLAN_UNREADABLE)
+
+        argv = self.host.argv(self._rebase("commit", "--plan-json"), privileged=True)
+        if self._run(argv, on_exit) is None:  # _run logged why
+            answer(None, strings.MIGRATE_REMOVE_REFUSED.format(why=self.details[-1]))
+
+    def remove_previous(self, loss_accepted: bool, backup_answered: bool) -> None:
+        """Delete the previous system for good. Only after a plan that was
+        not refused, and both answers of the person."""
+        if self.flow.removal_plan is None or not (loss_accepted and backup_answered):
+            return
         self.flow.remove_started()
+        self.flow.removal_plan = None
 
         def on_exit(code: int, _out: list[str], err: list[str]) -> None:
             if code == 0:

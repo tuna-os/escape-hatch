@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 # /usr/local/bin/wootc-first-boot-check — "Check Your New System" (#1133).
-# Reports network, the bridged Windows folders, the Windows boot entry and
-# updates as ok, problem or unknown, with plain recovery steps. It runs as the
-# normal user, works offline, changes nothing on the system, saves its result
-# in the user's home and sends nothing.
+# The arrival screen: it says what was observed to have come across and shows
+# only what is wrong. It checks network, the bridged Windows folders, the apps
+# the user chose, sound, the Windows boot entry and updates, with plain recovery
+# steps. It runs as the normal user, works offline, changes nothing on the
+# system, saves its result in the user's home and sends nothing.
 #
 # A check is ok only from what it observed. A probe that cannot be read, or
-# that does not cover the whole claim, is unknown.
+# that does not cover the whole claim, is unknown. "pending" is only for an
+# updater whose first run since boot has not started, or one that is running.
 #
 #   wootc-first-boot-check          the window
 #   wootc-first-boot-check --json   the same result as JSON
@@ -15,6 +17,7 @@ import glob
 import json
 import os
 import pwd
+import re
 import shutil
 import subprocess
 import sys
@@ -27,6 +30,7 @@ UPDATERS = ("uupd", "bootc-fetch-apply-updates", "rpm-ostreed-automatic")
 # Shown whatever the results are: a check cannot run when Linux does not start,
 # and only the person can tell that their password works.
 ALWAYS = ("login", "go-back", "linux-does-not-start")
+RECEIPT = "/etc/wootc/flatpak-install.json"
 # Stages of "Remove Windows" (payload/graduate/removewin.go). From "converted"
 # on, the folders that were connected are copied into Linux and nothing
 # connects them.
@@ -45,6 +49,9 @@ def recovery_steps(users_visible, windows_removed=False):
     def entry(title, *steps):
         return {"title": title, "steps": list(steps)}
 
+    reinstall = _("If an app is listed but does not open, remove it in the app that installs "
+                  "software, then install it again.")
+
     # Windows stays the firmware default after the one-time boot into Linux,
     # unless the install asked to keep Linux first. So a restart can end in
     # either system, and the way back must be read before the restart.
@@ -54,8 +61,14 @@ def recovery_steps(users_visible, windows_removed=False):
                  "open wootc in Windows. Choose “Continue” if it shows. If not, choose “Read "
                  "installation details”, allow the administrator prompt, then choose the button "
                  "that starts with “Restart into”. Do not choose “Reinstall”.")
-    to_windows = _("Save your work and restart. If a menu shows, choose “Windows”. If no menu "
-                   "shows, Windows starts by itself.")
+    # A plain restart can start Linux again, so it is not the way to Windows.
+    # "Go Back to Windows" is the Name= of wootc-go-back-windows.desktop.
+    to_windows = (
+        _("Save your work. Open “Go Back to Windows” from your apps, confirm and give your "
+          "password. The computer restarts into Windows."),
+        _("If that does not work, or the entry is not there, restart, press your computer's boot "
+          "menu key while it starts (often F12, F11, F9 or Esc) and choose “Windows Boot "
+          "Manager”."))
     if users_visible:
         find_files = _("Open the file manager and choose “Windows drive” at the side. Look in the "
                        "folder “Users”, then in the folder with your Windows name.")
@@ -115,14 +128,14 @@ def recovery_steps(users_visible, windows_removed=False):
             _("Windows is not on the startup list"),
             _("Do not remove or erase any drive."),
             way_back,
-            to_windows,
+            _("Save your work and restart. If a menu shows, choose “Windows”."),
             _("If Windows does not start, press your computer's boot menu key while it starts "
               "(often F12, F11, F9 or Esc) and look for “Windows Boot Manager”."),
             _("If Windows is in neither place, ask for help before you change anything.")),
         "windows-entry-unknown": entry(
             _("Test that Windows still starts"),
             way_back,
-            to_windows),
+            *to_windows),
         "updates-failed": entry(
             _("The last update did not finish"),
             _("Connect to the internet and leave the computer on for a while."),
@@ -136,6 +149,32 @@ def recovery_steps(users_visible, windows_removed=False):
               "Discover). Look at its Updates page."),
             way_back,
             _("Or restart the computer later today and check again.")),
+        "apps-missing": entry(
+            _("Install the missing apps"),
+            _("Connect to the internet and open the app that installs software (Software or "
+              "Discover)."),
+            _("Search for each missing app by its name and install it."),
+            reinstall,
+            _("If an app does not install, you can keep using Linux. Ask for help and say which "
+              "app.")),
+        "apps-unknown": entry(
+            _("Look for your apps yourself"),
+            _("Open the list of apps, then open each app that you chose."),
+            _("If one is missing, open the app that installs software (Software or Discover) and "
+              "install it."),
+            reinstall),
+        "sound-none": entry(
+            _("Get sound working"),
+            _("Check that your speakers or headphones are plugged in and turned on."),
+            _("Open Settings, then Sound, and look at the output devices."),
+            way_back,
+            _("Restart the computer once, then check again."),
+            _("If there is still no output, try USB headphones or speakers, and ask for help.")),
+        "sound-unknown": entry(
+            _("Test the sound yourself"),
+            _("Open Settings, then Sound, and play the test sound."),
+            way_back,
+            _("If you hear nothing, restart the computer once and try again.")),
         "login": entry(
             _("Test your password"),
             _("Save your work, lock the screen, then unlock it with your password."),
@@ -143,7 +182,7 @@ def recovery_steps(users_visible, windows_removed=False):
               "screen. Your Windows files are not affected: you can go back to Windows.")),
         "go-back": entry(
             _("Go back to Windows"),
-            to_windows),
+            *to_windows),
         "linux-does-not-start": entry(
             _("If Linux does not start"),
             _("Hold the power button until the computer is off, then turn it on."),
@@ -166,7 +205,7 @@ def recovery_steps(users_visible, windows_removed=False):
     for key in ("go-back", "windows-entry-missing", "windows-entry-unknown", "files-missing",
                 "files-partial"):
         del steps[key]
-    for key in ("updates-failed", "updates-unknown"):
+    for key in ("updates-failed", "updates-unknown", "sound-none", "sound-unknown"):
         steps[key]["steps"].remove(way_back)
     steps["files-unknown"] = entry(
         _("Look at your files yourself"),
@@ -201,9 +240,10 @@ def run(variable, name, *arguments):
     return done.stdout if done.returncode == 0 else None
 
 
-def check(identifier, title, status, detail, recovery=None):
+def check(identifier, title, status, detail, recovery=None, arrival=None):
+    """arrival: what the arrival screen may say because of this check."""
     return {"id": identifier, "title": title, "status": status, "detail": detail,
-            "recovery": recovery}
+            "recovery": recovery, "arrival": arrival}
 
 
 def connectivity_is_probed():
@@ -296,8 +336,8 @@ def removal_stage():
 
 def files(copied):
     """copied: "Remove Windows" passed its copy step."""
-    def result(status, detail, recovery=None):
-        return check("files", _("Your Windows files"), status, detail, recovery)
+    def result(status, detail, recovery=None, arrival=None):
+        return check("files", _("Your Windows files"), status, detail, recovery, arrival)
 
     home = os.path.realpath(os.path.expanduser("~"))
     mounts = set() if copied else mount_points()
@@ -331,15 +371,96 @@ def files(copied):
         return result("unknown", _("Your folders are empty."), "files-unknown")
     if copied:
         return result("ok", _("Copied to Linux: {folders}. Open a file that you know to be "
-                              "sure.").format(folders=", ".join(present)))
-    return result("ok", _("Your folders are here. Open a file that you know to be sure."))
+                              "sure.").format(folders=", ".join(present)),
+                      arrival=_("These folders from Windows are on Linux: {folders}.").format(
+                          folders=", ".join(present)))
+    return result("ok", _("Your folders are here. Open a file that you know to be sure."),
+                  arrival=_("Your Windows folders are here: {folders}.").format(
+                      folders=", ".join(present)))
+
+
+def app_names():
+    """{Flatpak id: name} from the app map that the deployer staged, or {}."""
+    here = os.path.dirname(os.path.realpath(__file__))
+    try:
+        with open(os.path.join(here, "..", "lib", "wootc", "app-flatpaks.json"),
+                  encoding="utf-8") as stream:
+            return {app["flatpak"]: app["name"] for app in json.load(stream)["apps"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def apps():
+    """The apps that the user chose, or None when none was asked for."""
+    def result(status, detail, recovery=None, arrival=None):
+        return check("apps", _("Your apps"), status, detail, recovery, arrival)
+
+    unknown = result("unknown", _("Your apps could not be checked."), "apps-unknown")
+    try:
+        with open(os.environ.get("WOOTC_FLATPAK_RECEIPT", RECEIPT), encoding="utf-8") as stream:
+            receipt = json.load(stream)
+        requested, failed = receipt["requested"], receipt["failed"]
+        failed_ids = [entry["id"] for entry in failed]
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, TypeError):
+        return unknown
+    # An id that starts with "-" would be an option of flatpak.
+    if not isinstance(requested, list) or not isinstance(failed, list) or not all(
+            isinstance(app, str) and app and not app.startswith("-") for app in requested) or not all(
+            isinstance(app, str) for app in failed_ids):
+        return unknown
+    if not requested:
+        return None
+    # One list, not "info" per app: a failed or slow "info" would read as missing.
+    listing = run("WOOTC_FLATPAK_BIN", "flatpak", "list", "--system", "--app",
+                  "--columns=application")
+    if listing is None:
+        return unknown
+    installed = set(listing.split())
+    missing = [app for app in requested if app not in installed]
+    # The installer can record an app as failed although flatpak finds it: without
+    # SELinux labels it cannot run. It may have been installed again since.
+    doubtful = [app for app in requested if app in failed_ids and app not in missing]
+    names = app_names()
+
+    def listed(ids):
+        return ", ".join(names.get(app, app) for app in ids)
+
+    notes = []
+    if missing:
+        notes.append(_("Not installed: {apps}.").format(apps=listed(missing)))
+    if doubtful:
+        notes.append(_("The installer reported a failure for: {apps}.").format(apps=listed(doubtful)))
+    if notes:
+        return result("problem" if missing else "unknown", " ".join(notes),
+                      "apps-missing" if missing else "apps-unknown")
+    return result("ok", _("The apps that you chose are installed."),
+                  arrival=_("These apps are installed for you: {apps}.").format(
+                      apps=listed(requested)))
+
+
+def sound():
+    """The default output of PipeWire. "auto_null" is the dummy that stands in
+    when there is no device."""
+    def result(status, detail, recovery=None):
+        return check("sound", _("Sound"), status, detail, recovery)
+
+    out = run("WOOTC_WPCTL_BIN", "wpctl", "inspect", "@DEFAULT_AUDIO_SINK@") or ""
+    node = re.search(r'\bnode\.name = "([^"]+)"', out)
+    if not node:
+        return result("unknown", _("The sound output could not be checked."), "sound-unknown")
+    if node.group(1) == "auto_null":
+        return result("problem", _("No sound output was found."), "sound-none")
+    return result("ok", _("A sound output was found."))
 
 
 def windows_entry():
     """The firmware's startup list. The Linux menu is on a partition that only
     an administrator can read, so it is not checked."""
-    def result(status, detail, recovery=None):
-        return check("windows-entry", _("Windows is still there to start"), status, detail, recovery)
+    def result(status, detail, recovery=None, arrival=None):
+        return check("windows-entry", _("Windows is still there to start"), status, detail, recovery,
+                     arrival)
 
     listing = run("EFIBOOTMGR", "efibootmgr", "-v") or ""
     entries = [line for line in listing.splitlines()
@@ -349,7 +470,8 @@ def windows_entry():
     # "*" marks an entry that the firmware may start.
     if any(line[8] == "*" and "\\efi\\microsoft\\boot\\bootmgfw.efi" in line.lower()
            for line in entries):
-        return result("ok", _("Windows is on this computer's startup list."))
+        return result("ok", _("Windows is on this computer's startup list."),
+                      arrival=_("Windows is still on this computer's startup list, if you want it."))
     return result("problem", _("Windows is not on this computer's startup list."),
                   "windows-entry-missing")
 
@@ -367,7 +489,7 @@ def updates():
     def result(status, detail, recovery=None):
         return check("updates", _("Updates"), status, detail, recovery)
 
-    succeeded = False
+    succeeded = waiting = ran_without_success = False
     for name in UPDATERS:
         timer = show(f"{name}.timer", "ActiveState")
         service = show(f"{name}.service", "LoadState", "ActiveState", "Result",
@@ -378,13 +500,25 @@ def updates():
             continue
         if service.get("ActiveState") == "failed":
             return result("problem", _("The last automatic update failed."), "updates-failed")
+        if timer.get("ActiveState") != "active":
+            continue
+        # A run that is going on. After a failure, Result is not "success".
+        if service.get("ActiveState") == "activating" and service.get("Result") == "success":
+            waiting = True
+            continue
         # "success" is also the value of a service that never ran.
-        if (timer.get("ActiveState") == "active" and service.get("Result") == "success"
-                and service.get("ActiveState") == "inactive"
-                and service.get("ExecMainStartTimestamp")):
+        if service.get("Result") != "success" or service.get("ActiveState") != "inactive":
+            ran_without_success = True
+        elif service.get("ExecMainStartTimestamp"):
             succeeded = True
+        elif service.get("ExecMainStartTimestamp") == "":
+            waiting = True
+        else:
+            ran_without_success = True
     if succeeded:
         return result("ok", _("An automatic update run finished since this computer started."))
+    if waiting and not ran_without_success:
+        return result("pending", _("No update run has finished yet. There is nothing to do."))
     return result("unknown", _("No update run has finished since this computer started."),
                   "updates-unknown")
 
@@ -393,9 +527,15 @@ def report():
     host = os.environ.get("WOOTC_HOST", "/run/wootc/host")
     stage = removal_stage()
     removed = stage in REMOVED_STAGES
-    checks = [network(), files(stage in COPIED_STAGES),
+    checks = [network(), files(stage in COPIED_STAGES), apps(), sound(),
               None if removed else windows_entry(), updates()]
-    return {"version": 1, "checks": [item for item in checks if item],
+    checks = [item for item in checks if item]
+    arrival = []
+    for item in checks:
+        text = item.pop("arrival")
+        if text and item["status"] == "ok":
+            arrival.append({"id": item["id"].split("-")[0], "text": text})
+    return {"version": 1, "arrival": arrival, "checks": checks,
             "always": [key for key in ALWAYS if not (removed and key == "go-back")],
             "recovery": recovery_steps(os.path.isdir(os.path.join(host, "Users")), removed)}
 
@@ -423,7 +563,8 @@ def build_gui():
     gi.require_version("Adw", "1")
     from gi.repository import Adw, GLib, Gtk  # noqa: E402
     GLib.set_prgname("wootc-first-boot-check")
-    words = {"ok": _("OK"), "problem": _("Problem"), "unknown": _("Not sure")}
+    words = {"ok": _("OK"), "problem": _("Problem"), "unknown": _("Not sure"),
+             "pending": _("Not yet")}
 
     class Win(Adw.ApplicationWindow):
         def __init__(self, app):
@@ -455,24 +596,49 @@ def build_gui():
             body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
                            margin_top=18, margin_bottom=18, margin_start=12, margin_end=12)
 
-            def group(title, description, keys):
-                box = Adw.PreferencesGroup(title=GLib.markup_escape_text(title),
-                                           description=GLib.markup_escape_text(description))
-                for key in keys:
-                    steps = result["recovery"][key]
-                    row = Adw.ExpanderRow(title=GLib.markup_escape_text(steps["title"]),
-                                          expanded=key not in ALWAYS)
-                    for number, step in enumerate(steps["steps"], 1):
-                        row.add_row(Adw.ActionRow(
-                            title=GLib.markup_escape_text(f"{number}. {step}")))
-                    box.add(row)
-                body.append(box)
+            escape = GLib.markup_escape_text
 
+            def group(title="", description=""):
+                box = Adw.PreferencesGroup(title=escape(title), description=escape(description))
+                body.append(box)
+                return box
+
+            def steps_row(key, title=None, expanded=False):
+                steps = result["recovery"][key]
+                row = Adw.ExpanderRow(title=escape(title or steps["title"]), expanded=expanded)
+                if title:
+                    row.set_subtitle(escape(steps["title"]))
+                for number, step in enumerate(steps["steps"], 1):
+                    row.add_row(Adw.ActionRow(title=escape(f"{number}. {step}")))
+                return row
+
+            # Arrival: only what a check observed.
+            group(_("You’re in"), " ".join(clause["text"] for clause in result["arrival"]))
+
+            # Only problems surface. What is safe is said only when it was observed.
+            safe = " ".join([_("This check changed nothing on your system.")]
+                            + [clause["text"] for clause in result["arrival"]
+                               if clause["id"] in ("files", "windows")])
             for item in result["checks"]:
-                group(f"{item['title']}: {words[item['status']]}", item["detail"],
-                      [item["recovery"]] if item["recovery"] else [])
-            group(_("Good to know"), _("You can open this page again from your apps. It works "
-                                       "without the internet."), result["always"])
+                if item["status"] in ("problem", "unknown"):
+                    box = group(f"{item['title']}: {words[item['status']]}",
+                                f"{item['detail']} {safe}")
+                    box.add(steps_row(item["recovery"], expanded=True))
+
+            if "go-back" in result["always"]:
+                group().add(steps_row("go-back", title=_("Go Back")))
+
+            more = group(_("Good to know"), _("You can open this page again from your apps. It "
+                                             "works without the internet."))
+            for key in result["always"]:
+                if key != "go-back":
+                    more.add(steps_row(key))
+            checked = Adw.ExpanderRow(title=escape(_("What this page checked")))
+            for item in result["checks"]:
+                checked.add_row(Adw.ActionRow(
+                    title=escape(f"{item['title']}: {words[item['status']]}"),
+                    subtitle=escape(item["detail"])))
+            more.add(checked)
             self.scroll.set_child(Adw.Clamp(maximum_size=600, child=body))
             self.again.set_sensitive(True)
 

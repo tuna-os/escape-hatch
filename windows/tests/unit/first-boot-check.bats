@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# The first-boot check page (#1133): network, files, the Windows boot entry
-# and updates, each ok, problem or unknown, with a recovery step chosen by id.
+# The first-boot arrival page (#1133): network, files, apps, sound, the Windows
+# boot entry and updates, each ok, problem, unknown or (updates) pending, with a recovery step chosen by id.
 # A probe that cannot be read must never report ok.
 
 CHECK="$BATS_TEST_DIRNAME/../../payload/migration/wootc-first-boot-check"
@@ -27,7 +27,15 @@ setup() {
     export WOOTC_SYSTEMCTL_BIN="$T/bin/systemctl" WOOTC_MOUNTINFO="$T/mountinfo"
     export WOOTC_BUSCTL_BIN="$T/bin/busctl" WOOTC_HOST="$T/host"
     export WOOTC_SELECTION="$T/selection.json" WOOTC_RW_OFFER="$T/offer.json"
+    export WOOTC_WPCTL_BIN="$T/bin/wpctl" WOOTC_FLATPAK_BIN="$T/bin/flatpak"
+    export WOOTC_FLATPAK_RECEIPT="$T/flatpak-install.json"
     mkdir -p "$WOOTC_HOST/Users"
+    fake wpctl 'printf "id 50, type PipeWire:Interface:Node\n  * node.name = \"alsa_output.pci\"\n"'
+    # Only org.gimp.GIMP is installed.
+    fake flatpak 'case "$1" in
+list) echo org.gimp.GIMP ;;
+*) exit 1 ;;
+esac'
     fake busctl 'printf "b true\nb true\n"'
     fake nmcli 'case "$*" in
 *connectivity*) echo full ;;
@@ -58,11 +66,152 @@ run_check() {
     [ "$status" -eq 0 ]
 }
 
+# As flatpak-install.sh writes it: each requested id is installed or failed.
+receipt() { # receipt <requested JSON list> [failed id JSON list]
+    jq -nc --argjson requested "$1" --argjson failed "${2:-[]}" '{schemaVersion: 1,
+        requested: $requested, installed: ($requested - $failed),
+        failed: [$failed[] | {id: ., error: "x"}]}' > "$WOOTC_FLATPAK_RECEIPT"
+}
+
+# ids <python expression over report> — sorted ids, space separated
+ids() {
+    python3 -c 'import json,sys
+report = json.loads(sys.argv[1])
+print(" ".join(sorted(eval(sys.argv[2]))))' "$output" "$1"
+}
+
+# A report without "arrival" must not read as "nothing was claimed".
+arrival() { ids '[c["id"] for c in report["arrival"]]' || echo "no arrival"; }
+
 @test "all good: every check is ok and needs no recovery step" {
+    receipt '["org.gimp.GIMP"]'
     run_check
-    for id in network files windows-entry updates; do
+    for id in network files apps sound windows-entry updates; do
         [ "$(result $id)" = "ok -" ]
     done
+    [ "$(arrival)" = "apps files windows" ]
+}
+
+@test "only the dummy sound output is a problem; a failed probe is unknown" {
+    fake wpctl 'printf "  * node.name = \"auto_null\"\n"'
+    run_check
+    [ "$(result sound)" = "problem sound-none" ]
+    [ -n "$(ids 'report["recovery"]["sound-none"]["steps"]')" ]
+    for body in 'exit 1' 'echo nothing'; do
+        fake wpctl "$body"
+        run_check
+        [ "$(result sound)" = "unknown sound-unknown" ]
+        [ -n "$(ids 'report["recovery"]["sound-unknown"]["steps"]')" ]
+    done
+}
+
+@test "a requested app that is not installed is a problem and is not claimed" {
+    receipt '["org.gimp.GIMP","org.audacityteam.Audacity"]'
+    run_check
+    [ "$(result apps)" = "problem apps-missing" ]
+    [[ "$(detail apps)" == *Audacity* ]]
+    [[ "$(detail apps)" != *GIMP* ]]
+    [ "$(arrival)" = "files windows" ]
+}
+
+# A "flatpak info" that fails or times out says nothing about the app, so the
+# list of installed apps decides.
+@test "an app is installed or missing by the list of installed apps" {
+    receipt '["org.gimp.GIMP"]'
+    run_check
+    [ "$(result apps)" = "ok -" ]
+    fake flatpak 'case "$1" in list) echo org.gimp.GIMP.Devel ;; esac'
+    run_check
+    [ "$(result apps)" = "problem apps-missing" ]
+}
+
+# flatpak-install.sh records an app without SELinux labels as failed: flatpak
+# finds it, but it cannot run.
+@test "an app that the installer recorded as failed is not ok and is not claimed" {
+    receipt '["org.gimp.GIMP"]' '["org.gimp.GIMP"]'
+    run_check
+    [ "$(result apps)" = "unknown apps-unknown" ]
+    [[ "$(detail apps)" == *GIMP* ]]
+    [ "$(arrival)" = "files windows" ]
+}
+
+@test "a missing app is a problem that also names a present app recorded as failed" {
+    receipt '["org.gimp.GIMP","org.audacityteam.Audacity"]' \
+        '["org.gimp.GIMP","org.audacityteam.Audacity"]'
+    run_check
+    [ "$(result apps)" = "problem apps-missing" ]
+    [[ "$(detail apps)" == *Audacity* ]]
+    [[ "$(detail apps)" == *GIMP* ]]
+    [ "$(arrival)" = "files windows" ]
+}
+
+@test "an unreadable app receipt or no usable flatpak is unknown" {
+    local asked='{"requested":["org.gimp.GIMP"]'
+    for body in 'not json' '[]' '{"requested":"org.gimp.GIMP","failed":[]}' \
+        '{"requested":[1],"failed":[]}' "$asked}" "$asked,\"failed\":\"x\"}" \
+        "$asked,\"failed\":{}}" "$asked,\"failed\":[1]}" "$asked,\"failed\":[{}]}" \
+        "$asked,\"failed\":[{\"id\":[]}]}"; do
+        printf '%s' "$body" > "$WOOTC_FLATPAK_RECEIPT"
+        run_check
+        [ "$(result apps)" = "unknown apps-unknown" ]
+    done
+    receipt '["org.gimp.GIMP"]'
+    fake flatpak 'exit 1'
+    run_check
+    [ "$(result apps)" = "unknown apps-unknown" ]
+    [ "$(arrival)" = "files windows" ]
+}
+
+@test "no receipt or an empty request means no apps check and no apps claim" {
+    for make in true "receipt []"; do
+        $make
+        run_check
+        [ "$(ids '[c["id"] for c in report["checks"]]')" = \
+            "files network sound updates windows-entry" ]
+        [ "$(arrival)" = "files windows" ]
+    done
+}
+
+@test "the arrival claims only what a check found" {
+    mounted
+    no_windows_entry
+    run_check
+    [ "$(arrival)" = "" ]
+    choose '{"on": false}'
+    run_check
+    [ "$(result files)" = "ok -" ]
+    [ "$(arrival)" = "" ]
+}
+
+@test "an updater that has not run yet since boot is pending" {
+    fake systemctl 'case "${!#}" in
+uupd.timer) echo ActiveState=active ;;
+uupd.service) printf "LoadState=loaded\nActiveState=inactive\nResult=success\nExecMainStartTimestamp=\n" ;;
+*.timer) echo ActiveState=inactive ;;
+*) echo LoadState=not-found ;;
+esac'
+    run_check
+    [ "$(result updates)" = "pending -" ]
+}
+
+@test "an update run that is going on now is pending" {
+    fake systemctl 'case "${!#}" in
+uupd.timer) echo ActiveState=active ;;
+uupd.service) printf "LoadState=loaded\nActiveState=activating\nResult=success\nExecMainStartTimestamp=x\n" ;;
+*.timer) echo ActiveState=inactive ;;
+*) echo LoadState=not-found ;;
+esac'
+    run_check
+    [ "$(result updates)" = "pending -" ]
+    # Waiting to be restarted after a failure is not a run that is going on.
+    fake systemctl 'case "${!#}" in
+uupd.timer) echo ActiveState=active ;;
+uupd.service) printf "LoadState=loaded\nActiveState=activating\nResult=exit-code\nExecMainStartTimestamp=x\n" ;;
+*.timer) echo ActiveState=inactive ;;
+*) echo LoadState=not-found ;;
+esac'
+    run_check
+    [ "$(result updates)" = "unknown updates-unknown" ]
 }
 
 @test "every recovery id that a result names has steps, and going back is always there" {
@@ -122,15 +271,23 @@ esac'
 }
 
 # A plain restart starts Windows on a default install, so every step that
-# restarts to come back to Linux must also give the way back.
-@test "every recovery that restarts Linux gives the same way back from Windows" {
+# restarts to come back to Linux must also give the way back, and give it first.
+# "go-back" and "linux-does-not-start" start in Windows on purpose.
+@test "every recovery that restarts Linux gives the way back before the restart" {
     run_check
-    python3 -c 'import json,sys
+    python3 -c 'import json,re,sys
 recovery = json.loads(sys.argv[1])["recovery"]
 ids = ("files-missing", "files-partial", "updates-failed", "updates-unknown",
-       "windows-entry-unknown")
+       "windows-entry-missing", "windows-entry-unknown", "sound-none", "sound-unknown")
 shared = set.intersection(*(set(recovery[key]["steps"]) for key in ids))
-assert shared, "no common way back"' "$output"
+assert len(shared) == 1, "no single common way back"
+way_back = shared.pop()
+restarts = {key: [n for n, step in enumerate(entry["steps"])
+                  if step != way_back and re.search(r"\brestart\b", step, re.I)]
+            for key, entry in recovery.items() if key not in ("go-back", "linux-does-not-start")}
+assert set(ids) == {key for key, found in restarts.items() if found}, restarts
+for key in ids:
+    assert recovery[key]["steps"].index(way_back) < restarts[key][0], key' "$output"
 }
 
 # With BitLocker, the drive behind "Windows drive" holds no profiles.
@@ -169,7 +326,7 @@ print(sum(any("Users" in step for step in recovery[key]["steps"])
     [ "$(result files)" = "unknown files-unknown" ]
 }
 
-@test "a failed update run is a problem; a timer that never ran is unknown" {
+@test "a failed update run is a problem; a stopped update timer is unknown" {
     fake systemctl 'case "${!#}" in
 uupd.timer) echo ActiveState=active ;;
 uupd.service) printf "LoadState=loaded\nActiveState=failed\nResult=exit-code\nExecMainStartTimestamp=x\n" ;;
@@ -179,7 +336,6 @@ esac'
     run_check
     [ "$(result updates)" = "problem updates-failed" ]
     fake systemctl 'case "${!#}" in
-uupd.timer) echo ActiveState=active ;;
 uupd.service) printf "LoadState=loaded\nActiveState=inactive\nResult=success\nExecMainStartTimestamp=\n" ;;
 *.timer) echo ActiveState=inactive ;;
 *) echo LoadState=not-found ;;
@@ -192,12 +348,15 @@ esac'
     fake nmcli 'exit 1'
     fake efibootmgr 'exit 1'
     fake systemctl 'exit 1'
+    fake wpctl 'exit 1'
     export WOOTC_MOUNTINFO="$T/no-such-file"
     run_check
     [ "$(result network)" = "unknown network-unknown" ]
     [ "$(result files)" = "unknown files-unknown" ]
     [ "$(result windows-entry)" = "unknown windows-entry-unknown" ]
     [ "$(result updates)" = "unknown updates-unknown" ]
+    [ "$(result sound)" = "unknown sound-unknown" ]
+    [ "$(arrival)" = "" ]
 }
 
 @test "the result is saved on this computer" {
@@ -251,7 +410,7 @@ guide() { # guide <bullet title> — one bullet of the printable part of the use
 @test "every way back to Linux reads the installation details before Restart into" {
     run_check
     for id in files-missing files-partial windows-entry-missing windows-entry-unknown \
-              updates-failed updates-unknown; do
+              updates-failed updates-unknown sound-none sound-unknown; do
         names "$(steps $id)" "$(label ReadDetails)" "Restart into" "$(label Continue)"
     done
     names "$(guide 'Come back to Linux')" "$(label ReadDetails)" "Restart into" "$(label Continue)"
@@ -345,6 +504,7 @@ report = json.loads(sys.argv[1])
 assert "windows-entry" not in [c["id"] for c in report["checks"]]
 assert not {"go-back", "windows-entry-missing", "windows-entry-unknown"} & set(report["recovery"])
 assert "go-back" not in report["always"]
+assert "windows" not in [c["id"] for c in report["arrival"]]
 for key, entry in report["recovery"].items():
     for step in entry["steps"]:
         for gone in ("Windows Boot Manager", "Restart into", "start Windows", "In Windows"):
@@ -430,4 +590,20 @@ for key, entry in report["recovery"].items():
     removal "done"
     run_check
     [ "$(result files)" = "ok -" ]
+}
+
+# The app menu entry is the way back that does not depend on the boot default.
+@test "going back names the app entry, and after Remove Windows nothing does" {
+    local entry
+    entry="$(sed -n 's/^Name=//p' \
+        "$BATS_TEST_DIRNAME/../../payload/migration/wootc-go-back-windows.desktop")"
+    [ -n "$entry" ]
+    run_check
+    names "$(steps go-back)" "$entry" "Windows Boot Manager"
+    names "$(steps windows-entry-unknown)" "$entry" "Windows Boot Manager"
+    removal "done"
+    run_check
+    python3 -c 'import json,sys
+for key, item in json.loads(sys.argv[1])["recovery"].items():
+    assert not any(sys.argv[2] in step for step in item["steps"]), key' "$output" "$entry"
 }
