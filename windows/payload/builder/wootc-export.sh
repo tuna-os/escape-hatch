@@ -82,6 +82,29 @@ export_boot_inputs() {
     stop_vm
 }
 
+# For an image with no NTFS driver (EL10 has no ntfs3 and ships no ntfs-3g):
+# the helper's own ntfs-3g with its loader and libraries, in a private folder,
+# so that it never mixes with the libraries of the image. The deployer does the
+# same for the other boot path (payload/deployer/phase2-overlay.sh).
+stage_private_ntfs3g() {
+    closure=${NTFS3G_CLOSURE:-/lib/wootc-ntfs3g}
+    [ -s "$closure/ntfs-3g" ] && [ -s "$closure/ld-musl-x86_64.so.1" ] ||
+        failed 'installed system has no NTFS driver and the helper has none to add'
+    private="$overlay/usr/lib/wootc/ntfs3g"
+    mkdir -p "$private/argv0" "$overlay/usr/bin"
+    cp "$closure"/* "$private/"
+    chmod 0755 "$private/ntfs-3g" "$private/ld-musl-x86_64.so.1"
+    # systemd's switch-root kill spares only a process whose argv[0] starts
+    # with "@". Without that, the FUSE daemon of the loop-backed root dies.
+    ln -sf ../ld-musl-x86_64.so.1 "$private/argv0/@ntfs-3g"
+    cat > "$overlay/usr/bin/ntfs-3g" <<'WRAPPER'
+#!/bin/sh
+PATH="/usr/lib/wootc/ntfs3g/argv0:$PATH"
+exec @ntfs-3g --library-path /usr/lib/wootc/ntfs3g /usr/lib/wootc/ntfs3g/ntfs-3g "$@"
+WRAPPER
+    chmod 0755 "$overlay/usr/bin/ntfs-3g"
+}
+
 # Build in an ephemeral overlay of the installed deployment. Neither dracut nor
 # its config/scripts can modify the person's read-only image or generic initrd.
 prepare_native_initramfs() {
@@ -118,15 +141,18 @@ prepare_native_initramfs() {
         if [ -x "$overlay$binary" ]; then ntfs_bins=$binary; break; fi
     done
     ntfs_module=""
-    if [ -z "$ntfs_bins" ]; then
-        ntfs_module=$(chroot "$overlay" modinfo -k "$kver" -F filename ntfs3) ||
-            failed 'installed kernel and userspace have no NTFS driver'
+    set --
+    if [ -z "$ntfs_bins" ] &&
+        ! ntfs_module=$(chroot "$overlay" modinfo -k "$kver" -F filename ntfs3); then
+        stage_private_ntfs3g
+        ntfs_bins=/usr/bin/ntfs-3g
+        set -- --include /usr/lib/wootc/ntfs3g /usr/lib/wootc/ntfs3g
     fi
-    # Match the native deployer's explicit ostree + attach modules. Do not
-    # inject foreign userspace binaries or libraries into this closure.
+    # Match the native deployer's explicit ostree + attach modules. The private
+    # NTFS driver above is the only foreign userspace in this closure.
     mkdir -p "$overlay/run/wootc/nofw"
     timeout 900 chroot "$overlay" dracut --force --no-hostonly --kver "$kver" \
-        --add 'wootc-boot ostree' --install "$ntfs_bins" --fwdir /run/wootc/nofw \
+        --add 'wootc-boot ostree' --install "$ntfs_bins" "$@" --fwdir /run/wootc/nofw \
         --omit 'plymouth lvm mdraid multipath iscsi nfs cifs fcoe fcoe-uefi resume rescue network network-legacy network-manager kernel-network-modules cellular qemu-net memstrack nvmf nvdimm dm crypt systemd-cryptsetup clevis clevis-pin-null clevis-pin-sss clevis-pin-tang clevis-pin-tpm2' \
         /run/wootc/native-initramfs.img || failed 'target native initramfs construction failed'
     mkdir -p "$overlay/run/wootc/verify"
@@ -141,7 +167,8 @@ prepare_native_initramfs() {
     done
     [ -L "$unpacked/usr/lib/systemd/system/initrd-root-device.target.wants/wootc-attach.service" ] ||
         failed 'native initramfs attach service is not enabled'
-    for module in loop virtio_scsi virtio_pci sd_mod ahci nvme; do
+    # A userspace NTFS driver also needs FUSE.
+    for module in loop virtio_scsi virtio_pci sd_mod ahci nvme ${ntfs_bins:+fuse}; do
         module_path=$(chroot "$overlay" modinfo -k "$kver" -F filename "$module") ||
             failed 'required native storage module is unavailable'
         if [ "$module_path" != "(builtin)" ]; then
