@@ -19,7 +19,7 @@ for (const image of ["tuna-os/ohio:stable", "tuna-os/ohio:tuna"]) {
   test(`a link to ${image} offers the Ohio installer image`, async ({ page }) => {
     await open(page, `/?image=${image}`);
     await expect(page.locator("#quick-download")).toHaveText("Download the installer image");
-    await expect(page.locator("#quick-pin")).toContainText("ghcr.io/tuna-os/ohio-installer@sha256:a886d4719f2a");
+    await expect(page.locator("#quick-pin")).toContainText("ghcr.io/tuna-os/ohio-installer@sha256:6bf13ca6d8fa");
     await expect(page.locator("#quick-base")).toHaveValue("ohio");
   });
 }
@@ -29,7 +29,7 @@ test("the full builder shows the Ohio installer card, without the held-default b
   await expect(page.locator("#guided-picker")).toContainText("Advanced image mode is active");
   await expect(page.locator("#guided-unavailable")).toHaveCount(0);
   await page.locator("#introspect").click();
-  await expect(page.locator("#medium-pin")).toContainText("ghcr.io/tuna-os/ohio-installer@sha256:a886d4719f2a");
+  await expect(page.locator("#medium-pin")).toContainText("ghcr.io/tuna-os/ohio-installer@sha256:6bf13ca6d8fa");
 });
 
 test("Tuna Desktop offers only its bases with an installer image", async ({ page }) => {
@@ -53,7 +53,7 @@ test("the full builder's base menu lists Tuna Desktop only where it is offered",
 
 test("the app route for Ohio asks for the installer image's space, not a build's", async ({ page }) => {
   await open(page, "/?image=tuna-os/ohio:stable", { quota: 10e9 });
-  await expect(page.locator("#quick-space")).toContainText(" 23 GB ");
+  await expect(page.locator("#quick-space")).toContainText(" 27 GB ");
 });
 
 // An installer-only image (Ohio, and bonito's Tuna Desktop) has no build: a
