@@ -544,9 +544,6 @@ if [ "$GUI_INSTALL" = true ] && [ "$RECOVERY_CHECK" = false ] && [ "$RESULT_SCEN
             RESULT_REQUIRED="$RESULT_REQUIRED,standard-account-continue"
         fi
     fi
-    # A passphrase run must see the prompt and the encrypted root, or its
-    # green would read exactly like an unencrypted install.
-    if [ "$LUKS_INSTALL" = true ]; then RESULT_REQUIRED="$RESULT_REQUIRED,luks-unlock-prompt,luks-root"; fi
     # The "Replace Windows" proof must observe both halves, or a run that
     # skipped them would read as green.
     # Stage 3 rides on the same run: the move into the partitions, the way
@@ -566,6 +563,12 @@ if [ "$GUI_INSTALL" = true ] && [ "$RECOVERY_CHECK" = false ] && [ "$RESULT_SCEN
     fi
     # No shell runs in the engine-install lane, so it proves none of the above.
     if [ "$ENGINE_INSTALL" = true ]; then RESULT_REQUIRED="$ENGINE_INSTALL_RESULTS"; fi
+fi
+# A passphrase run must see the prompt and the encrypted root, or its green
+# would read exactly like an unencrypted install. The script path too.
+if [ "$LUKS_INSTALL" = true ]; then
+    if [ -n "$RESULT_REQUIRED" ]; then RESULT_REQUIRED="$RESULT_REQUIRED,luks-unlock-prompt,luks-root"
+    else RESULT_REQUIRED=luks-unlock-prompt,luks-root; fi
 fi
 # The BitLocker cell boots Phase 2 twice: the bridge unlocks C: on every boot,
 # and a key that does not survive the first shutdown is invisible to one boot
@@ -1974,6 +1977,10 @@ fi
     printf 'ComposeFs=%s\n'  "$E2E_COMPOSEFS"
     printf 'Filesystem=%s\n' "$E2E_FILESYSTEM"
     printf 'Backend=%s\n' "$E2E_BACKEND"
+    # The scripted passphrase (a test value). The shell gets it in its directive.
+    if [ "$LUKS_INSTALL" = true ] && [ "$GUI_INSTALL" != true ]; then
+        printf 'LuksPassphrase=%s\n' "$("$PYTHON_BIN" "$SCRIPT_DIR/gui-drive-directive.py" --luks-passphrase)"
+    fi
     [ -n "$NATIVE_SETUP_ASSET" ] && printf 'SetupAsset=%s\n' "$NATIVE_SETUP_ASSET"
     [ -n "$NATIVE_SETUP_ASSET" ] && printf 'SetupBrand=%s\n' "$NATIVE_SETUP_BRAND"
     [ -n "$FAULT_INJECT" ] && printf 'FaultInject=%s\n' "$FAULT_INJECT"

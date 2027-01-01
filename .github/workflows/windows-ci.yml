@@ -84,7 +84,8 @@ jobs:
 
   build-deployer:
     needs: changes
-    if: needs.changes.outputs.deployer == 'true'
+    # Not on a pull request: the merge queue runs it (e2e-proof-gate.yml).
+    if: needs.changes.outputs.deployer == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     # Provisional: 15 minutes is too tight when a Fedora mirror is slow (#359).
     timeout-minutes: 60
@@ -310,7 +311,8 @@ jobs:
   integration:
     name: migration integration (container)
     needs: changes
-    if: needs.changes.outputs.migration == 'true'
+    # Not on a pull request: the merge queue runs it (e2e-proof-gate.yml).
+    if: needs.changes.outputs.migration == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     # Provisional: 15 minutes is too tight when a Fedora mirror is slow (#359).
     timeout-minutes: 60

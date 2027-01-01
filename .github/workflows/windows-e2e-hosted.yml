@@ -124,7 +124,7 @@ on:
       standard_user: { type: boolean, default: false }
       # Install with a disk passphrase (#604): the harness types it at the
       # installed system's unlock prompt, and the root must be on LUKS. Needs
-      # gui_install. See tests/e2e/lib/luks-passphrase.sh.
+      # gui_install or backend=bootc. See tests/e2e/lib/luks-passphrase.sh.
       luks_passphrase: { type: boolean, default: false }
       # A 200 MiB EFI partition (#715): the engine must refuse the image for
       # that space and change nothing; the run ends without a restart. Needs

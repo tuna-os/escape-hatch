@@ -96,8 +96,11 @@ type RecoveryVerdict struct {
 	CanRepair   bool     `json:"canRepairBoot"`
 	// CanContinue: Windows started before the installed system recorded
 	// its first boot, and one more one-shot into it is allowed (#270).
-	CanContinue bool   `json:"canContinue,omitempty"`
-	Timestamp   string `json:"timestamp"`
+	CanContinue bool `json:"canContinue,omitempty"`
+	// keyRequestPending: Continue leads to the blue screen next. It is not
+	// part of the verdict file; logonStatusFor copies it.
+	keyRequestPending bool
+	Timestamp         string `json:"timestamp"`
 }
 
 // armedBootParams returns the boot choices of cfg that armed.json keeps.
@@ -473,9 +476,10 @@ func recoveryDecision(armed ArmedState, startedExists bool, ls LifecycleState, l
 	}
 
 	// Decision 4: deployer-started present, state=deployed -> Windows started
-	// before the installed system recorded its first boot (#270). The
-	// one-shot was used (MokManager's reset, or a firmware that dropped
-	// BootNext); the app offers Continue, at most maxFirstBootResumes times.
+	// before the installed system recorded its first boot (#270). No one-shot
+	// was armed (a queued MOK enrollment), or it was used (MokManager's
+	// reset, or a firmware that dropped BootNext); the app offers Continue,
+	// at most maxFirstBootResumes times.
 	if ls.State == StateDeployed {
 		v := firstBootPendingVerdict(imageNeedsMok(armed.ImageRef), readFirstBootResumesIn(logDir), phaseID, now)
 		if o, ok := readMokObservationIn(logDir); ok && imageNeedsMok(armed.ImageRef) {

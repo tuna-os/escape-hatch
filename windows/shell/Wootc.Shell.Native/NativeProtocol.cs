@@ -157,7 +157,7 @@ internal static class NativeProtocol
             throw new InvalidDataException("An interrupted install needs engine text and a safe action");
     }
 
-    private static readonly string[] InstallGrantFields = ["schemaVersion", "session", "brandId", "intentId", "imageRef", "storageDrive", "diskSizeGB", "encryption", "bitLockerOn", "bitLockerRecoveryKeyWarning", "fastStartupOn", "secureBootChainWarning", "profileAccounts", "profileWarnings"];
+    private static readonly string[] InstallGrantFields = ["schemaVersion", "session", "brandId", "intentId", "imageRef", "storageDrive", "diskSizeGB", "encryption", "bitLockerOn", "bitLockerRecoveryKeyWarning", "fastStartupOn", "secureBootChainWarning", "profileAccounts", "profileWarnings", "graphicsWarnings"];
     // "Replace Windows" (media-writer#35) and "switch and keep" (#948):
     // present only when the plan makes the choice, so an older engine's grant
     // still decodes.
@@ -271,6 +271,11 @@ internal static class NativeProtocol
         foreach (var warning in warnings.EnumerateArray())
             if (warning.ValueKind != JsonValueKind.String || warning.GetString()!.Length is 0 or > 1024)
                 throw new InvalidDataException("Install profile warning is invalid");
+        // The engine bounds a hardware warning to 1800 runes and the list to 32.
+        Require(result, "graphicsWarnings", JsonValueKind.Array);
+        var graphics = result.GetProperty("graphicsWarnings");
+        if (graphics.GetArrayLength() > 32 || graphics.EnumerateArray().Any(warning => warning.ValueKind != JsonValueKind.String || warning.GetString()!.Length is 0 or > 4096))
+            throw new InvalidDataException("Install graphics warning is invalid");
         return result.Deserialize<NativeInstallGrant>() ?? throw new InvalidDataException("Install grant is missing");
     }
 

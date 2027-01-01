@@ -222,6 +222,9 @@ public static class MaintenanceText
     // cross-checked (UninstallInfo.Deployed); a staged install still offers
     // its first boot.
     public static string VerifiedTitle(Branding brand) => $"{brand.Name} boot verified";
+    // The logon route's own warning before the Continue that leads to the
+    // blue MokManager screen (ADR 0006).
+    public const string KeyRequestPending = "Continue restarts your PC and shows a blue screen. Stay at your PC and press any key within about 10 seconds. If Windows starts again after that, click Continue once more. The steps and the password are at " + MokGuide.ShortUrl + ".";
     public static string FirstBootTitle(Branding brand) => $"{brand.Name} is ready for its first boot";
     public static string BootSummary(FirstBootAssessment evidence) =>
         $"Linux {evidence.Kernel} · {evidence.SourceImageRef} · {evidence.Bridge?.BoundFolders ?? 0} folders connected for {evidence.Bridge?.MatchedUsers ?? 0} users";
@@ -424,6 +427,7 @@ public static class MaintenanceScreen
                 // when it is not open yet, then restarts into the system.
                 if (verdict.CanContinue)
                 {
+                    if (snapshot.KeyRequestPending) lines.Add(new("ResumeKeyRequest", MaintenanceText.KeyRequestPending));
                     // Continue opens an install session: for a standard
                     // account Windows asks for an administrator's
                     // password, so the screen says so before the click.

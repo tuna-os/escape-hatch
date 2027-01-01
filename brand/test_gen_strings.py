@@ -23,6 +23,7 @@ SHARED = {
     "labels": {"notTested": "A label", "preview": 'Another "label"'},
     "warnings": {
         "untested": "An untested warning",
+        "pathUntested": "An untested path",
         "eraseBody": "An erase body",
         "eraseDrives": "A drives note",
         "keepStickIn": "A stick hint",

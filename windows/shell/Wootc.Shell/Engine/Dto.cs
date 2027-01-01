@@ -1200,6 +1200,13 @@ public class NativeInstallGrant
     public List<string> ProfileWarnings { get; set; } = new();
 
     /// <summary>
+    /// GraphicsWarnings are the GPU warnings for this image on this PC
+    /// (gpu_steering.go). They do not refuse the plan.
+    /// </summary>
+    [JsonPropertyName("graphicsWarnings")]
+    public List<string> GraphicsWarnings { get; set; } = new();
+
+    /// <summary>
     /// ReplaceWindows discloses the "Replace Windows" choice: the install also
     /// sets aside space on C: for Linux. Absent means install beside Windows.
     /// </summary>

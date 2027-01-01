@@ -68,8 +68,8 @@ real BitLocker/TPM, signed setup, firmware mutation or VM promotion of the same 
 | Gate | Status | Evidence as of 2026-12-31 |
 |---|:--:|---|
 | Windows-hosted VM readiness | 🟡 | Experimental helper preflight passed under nested WHPX: both disks, DHCP, scratch mounts, and matching serial/IPC marker. That preflight installed no target; the next row has the fixture desktop. The app's own path to a desktop is unproven |
-| Persistent target preparation and first desktop | 🟡 | Fixture only, on a hosted Windows runner: run `53007585997` prepared the disk and showed its desktop in a QEMU window. The app's own launch path and the "Try first" screen are unproven |
-| Guest work survives VM restart and native promotion | 🟡 | Run `53007585997`: a marker file of the first boot is there in a second VM boot. The job now also tries the native boot export of the disk, report only; on a real prepared disk it is not run until a receipt shows it. A direct start of that disk is not run ([plan](experiments/vm-direct-start-plan.md)). Migration acceptance remains open |
+| Persistent target preparation and first desktop | 🟡 | Fixture only, on a hosted Windows runner: runs `53007585997` and `53070015906` prepared the disk and showed its desktop in a QEMU window. The app's own launch path and the "Try first" screen are unproven |
+| Guest work survives VM restart and native promotion | 🟡 | Runs `53007585997` and `53070015906`: a marker file of the first boot is there in a second VM boot. The native boot export of a real prepared disk ran in `53070015906` and failed before it started its helper VM, so the export is unproven. A direct start of that disk is not run ([plan](experiments/vm-direct-start-plan.md)). Migration acceptance remains open |
 
 On the review page of a first installation, the opt-in panel
 (`WOOTC_EXPERIMENTAL_VM=1`) has the heading "Try first". There, a PC that
@@ -332,6 +332,26 @@ does not go through the app's own launch path (`launchManagedDesktop`) or a "Try
 first" screen, so those stay unproven. It also turns on automatic login, which
 the app does not do. The second item, a file still there after a direct start,
 is not run: see the [plan](experiments/vm-direct-start-plan.md).
+
+Run `53070015906` (attempt 1) repeats those boots and is the first run that
+tries the native boot export:
+
+| Observable | Result |
+|---|---|
+| Preparation | `passed`, 440 seconds; detail empty |
+| First boot | `captured`, 600 seconds; marker `written`; shutdown `clean`. Guest pictures 1 to 10: the GNOME desktop overview; 11 to 20: black |
+| Second boot | `captured`, 300 seconds; marker `present`; shutdown `clean`. Guest pictures: the GNOME desktop overview |
+| Window boot | `opened` (`gdkWindowToplevel, 1296x839`), 180 seconds; shutdown `clean`. The 6 pictures of the Windows screen show the window `QEMU (TunaOS (VM))` with the GNOME desktop overview in it, cut off at the right and lower screen edges |
+| Native boot export | `failed`: `runtime file is not signed: %SystemDrive%/ProgramData/Microsoft/Windows/Caches/cversions.2.db` |
+
+The export refused the runtime folder, which held a file that was not there when
+the job verified it at the start. The likely cause: the app gave QEMU an
+environment without `SystemDrive`, so Windows did not expand `%SystemDrive%`
+and wrote its cache under QEMU's working directory, the runtime folder. The
+environment now has `SystemDrive`, and the runtime check did not change. That
+this removes the file is unproven (unit test only, no Windows run). The app runs
+the same check before it uses the runtime. The app's own launch path and the
+"Try first" screen stay unproven.
 
 In run `52884018335`, that job stopped with a harness error: QEMU exited before
 the guest started. The helper's arguments used `-drive serial=`, which QEMU no
@@ -614,7 +634,11 @@ refuses it for real users. The design is in
 - Not done: the native system keeps the deployer kernel. A kernel update of
   the image does not get to the native boot. Phase 2 has the same limit.
   Thus the NVIDIA driver of a composefs image may not load (#717). The installer
-  warns about this before the installation. With Secure Boot off and the GRUB
+  warns about this before the installation. The native app also shows the
+  warning on the review page and in the confirmation, before the person starts
+  the install. If Windows does not give the device list in 10 seconds, the
+  warning says that the graphics card was not checked. This has unit tests only,
+  and no Windows run. With Secure Boot off and the GRUB
   chain, the warning says that the system is set to start the image's own kernel
   (the next item), and when it uses the deployer kernel instead. No run on an
   NVIDIA PC exists (not run).

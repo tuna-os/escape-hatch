@@ -8,11 +8,13 @@ name: E2E matrix (hosted)
 # The tier and the mode go into the run title. The release evidence grader
 # (tools/release/matrix-evidence.py, #240) reads them from the run, because
 # the runs API does not return workflow_dispatch inputs. PR runs are a fixed,
-# seven-cell smoke set; manual dispatch keeps its selectable matrix.
+# eight-cell smoke set; manual dispatch keeps its selectable matrix.
 run-name: "E2E matrix (${{ inputs.tier || 'smoke' }}, ${{ inputs.gui_install && 'gui' || 'script' }}${{ inputs.grep && format(', grep={0}', inputs.grep) || '' }})"
 
 on:
   pull_request:
+    # A draft runs nothing; ready_for_review starts the run.
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - '.github/workflows/windows-e2e-matrix.yml'
       - '.github/workflows/windows-e2e-hosted.yml'
@@ -55,6 +57,7 @@ defaults:
 
 jobs:
   plan:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -79,6 +82,7 @@ jobs:
               'el10-gnome-win11pro-bootc-backend',
               'fedora-gnome-win11pro-btrfs-bootc-backend',
               'bluefin-dakota-win11pro-bootc-backend',
+              'el10-gnome-win11pro-luks-bootc-backend',
           }
           cases = []
           for line in open('tests/e2e/matrix.tsv'):
@@ -149,6 +153,8 @@ jobs:
                   'offline': 'offline=on' in opts,
                   'filesystem': fs,
                   'backend': backend,
+                  # luks=on (#604): install with a disk passphrase.
+                  'luks_passphrase': 'luks=on' in opts.split(','),
                   'fault_inject': fault,
                   'firmware_db': firmware_db,
                   'gui_install': gui_install,
@@ -190,6 +196,7 @@ jobs:
       offline: ${{ matrix.offline }}
       filesystem: ${{ matrix.filesystem }}
       backend: ${{ matrix.backend }}
+      luks_passphrase: ${{ matrix.luks_passphrase }}
       fault_inject: ${{ matrix.fault_inject }}
       firmware_db: ${{ matrix.firmware_db }}
       gui_install: ${{ (inputs.gui_install || matrix.firmware_db == 'none' || matrix.gui_install) && matrix.bitlocker != 'on' && (matrix.filesystem == '' || matrix.replace_windows) && !matrix.offline && matrix.backend == '' }}

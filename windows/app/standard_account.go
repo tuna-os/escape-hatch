@@ -27,8 +27,9 @@ import (
 //   - After the install, Windows starts with the person's standard account.
 //     The startup task (SYSTEM) writes a small status file that the person's
 //     account may read and nothing else may change. It holds no secret and
-//     grants nothing: it says whether Continue is offered and which app to
-//     open. Continue itself needs administrator rights again.
+//     grants nothing: it says whether Continue is offered, whether it leads
+//     to the blue key screen, and which app to open. Continue itself needs
+//     administrator rights again.
 
 // personSIDPattern accepts the SIDs of real accounts: local and domain
 // accounts (S-1-5-21-...) and Microsoft Entra accounts (S-1-12-1-...).
@@ -60,15 +61,19 @@ func logonStatusPath() string {
 
 // LogonStatus is what a standard account may read after an install. It holds
 // no secret and nothing that grants control: the verdict word, whether
-// Continue is offered, when it was written and which installed app to open.
+// Continue is offered, whether the key request still waits for the blue
+// screen, when it was written and which installed app to open.
 // The app reads it at logon (LogonContinue.cs); no engine code does.
 type LogonStatus struct {
 	SchemaVersion int    `json:"schemaVersion"`
 	Verdict       string `json:"verdict"`
 	CanContinue   bool   `json:"canContinue"`
-	WrittenAt     string `json:"writtenAt"`
-	ShellPath     string `json:"shellPath,omitempty"`
-	ShellHash     string `json:"shellHash,omitempty"`
+	// KeyRequestPending makes the app warn about the blue screen before
+	// Continue, in its own words: the file carries no display text.
+	KeyRequestPending bool   `json:"keyRequestPending,omitempty"`
+	WrittenAt         string `json:"writtenAt"`
+	ShellPath         string `json:"shellPath,omitempty"`
+	ShellHash         string `json:"shellHash,omitempty"`
 }
 
 // logonStatusFor builds the status the startup task writes for the person.
@@ -79,12 +84,13 @@ func logonStatusFor(armed ArmedState, verdict RecoveryVerdict, now time.Time) (L
 		return LogonStatus{}, false
 	}
 	return LogonStatus{
-		SchemaVersion: 1,
-		Verdict:       verdict.Verdict,
-		CanContinue:   verdict.CanContinue,
-		WrittenAt:     now.UTC().Format(time.RFC3339Nano),
-		ShellPath:     armed.ShellPath,
-		ShellHash:     armed.ShellHash,
+		SchemaVersion:     1,
+		Verdict:           verdict.Verdict,
+		CanContinue:       verdict.CanContinue,
+		KeyRequestPending: verdict.keyRequestPending,
+		WrittenAt:         now.UTC().Format(time.RFC3339Nano),
+		ShellPath:         armed.ShellPath,
+		ShellHash:         armed.ShellHash,
 	}, true
 }
 

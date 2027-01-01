@@ -124,7 +124,7 @@ means every route except **loader**.
 | `firmware` | **convert**: legacy BIOS is refused (`legacy_bios_refusal`); NVRAM that is not writable is a notice, and GRUB2 is used. **back**: legacy BIOS is refused. **loader**: refused without UEFI, writable NVRAM or an ESP (`--force` overrides). **swap**, **re-base**: missing | Legacy BIOS is refused (`Boot mode`) |
 | `power` | Missing | Missing |
 | `system-state` | All image routes: `image_signature::verify_target` refuses, before the first change, an image that no trusted signer signed. It also refuses an unreadable registry or catalog (`network`) and an index with no build for this computer (`architecture`). `--force` does not override it. Only `BOOTC_MIGRATE_ALLOW_UNSIGNED` does (an unreadable registry or a missing build is then only a warning there), and the app never sets it. **loader** does not call it: with `--from-image`, it can take the systemd-boot binary from an image whose signature is not checked. All image routes: a target of another OS family is refused (`cross_family`). **convert**: refused outside a bootc deployment, or with a pending ostree transaction; `bootc-rebase` also refuses an image that is not composefs-capable. **swap**: refused when the computer did not start from composefs; the same `bootc-rebase` image refusal. **re-base**: refused outside an ostree deployment, with a pending transaction, or for another or unknown base (`gate_cross_base`). **back**: refused when the computer did not start from composefs, when an ostree deployment is already there, when the target has no bootc or no bootupd, when `podman` is not installed (`--force` does not override this), or for an unfinished boot transaction that it cannot resume. **back** is also refused when the ESP snapshot has no composefs kernel directory; this comes after the image download, before `bootc install`, and `--force` does not override it. **loader**: refused with no deployment; with no systemd-boot binary and no `--from-image`, it fails only after it copied the kernels to the ESP. All routes need root. **convert** and **back** refuse a second run at the same time | The same signature check. Refused: no root rights, a second run at the same time, an unfinished boot transaction that it cannot resume, `podman` not installed, a running package manager or a pacman lock (`Package transaction`), a read-only root (`Root writable`), an unsupported root filesystem, a btrfs top-level root, an LVM root, a separate `/boot` or `/home` on LVM, an ostree deployment that is already there, a target of another OS family, a target with no bootc or no bootupd. Also refused when no kernel is found under `/boot`; this comes after the image download, before `bootc install`, and `--force` does not override it |
-| backup | Missing | Missing |
+| backup | The app in `linux/` asks before the move: a confirmed copy or a waiver. The tools run by hand ask nothing. No full result is written. Unproven with a real user or on hardware | The same step in the app. The same limits |
 | summary | Review and confirm screens in the app. No common summary | The same screens, and a printed report. No common summary |
 
 The app also offers no move when the organization policy turns it off or cannot
@@ -134,7 +134,9 @@ be read, or does not allow the image (`system-state`).
 
 Each of these is later work:
 
-- The apps make the result and show the summary and backup step.
+- The apps make the result and show the summary.
+- The backup step in the Windows and macOS apps. Only the Linux app has it. It
+  does not yet write a full result.
 - The checks for each system:
   [#1129](https://github.com/tuna-os/escape-hatch/issues/1129),
   [#1130](https://github.com/tuna-os/escape-hatch/issues/1130),

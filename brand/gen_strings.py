@@ -28,6 +28,7 @@ SHARED = (
     ("labels", "notTested", "NOT_TESTED", "NotTested", "notTested"),
     ("labels", "preview", "PREVIEW", "Preview", "preview"),
     ("warnings", "untested", "WARNING_UNTESTED", "UntestedWarning", "untestedWarning"),
+    ("warnings", "pathUntested", "WARNING_PATH_UNTESTED", "PathUntestedWarning", "pathUntestedWarning"),
     ("warnings", "eraseBody", "WARNING_ERASE_BODY", "EraseBodyWarning", "eraseBodyWarning"),
     ("warnings", "eraseDrives", "WARNING_ERASE_DRIVES", "EraseDrivesWarning", "eraseDrivesWarning"),
     ("warnings", "keepStickIn", "WARNING_KEEP_STICK_IN", "KeepStickInWarning", "keepStickInWarning"),

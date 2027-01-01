@@ -690,8 +690,8 @@ type UninstallInfo struct {
 // BootIntoLinux arms ONE more one-shot boot of the existing wootc entry and
 // restarts. Same mechanism as the install's arming: bootsequence only, so
 // Windows remains the default. This is the Windows-side half of closing the
-// post-deploy loop (North Star audit): even when the deployer could not
-// re-arm itself, the user has a button that actually starts their Linux.
+// post-deploy loop (North Star audit): even when the deployer did not
+// re-arm, the user has a button that actually starts their Linux.
 func (a *App) BootIntoLinux() error {
 	return bootIntoLinux(true)
 }

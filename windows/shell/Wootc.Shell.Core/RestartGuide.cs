@@ -8,12 +8,12 @@ public sealed record RestartGuideView(string Title, IReadOnlyList<RestartGuideSe
 
 // What the done screen says before Restart now. The facts are the deployer's:
 // the install restart is a one-time boot entry; after it, the deployer arms
-// one Linux start on a real PC (deploy.sh rearm_bootnext) but not in an
-// observed run, so either system can come next; the first boot can hold
-// Linux across its own restarts (wootc-boot-hold); the Linux startup menu
-// has a Windows entry. With "switch and keep",
-// Linux becomes the default after its first good start (MigrateFlow.WayBack).
-// The blue screen has its own guide (MokGuide).
+// one Linux start on a real PC (deploy.sh rearm_bootnext), but not in an
+// observed run or with a MOK enrollment queued, so either system can come
+// next; the first boot can hold Linux across its own restarts
+// (wootc-boot-hold); the Linux startup menu has a Windows entry. With
+// "switch and keep", Linux becomes the default after its first good start
+// (MigrateFlow.WayBack). The blue screen has its own guide (MokGuide).
 public static class RestartGuide
 {
     public static RestartGuideView For(Branding brand, bool switchKeep = false) => new(

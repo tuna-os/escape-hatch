@@ -20,6 +20,7 @@ public sealed class InstallSessionProtocolTests
         ["imageRef"] = "ghcr.io/tuna-os/yellowfin:gnome", ["storageDrive"] = "D", ["diskSizeGB"] = 40, ["encryption"] = "none",
         ["bitLockerOn"] = false, ["bitLockerRecoveryKeyWarning"] = false, ["fastStartupOn"] = true, ["secureBootChainWarning"] = "",
         ["profileAccounts"] = new JsonArray(), ["profileWarnings"] = new JsonArray(),
+        ["graphicsWarnings"] = new JsonArray(),
     };
 
     private static NativeInstallGrant Decode(string json, string? brand = "wootc")
@@ -53,6 +54,14 @@ public sealed class InstallSessionProtocolTests
         Assert.Equal("Review the generated account for 田中.", Assert.Single(grant.ProfileWarnings));
     }
 
+    [Fact]
+    public void AGrantKeepsItsGraphicsWarnings()
+    {
+        var node = Grant();
+        node["graphicsWarnings"] = new JsonArray("The engine's graphics card warning.");
+        Assert.Equal("The engine's graphics card warning.", Assert.Single(Decode(node.ToJsonString()).GraphicsWarnings));
+    }
+
     public static TheoryData<string> Refused()
     {
         string Mutate(Action<JsonObject> change) { var node = Grant(); change(node); return node.ToJsonString(); }
@@ -76,6 +85,10 @@ public sealed class InstallSessionProtocolTests
             Mutate(node => node["profileAccounts"] = new JsonArray(new JsonObject { ["windowsDir"] = "田中", ["linuxUser"] = "user1", ["extra"] = true })),
             Mutate(node => node["profileWarnings"] = new JsonArray(42)),
             Mutate(node => node["profileWarnings"] = new JsonArray(new string('x', 1025))),
+            Mutate(node => node.Remove("graphicsWarnings")),
+            Mutate(node => node["graphicsWarnings"] = null),
+            Mutate(node => node["graphicsWarnings"] = new JsonArray(42)),
+            Mutate(node => node["graphicsWarnings"] = new JsonArray(new string('x', 4097))),
             Grant().ToJsonString().Replace("\"schemaVersion\":1", "\"schemaVersion\":1,\"schemaVersion\":1"),
         };
     }

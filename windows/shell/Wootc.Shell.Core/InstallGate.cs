@@ -32,6 +32,8 @@ public sealed class InstallGate : IAsyncDisposable
     // The mode of the last granted plan. It outlives the grant: the done page
     // says which system starts by default (#948).
     public bool SwitchKeep { get; private set; }
+    // What the review page warns about before Install, for the grant it confirms.
+    public IReadOnlyList<string> GraphicsWarnings => CanInstall ? Grant!.GraphicsWarnings : Array.Empty<string>();
     // An error event, or the engine's own status, said that the confirmed
     // install stopped. A cancel that did not finish says neither.
     private bool stopped;

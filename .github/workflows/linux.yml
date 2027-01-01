@@ -32,12 +32,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: x86_64
-            runner: ubuntu-24.04
-          - arch: aarch64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
+        # A pull request builds x86_64 and the merge queue builds aarch64
+        # (e2e-proof-gate.yml). Every other event builds both.
+        arch: >-
+          ${{ fromJSON(github.event_name == 'pull_request' && '["x86_64"]' ||
+          github.event_name == 'merge_group' && '["aarch64"]' || '["x86_64", "aarch64"]') }}
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 60
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
@@ -68,8 +68,10 @@ jobs:
           cache-key: media-writer-linux-${{ matrix.arch }}-${{ hashFiles('helper/go.sum') }}
           upload-artifact: false
       - name: Summarize
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
-          bundle=TunaOS-Media-Writer-Linux-${{ matrix.arch }}.flatpak
+          bundle=TunaOS-Media-Writer-Linux-$ARCH.flatpak
           {
             echo "### $bundle"
             echo
@@ -89,12 +91,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: x86_64
-            runner: ubuntu-24.04
-          - arch: aarch64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
+        # A pull request builds x86_64 and the merge queue builds aarch64
+        # (e2e-proof-gate.yml). Every other event builds both.
+        arch: >-
+          ${{ fromJSON(github.event_name == 'pull_request' && '["x86_64"]' ||
+          github.event_name == 'merge_group' && '["aarch64"]' || '["x86_64", "aarch64"]') }}
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 60
     env:
       BUNDLE: TunaOS-Media-Writer-Linux-${{ matrix.arch }}.flatpak

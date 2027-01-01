@@ -649,7 +649,8 @@ class WorkflowSafety(unittest.TestCase):
         source = (WORKFLOWS / 'windows-winui-preview.yml').read_text()
         checkout = re.search(r'(?ms)^ *- uses: actions/checkout@.*?(?=^ *- id: pick)',
                              block(source, 'plan:')).group(0)
-        self.assertRegex(checkout, r"(?m)^ *if: inputs\.brand == '' && github\.event_name == 'pull_request'$")
+        self.assertRegex(checkout, r"(?m)^ *if: inputs\.brand == '' && \(github\.event_name == 'pull_request' "
+                                   r"\|\| github\.event_name == 'merge_group'\)$")
 
     def test_preview_plan_picks_brands_without_a_checkout(self):
         everything = ['wootc', 'tunaos', 'aurora', 'bazzite', 'bluefin']
@@ -674,6 +675,7 @@ class WorkflowSafety(unittest.TestCase):
             git('add', '.')
             git('commit', '-q', '-m', 'change')
             self.assertEqual(self.pick_brands(repo, EVENT='pull_request'), ['wootc', 'bazzite'])
+            self.assertEqual(self.pick_brands(repo, EVENT='merge_group'), ['wootc', 'bazzite'])
 
     def test_shared_fixture_changes_run_the_tests_that_read_them(self):
         # A fixture that both the shell and the engine test holds their wire
