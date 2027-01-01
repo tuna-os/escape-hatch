@@ -1,4 +1,8 @@
+import subprocess
+import sys
+
 import pytest
+from conftest import FAKE_HELPER
 
 from tunaos_media_writer import protocol
 from tunaos_media_writer.protocol import parse_event
@@ -88,3 +92,16 @@ def test_bootables_and_signature_events():
     signed = protocol.parse_event('{"event":"signature","image":"ghcr.io/ublue-os/bazzite:stable","signedBy":"ublue-os/bazzite",'
                                   '"method":"key","keyPath":"cosign.pub","platformDigest":"sha256:cd","future":1}')
     assert signed == protocol.Signature("ghcr.io/ublue-os/bazzite:stable", "ublue-os/bazzite", "key", "cosign.pub", "sha256:cd")
+
+
+@pytest.mark.parametrize("platform, installer", [([], True), (["--platform", "linux/amd64"], True),
+                                                 (["--platform", "linux/arm64"], False)])
+@pytest.mark.parametrize("source", [["--bootables", "fake/known-os"],
+                                    ["--image", "ghcr.io/fake/own-os", "--signed-by", "fake/own-os"]])
+def test_the_fake_helper_reports_an_installer_as_the_helper_does(fake_env, source, platform, installer):
+    """The helper adds the installer for Intel and AMD, not for ARM (helper/PROTOCOL.md)."""
+    out = subprocess.run([sys.executable, FAKE_HELPER, "check-image", *source, *platform],
+                         capture_output=True, text=True, check=True, timeout=30).stdout
+    events = [parse_event(line) for line in out.splitlines()]
+    flags = [e.installer for e in events if isinstance(e, (protocol.Bootables, protocol.Signature))]
+    assert flags == [installer] * (2 if source[0] == "--bootables" else 1)

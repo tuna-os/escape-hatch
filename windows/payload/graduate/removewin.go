@@ -47,6 +47,7 @@ import (
 
 const (
 	rwStateFile   = "/var/lib/wootc/remove-windows.json"
+	rwGoBackEntry = "/var/usrlocal/share/applications/wootc-go-back-windows.desktop"
 	rwBootsFile   = "/var/lib/wootc/native-boots.json"
 	rwRecordCopy  = "/var/lib/wootc/linux-graduation.json"
 	rwRoomCopy    = "/var/lib/wootc/linux-room.json"
@@ -624,6 +625,10 @@ func (r *removeWindows) run(confirm bool) error {
 			step = r.clean
 		}
 		next, err := step(s)
+		if next == "windows-deleted" {
+			// No Windows is left, so the menu entry goes with it (#1164).
+			_ = os.Remove(r.p(rwGoBackEntry))
+		}
 		if next != "" && next != s.Stage {
 			s.Stage, s.Reason = next, ""
 			if serr := r.saveState(s); serr != nil {

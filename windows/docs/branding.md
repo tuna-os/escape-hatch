@@ -47,7 +47,7 @@ and no UTF-8 environment override.
 | `logoDataUri` | Real logo (data URI) replacing the emoji everywhere a mark renders |
 | `fontFamily` + `fontDataUri` | Brand typeface, embedded as a data URI (`woff2`) |
 | `catalog` / `defaultImage` | Restrict + order the offered images by id; pre-select one |
-| `hideCustomImage` | Remove the custom-OCI field on every channel |
+| `hideCustomImage` | Remove the custom-OCI field on every channel. A brand without `catalog` still offers it for a USB stick |
 
 The palette is applied as CSS custom properties at startup, so a single
 accent change re-skins every button, chip, and highlight consistently.

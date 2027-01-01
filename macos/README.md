@@ -55,6 +55,12 @@ flow that this page describes. **Write a USB Installer** writes a qualified
 installer image to a stick through the shared helper. See
 [`macos-app/Bootsahi/README.md`](macos-app/Bootsahi/README.md) for both modes.
 
+**If something fails**, the failure screens of both modes have **Make a
+Report**. It shows the exact text, and **Save…** writes that text to a file.
+**Open an Issue** opens an empty GitHub issue. The app sends nothing. The report
+holds only versions, the Mac model, the step, check results and error codes. See
+[Get help](../docs/support.md#make-a-report).
+
 <!-- hive-contribute-plea: donated-compute appeal, keep in sync across repos -->
 ## Contribute compute — no code needed
 

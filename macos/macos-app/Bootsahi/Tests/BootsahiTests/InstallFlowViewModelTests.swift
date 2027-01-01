@@ -6,14 +6,14 @@ import XCTest
 /// Step-transition guards and small seams on `InstallFlowViewModel` that no
 /// other test file calls directly (`advanceToCatalog`, `advanceToOptions`,
 /// `confirmRecoveryOSComplete`, `answer`, `loadCatalog`,
-/// `finishBackendForTesting`).
+/// `finishBackend`).
 ///
 /// Each guard is an invariant of the wizard: an incorrect one would let the
 /// flow skip the catalog, options or recoveryOS confirmation steps. Terminal
 /// result handling itself is pinned by `TerminalResultTests`.
 ///
 /// `backendResult` is `private(set)` and `fixture` does not take one, so the
-/// success and missing-EFI-UUID branches of `finishBackendForTesting` cannot
+/// success and missing-EFI-UUID branches of `finishBackend` cannot
 /// be reached from here without widening access; only the branches reachable
 /// with no backend result are covered.
 @MainActor
@@ -229,14 +229,14 @@ final class InstallFlowViewModelTests: XCTestCase {
         XCTAssertEqual(flow.step, .catalog, "the link never advances the flow")
     }
 
-    // ── finishBackendForTesting ───────────────────────────────────────────
+    // ── finishBackend ───────────────────────────────────────────
 
     /// With no backend result the app must read the exit as failure even when
     /// the exit code is 0, and must never call the config writer.
     func testFinishBackendWithoutAResultFailsAndDoesNotWriteConfig() {
         let flow = InstallFlowViewModel.fixture(step: .installing)
         var wrote = false
-        flow.finishBackendForTesting(exitCode: 0) { _, _ in wrote = true }
+        flow.finishBackend(exitCode: 0) { _, _ in wrote = true }
         guard case .failed(let msg) = flow.step else {
             return XCTFail("expected .failed, got \(flow.step)")
         }

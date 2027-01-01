@@ -100,6 +100,7 @@ final class WriteFlowControllerTests: XCTestCase {
                        .failed(message: "The USB stick was unplugged or changed. Plug it in again and retry."))
         XCTAssertTrue(controller.state.log.contains("simulated"), controller.state.log)
         XCTAssertTrue(controller.state.log.contains("[error:device-changed]"), controller.state.log)
+        XCTAssertEqual(controller.state.failureCode, .helperError)
 
         controller.send(.tryAgain)
         XCTAssertEqual(controller.state.step, .destination)
@@ -121,6 +122,7 @@ final class WriteFlowControllerTests: XCTestCase {
         await waitUntil("done") { controller.state.step == .done }
         XCTAssertEqual(controller.state.outcome,
                        .failed(message: "The download was interrupted. Check your internet connection and try again."))
+        XCTAssertEqual(controller.state.failureCode, .helperError)
         XCTAssertFalse(invocations().contains { $0.hasPrefix("write") })
     }
 
@@ -155,6 +157,7 @@ final class WriteFlowControllerTests: XCTestCase {
         await waitUntil("catalog error") { controller.state.catalogError != nil }
         XCTAssertEqual(controller.state.catalogError?.message, Strings.helperTooOld)
         XCTAssertNil(controller.state.catalog)
+        XCTAssertEqual(controller.state.catalogError?.code, .helperTooOld)
     }
 
     func testCatalogFailureAndRetry() async {
@@ -192,6 +195,7 @@ final class WriteFlowControllerTests: XCTestCase {
         await waitUntil("done") { controller.state.step == .done }
         XCTAssertEqual(controller.state.outcome, .failed(message: Strings.helperStoppedUnexpectedly))
         XCTAssertTrue(controller.state.log.contains("without a done event"), controller.state.log)
+        XCTAssertEqual(controller.state.failureCode, .helperStopped)
     }
 
     /// A build that exits 0 without `done` never reaches the stick.
@@ -200,6 +204,7 @@ final class WriteFlowControllerTests: XCTestCase {
         await confirmWrite(controller)
         await waitUntil("done") { controller.state.step == .done }
         XCTAssertEqual(controller.state.outcome, .failed(message: Strings.helperStoppedUnexpectedly))
+        XCTAssertEqual(controller.state.failureCode, .helperStopped)
         XCTAssertFalse(invocations().contains { $0.hasPrefix("write") })
     }
 
@@ -211,6 +216,15 @@ final class WriteFlowControllerTests: XCTestCase {
         await waitUntil("back at destination") { controller.state.step == .destination }
         XCTAssertNil(controller.state.outcome)
         XCTAssertEqual(controller.state.notice, Strings.cancelledNotice)
+    }
+
+    func testAStagingDirectoryThatCannotBeMadeHasItsCode() async throws {
+        try Data().write(to: directory.appendingPathComponent("staging"))
+        let controller = makeController()
+        await confirmWrite(controller)
+        await waitUntil("done") { controller.state.step == .done }
+        XCTAssertEqual(controller.state.failureCode, .stagingDirectory)
+        XCTAssertFalse(invocations().contains { $0.hasPrefix("build") })
     }
 
     // MARK: Cell links: medium, then write
@@ -253,6 +267,7 @@ final class WriteFlowControllerTests: XCTestCase {
         await openCellLink(controller, digest: "sha256:" + String(repeating: "b", count: 64))
         await waitUntil("done") { controller.state.step == .done }
         XCTAssertEqual(controller.state.outcome, .failed(message: Strings.cellDigestChanged))
+        XCTAssertEqual(controller.state.failureCode, .digestChanged)
         XCTAssertFalse(invocations().contains { $0.hasPrefix("write") })
         XCTAssertFalse(FileManager.default.fileExists(
             atPath: directory.appendingPathComponent("staging/staged.img").path))
@@ -405,6 +420,7 @@ final class WriteFlowControllerTests: XCTestCase {
         await waitUntil("done") { controller.state.step == .done }
         XCTAssertEqual(controller.state.outcome,
                        .failed(message: Strings.bootablesSignerChanged(signer: "ublue-os/bazzite")))
+        XCTAssertEqual(controller.state.failureCode, .signerChanged)
         XCTAssertFalse(invocations().contains { $0.hasPrefix("write") })
         XCTAssertFalse(FileManager.default.fileExists(
             atPath: directory.appendingPathComponent("staging/bootables-ublue-os-bazzite.iso").path))
@@ -453,6 +469,7 @@ final class WriteFlowControllerTests: XCTestCase {
         await chooseDriveAndErase(controller)
         await waitUntil("done") { controller.state.step == .done }
         guard case .failed? = controller.state.outcome else { return XCTFail("\(String(describing: controller.state.outcome))") }
+        XCTAssertEqual(controller.state.failureCode, .installerNotChecked)
         XCTAssertFalse(invocations().contains { $0.hasPrefix("write") })
         XCTAssertFalse(FileManager.default.fileExists(
             atPath: directory.appendingPathComponent("staging/vanilla-os.iso").path))

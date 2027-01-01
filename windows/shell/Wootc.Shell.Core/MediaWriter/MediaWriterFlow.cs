@@ -102,9 +102,11 @@ public sealed class MediaWriterFlow
     public bool CheckingOwnImage => CheckingLink && checkingOwn;
     // Why the typed image could not be used; "" otherwise.
     public string OwnImageProblem { get; private set; } = "";
-    // An organization that limits the systems, and a brand that hides the
-    // custom image field, have no such choice (ChoiceRefusals.Systems).
-    public bool OffersOwnImage => systemsRefusal.Length == 0;
+    // An organization that limits the systems, and a brand with its own
+    // catalog, have no such choice (ChoiceRefusals.Bootables). hideCustomImage
+    // in a brand without a catalog is about a move of this computer, not about
+    // a stick: the released app offers it (decided by the maintainer, #950).
+    public bool OffersOwnImage => bootablesRefusal.Length == 0;
     // The system page is on screen, in place of the rest of the writer.
     public bool PageShown => Screen == WriterScreen.Choose && PickedListing is not null;
     // Why the open system could not be used; "" otherwise.

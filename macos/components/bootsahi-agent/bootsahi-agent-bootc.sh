@@ -261,7 +261,16 @@ bootc_finish() {
 bootc_install_composefs() {
     local cfg="$1" root="$2" esp="$3" src="$4" target_ref="$5" local_image="$6" oci
 
-    BOOTC_SCRATCH=$(mktemp -d "${BOOTSAHI_SCRATCH_PARENT:-/var}/bootsahi-tmp.XXXXXX") || return 1
+    # A power cut skips bootc_cleanup. The scratch directory of that run holds
+    # an image export, and the bootstrap partition has no room for two.
+    local parent="${BOOTSAHI_SCRATCH_PARENT:-/var}" stale
+    for stale in "$parent"/bootsahi-tmp.??????; do
+        [ -d "$stale" ] || continue
+        log "removing the scratch directory of a stopped run: $stale"
+        rm -rf "$stale" || log "warning: could not remove $stale"
+    done
+
+    BOOTC_SCRATCH=$(mktemp -d "$parent/bootsahi-tmp.XXXXXX") || return 1
     oci="$BOOTC_SCRATCH/oci-cache"
 
     # Fetch and export first: a network failure then leaves the disk untouched.

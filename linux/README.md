@@ -35,6 +35,7 @@ has the newest set from `main`.
 | `tunaos_media_writer/catalog.py` | `catalog` event model, host-arch standard/generic defaults |
 | `tunaos_media_writer/flow.py` | the four-step write flow as a pure state machine |
 | `tunaos_media_writer/kvm.py` | can this computer run the "Try first" VM; no screen uses it yet ([ADR 0004](../docs/adr/0004-linux-try-vm.md)) |
+| `tunaos_media_writer/try_vm.py` | the "Try first" VM's sparse disk, its list of shared folders, and the `virtiofsd` and QEMU command lines; starts no process, and no screen uses it yet |
 | `tunaos_media_writer/listing.py` | the Bootables list: grouping, order, search and filter, as in the macOS app |
 | `tunaos_media_writer/launch.py` | `--target ID` / `tunaos-media-writer://build?target=ID` / `?bootables=OWNER/ID` / `?system=ID` parsing |
 | `tunaos_media_writer/custom_image.py` | the form of a typed image and of the repository that must have signed it |
@@ -43,6 +44,7 @@ has the newest set from `main`.
 | `tunaos_media_writer/controller.py` | runs helper subcommands and udisks2 calls, feeds the flow |
 | `tunaos_media_writer/modes.py` | the start page's choice: write or migrate |
 | `tunaos_media_writer/migrate.py` | the migrate flow as a pure state machine, catalog offers, `bootc status`/`scan`/`--plan` parsers |
+| `tunaos_media_writer/help_request.py` | the "Get Help" draft of a failed move and the link to the GitHub issue form |
 | `tunaos_media_writer/host.py` | host command lines: `flatpak-spawn --host`, `pkexec`, the bundled `bootc-rebase` path |
 | `tunaos_media_writer/diagnostics.py` | the scrubbed diagnostic report that the person previews and saves |
 | `tunaos_media_writer/policy.py` | reads an organization's settings from the root-owned `/etc/tunaos-media-writer/policy.json` on the host ([`docs/managed-preferences.md`](docs/managed-preferences.md)) |
@@ -165,6 +167,21 @@ Beside the report, say:
 - the computer model, and for a USB stick its make and size;
 - whether the failure repeats.
 
+## Get Help
+
+The page of a failed move has **Get Help**. It shows a draft of a GitHub issue:
+where the move stopped, the app's own failure sentence, what it knows about the
+old system, and the old and new system. **Open on GitHub** opens the
+[issue form](../.github/ISSUE_TEMPLATE/newcomer-help.yml) with these fields
+filled in; nothing is published until the person submits it. **Save Draft…**
+writes the draft to a file, to send later or from another device. The dialog
+also says how to make a GitHub account.
+
+The draft holds no log, error text, computer or user name, path or image
+reference. A system that is not in the catalog is "a custom image". The person
+can attach or paste the Technical Details after removing private information;
+the app does not attach them or the diagnostic report. No newcomer has used it.
+
 ## How moving this computer works
 
 Everything runs on the host: inside the Flatpak (`/.flatpak-info` exists)
@@ -213,9 +230,10 @@ host's polkit agent asks for the administrator password.
    Aurora goes the wrong route. The scan reads the whole image, so the page
    shows how much it has read (`[scan] 42%` on stderr).
    The page shows the verdict as a plain sentence. When the move can go
-   ahead, a "What Will Happen" list follows. It tells the user that files,
-   settings and Flathub apps stay. It also tells that a restart finishes the
-   move, and that the current system stays.
+   ahead, a "What Will Happen" list follows. Its first two lines point to
+   "What Is Kept": one for files, settings and accounts, one to check before
+   counting on an app. It also tells that a restart finishes the move, and
+   that the current system stays.
    "What Is Different" shows what the scan found for this computer:
    - `desktop_change`: the desktop changes, for example from GNOME to KDE
      Plasma. A switch puts the settings of the old desktop aside
@@ -239,14 +257,26 @@ host's polkit agent asks for the administrator password.
    **unproven** in a VM and on real hardware. A package host keeps its
    readiness report instead.
 
+   "What Is Kept" lists each class of data of
+   [`docs/data-contract.json`](../docs/data-contract.json) as kept, not kept or
+   not proven. Under "not kept" it also names layered rpm-ostree packages or,
+   on a package host, programs from the package manager of that system. It
+   says that no result comes from real hardware. A class shows as kept only in the
+   case that the "Linux, keep" evidence covers: Bluefin (not Bluefin LTS) to
+   Dakota, starting from ostree, btrfs on LUKS. In every other case (package
+   hosts and unread values too) every class is not proven, and the page says to
+   back up first. It does not block Continue, and a refused move hides it. The
+   app keeps a copy of the column (`LINUX_KEEP` in `migrate.py`); a test fails
+   when it differs. This group is **unproven** in a VM and on real hardware.
+
    The scan reasons and the plan text are under "Technical Details".
    Continue is disabled unless `compatible` is true, the plan's `Route:`
    is implemented and the computer check did not refuse. On a package host, the dry run `rebase --target-image
    IMAGE --target-backend ostree --dry-run --accept-cross-base` takes the
    place of the scan. Its `Package host decision:` line gives the verdict,
    its REFUSED or WARNING lines give the reasons, and its `[BLOCKING]` lines
-   give the hardware. The "What Will Happen" list then adds that programs
-   from the package manager do not move over.
+   give the hardware. The second line of the "What Will Happen" list then
+   says that programs from the package manager do not move over.
 4. **Confirm**: the user types the system's name or `migrate`, and answers the
    backup question. A backup is highly recommended and never required. The page
    warns what can be lost and gives a short checklist. Then the user picks
@@ -318,11 +348,19 @@ host's polkit agent asks for the administrator password.
    runs `pkexec bootc-rebase rollback --reboot`, which puts the old system
    first in the boot order of the firmware. The app does not offer to remove
    the old system there.
-   Under it, "Remove NAME" deletes the old system permanently. After a
-   confirmation dialog, the app runs `pkexec bootc-rebase commit --apply
-   --yes`. That command deletes the old system's own folders and its
-   "Previous system" boot entry. It keeps `/home` and every folder that the
-   new system still uses. Then the two rows go away.
+   Under it, "Remove NAME" deletes the old system permanently. The app first
+   runs `pkexec bootc-rebase commit --plan-json`, which changes nothing. A
+   dialog then shows the old system, each folder that is deleted and its size,
+   the space to be freed, the folders that stay and why, and the firmware boot
+   entries. It warns that the apps of the old system and everything in the
+   deleted folders are lost, also data outside `/home`, and that "Go back"
+   ends. "Remove" stays off until the user accepts the loss and either says
+   that they have a backup or skips it. When the tool refuses or fails, or
+   the app cannot read the plan, nothing is deleted and the dialog says
+   why. Then the app runs `pkexec bootc-rebase commit --apply --yes`. That
+   command deletes the old system's own folders and its "Previous system"
+   boot entry. It keeps `/home` and every folder that the new system still
+   uses. Then the two rows go away.
 
 `bootc-rebase` is bundled as `/app/libexec/bootc-rebase` and run as
 `<app-path>/libexec/bootc-rebase`, `app-path` being the `[Instance]` key of

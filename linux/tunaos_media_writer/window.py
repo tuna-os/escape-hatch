@@ -14,12 +14,13 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
-from . import APP_ID, diagnostics, go_back_sheet, listing as systems, logos, protocol, strings
+from . import APP_ID, diagnostics, go_back_sheet, help_request, listing as systems, logos, protocol, strings
 from .catalog import Target, host_platform
 from .controller import Controller, DriveChoice
 from .custom_image import default_signer
 from .flow import ARM, DriveDestination, FileDestination, Flow, Notice, Part, Source, Stage, Step, error_text, load_request
-from .migrate import RUN_STAGE_COUNT, BackupState, MigrateFlow, MigrateStep, Offer, Unavailable
+from .migrate import (RUN_STAGE_COUNT, BackupState, MigrateFlow, MigrateStep, Offer, RemovalPlan,
+                      Unavailable)
 from .migrate_controller import MigrateController
 from .modes import Mode, Modes
 
@@ -259,6 +260,8 @@ class MainWindow(Adw.ApplicationWindow):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24, margin_top=24, margin_bottom=24,
                       margin_start=12, margin_end=12)
         box.append(_label(strings.START_TITLE, "title-1"))
+        # No golden path has passed its gate (docs/support-matrix.md). A notice only.
+        box.append(_label(f"{strings.NOT_TESTED}. {strings.WARNING_PATH_UNTESTED}", "dim-label"))
         group = Adw.PreferencesGroup()
         self.mode_rows: dict[Mode, Adw.ActionRow] = {}
         for mode, title, subtitle, icon in (
@@ -1469,6 +1472,8 @@ class MigratePages:
         self.go_back_group.add(self.go_back_row)
         self.remove_row = Adw.ActionRow(subtitle=strings.MIGRATE_REMOVE_SUBTITLE, activatable=True)
         self.remove_row.add_prefix(Gtk.Image(icon_name="user-trash-symbolic"))
+        self.remove_spinner = Adw.Spinner(visible=False)  # while the plan is read
+        self.remove_row.add_suffix(self.remove_spinner)
         self.remove_row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
         self.remove_row.connect("activated", lambda *_: self.confirm_remove())
         self.go_back_group.add(self.remove_row)
@@ -1575,6 +1580,18 @@ class MigratePages:
             self.summary_group.add(row)
             self.summary_rows.append(row)
         box.append(self.summary_group)
+        # What the move keeps; see _render_keep().
+        self.keep_group = Adw.PreferencesGroup(title=strings.MIGRATE_KEEP_TITLE)
+        self.keep_rows: dict[str, Adw.ActionRow] = {}
+        for status, title, icon in (
+                ("carried", strings.MIGRATE_KEEP_CARRIED, "object-select-symbolic"),
+                ("not-carried", strings.MIGRATE_KEEP_NOT_CARRIED, "window-close-symbolic"),
+                ("unproven", strings.MIGRATE_KEEP_UNPROVEN, "dialog-warning-symbolic")):
+            row = Adw.ActionRow(title=title)
+            row.add_prefix(Gtk.Image(icon_name=icon))
+            self.keep_group.add(row)
+            self.keep_rows[status] = row
+        box.append(self.keep_group)
         # What is different on this computer, and what the user decides.
         self.differences_group = Adw.PreferencesGroup(title=strings.MIGRATE_DIFFERENCES_TITLE)
         self.desktop_row = Adw.ActionRow(subtitle=strings.MIGRATE_DESKTOP_CHANGE_BODY)
@@ -1721,7 +1738,10 @@ class MigratePages:
         other.connect("clicked", lambda *_: self.controller.back())
         details = _pill(strings.SHOW_DETAILS)
         details.connect("clicked", lambda *_: self.window.show_details(self.controller.details))
-        for widget in (self.failed_retry, other, details):
+        self.help_button = _pill(strings.HELP_BUTTON)
+        self.help_button.connect("clicked", lambda *_: self.show_help())
+        self.help_dialog: Adw.Dialog | None = None
+        for widget in (self.failed_retry, other, details, self.help_button):
             box.append(widget)
         self.failed_reason = _label("", "monospace", "caption")
         self.failed_reason.set_selectable(True)
@@ -1772,10 +1792,11 @@ class MigratePages:
         elif step is MigrateStep.CHOOSE:
             self.go_back_group.set_visible(flow.way_back_to is not None)
             self.go_back_row.set_title(GLib.markup_escape_text(flow.go_back_title))
-            self.go_back_row.set_sensitive(not flow.busy)
+            self.go_back_row.set_sensitive(not (flow.busy or flow.planning_removal))
             self.remove_row.set_visible(flow.way_back_to is not None and flow.way_back_to.removable)
             self.remove_row.set_title(GLib.markup_escape_text(flow.remove_title))
-            self.remove_row.set_sensitive(not flow.busy)
+            self.remove_row.set_sensitive(not (flow.busy or flow.planning_removal))
+            self.remove_spinner.set_visible(flow.planning_removal or flow.removing)
             refused = flow.usb_only_offer
             self.usb_only_group.set_visible(refused is not None)
             if refused is not None:
@@ -1941,6 +1962,7 @@ class MigratePages:
             row.set_title(GLib.markup_escape_text(text.format(name=name)))
         can_move = scan.compatible is True and plan.ok and not flow.refused
         self.summary_group.set_visible(can_move)
+        self._render_keep(can_move)
         self._render_differences(can_move)
         self.plan_error.set_label(plan.error if scan.compatible is True else "")
         self.plan_error.set_visible(bool(self.plan_error.get_label()))
@@ -1980,6 +2002,23 @@ class MigratePages:
         )
         for row, value in zip(self.computer_rows, values):
             row.set_subtitle(GLib.markup_escape_text(value))
+
+    def _render_keep(self, visible: bool) -> None:
+        flow = self.flow
+        self.keep_group.set_visible(visible)
+        self.keep_group.set_description(
+            strings.MIGRATE_KEEP_TESTED if flow.keep_proven else strings.MIGRATE_KEEP_UNTESTED)
+        lines: dict[str, list[str]] = {status: [] for status in self.keep_rows}
+        for kind, status in flow.keep_statuses.items():
+            text = strings.MIGRATE_KEEP_CLASSES[kind]
+            if status == "carried" and kind in strings.MIGRATE_KEEP_LIMITS:
+                text = f"{text} ({strings.MIGRATE_KEEP_LIMITS[kind]})"
+            lines[status].append(text)
+        # No class of the contract: the move never carries these.
+        lines["not-carried"].append(flow.lost_programs)
+        for status, row in self.keep_rows.items():
+            row.set_subtitle(GLib.markup_escape_text("\n".join(lines[status])))
+            row.set_visible(bool(lines[status]))
 
     def _render_differences(self, visible: bool) -> None:
         flow = self.flow
@@ -2049,20 +2088,25 @@ class MigratePages:
             self.controller.back()
 
     # -- actions -----------------------------------------------------
-    def save_sheet(self) -> None:
-        """Ask where to save the go-back sheet (the portal's file chooser)."""
-        dialog = Gtk.FileDialog(title=strings.SHEET_SAVE_DIALOG, modal=True, initial_name=strings.SHEET_FILE_NAME)
+    def _ask_where(self, title: str, name: str, write, toasts: Adw.ToastOverlay) -> None:
+        """Ask where to save a file (the portal's file chooser). An error shows
+        in `toasts`: the overlay that the person can see."""
+        dialog = Gtk.FileDialog(title=title, modal=True, initial_name=name)
 
         def saved(dlg, res):
             try:
                 gfile = dlg.save_finish(res)
             except GLib.Error as error:
                 if not error.matches(Gtk.DialogError.quark(), Gtk.DialogError.DISMISSED):
-                    self.window.toasts.add_toast(Adw.Toast(title=strings.SHEET_SAVE_FAILED))
+                    toasts.add_toast(Adw.Toast(title=strings.SHEET_SAVE_FAILED))
                 return
-            self.write_sheet(gfile)
+            write(gfile)
 
         dialog.save(self.window, None, saved)
+
+    def save_sheet(self) -> None:
+        """Ask where to save the go-back sheet."""
+        self._ask_where(strings.SHEET_SAVE_DIALOG, strings.SHEET_FILE_NAME, self.write_sheet, self.window.toasts)
 
     def write_sheet(self, gfile: Gio.File) -> None:
         flow = self.flow
@@ -2075,9 +2119,67 @@ class MigratePages:
             message = strings.SHEET_SAVE_FAILED
         self.window.toasts.add_toast(Adw.Toast(title=message))
 
+    def show_help(self) -> None:
+        """Preview the draft of a GitHub issue; the person opens or saves it."""
+        if self.flow.step is not MigrateStep.FAILED:
+            return
+        draft = help_request.build(self.flow)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_start=12, margin_end=12,
+                      margin_top=12, margin_bottom=12)
+        box.append(_label(strings.HELP_INTRO))
+        account = _label(strings.HELP_NO_ACCOUNT, xalign=0)
+        account.set_selectable(True)
+        account.set_can_focus(False)  # else it takes the focus and selects all
+        box.append(account)
+        box.append(_label(strings.HELP_SEND_LATER, xalign=0))
+        self.help_text = Gtk.TextView(buffer=Gtk.TextBuffer(text=draft.text), editable=False,
+                                      wrap_mode=Gtk.WrapMode.WORD_CHAR, top_margin=12, bottom_margin=12,
+                                      left_margin=12, right_margin=12)
+        self.help_text.add_css_class("card")
+        box.append(self.help_text)
+        buttons = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER, margin_top=12, margin_bottom=12)
+        # The dialog covers the window's toasts: its messages need their own.
+        self.help_toasts = toasts = Adw.ToastOverlay()
+        self.help_open = _pill(strings.HELP_OPEN, "suggested-action")
+        self.help_open.connect("clicked", lambda *_: self._open_issue(draft.url, toasts))
+        self.help_save = _pill(strings.HELP_SAVE)
+        self.help_save.connect("clicked", lambda *_: self._ask_where(
+            strings.HELP_SAVE_DIALOG, strings.HELP_FILE_NAME,
+            lambda gfile: self.write_draft(gfile, draft, toasts), toasts))
+        buttons.append(self.help_save)
+        buttons.append(self.help_open)
+        toolbar = Adw.ToolbarView(content=_scrolled(box))
+        toolbar.add_top_bar(Adw.HeaderBar())
+        toolbar.add_bottom_bar(buttons)
+        toasts.set_child(toolbar)
+        dialog = Adw.Dialog(title=strings.HELP_TITLE, child=toasts, content_width=640, content_height=600)
+        dialog.connect("closed", lambda *_: setattr(self, "help_dialog", None))
+        self.help_dialog = dialog
+        dialog.present(self.window)
+
+    def _open_issue(self, url: str, toasts: Adw.ToastOverlay) -> None:
+        launcher = Gtk.UriLauncher(uri=url)
+
+        def opened(source, res):
+            try:
+                source.launch_finish(res)
+            except GLib.Error as error:
+                if not error.matches(Gtk.DialogError.quark(), Gtk.DialogError.DISMISSED):
+                    toasts.add_toast(Adw.Toast(title=strings.HELP_OPEN_FAILED))
+
+        launcher.launch(self.window, None, opened)
+
+    def write_draft(self, gfile: Gio.File, draft: help_request.Draft, toasts: Adw.ToastOverlay) -> None:
+        try:
+            gfile.replace_contents(draft.file_text.encode(), None, False, Gio.FileCreateFlags.NONE, None)
+            message = strings.HELP_SAVED
+        except GLib.Error:
+            message = strings.HELP_SAVE_FAILED
+        toasts.add_toast(Adw.Toast(title=message))
+
     def confirm_go_back(self) -> None:
         """Ask before going back: it restarts the computer."""
-        if self.flow.way_back_to is None or self.flow.busy:
+        if self.flow.way_back_to is None or self.flow.busy or self.flow.planning_removal:
             return
         dialog = Adw.AlertDialog(heading=self.flow.go_back_title, body=strings.MIGRATE_GO_BACK_CONFIRM_BODY)
         dialog.add_response("cancel", strings.CANCEL)
@@ -2095,23 +2197,80 @@ class MigratePages:
         dialog.present(self.window)
 
     def confirm_remove(self) -> None:
-        """Ask before deleting the previous system: it cannot be undone."""
-        if self.flow.way_back_to is None or self.flow.busy:
+        """Read what removing would delete, then ask: it cannot be undone."""
+        way_back = self.flow.way_back_to
+        if way_back is None or not way_back.removable or self.flow.busy or self.flow.planning_removal:
             return
-        dialog = Adw.AlertDialog(heading=self.flow.remove_title, body=strings.MIGRATE_REMOVE_CONFIRM_BODY)
-        dialog.add_response("cancel", strings.CANCEL)
-        dialog.add_response("remove", strings.MIGRATE_REMOVE_CONFIRM)
-        dialog.set_response_appearance("remove", Adw.ResponseAppearance.DESTRUCTIVE)
+        self.controller.plan_removal(self._show_removal)
+
+    def _show_removal(self, plan: RemovalPlan | None, problem: str) -> None:
+        if self.flow.step is not MigrateStep.CHOOSE or self.flow.way_back_to is None:
+            return
+        dialog = Adw.AlertDialog(heading=self.flow.remove_title,
+                                 body=problem if plan is None else strings.MIGRATE_REMOVE_CONFIRM_BODY)
+        dialog.add_response("cancel", strings.MIGRATE_REMOVE_CLOSE if plan is None else strings.CANCEL)
         dialog.set_default_response("cancel")
         dialog.set_close_response("cancel")
+        self.remove_dialog = dialog
+        if plan is not None:
+            self._add_removal_plan(dialog, plan)
+        dialog.present(self.window)
+
+    def _add_removal_plan(self, dialog: Adw.AlertDialog, plan: RemovalPlan) -> None:
+        """The list of the plan, and the two answers that unlock Remove."""
+        def row(title: str, subtitle: str = "") -> Adw.ActionRow:
+            return Adw.ActionRow(title=title, subtitle=subtitle, use_markup=False)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        summary = Adw.PreferencesGroup()
+        summary.add(row(strings.MIGRATE_REMOVE_OLD_SYSTEM,
+                        plan.old_system or strings.MIGRATE_REMOVE_OLD_SYSTEM_UNNAMED))
+        summary.add(row(strings.MIGRATE_REMOVE_FREES.format(size=format_size(plan.total_bytes))))
+        box.append(summary)
+        for title, rows in ((strings.MIGRATE_REMOVE_DELETES,
+                             [(path, format_size(size)) for path, size in plan.delete]),
+                            (strings.MIGRATE_REMOVE_KEEPS, plan.keep),
+                            (strings.MIGRATE_REMOVE_FIRMWARE, [(line, "") for line in plan.firmware])):
+            if rows:
+                group = Adw.PreferencesGroup(title=title)
+                for first, second in rows:
+                    group.add(row(first, second))
+                box.append(group)
+
+        accept, have, skip = Gtk.CheckButton(), Gtk.CheckButton(), Gtk.CheckButton()
+        skip.set_group(have)  # one of the two, and neither at first
+        loss = Adw.PreferencesGroup()
+        backup = Adw.PreferencesGroup(title=strings.BACKUP_TITLE, description=strings.MIGRATE_REMOVE_BACKUP_NOTE)
+        for group, check, title in ((loss, accept, strings.MIGRATE_REMOVE_ACCEPT),
+                                    (backup, have, strings.BACKUP_HAVE),
+                                    (backup, skip, strings.BACKUP_WAIVE)):
+            check.set_valign(Gtk.Align.CENTER)
+            check.update_property([Gtk.AccessibleProperty.LABEL], [title])
+            answer = row(title)
+            answer.set_activatable_widget(check)
+            answer.add_prefix(check)
+            group.add(answer)
+        box.append(loss)
+        box.append(backup)
+        # One scroller for all of it, so the dialog fits a small window.
+        dialog.set_extra_child(Gtk.ScrolledWindow(
+            child=box, hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True,
+            min_content_height=120, max_content_height=360, vexpand=True))
+
+        dialog.add_response("remove", strings.MIGRATE_REMOVE_CONFIRM)
+        dialog.set_response_appearance("remove", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_response_enabled("remove", False)
+        for check in (accept, have, skip):
+            check.connect("toggled", lambda *_: dialog.set_response_enabled(
+                "remove", accept.get_active() and (have.get_active() or skip.get_active())))
 
         def responded(_dialog, response):
             if response == "remove" and self.flow.step is MigrateStep.CHOOSE:
-                self.controller.remove_previous()
+                self.controller.remove_previous(loss_accepted=accept.get_active(),
+                                                backup_answered=have.get_active() or skip.get_active())
 
         dialog.connect("response", responded)
-        self.remove_dialog = dialog
-        dialog.present(self.window)
+        self.remove_checks = (accept, have, skip)
 
     def start(self) -> None:
         if self._can_start():

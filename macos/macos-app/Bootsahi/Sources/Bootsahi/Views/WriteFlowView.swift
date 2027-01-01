@@ -52,6 +52,7 @@ private struct WriteChooseView: View {
     @EnvironmentObject private var app: AppModeModel
     @EnvironmentObject private var writer: FlowController
     @State private var importError: String?
+    @Environment(\.hardware) private var hardware
 
     private var state: FlowState { writer.state }
 
@@ -98,6 +99,9 @@ private struct WriteChooseView: View {
                 Button(Strings.retryButton) { writer.send(.reloadCatalog) }
                     .primaryAction()
                 DetailsButton(text: failure.details)
+                ReportButton {
+                    .write(writer.state, check: app.compatibility(hardware: hardware), hardware: hardware)
+                }
             }
         } else {
             LoadingPage(title: Text(Strings.loadingCatalog), back: back)
@@ -582,6 +586,8 @@ private struct WriteProgressView: View {
 
 private struct WriteDoneView: View {
     @EnvironmentObject private var writer: FlowController
+    @EnvironmentObject private var app: AppModeModel
+    @Environment(\.hardware) private var hardware
 
     private var state: FlowState { writer.state }
 
@@ -609,6 +615,9 @@ private struct WriteDoneView: View {
                 Button(Strings.chooseAnother) { writer.send(.startOver) }
                     .secondaryAction()
                 DetailsButton(text: state.log)
+                ReportButton {
+                    .write(writer.state, check: app.compatibility(hardware: hardware), hardware: hardware)
+                }
             }
         case nil:
             LoadingPage(title: Text(""))

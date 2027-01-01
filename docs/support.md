@@ -14,24 +14,81 @@ Go-Back Instructions…" in the Linux app).
 ## Where to ask
 
 Open an issue in
-[tuna-os/escape-hatch](https://github.com/tuna-os/escape-hatch/issues). You
-need a GitHub account. You can make one and write the issue on a phone.
+[tuna-os/escape-hatch](https://github.com/tuna-os/escape-hatch/issues/new?template=newcomer-help.yml).
+You need a GitHub account.
+
+In the Linux app, the page of a failed move has a "Get Help" button. It shows a
+draft of the issue. "Open on GitHub" fills the form with it in your browser.
+Nothing is published until you submit the form. The app adds no logs.
 
 No response time is promised.
 
+## If you have no GitHub account
+
+You can do these steps on a phone.
+
+1. Open <https://github.com/signup>.
+2. Enter your email address, a password and a user name.
+3. Enter the code that GitHub sends to your email address.
+
+## To send it later or from another device
+
+Use "Get Help", then "Save Draft…". Copy the file to a phone or another drive.
+Open the link in the file, sign in, and copy the text into the form.
+
+## Make a report
+
+A report is a file that you attach to the issue. Nothing is sent for you.
+**Read the report before you post it.**
+
+### Linux app
+
+1. On the failure page, choose **Show Details**.
+2. Choose **Make a Report**.
+3. Read the text, then choose **Save…**.
+
+Private data is removed from this report, but some can be missed.
+
+### Mac app
+
+1. On the failure page, choose **Make a Report**.
+2. Read the text, then choose **Save…**.
+3. Choose **Open an Issue**, and drag the saved file into the text of the issue.
+
+The Mac report holds only versions, the Mac model, the step that failed,
+check results and error codes. It holds no log and no message text.
+
+### Windows app
+
+The Windows app has a repair folder only after an installation did not finish.
+
+1. On the page that says so, choose **Read installation details** and give
+   Windows permission.
+2. Open **Technical details**. The line "Details saved to" names the folder.
+3. Read each file in the folder. Private data is removed, but some can be
+   missed.
+4. Attach the files to the issue, or compress the folder to one ZIP file and
+   attach that. Windows can ask for administrator permission for some files.
+
+If the app does not show that line, write the issue without the folder.
+
 ## What to include
 
+- The report, if you can make one.
 - The maker and model of the computer.
 - The old system and the new system.
-- The step where it stopped.
+- What you wanted to do.
+- What happened, and the step where it stopped.
+- Whether it happens again when you try again.
 - The text under "Technical Details", if the page has it.
 - A photo of the screen.
 
 ## What to remove first
 
-Issues are public. Before you post text or a photo, remove:
+Issues are public. Before you post text, a file or a photo, remove:
 
 - passwords;
 - recovery keys;
 - names of people and of the computer;
+- Wi-Fi network names and email addresses;
 - serial numbers.

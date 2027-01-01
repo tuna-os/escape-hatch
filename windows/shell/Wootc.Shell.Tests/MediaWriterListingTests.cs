@@ -269,7 +269,7 @@ public sealed class MediaWriterListingTests : IDisposable
     public async Task AWrongFieldOrALimitedChoiceNeverReachesTheHelper(string image, string signer, string refusal)
     {
         var launcher = OwnHelper();
-        var flow = Flow(launcher, systemsRefusal: refusal);
+        var flow = Flow(launcher, refusal);
         await flow.LoadAsync();
         Assert.Equal(refusal.Length == 0, flow.OffersOwnImage);
         await flow.CheckOwnImageAsync(image, signer);
@@ -479,6 +479,20 @@ public sealed class MediaWriterListingTests : IDisposable
         var refusals = ChoiceRefusals.For(policy, Brand(brand));
         Assert.Equal(PolicyText.BootablesRefused, refusals.Bootables);
         Assert.Equal(PolicyText.BootablesRefused, refusals.Systems);
+    }
+
+    // The released app hides the custom image field of a move, not of a stick.
+    // A vendor's own build hides both.
+    [Theory]
+    [InlineData("tunaos", true)]
+    [InlineData("wootc", true)]
+    [InlineData("bluefin", false)]
+    [InlineData("aurora", false)]
+    [InlineData("bazzite", false)]
+    public void OnlyAVendorsBuildHidesAnImageOfOnesOwn(string brand, bool offered)
+    {
+        var refusals = ChoiceRefusals.For(OrganizationPolicy.None, Brand(brand));
+        Assert.Equal(offered, Flow(Helper(), refusals.Bootables, systemsRefusal: refusals.Systems).OffersOwnImage);
     }
 
     // The released app: the list, its check and a Bootables link work; the

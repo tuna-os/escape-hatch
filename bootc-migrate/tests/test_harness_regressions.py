@@ -1894,5 +1894,327 @@ journalctl() { :; }
                 )
 
 
+class SideBySidePrototype(unittest.TestCase):
+    """tests/side-by-side-proto.sh (#889): the parts that need no disk or VM."""
+
+    SCRIPT = ROOT / "tests/side-by-side-proto.sh"
+
+    def bash(self, body, **env):
+        return subprocess.run(
+            ["bash", "-c", f'source "{self.SCRIPT}"\n{body}'],
+            env={**os.environ, **env},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_the_shrink_plan_keeps_the_filesystem_inside_the_mapping_inside_the_partition(self):
+        # 10 GiB minimum: 11 GiB with the 10% margin, plus the 2 GiB headroom.
+        result = self.bash("sbs_shrink_plan $((10 * 1024 * 1024 * 1024))")
+        self.assertEqual(result.stdout.split(), ["13312", str(13312 * 2048), str((13312 + 16) * 2048)], result.stderr)
+        result = self.bash("sbs_shrink_plan 1", SBS_HEADROOM_MIB="0")
+        self.assertEqual(result.stdout.split()[0], "1")
+
+    def test_the_shrink_plan_refuses_a_size_it_cannot_read(self):
+        for value in ("", "0", "abc", "-5"):
+            with self.subTest(value):
+                result = self.bash(f"sbs_shrink_plan '{value}'")
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+
+    def test_the_move_needs_room_for_the_new_esp_and_root(self):
+        need = (512 + 8192) * 2048
+        for current, new, expected in (
+            (100 * 2048 * 1024, 20 * 2048 * 1024, 0),
+            (new_ := 20 * 2048 * 1024, new_, 1),
+            (30 * 2048 * 1024, 30 * 2048 * 1024 - need + 1, 1),
+            (30 * 2048 * 1024, 30 * 2048 * 1024 - need, 0),
+        ):
+            with self.subTest(current=current, new=new):
+                self.assertEqual(self.bash(f"sbs_check_room {current} {new}").returncode, expected)
+
+    def test_the_old_system_is_shrunk_inside_out_and_checked_after_each_step(self):
+        # A stop between two steps must leave the old system whole: the
+        # filesystem shrinks before the mapping, the mapping before the
+        # partition, and nothing is added before the partition is smaller.
+        steps = self.bash('echo "${SBS_STEPS[*]}"').stdout.split()
+        self.assertEqual(
+            steps,
+            ["shrink-fs", "shrink-mapping", "shrink-partition", "add-partitions", "install-beside"],
+        )
+        body = (
+            'LOOP=/dev/loop9 MAPPER_OLD=old MAPPER_NEW=new PASSPHRASE=p TARGET_IMAGE=t TARGET_INSTALL_IMAGE=t\n'
+            "SBS_FS_MIB=100 SBS_MAPPING_SECTORS=204800 SBS_PARTITION_SECTORS=237568\n"
+            'for n in "${SBS_STEPS[@]}"; do "sbs_${n//-/_}"; done'
+        )
+        result = self.bash(body, SBS_DRY_RUN="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        commands = [line[2:] for line in result.stdout.splitlines() if line.startswith("+ ")]
+        order = [
+            "resize2fs /dev/mapper/old 100M",
+            "cryptsetup resize --key-file - --size 204800 old",
+            "sfdisk --no-reread -N 3 /dev/loop9",
+            "sfdisk --no-reread --append /dev/loop9",
+            "mkfs.btrfs -f /dev/mapper/new",
+        ]
+        positions = [next(i for i, c in enumerate(commands) if c.startswith(want)) for want in order]
+        self.assertEqual(positions, sorted(positions), commands)
+        # Nothing formats or re-encrypts the old root (partition 3 and its mapping).
+        for command in commands:
+            if command.startswith(("mkfs", "cryptsetup luksFormat")):
+                self.assertNotRegex(command, r"/dev/mapper/old|loop9p3\b")
+
+    def test_the_prototype_is_dispatched_through_the_single_cell_workflow_only(self):
+        self.assertIn(
+            'if [ "$E2E_MODE" = "side-by-side-prototype" ]; then\n    exec "$(dirname "${BASH_SOURCE[0]}")/side-by-side-proto.sh"',
+            HARNESS,
+        )
+        workflows = ROOT.parent / ".github/workflows"
+        single = (workflows / "bootc-migrate-e2e-single.yml").read_text()
+        self.assertIn("image-swap, side-by-side-prototype]", single)
+        self.assertNotIn("side-by-side-prototype", (workflows / "bootc-migrate-e2e-tests.yml").read_text())
+
+    def test_sbs_build_old_installs_efi_only_bootloader_on_3_partition_gpt(self):
+        text = self.SCRIPT.read_text()
+        start = text.index("sbs_build_old() {")
+        fn = text[start : text.index("\n}\n", start) + 3]
+        with tempfile.TemporaryDirectory() as directory:
+            mnt = f"{directory}/mnt"
+            fn = fn.replace("/var/tmp/sbs-old-root", mnt)
+            log = Path(directory) / "calls.log"
+            body = f"""
+cd "{directory}"
+DISK_SIZE=40G PASSPHRASE=p MAPPER_OLD=old BASE_INSTALL_IMAGE=base-img:latest
+losetup() {{ echo /dev/loop9; }}
+sfdisk() {{ printf 'sfdisk %s\\n' "$*" >> "{log}"; cat >> "{log}"; }}
+partx() {{ :; }}
+udevadm() {{ :; }}
+cryptsetup() {{ if [ "$1" = luksUUID ]; then echo 1111-2222; fi; }}
+mkfs.ext4() {{ :; }}
+mkfs.vfat() {{ :; }}
+umount() {{ :; }}
+mount() {{ printf 'mount %s\\n' "$*" >> "{log}"; }}
+podman() {{ printf 'podman %s\\n' "$*" >> "{log}"; }}
+{fn}
+sbs_build_old
+"""
+            result = self.bash(body)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            calls = log.read_text().splitlines()
+
+        # Keep the 3-partition UEFI GPT layout (no BIOS boot partition).
+        self.assertIn('size=512MiB, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name="EFI-SYSTEM"', calls)
+        self.assertIn('size=1GiB, type=linux, name="boot"', calls)
+        self.assertIn('type=linux, name="root"', calls)
+        self.assertFalse(any("21686148" in line for line in calls), calls)
+
+        podman_calls = [(i, c) for i, c in enumerate(calls) if c.startswith("podman ")]
+        self.assertEqual(len(podman_calls), 2, calls)
+        install_idx, install_cmd = podman_calls[0]
+        bootupctl_idx, bootupctl_cmd = podman_calls[1]
+        self.assertIn("bootc install to-filesystem", install_cmd)
+        self.assertIn("--bootloader=none", install_cmd)
+
+        remounts = calls[install_idx + 1 : bootupctl_idx]
+        self.assertIn(f"mount -o remount,rw {mnt}/boot", remounts)
+        self.assertIn(f"mount -o remount,rw {mnt}/boot/efi", remounts)
+        self.assertIn(f"mount -o remount,rw {mnt}", remounts)
+
+        self.assertIn(
+            f"--mount type=bind,src={mnt},dst=/target,bind-propagation=rslave "
+            "base-img:latest bootupctl backend install --write-uuid --component EFI --device /dev/loop9 /target",
+            bootupctl_cmd,
+        )
+
+    def test_sbs_shrink_fs_tolerates_e2fsck_repaired_exit_code_1_and_aborts_on_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "calls.log"
+            for e2fsck_rc, expect_rc, expect_resize in ((1, 0, True), (4, 1, False)):
+                with self.subTest(e2fsck_rc=e2fsck_rc):
+                    log.write_text("")
+                    body = f"""
+MAPPER_OLD=old SBS_FS_MIB=100
+sbs_open_old() {{ :; }}
+sbs_close_old() {{ :; }}
+e2fsck() {{ printf 'e2fsck %s\\n' "$*" >> "{log}"; return {e2fsck_rc}; }}
+resize2fs() {{ printf 'resize2fs %s\\n' "$*" >> "{log}"; }}
+sbs_shrink_fs
+"""
+                    result = self.bash(body)
+                    if expect_rc == 0:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                    calls = log.read_text().splitlines()
+                    self.assertEqual(any(c.startswith("resize2fs ") for c in calls), expect_resize, calls)
+
+    def test_sbs_install_beside_passes_serial_console_and_plymouth_kargs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "calls.log"
+            body = f"""
+LOOP=/dev/loop9 MAPPER_NEW=new PASSPHRASE=p TARGET_IMAGE=t TARGET_INSTALL_IMAGE=target-img:latest
+cryptsetup() {{ if [ "$1" = luksUUID ]; then echo 1111-2222; fi; }}
+mkfs.vfat() {{ :; }}
+mkfs.btrfs() {{ :; }}
+mkdir() {{ :; }}
+mount() {{ :; }}
+umount() {{ :; }}
+podman() {{ printf 'podman %s\\n' "$*" >> "{log}"; }}
+partx() {{ printf 'partx %s\\n' "$*" >> "{log}"; }}
+udevadm() {{ printf 'udevadm %s\\n' "$*" >> "{log}"; }}
+sbs_install_beside
+"""
+            result = self.bash(body)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            calls = log.read_text()
+            for expected in (
+                "--karg rd.luks.name=1111-2222=root",
+                "--karg rd.plymouth=0",
+                "--karg plymouth.enable=0",
+                "--karg console=ttyS0,115200n8",
+                "--karg console=tty0",
+            ):
+                self.assertIn(expected, calls)
+            # bootc installs to the first ESP of the disk, so the old one is
+            # hidden from the kernel for the install and brought back after.
+            lines = calls.splitlines()
+            install = next(i for i, c in enumerate(lines) if c.startswith("podman "))
+            self.assertEqual(lines[install - 1], "partx -d --nr 1 /dev/loop9", lines)
+            self.assertEqual(lines[install + 1 : install + 3], ["partx -a --nr 1 /dev/loop9", "udevadm settle"], lines)
+
+    def test_the_new_system_is_booted_with_the_old_esp_hidden_from_the_firmware(self):
+        # A changed partition type does not stop OVMF from loading the fallback
+        # loader of an ESP; the NoBlockIOProtocol GPT attribute does.
+        text = self.SCRIPT.read_text()
+        main = text[text.index("sbs_main() {") :]
+        hide = main.index('sfdisk --part-attrs disk.raw "$OLD_ESP" NoBlockIOProtocol\n')
+        boot = main.index('sbs_boot "new" ')
+        restore = main.index('sfdisk --part-attrs disk.raw "$OLD_ESP" ""\n')
+        self.assertLess(hide, boot)
+        self.assertLess(boot, restore)
+        self.assertNotIn("--part-type", main)
+
+    def test_sbs_build_old_patches_bls_options_with_luks_and_serial_console(self):
+        text = self.SCRIPT.read_text()
+        start = text.index("sbs_build_old() {")
+        fn = text[start : text.index("\n}\n", start) + 3]
+        with tempfile.TemporaryDirectory() as directory:
+            mnt = Path(directory) / "mnt"
+            entries = mnt / "boot/loader/entries"
+            entries.mkdir(parents=True)
+            bls = entries / "ostree-1.conf"
+            bls.write_text("title Test\noptions root=UUID=aaaa rw\n")
+            fn = fn.replace("/var/tmp/sbs-old-root", str(mnt))
+            body = f"""
+cd "{directory}"
+DISK_SIZE=40G PASSPHRASE=p MAPPER_OLD=old BASE_INSTALL_IMAGE=base-img:latest
+losetup() {{ echo /dev/loop9; }}
+sfdisk() {{ cat >/dev/null; }}
+partx() {{ :; }}
+udevadm() {{ :; }}
+cryptsetup() {{ if [ "$1" = luksUUID ]; then echo 1111-2222; fi; }}
+mkfs.ext4() {{ :; }}
+mkfs.vfat() {{ :; }}
+umount() {{ :; }}
+mount() {{ :; }}
+podman() {{ :; }}
+{fn}
+sbs_build_old
+"""
+            result = self.bash(body)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            options_line = [line for line in bls.read_text().splitlines() if line.startswith("options ")][0]
+            for expected in (
+                "rd.luks.name=1111-2222=root",
+                "rd.plymouth=0",
+                "plymouth.enable=0",
+                "console=ttyS0,115200n8",
+                "console=tty0",
+            ):
+                self.assertIn(expected, options_line)
+
+    def test_sbs_ssh_image_disables_firewalls_and_links_sshd_keygen_wants(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cf = Path(directory) / "Containerfile"
+            body = f"""
+podman() {{ cat > "{cf}"; }}
+sbs_ssh_image base:latest out:latest
+"""
+            result = self.bash(body)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            containerfile = cf.read_text()
+            self.assertIn("systemctl disable firewalld ufw SuSEfirewall2 2>/dev/null || true", containerfile)
+            self.assertIn("/etc/systemd/system/sshd-keygen.target.wants", containerfile)
+            self.assertIn("sshd-keygen@", containerfile)
+            for key in ("rsa", "ecdsa", "ed25519"):
+                self.assertIn(key, containerfile)
+
+    def test_sbs_ssh_image_makes_host_keys_and_forwards_the_journal_to_serial(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cf = Path(directory) / "Containerfile"
+            result = self.bash(f'podman() {{ cat > "{cf}"; }}\nsbs_ssh_image base:latest out:latest')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            containerfile = cf.read_text()
+        self.assertIn("ssh-keygen -A", containerfile)
+        self.assertIn("/etc/systemd/journald.conf.d/90-e2e-console.conf", containerfile)
+        for setting in ("[Journal]", "ForwardToConsole=yes", "TTYPath=/dev/ttyS0", "MaxLevelConsole=info"):
+            self.assertIn(f"'{setting}'", containerfile)
+
+    def test_a_failed_boot_check_prints_the_ssh_answer_and_the_end_of_the_serial_log(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "vars.fd").write_text("")
+            body = f"""
+cd "{directory}"
+OVMF_CODE=code.fd OVMF_VARS_TEMPLATE=vars.fd SSH_PORT=2222 PASSPHRASE=p
+seq() {{ echo 1; }}
+sleep() {{ command sleep 0.05; }}
+ssh() {{ echo "ssh: banner exchange timed out" >&2; return 255; }}
+qemu-system-x86_64() {{ printf '\\033[0;32mserial line %s\\033[0m\\n' {{1..300}}; }}
+sbs_boot new bluefin-dakota btrfs
+"""
+            result = self.bash(body)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        output = result.stdout.splitlines()
+        self.assertIn("SSH answer: <none>", output)
+        self.assertIn("ssh: banner exchange timed out", output)
+        # The last 200 lines only, without the colour codes.
+        self.assertIn("serial line 300", output)
+        self.assertIn("serial line 101", output)
+        self.assertNotIn("serial line 100", output)
+
+    def test_the_install_lists_the_new_esp_before_unmounting_it(self):
+        body = (
+            "LOOP=/dev/loop9 MAPPER_NEW=new PASSPHRASE=p TARGET_IMAGE=t TARGET_INSTALL_IMAGE=t\n"
+            "sbs_install_beside"
+        )
+        result = self.bash(body, SBS_DRY_RUN="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        commands = [line[2:] for line in result.stdout.splitlines() if line.startswith("+ ")]
+        listing = commands.index("find /var/tmp/sbs-new-root/boot -maxdepth 3 -printf %P\\n")
+        install = next(i for i, c in enumerate(commands) if c.startswith("podman run"))
+        unmount = next(i for i, c in enumerate(commands) if c.startswith("umount "))
+        self.assertLess(install, listing)
+        self.assertLess(listing, unmount)
+
+    def test_sbs_shrink_mapping_feeds_passphrase_on_stdin_with_key_file_dash(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args_log = Path(directory) / "args.log"
+            stdin_log = Path(directory) / "stdin.log"
+            body = f"""
+MAPPER_OLD=old SBS_MAPPING_SECTORS=204800 PASSPHRASE=secret-pass
+sbs_open_old() {{ :; }}
+sbs_close_old() {{ :; }}
+cryptsetup() {{
+    printf '%s\\n' "$*" > "{args_log}"
+    cat > "{stdin_log}"
+}}
+sbs_shrink_mapping </dev/null
+"""
+            result = self.bash(body)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(args_log.read_text().strip(), "resize --key-file - --size 204800 old")
+            self.assertEqual(stdin_log.read_text(), "secret-pass")
+
+
 if __name__ == "__main__":
     unittest.main()

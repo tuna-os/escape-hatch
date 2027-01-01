@@ -16,7 +16,7 @@ from typing import NamedTuple
 from .switch_strings import (  # noqa: F401
     MODE_MIGRATE, MODE_WRITE, NOT_TESTED, PREVIEW, START_TITLE, SWITCH_MODE_TEXT,
     WARNING_ERASE_BODY, WARNING_ERASE_DRIVES, WARNING_KEEP_COMPUTER_ON, WARNING_KEEP_STICK_IN,
-    WARNING_UNTESTED,
+    WARNING_PATH_UNTESTED, WARNING_UNTESTED,
 )
 
 _translation = gettext.translation("tunaos-media-writer", fallback=True)
@@ -382,8 +382,8 @@ MIGRATE_REFUSED = _("This Computer Cannot Move Yet")
 MIGRATE_REFUSED_BODY = _("See the reasons under “This Computer”.")
 MIGRATE_PLAN_TITLE = _("What Will Happen")
 MIGRATE_SUMMARY = (
-    _("Your files and settings stay"),
-    _("Apps that you installed from Flathub stay"),
+    _("“What Is Kept” below lists your files, settings and accounts"),
+    _("Check “What Is Kept” before you count on an app"),
     _("{name} downloads now. Then you restart the computer to finish."),
     _("Your current system stays in the boot menu, so you can go back to it"),
 )
@@ -392,11 +392,39 @@ MIGRATE_SUMMARY_COMPOSEFS = (*MIGRATE_SUMMARY[:3], _("Your current system stays 
 # The same four lines for a package host (Fedora, Ubuntu, Arch), which
 # switches directly and keeps its old system as "Previous system".
 MIGRATE_SUMMARY_PACKAGE = (
-    _("Your files, accounts and settings stay"),
-    _("Apps from Flathub stay. Programs from the package manager of this system do not move over."),
+    MIGRATE_SUMMARY[0],
+    _("Programs from the package manager of this system do not move over."),
     _("{name} downloads now. Then you restart the computer to finish."),
     _("Your current system stays in the boot menu as “Previous system”, so you can go back to it"),
 )
+# What the move keeps, by the classes of docs/data-contract.json.
+MIGRATE_KEEP_TITLE = _("What Is Kept")
+MIGRATE_KEEP_TESTED = _("A recorded test in a virtual machine checked what is listed as kept. No result comes from real hardware.")
+MIGRATE_KEEP_UNTESTED = _("This app has no recorded result for what is kept in this case. Back up your files first. No result comes from real hardware.")
+MIGRATE_KEEP_CARRIED = _("Kept (checked in a virtual machine)")
+MIGRATE_KEEP_NOT_CARRIED = _("Not Kept")
+MIGRATE_KEEP_UNPROVEN = _("Not Proven (keep your own copy)")
+MIGRATE_KEEP_LAYERED = _("Packages that you added with rpm-ostree")
+MIGRATE_KEEP_PACKAGES = _("Programs from the package manager of this system")
+MIGRATE_KEEP_CLASSES = {
+    "files": _("Files in your home folder"),
+    "account": _("Your user account"),
+    "password": _("Your old password"),
+    "wifi": _("Saved Wi-Fi networks"),
+    "wallpaper": _("Wallpaper"),
+    "browser": _("Browser data"),
+    "apps": _("Apps"),
+    "dotfiles": _("Settings files in your home folder"),
+    "ssh": _("SSH keys"),
+}
+# How far the test of a kept class went.
+MIGRATE_KEEP_LIMITS = {
+    "files": _("one file was checked"),
+    "account": _("a second administrator account was checked"),
+    "password": _("no login with it was tried"),
+    "wifi": _("no connection was tried"),
+    "dotfiles": _("only .config and .local were checked"),
+}
 # The review rows that depend on this computer and the picked system.
 MIGRATE_DIFFERENCES_TITLE = _("What Is Different")
 MIGRATE_BASE_CHANGE = _("This system has a different base")
@@ -540,6 +568,43 @@ SHEET_NEVER_OTHER = _("Do not update the new system or move again before you dec
 SHEET_COPY = _("Nothing replaces a copy of your important files on another drive.")
 SHEET_HELP = _("Read this page, on a phone too:")
 
+# "Get Help" on the failed page (help_request.py): a draft of a GitHub issue.
+HELP_BUTTON = _("Get Help")
+HELP_TITLE = _("Get Help")
+HELP_INTRO = _("This is a draft of a GitHub issue. Read it first. “Open on GitHub” puts it into a form in "
+               "your browser. It is public after you submit the form there.")
+HELP_NO_ACCOUNT = _("No GitHub account? You can make one, also on a phone:\n"
+                    "1. Open https://github.com/signup\n"
+                    "2. Enter your email address, a password and a user name.\n"
+                    "3. Enter the code that GitHub sends to your email address.")
+HELP_SEND_LATER = _("To send from a phone or later, save the draft.")
+HELP_OPEN = _("Open on GitHub")
+HELP_OPEN_FAILED = _("Could not open the browser. Save the draft instead.")
+HELP_SAVE = _("Save Draft…")
+HELP_SAVE_DIALOG = _("Save the draft")
+HELP_FILE_NAME = "help-request.txt"
+HELP_SAVED = _("Saved. You can send it later, or from another device.")
+HELP_SAVE_FAILED = SHEET_SAVE_FAILED
+# The headings of the saved draft, as the labels of the issue form.
+HELP_HEADINGS = {
+    "stopped": _("Where it stopped"),
+    "app-said": _("What the app said"),
+    "old-starts": _("Does the old system still start?"),
+    "expected": _("What you expected"),
+    "computer": _("Computer maker and model"),
+    "old-system": _("Old system"),
+    "new-system": _("New system"),
+    "diagnostics": _("Diagnostics"),
+}
+HELP_CUSTOM_IMAGE = _("a custom image")
+HELP_PACKAGE_SYSTEM = _("a system with its own package manager")
+HELP_FILL_IN = _("(fill this in)")
+HELP_DIAGNOSTICS = _("The app adds no logs. You can attach or paste the text under Technical Details yourself. "
+                     "First remove passwords, recovery keys, names of people and of the computer, "
+                     "and serial numbers.")
+HELP_LINK = _("To send it, from this computer or another device, open {url}, sign in and copy this text into "
+              "the form.")
+
 MIGRATE_REBOOT = _("Restart Now")
 MIGRATE_RESTART_LATER = _("Restart Later")
 MIGRATE_REBOOT_FAILED = _("Could not restart. Restart from the system menu.")
@@ -573,7 +638,18 @@ MIGRATE_GO_BACK_PERMISSION = _("Going back needs your password. Try again and co
 MIGRATE_REMOVE_PREVIOUS = _("Remove {name}")
 MIGRATE_REMOVE_PREVIOUS_UNNAMED = _("Remove the Previous System")
 MIGRATE_REMOVE_SUBTITLE = _("Get back the space that it uses. After this, you cannot go back.")
-MIGRATE_REMOVE_CONFIRM_BODY = _("This deletes the previous system permanently. Your files stay. After this, you cannot go back to it. You will be asked for your password.")
+MIGRATE_REMOVE_CONFIRM_BODY = _("This permanently deletes the old system and the apps installed in it. Everything in the folders listed below as deleted is lost, also data outside /home. Going back ends: you cannot go back after this. You will be asked for your password.")
+MIGRATE_REMOVE_OLD_SYSTEM = _("Old system")
+MIGRATE_REMOVE_OLD_SYSTEM_UNNAMED = _("The previous system")
+MIGRATE_REMOVE_FREES = _("Space to be freed: {size}")
+MIGRATE_REMOVE_DELETES = _("Deleted")
+MIGRATE_REMOVE_KEEPS = _("Stays")
+MIGRATE_REMOVE_FIRMWARE = _("Startup entries")
+MIGRATE_REMOVE_CLOSE = _("Close")
+MIGRATE_REMOVE_BACKUP_NOTE = _("A backup is highly recommended, but not required.")
+MIGRATE_REMOVE_ACCEPT = _("I understand what is deleted, and that I cannot go back")
+MIGRATE_REMOVE_REFUSED = _("The old system cannot be removed, and nothing was deleted. The reason: {why}")
+MIGRATE_REMOVE_PLAN_UNREADABLE = _("The app could not read what removing the old system would delete, so nothing was deleted. Update this app, then try again.")
 MIGRATE_REMOVE_CONFIRM = _("Remove")
 MIGRATE_REMOVE_DONE = _("The previous system is removed.")
 MIGRATE_REMOVE_FAILED = _("Could not remove the previous system. Nothing changed that you can see.")

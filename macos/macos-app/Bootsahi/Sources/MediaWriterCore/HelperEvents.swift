@@ -58,6 +58,8 @@ public enum ErrorKind: String, Codable, Sendable {
     case deviceChanged = "device-changed"
     case verifyMismatch = "verify-mismatch"
     case engine, cancelled, usage
+    case imageMismatch = "image-mismatch"
+    case signature
 }
 
 public struct VersionEvent: Codable, Equatable, Sendable {

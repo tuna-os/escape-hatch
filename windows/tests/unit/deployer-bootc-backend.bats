@@ -82,6 +82,16 @@ EOF
 echo "chpasswd $*" >>"$CALLS"
 cat >"$T/chpasswd.stdin"
 EOF
+    # cryptsetup: keeps what it got on stdin, by subcommand.
+    cat >"$T/bin/cryptsetup" <<'EOF'
+#!/bin/sh
+echo "cryptsetup $*" >>"$CALLS"
+[ "${CRYPT_FAILS:-}" != "$1" ] || exit 2
+case "$1" in
+    luksFormat | open) cat >"$T/$1.stdin" ;;
+    luksUUID) echo 1111-2222 ;;
+esac
+EOF
     chmod +x "$T/bin/"*
     export PATH="$T/bin:$PATH"
 
@@ -168,7 +178,7 @@ dispatch() {
 
 @test "each unsupported case is refused before anything touches the disk" {
     local case
-    for case in COMPOSEFS=1 BOOTLOADER=systemd FILESYSTEM=f2fs LUKS_TYPE=luks-passphrase \
+    for case in COMPOSEFS=1 BOOTLOADER=systemd FILESYSTEM=f2fs \
         LUKS_TYPE=tpm2-luks LUKS_TYPE=tpm2-luks-passphrase ROOTFS_SEALED=1; do
         : >"$CALLS"
         export "${case?}"
@@ -177,7 +187,7 @@ dispatch() {
             echo "not refused: $case"
             return 1
         fi
-        absent '^(sfdisk|mkfs|mount|podman|setfattr)' || { echo "touched the disk: $case"; return 1; }
+        absent '^(sfdisk|mkfs|mount|podman|setfattr|cryptsetup)' || { echo "touched the disk: $case"; return 1; }
         export COMPOSEFS=0 BOOTLOADER=grub2 FILESYSTEM=xfs LUKS_TYPE=none ROOTFS_SEALED=0
     done
 }
@@ -237,7 +247,7 @@ type=linux, name="root"' ]
 @test "btrfs does not lift the other refusals" {
     export FILESYSTEM=btrfs
     local case
-    for case in COMPOSEFS=1 BOOTLOADER=systemd LUKS_TYPE=luks-passphrase; do
+    for case in COMPOSEFS=1 BOOTLOADER=systemd LUKS_TYPE=tpm2-luks; do
         : >"$CALLS"
         export "${case?}"
         install_bootc
@@ -465,7 +475,8 @@ composefs() {
 
 @test "composefs refuses xfs, LUKS and an offline bundle before it touches the disk" {
     local case
-    for case in FILESYSTEM=xfs LUKS_TYPE=luks-passphrase WOOTC_OFFLINE=1; do
+    for case in FILESYSTEM=xfs LUKS_TYPE=luks-passphrase LUKS_TYPE=tpm2-luks \
+        LUKS_TYPE=tpm2-luks-passphrase WOOTC_OFFLINE=1; do
         : >"$CALLS"
         composefs
         export LUKS_TYPE=none WOOTC_OFFLINE=0
@@ -473,7 +484,7 @@ composefs() {
         install_bootc
         [ "$status" -ne 0 ] || { echo "not refused: $case"; return 1; }
         [[ "$output" == *"wootc.backend=bootc"*refusing* ]]
-        absent '^(sfdisk|mkfs|mount|podman|skopeo|setfattr)'
+        absent '^(sfdisk|mkfs|mount|podman|skopeo|setfattr|cryptsetup)'
     done
 }
 
@@ -547,4 +558,74 @@ type=4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709, name="root"' ]
 @test "the initramfs build fails without useradd and chpasswd" {
     sed -n '/^RUN for bin in wootc-json-check/,/; do/p' "$REPO_ROOT/payload/deployer/Containerfile" |
         grep -q ' useradd chpasswd '
+}
+
+luks() {
+    export LUKS_TYPE=luks-passphrase LUKS_PASSPHRASE='SECRETPASS with space'
+}
+
+@test "a passphrase root: LUKS on p3, the filesystem on the mapper, ESP and /boot plain" {
+    luks
+    install_bootc
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    grep -qxF 'cryptsetup luksFormat --batch-mode --type=luks2 --key-file=- /dev/loop7p3' "$CALLS"
+    grep -qxF 'cryptsetup open --key-file=- --allow-discards --persistent /dev/loop7p3 wootc-bootc-root' "$CALLS"
+    grep -qxF 'mkfs.xfs -f -L root /dev/mapper/wootc-bootc-root' "$CALLS"
+    grep -qxF "mount -t xfs /dev/mapper/wootc-bootc-root $T/target" "$CALLS"
+    grep -qxF 'mkfs.fat -F32 -n EFI-SYSTEM /dev/loop7p1' "$CALLS"
+    grep -qxF 'mkfs.ext4 -F -L boot /dev/loop7p2' "$CALLS"
+    absent '^(mkfs\.[a-z0-9]+|mount) .*loop7p3'
+    [ "$(line_of "umount -R $T/target")" -lt "$(line_of 'cryptsetup close wootc-bootc-root')" ]
+}
+
+@test "bootc gets the karg that unlocks the container as /dev/mapper/root" {
+    luks
+    install_bootc
+    [ "$status" -eq 0 ]
+    grep '^podman run' "$CALLS" | grep -qF -- '--karg rd.luks.name=1111-2222=root --skip-finalize /target'
+}
+
+@test "the disk passphrase goes on stdin and into no argv and no log" {
+    luks
+    install_bootc
+    [ "$status" -eq 0 ]
+    [ "$(cat "$T/luksFormat.stdin")" = "$LUKS_PASSPHRASE" ]
+    [ "$(cat "$T/open.stdin")" = "$LUKS_PASSPHRASE" ]
+    absent SECRETPASS
+    [[ "$output" != *SECRETPASS* ]]
+}
+
+@test "the mapper is closed after a failure, after the target is unmounted" {
+    luks
+    export PODMAN_FAILS=1
+    install_bootc
+    [ "$status" -ne 0 ]
+    [ "$(line_of "umount -R $T/target")" -lt "$(line_of 'cryptsetup close wootc-bootc-root')" ]
+}
+
+@test "a mapper that does not open, or has no UUID, stops the install" {
+    luks
+    export CRYPT_FAILS=open
+    install_bootc
+    [ "$status" -ne 0 ]
+    absent '^(mount|podman)|^cryptsetup close|mkfs\.xfs'
+    : >"$CALLS"
+    export CRYPT_FAILS=luksUUID
+    install_bootc
+    [ "$status" -ne 0 ]
+    absent '^podman run'
+    grep -qxF 'cryptsetup close wootc-bootc-root' "$CALLS"
+}
+
+@test "a mapper that does not close fails the deploy" {
+    luks
+    export CRYPT_FAILS=close
+    install_bootc
+    [ "$status" -ne 0 ]
+}
+
+@test "an unencrypted install never calls cryptsetup and adds no karg" {
+    install_bootc
+    [ "$status" -eq 0 ]
+    absent '^cryptsetup|--karg'
 }

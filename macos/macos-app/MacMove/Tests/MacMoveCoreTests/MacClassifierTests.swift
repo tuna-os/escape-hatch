@@ -138,6 +138,8 @@ final class MacClassifierTests: XCTestCase {
         XCTAssertEqual(MacClassifier.chip(fromBrand: "Apple M3 Max"), .m3)
         XCTAssertEqual(MacClassifier.chip(fromBrand: "Apple M4 Pro"), .m4OrLater)
         XCTAssertEqual(MacClassifier.chip(fromBrand: "Apple M10"), .m4OrLater)
+        XCTAssertEqual(MacClassifier.chip(fromBrand: "Apple A18 Pro"), .other)
+        XCTAssertEqual(MacClassifier.chip(fromBrand: "Apple processor"), .unknown)
         XCTAssertEqual(MacClassifier.chip(fromBrand: "Intel(R) Core(TM) M3-6Y30"), .unknown)
         XCTAssertEqual(MacClassifier.chip(fromBrand: nil), .unknown)
         XCTAssertEqual(MacClassifier.chip(fromBrand: ""), .unknown)

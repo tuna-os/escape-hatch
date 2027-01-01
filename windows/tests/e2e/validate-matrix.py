@@ -19,6 +19,7 @@ PRIMARY_EXCLUDED = (
     "filesystem=",
     "firmware_db=",
     "gui_install=",
+    "luks=",
     "offline=",
     "phase3=",
     "replace_windows=",

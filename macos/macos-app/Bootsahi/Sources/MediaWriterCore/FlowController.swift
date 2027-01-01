@@ -254,7 +254,8 @@ public final class FlowController: ObservableObject {
             guard version.protocolVersion == supportedHelperProtocol else {
                 send(.catalogFailed(HelperFailure(
                     message: Strings.helperTooOld,
-                    details: "helper \(version.helper) speaks protocol \(version.protocolVersion), app needs \(supportedHelperProtocol)")))
+                    details: "helper \(version.helper) speaks protocol \(version.protocolVersion), app needs \(supportedHelperProtocol)",
+                    code: .helperTooOld)))
                 return
             }
             async let listed: Void = loadListings()
@@ -351,7 +352,8 @@ public final class FlowController: ObservableObject {
         if result.cancelled {
             send(.cancelled)
         } else {
-            send(.finished(.failed(message: result.error?.message ?? Strings.helperStoppedUnexpectedly)))
+            send(.failed(result.appFailure ?? (result.error == nil ? .helperStopped : .helperError),
+                         message: result.error?.message ?? Strings.helperStoppedUnexpectedly))
         }
         return nil
     }
@@ -382,7 +384,7 @@ public final class FlowController: ObservableObject {
                 do {
                     try FileManager.default.createDirectory(at: stagingDirectory, withIntermediateDirectories: true)
                 } catch {
-                    send(.finished(.failed(message: error.localizedDescription)))
+                    send(.failed(.stagingDirectory, message: error.localizedDescription))
                     return
                 }
                 iso = stagingDirectory.appendingPathComponent(state.defaultISOFilename)
@@ -400,7 +402,7 @@ public final class FlowController: ObservableObject {
                     // The link pinned a manifest and the registry now serves
                     // another one: never write an image the link did not mean.
                     try? FileManager.default.removeItem(at: iso)
-                    send(.finished(.failed(message: Strings.cellDigestChanged)))
+                    send(.failed(.digestChanged, message: Strings.cellDigestChanged))
                     return
                 }
                 staged = (job.source, iso)
@@ -435,7 +437,7 @@ public final class FlowController: ObservableObject {
             return false
         }
         guard case .bootables(_, _, let shown, _, _) = source, lastSignature?.signedBy != shown else { return false }
-        send(.finished(.failed(message: Strings.bootablesSignerChanged(signer: shown))))
+        send(.failed(.signerChanged, message: Strings.bootablesSignerChanged(signer: shown)))
         return true
     }
 
@@ -443,7 +445,7 @@ public final class FlowController: ObservableObject {
     /// Reports it and returns true; the caller writes nothing.
     private func installerNotChecked(_ source: BuildSource, _ done: DoneEvent) -> Bool {
         guard let system = source.otherSystem, done.verified != true else { return false }
-        send(.finished(.failed(message: Strings.systemNotChecked(name: system.name))))
+        send(.failed(.installerNotChecked, message: Strings.systemNotChecked(name: system.name)))
         return true
     }
 

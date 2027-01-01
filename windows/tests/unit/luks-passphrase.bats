@@ -370,6 +370,31 @@ runner() {  # [VAR=value ...] -- flags
     [ "$status" -eq 2 ]
 }
 
+@test "the script path takes the passphrase only with the bootc backend" {
+    check() {
+        # shellcheck source=tests/e2e/lib/luks-passphrase.sh
+        source "$SCRIPT_DIR/lib/luks-passphrase.sh"
+        GUI_INSTALL=false GUI_FRONTEND=none REPLACE_WINDOWS=false REMOVE_WINDOWS=false
+        MOK_MISS_FIRST=false STANDARD_USER=false OFFLINE="${1:-false}" ENGINE_INSTALL=false
+        MSIX_UPDATE=false MSIX_USB_WRITE=false MSIX_PACKAGE=false FAULT_INJECT=""
+        RECOVERY_CHECK=false FIRMWARE_DB=2023
+        luks_options_valid
+    }
+    WOOTC_E2E_BACKEND=bootc run check
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    WOOTC_E2E_BACKEND=auto run check
+    [[ "$status" -ne 0 && "$output" == *"needs --gui-install"* ]]
+    WOOTC_E2E_BACKEND=bootc run check true
+    [[ "$status" -ne 0 && "$output" == *"--offline"* ]]
+}
+
+@test "the script path requires both assertions too" {
+    sed -n '/^RESULT_REQUIRED=""/,/^wootc_result_init /p' "$E2E" | sed '$d' > "$T/contract.sh"
+    required=$(GUI_INSTALL=false RECOVERY_CHECK=false RESULT_SCENARIO=full-cycle LUKS_INSTALL=true \
+        bash -c 'set -eu; source "$1"; echo "$RESULT_REQUIRED"' _ "$T/contract.sh")
+    [ "$required" = luks-unlock-prompt,luks-root ]
+}
+
 @test "both assertions are required in this mode, and only in it" {
     contract() {
         sed -n '/^RESULT_REQUIRED=""/,/^wootc_result_init /p' "$E2E" | sed '$d' > "$T/contract.sh"

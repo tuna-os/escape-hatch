@@ -22,6 +22,8 @@ extension MoveCopy {
             return String(localized: "This app can't install beside macOS on an Intel Mac yet.")
         case .modelNotListed:
             return String(localized: "This Mac model is not on the app's list of supported Macs.")
+        case .modelUnknown:
+            return String(localized: "The app can't tell which model this Mac is.")
         case .appCannotInstall:
             return String(localized: "This version of the app can't install a system on a Mac yet.")
         case .installTurnedOff, .writeTurnedOff:

@@ -336,6 +336,18 @@ detect_with() {
     [ "$(grep -c 'DISPLAYNAME_TO_APP' "$DETECT")" -eq 0 ]
 }
 
+@test "detect-apps matches app names on whole words only" {
+    detect_with '[{"displayName":"TeamSpeak"},{"displayName":"Adobe Photoshop Elements"},{"displayName":"Logitech Options"},{"displayName":"NotGoogle Chrome"},{"displayName":"Firefoxy"}]'
+    echo "$output"
+    [ "$status" -eq 0 ]
+    apps="$HOMEDIR/.config/wootc/bridge-apps.json"
+    [ "$(jq -c '[.apps[].app]' "$apps")" = '[]' ]
+    detect_with '[{"displayName":"Microsoft Teams"},{"displayName":"Element"},{"displayName":"7-Zip 23.01 (x64)"},{"displayName":"Mozilla Firefox (x64 en-US)"}]'
+    echo "$output"
+    [ "$status" -eq 0 ]
+    [ "$(jq -c '[.apps[].app] | sort' "$apps")" = '["7zip","element","firefox","teams"]' ]
+}
+
 @test "detect-apps reads the installer's program list from the install volume when the profile is on BitLocker C:" {
     # Run 47550326867: the profile is on the unlocked C:, the installer's
     # records on the unencrypted volume that holds Linux.
