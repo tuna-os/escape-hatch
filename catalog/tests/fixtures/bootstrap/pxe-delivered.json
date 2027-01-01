@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "image": "registry.example.org:5000/desktops/bonito@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "signedBy": "example-org/desktops@main",
+  "mode": "try",
+  "interaction": "confirm-once",
+  "account": {"username": "staff"}
+}

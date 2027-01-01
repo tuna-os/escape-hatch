@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "image": "ghcr.io/tuna-os/bonito:gnome",
+  "mode": "switch-keep",
+  "interaction": "unattended",
+  "backup": "recommended",
+  "diskSizeGB": 64,
+  "account": {"username": "student"}
+}

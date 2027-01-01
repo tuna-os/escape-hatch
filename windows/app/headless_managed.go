@@ -86,6 +86,8 @@ type AssessReport struct {
 	Reasons       []AssessReason `json:"reasons"`
 	Policy        ManagedPolicy  `json:"policy"`
 	System        AssessSystem   `json:"system"`
+	// Plan is set with --config, when the file is valid.
+	Plan *ConfigPlan `json:"plan,omitempty"`
 }
 
 // ManagedInstallResult is the final JSON object of `install --managed`.
@@ -183,10 +185,21 @@ func runAssess(args []string, d managedDeps, stdout, stderr io.Writer) int {
 	fs := newHeadlessFlagSet("assess", stderr)
 	image := fs.String("image", "", "catalog id, Bootables listing or image ref to assess (default: the policy image)")
 	asJSON := fs.Bool("json", false, "print one JSON object")
+	configPath := fs.String("config", "", "bootstrap config file to validate and plan (docs/bootstrap-config.md)")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		return 2
 	}
-	report, code := assess(context.Background(), d, *image)
+	if *configPath != "" && *image != "" {
+		fmt.Fprintln(stderr, "assess: -config names the image; remove -image")
+		return 2
+	}
+	var report AssessReport
+	var code int
+	if *configPath != "" {
+		report, code = assessBootstrap(context.Background(), d, *configPath)
+	} else {
+		report, code = assess(context.Background(), d, *image, nil)
+	}
 	if *asJSON {
 		writeJSONLine(stdout, report)
 	} else {
@@ -194,15 +207,41 @@ func runAssess(args []string, d managedDeps, stdout, stderr io.Writer) int {
 		for _, r := range report.Reasons {
 			fmt.Fprintf(stdout, "  %s: %s\n", r.Code, r.Message)
 		}
+		if p := report.Plan; p != nil {
+			fmt.Fprintf(stdout, "Plan (nothing was changed): mode %s, image %s, %d GB, user %s on %s, backup %s, %s.\n",
+				p.Mode, p.ImageRef, p.DiskSizeGB, p.Username, p.Hostname, p.Backup, p.Interaction)
+			fmt.Fprintln(stdout, "The file is not signed. This release cannot install from it.")
+		}
 	}
 	return code
 }
 
-// assess returns the report and its exit code. Precedence: a failed
-// assessment (30), then policy (10), then this computer (20).
-func assess(ctx context.Context, d managedDeps, imageFlag string) (AssessReport, int) {
-	report := AssessReport{SchemaVersion: 1, State: "blocked", Reasons: []AssessReason{},
+func blockedReport() AssessReport {
+	return AssessReport{SchemaVersion: 1, State: "blocked", Reasons: []AssessReason{},
 		Policy: parseManagedPolicy(policyKey(), rawPolicyKey{}, false)}
+}
+
+// assessBootstrap is `assess --config`. A refused file is a failed
+// assessment (30) and has no plan.
+func assessBootstrap(ctx context.Context, d managedDeps, path string) (AssessReport, int) {
+	config, digest, code, err := loadBootstrapConfig(path)
+	if err != nil {
+		report := blockedReport()
+		report.Reasons = append(report.Reasons, AssessReason{Code: code, Message: err.Error()})
+		return report, exitManagedFailed
+	}
+	report, exit := assess(ctx, d, config.Image, &config)
+	if report.Plan != nil {
+		report.Plan.ConfigSHA256 = digest
+	}
+	return report, exit
+}
+
+// assess returns the report and its exit code. Precedence: a failed
+// assessment (30), then policy (10), then this computer (20). With a
+// bootstrap config, the policy still wins over the file.
+func assess(ctx context.Context, d managedDeps, imageFlag string, config *BootstrapConfig) (AssessReport, int) {
+	report := blockedReport()
 	m, err := d.policy()
 	if err != nil {
 		report.Reasons = append(report.Reasons, AssessReason{Code: reasonPolicyUnreadable, Message: err.Error()})
@@ -219,6 +258,14 @@ func assess(ctx context.Context, d managedDeps, imageFlag string) (AssessReport,
 	}
 	diskFixed := m.DiskSizeGB != 0
 	var policyReasons []AssessReason
+	if config != nil && config.DiskSizeGB != 0 {
+		if diskFixed && config.DiskSizeGB != m.DiskSizeGB {
+			policyReasons = append(policyReasons, AssessReason{Code: reasonPolicyDiskSize,
+				Message: fmt.Sprintf("Your organization sets the Linux disk size to %d GB.", m.DiskSizeGB)})
+		} else {
+			cfg.DiskSizeGB, diskFixed = config.DiskSizeGB, true
+		}
+	}
 	if m.DisableMigrate {
 		policyReasons = append(policyReasons, AssessReason{Code: reasonPolicyMigrateDisabled, Message: migrateDisabledRefusal().Error()})
 	}
@@ -230,7 +277,11 @@ func assess(ctx context.Context, d managedDeps, imageFlag string) (AssessReport,
 		}
 		img, ok := resolvePolicyImage(report.Image, catalog)
 		if !ok {
-			report.Reasons = append(report.Reasons, AssessReason{Code: "image-unknown",
+			code := "image-unknown"
+			if config != nil {
+				code = reasonConfigImageInvalid
+			}
+			report.Reasons = append(report.Reasons, AssessReason{Code: code,
 				Message: fmt.Sprintf("%q is not a catalog id, a listing in the catalog or an image reference.", report.Image)})
 			return report, exitManagedFailed
 		}
@@ -244,6 +295,19 @@ func assess(ctx context.Context, d managedDeps, imageFlag string) (AssessReport,
 		}
 	}
 	machine := machineReasons(ctx, d, si, cfg)
+	if config != nil {
+		hostname := config.Account.Hostname
+		if hostname == "" {
+			hostname = suggestHostname("")
+		}
+		report.Plan = &ConfigPlan{Mode: config.Mode, Interaction: config.Interaction, Backup: config.Backup,
+			ImageRef: cfg.ImageRef, SignedBy: config.SignedBy, DiskSizeGB: cfg.DiskSizeGB,
+			Username: config.Account.Username, Hostname: hostname}
+		if config.Mode == modeSwitchReplace {
+			machine = append(machine, AssessReason{Code: reasonConfigModeUnavailable,
+				Message: "This release cannot replace Windows from a config file."})
+		}
+	}
 	report.Reasons = append(append(report.Reasons, policyReasons...), machine...)
 	switch {
 	case len(policyReasons) > 0:
