@@ -693,6 +693,13 @@ def scenario(app: Application, out: str):
     assert migrate.failed_retry.get_visible()
     assert strings.MIGRATE_OLD_SYSTEM_UNSURE in migrate.flow.failure_text[1]
     shot("7-migrate-failed")
+    assert migrate.help_button.get_mapped()
+    migrate.help_button.emit("clicked")
+    yield lambda: migrate.help_dialog is not None and migrate.help_open.get_mapped()
+    assert migrate.help_save.get_mapped()
+    shot("7-migrate-help")
+    migrate.help_dialog.force_close()
+    yield None
     del os.environ["FAKE_HOST_REBASE"]
     migrate.controller.back()
     yield lambda: migrate.flow.step is MigrateStep.CHOOSE
@@ -796,7 +803,7 @@ def main() -> int:
                 "7-migrate-computer-warning", "7-migrate-computer-refused", "7-migrate-computer-failed",
                 "7-migrate-review", "7-migrate-review-details", "7-migrate-confirm", "7-migrate-failed",
                 "7-migrate-confirm-unanswered", "7-migrate-confirm-waived",
-                "7-migrate-failed-unchanged",
+                "7-migrate-failed-unchanged", "7-migrate-help",
                 "7-migrate-running", "7-migrate-running-details", "7-migrate-quit-confirm", "7-migrate-done",
                 "8-migrate-usb-only", "8-usb-preselected"}
     missing = expected - {os.path.splitext(f)[0] for f in os.listdir(out)}
