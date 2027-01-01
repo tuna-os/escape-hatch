@@ -50,7 +50,7 @@ jobs:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
       options: --privileged
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # As in linux.yml: ostree cannot rename directories in the image's lower
@@ -65,14 +65,14 @@ jobs:
             mv "$dir.upper" "$dir"
             echo "moved $dir"
           done
-      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6
         with:
           manifest-path: linux/org.tunaos.MediaWriter.TryVMTest.yml
           bundle: ${{ env.BUNDLE }}
           arch: x86_64
           cache-key: linux-try-vm-x86_64-${{ hashFiles('linux/try-vm-modules.yml') }}
           upload-artifact: false
-      - uses: actions/upload-artifact@v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ env.BUNDLE }}
           path: ${{ env.BUNDLE }}
@@ -84,10 +84,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ env.BUNDLE }}
       - name: Install the bundle (pulls the GNOME runtime from Flathub)
