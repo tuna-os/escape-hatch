@@ -40,7 +40,9 @@ conditions below are true. No person must start it.
    that release also contains the changes with a marker.
 4. Each workflow run that the push to `main` started on the commit is
    complete. Each run has the result success, skipped or neutral. No
-   commit status shows a failure or waits.
+   commit status shows a failure or waits. The run of
+   `windows-e2e-msix.yml` does not count. It only collects evidence for the
+   Microsoft Store checklist.
 5. The last tag has its GitHub Release.
 
 When a run is not complete, the workflow does nothing. The next CI workflow

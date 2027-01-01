@@ -5,7 +5,9 @@ name: E2E MSIX
 # installer. A person can dispatch it. A push to main that changes this file or
 # tests/e2e/lib/msix.sh also starts it, with the uninstall and update checks
 # on and the USB write off (#927). Nothing schedules it, and the nightly and
-# the release gate do not call it.
+# the Windows release gate do not call it. Its run is evidence only: the
+# automatic app release (auto-release.yml) does not wait for it, and a red run
+# does not stop that release.
 #
 # It runs the checklist items a disposable VM can do:
 #   1 trust the dev certificate and install   2 start through the package id

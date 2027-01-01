@@ -160,9 +160,11 @@ Settings check that could not be driven, and the recovery tasks of item 8),
 `usb_write`, the USB write evidence and the picture of the screen of the
 second VM (`screen.png`, or `screen.ppm` when the conversion fails).
 The code is `tests/e2e/lib/msix.sh`. The nightly and the
-release gate do not call it. With `usb_write` on, the workflow can also do
-the write of item 6 on a virtual USB disk, and then start a second VM from
-that disk. Run
+Windows release gate do not call it. The run is evidence only: the
+automatic app release ([`RELEASING.md`](../../RELEASING.md)) does not wait
+for it, and a red run does not stop that release. With `usb_write` on,
+the workflow can also do the write of item 6 on a virtual USB disk, and
+then start a second VM from that disk. Run
 [51642490883](https://github.com/tuna-os/escape-hatch/actions/runs/51642490883)
 passed the write and the VM start (see item 6).
 
