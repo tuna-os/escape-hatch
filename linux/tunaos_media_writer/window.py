@@ -1258,7 +1258,9 @@ class MainWindow(Adw.ApplicationWindow):
         header = Adw.HeaderBar()
         save = Gtk.Button(label=strings.REPORT_SAVE)
         save.add_css_class("suggested-action")
-        save.connect("clicked", lambda *_: self._choose_report_path(text))
+        # Its messages show here: the dialog covers the window's toasts.
+        self.report_toasts = toasts = Adw.ToastOverlay()
+        save.connect("clicked", lambda *_: self._choose_report_path(text, toasts))
         header.pack_end(save)
         note = _label(strings.REPORT_NOTE)
         for side in ("top", "bottom", "start", "end"):
@@ -1266,25 +1268,28 @@ class MainWindow(Adw.ApplicationWindow):
         toolbar = Adw.ToolbarView(content=Gtk.ScrolledWindow(child=view, vexpand=True))
         toolbar.add_top_bar(header)
         toolbar.add_top_bar(note)
-        dialog = Adw.Dialog(title=strings.REPORT_TITLE, child=toolbar, content_width=640, content_height=480)
+        toasts.set_child(toolbar)
+        dialog = Adw.Dialog(title=strings.REPORT_TITLE, child=toasts, content_width=640, content_height=480)
         dialog.connect("closed", lambda *_: setattr(self, "report_dialog", None))
         self.report_dialog = dialog
         dialog.present(self)
 
-    def _choose_report_path(self, text: str) -> None:
-        chooser = Gtk.FileDialog(title=strings.REPORT_TITLE, modal=True, initial_name="escape-hatch-report.txt")
+    def _choose_report_path(self, text: str, toasts: Adw.ToastOverlay) -> None:
+        chooser = Gtk.FileDialog(title=strings.REPORT_TITLE, modal=True, initial_name=strings.REPORT_FILE_NAME)
 
         def chosen(dlg, res):
             try:
                 file = dlg.save_finish(res)
-            except GLib.Error:
-                return  # dismissed
+            except GLib.Error as error:
+                if not error.matches(Gtk.DialogError.quark(), Gtk.DialogError.DISMISSED):
+                    toasts.add_toast(Adw.Toast(title=strings.REPORT_SAVE_FAILED))
+                return
             try:
                 diagnostics.save(file, text)
             except GLib.Error:
-                self.toasts.add_toast(Adw.Toast(title=strings.REPORT_SAVE_FAILED))
+                toasts.add_toast(Adw.Toast(title=strings.REPORT_SAVE_FAILED))
                 return
-            self.toasts.add_toast(Adw.Toast(title=strings.REPORT_SAVED))
+            toasts.add_toast(Adw.Toast(title=strings.REPORT_SAVED))
 
         chooser.save(self, None, chosen)
 
@@ -2109,6 +2114,10 @@ class MigratePages:
         account.set_can_focus(False)  # else it takes the focus and selects all
         box.append(account)
         box.append(_label(strings.HELP_SEND_LATER, xalign=0))
+        box.append(_label(strings.HELP_ATTACH, xalign=0))
+        self.help_report = _pill(strings.REPORT_BUTTON)
+        self.help_report.connect("clicked", lambda *_: self.help_make_report())
+        box.append(self.help_report)
         self.help_text = Gtk.TextView(buffer=Gtk.TextBuffer(text=draft.text), editable=False,
                                       wrap_mode=Gtk.WrapMode.WORD_CHAR, top_margin=12, bottom_margin=12,
                                       left_margin=12, right_margin=12)
@@ -2133,6 +2142,10 @@ class MigratePages:
         dialog.connect("closed", lambda *_: setattr(self, "help_dialog", None))
         self.help_dialog = dialog
         dialog.present(self.window)
+
+    def help_make_report(self) -> None:
+        """The report of this failed move, over the help dialog."""
+        self.window.show_report(self.controller.details)
 
     def _open_issue(self, url: str, toasts: Adw.ToastOverlay) -> None:
         launcher = Gtk.UriLauncher(uri=url)

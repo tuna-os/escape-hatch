@@ -286,6 +286,7 @@ REPORT_TITLE = _("Diagnostic Report")
 REPORT_NOTE = _("Nothing is sent. Private data is removed, but some can be missed. "
                 "Read the report before you share it.")
 REPORT_SAVE = _("Save…")
+REPORT_FILE_NAME = "escape-hatch-report.txt"
 REPORT_SAVED = _("Report saved")
 REPORT_SAVE_FAILED = _("Could not save the report.")
 ABOUT = _("About Escape Hatch")
@@ -576,9 +577,12 @@ HELP_NO_ACCOUNT = _("No GitHub account? You can make one, also on a phone:\n"
                     "1. Open https://github.com/signup\n"
                     "2. Enter your email address, a password and a user name.\n"
                     "3. Enter the code that GitHub sends to your email address.")
-HELP_SEND_LATER = _("To send from a phone or later, save the draft.")
+HELP_SEND_LATER = _("To send from a phone or later, or if no browser opens, save both the draft and the report.")
+HELP_ATTACH = _("Choose “Make a Report”, read all of it, because private data can be missed, and save it as {name}. "
+                "Then open the issue and drag the file into the Diagnostics box, or use the attach control there. "
+                "From a phone, copy the file to the phone first.").format(name=REPORT_FILE_NAME)
 HELP_OPEN = _("Open on GitHub")
-HELP_OPEN_FAILED = _("Could not open the browser. Save the draft instead.")
+HELP_OPEN_FAILED = _("No browser opened. Save the draft and report.")
 HELP_SAVE = _("Save Draft…")
 HELP_SAVE_DIALOG = _("Save the draft")
 HELP_FILE_NAME = "help-request.txt"
@@ -598,9 +602,9 @@ HELP_HEADINGS = {
 HELP_CUSTOM_IMAGE = _("a custom image")
 HELP_PACKAGE_SYSTEM = _("a system with its own package manager")
 HELP_FILL_IN = _("(fill this in)")
-HELP_DIAGNOSTICS = _("The app adds no logs. You can attach or paste the text under Technical Details yourself. "
-                     "First remove passwords, recovery keys, names of people and of the computer, "
-                     "and serial numbers.")
+HELP_DIAGNOSTICS = _("The app attaches nothing and adds no logs here. {attach} Before you paste other text or a "
+                     "photo, remove passwords, recovery keys, names of people and of the computer, "
+                     "and serial numbers.").format(attach=HELP_ATTACH)
 HELP_LINK = _("To send it, from this computer or another device, open {url}, sign in and copy this text into "
               "the form.")
 

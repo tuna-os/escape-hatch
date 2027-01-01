@@ -295,3 +295,56 @@ func TestPartitionPolicyNamesEveryBundleFile(t *testing.T) {
 		}
 	}
 }
+
+// App IDs say which programs the person has, so no file of the bundle holds
+// one (#1162). The logs and records around them stay readable.
+func TestRepairBundleHoldsNoAppIDs(t *testing.T) {
+	// A name that is also part of an ID must not split the ID.
+	t.Setenv("USERNAME", "mozilla")
+	const (
+		inTable     = "org.inkscape.Inkscape"
+		alsoInTable = "org.mozilla.firefox"
+		selected    = "org.example.OnlySelected"
+		installed   = "io.example.OutsideTable"
+		retried     = "io.example.Retried"
+		failed      = "io.example.Broken"
+		invalid     = "not-an-app-id"
+	)
+	ids := []string{inTable, alsoInTable, "firefox", selected, installed, retried, failed, invalid}
+	reason := "error: app/" + failed + "/x86_64/stable not found for " + failed + ".Locale"
+	keep := []string{"getty@tty1.service", "ghcr.io/ublue-os/bluefin:stable", "org.freedesktop.systemd1.service",
+		"attempt 1/3 failed: network is unreachable", "not found for", "not a Flatpak application ID"}
+	journal := strings.Join([]string{
+		"  wootc: flatpak installed: " + installed,
+		"  wootc: flatpak " + retried + ": attempt 1/3 failed: network is unreachable",
+		"  wootc: flatpak FAILED: " + failed + ": " + reason,
+		"  wootc: flatpak FAILED: " + invalid + ": not a Flatpak application ID",
+		"unit getty@tty1.service org.freedesktop.systemd1.service pull ghcr.io/ublue-os/bluefin:stable",
+	}, "\r\n")
+	verdict, err := json.Marshal(RecoveryVerdict{
+		Details: "could not install " + selected,
+		LogTail: []string{"wootc: flatpak FAILED: " + failed + ": " + reason, "ref runtime/" + inTable + ".Locale"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources := map[string]string{
+		"install/apps.json":              `{"schemaVersion":1,"flatpaks":["` + selected + `"]}`,
+		"logs/deployer.log":              journal,
+		"logs/deployer-last-journal.log": journal + "\nscope app-flatpak-" + inTable + "-42.scope",
+		"install.log":                    "chosen: " + alsoInTable + ", " + selected + "," + inTable + "\nlater " + installed + " " + retried,
+		"install/recovery-verdict.json":  string(verdict),
+		"state.json":                     `{"error":"` + failed + `","apps":{"` + selected + `":"x"}}`,
+	}
+	got := bundleLog(t, sources, BootObservation{})
+	for _, id := range ids {
+		if strings.Contains(got, strings.ToLower(id)) {
+			t.Errorf("the bundle holds %q", id)
+		}
+	}
+	for _, want := range keep {
+		if !strings.Contains(got, strings.ToLower(want)) {
+			t.Errorf("the bundle lost %q", want)
+		}
+	}
+}

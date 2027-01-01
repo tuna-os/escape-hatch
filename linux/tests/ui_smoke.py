@@ -813,6 +813,19 @@ def scenario(app: Application, out: str):
             yield lambda message=message: not shown_label(migrate.help_dialog, message)
     finally:
         Gtk.UriLauncher, Gtk.FileDialog = real
+    # The report of this failed move, from inside Get Help.
+    migrate.help_report.emit("clicked")
+    yield lambda: win.report_dialog is not None and win.report_dialog.get_mapped()
+    shot("7-migrate-help-report")
+    Gtk.FileDialog = FailingFileDialog
+    try:
+        win._choose_report_path("", win.report_toasts)
+        yield lambda: shown_label(win.report_dialog, strings.REPORT_SAVE_FAILED)
+        shot("7-migrate-help-report-save-failed")
+        assert strings.REPORT_SAVE_FAILED not in toasts
+    finally:
+        Gtk.FileDialog = real[1]
+    win.report_dialog.force_close()
     migrate.help_dialog.force_close()
     yield None
     del os.environ["FAKE_HOST_REBASE"]
