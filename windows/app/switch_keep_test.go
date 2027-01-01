@@ -86,13 +86,56 @@ func TestSwitchKeepSurvivesRepairBoot(t *testing.T) {
 	}
 }
 
-func TestSwitchKeepIsNotANativeAppOption(t *testing.T) {
-	// A complete plan, so that the added key is the only reason to refuse it.
-	if _, err := decodeNativeInstallPlan([]byte(nativeInstallPlanFixture)); err != nil {
-		t.Fatal(err)
+func TestSwitchKeepIsAnOptionalKeyOfTheNativePlan(t *testing.T) {
+	plan, err := decodeNativeInstallPlan([]byte(nativeInstallPlanFixture))
+	if err != nil || plan.SwitchKeep {
+		t.Fatalf("plan without the key: SwitchKeep=%v err=%v", plan.SwitchKeep, err)
 	}
-	plan := strings.TrimSuffix(nativeInstallPlanFixture, "}") + `,"switchKeep":true}`
-	if _, err := decodeNativeInstallPlan([]byte(plan)); err == nil {
-		t.Error("the app's install plan accepted switchKeep")
+	with := strings.TrimSuffix(nativeInstallPlanFixture, "}") + `,"switchKeep":true}`
+	plan, err = decodeNativeInstallPlan([]byte(with))
+	if err != nil || !plan.SwitchKeep {
+		t.Fatalf("plan with the key: SwitchKeep=%v err=%v", plan.SwitchKeep, err)
+	}
+}
+
+func TestSwitchKeepIsOfferedOnlyInDriveMode(t *testing.T) {
+	for _, channel := range []string{"alpha", "beta", "stable"} {
+		for _, drive := range []bool{false, true} {
+			if got := supportPolicyFor(channel, Branding{}, drive).SwitchKeepOffered; got != drive {
+				t.Errorf("%s (drive mode %v): SwitchKeepOffered = %v", channel, drive, got)
+			}
+		}
+	}
+}
+
+func TestSwitchKeepPlanRefusals(t *testing.T) {
+	var si SystemInfo
+	policy := installPolicy{
+		policyCatalog: listedTestImages,
+		support:       supportPolicyFor("beta", Branding{}, true),
+		systemInfo:    func() SystemInfo { return si },
+		checkPlatform: func(InstallConfig) error { return nil },
+		checkSpace:    func(context.Context, InstallConfig) error { return nil },
+		checkRoom:     func(context.Context, InstallConfig) error { return nil },
+		profiles:      func(string, []ProfileAccount) ([]ProfileAccount, error) { return nil, nil },
+	}
+	cfg := InstallConfig{ImageRef: testImage, Username: "alice", SwitchKeep: true}
+	got, err := policy.validate(context.Background(), cfg)
+	if err != nil || !got.SwitchKeep {
+		t.Fatalf("offered choice refused: SwitchKeep=%v err=%v", got.SwitchKeep, err)
+	}
+	both := cfg
+	both.ReplaceWindows = true
+	if _, err := policy.validate(context.Background(), both); err == nil {
+		t.Error("accepted together with Replace Windows")
+	}
+	si = SystemInfo{BitLockerOn: true, BitLockerState: "on"}
+	if _, err := policy.validate(context.Background(), cfg); err == nil {
+		t.Error("accepted with BitLocker on C:")
+	}
+	si = SystemInfo{}
+	policy.support = supportPolicyFor("beta", Branding{}, false)
+	if _, err := policy.validate(context.Background(), cfg); err == nil {
+		t.Error("accepted where it is not offered")
 	}
 }

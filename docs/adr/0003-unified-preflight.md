@@ -1,6 +1,7 @@
 # ADR 0003: one preflight result for every app
 
-- Status: proposed (2026-12-31). The contract exists. No app writes or reads it.
+- Status: proposed (2026-12-31). The contract exists. No app writes or reads the full
+  result. The Linux and Windows apps ask for a backup or a waiver.
 - Issue: [#1128](https://github.com/tuna-os/escape-hatch/issues/1128)
 - Schema: [`preflight.v1.schema.json`](../../catalog/schema/preflight.v1.schema.json),
   with examples in `catalog/tests/fixtures/preflight/`
@@ -86,8 +87,8 @@ signature check and the hardware and ESP checks come after the shrink.
 | `firmware` | UEFI required | Boot disk checks (`MacMove`) |
 | `power` | `assess` reports battery state. No battery refusal found. Unreadable power settings are refused (`recordPriorPowerState`) | Missing as a check. (dev) a keep-plugged-in line once the backend runs |
 | `system-state` | Refused: no administrator rights, an account that the install is for that is not the signed-in desktop user or cannot be verified (`verifiedPrimaryUsername`), Windows older than 10 1809 (setup program), organization policy (`gatePolicy`), an existing install (`leaseNewInstall`), an untrusted state folder, an image that fails its signature check (`checkCatalogImage`), an uninstall entry of another product. `assess` reports a pending restart and hibernation; no refusal found for them | Organization policy can turn off the install (`ManagedPolicy`). No installer backend. (dev) only images with a trusted signer are offered (`isOfferable`); refused without admin rights or when the backend does not start. `MacMove`: refused below macOS 13.5 on Apple silicon, in a virtual Mac outside Drive mode, or when that is unknown; local snapshot note |
-| backup | Missing | No record or confirmation. (dev) a model caution says to back up, with an "I have read this" switch |
-| summary | Disclosures only, no common summary. The confirmation says "no repartitioning, nothing deleted" also for "Replace Windows" and a new volume, which repartition | (dev) a plan page. No common summary |
+| backup | The install confirmation asks: a confirmed copy or a waiver. Managed, headless and command-line installs ask nothing. No full result is written. Unproven on a VM or hardware | No record or confirmation. (dev) a model caution says to back up, with an "I have read this" switch |
+| summary | Disclosures only, no common summary. For "Replace Windows" and a new volume, the confirmation says that the partitions change | (dev) a plan page. No common summary |
 
 ### Linux
 
@@ -135,8 +136,8 @@ be read, or does not allow the image (`system-state`).
 Each of these is later work:
 
 - The apps make the result and show the summary.
-- The backup step in the Windows and macOS apps. Only the Linux app has it. It
-  does not yet write a full result.
+- The backup step in the macOS app. The Linux and Windows apps have it. Neither
+  writes a full result yet.
 - The checks for each system:
   [#1129](https://github.com/tuna-os/escape-hatch/issues/1129),
   [#1130](https://github.com/tuna-os/escape-hatch/issues/1130),

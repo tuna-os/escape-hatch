@@ -66,7 +66,52 @@ public sealed class InstallDisclosureTests
     {
         var disclosure = InstallDisclosure.For(Brand, new NativeInstallGrant { BitLockerOn = bitLocker, BitLockerRecoveryKeyWarning = warning });
         Assert.Equal(waits, disclosure.RecoveryKeyConfirmation is not null);
-        Assert.Equal(!waits, disclosure.CanConfirm(recoveryKeySaved: false));
-        Assert.True(disclosure.CanConfirm(recoveryKeySaved: true));
+        var answered = new BackupAnswer(BackupState.Waived);
+        Assert.Equal(!waits, disclosure.CanConfirm(recoveryKeySaved: false, answered));
+        Assert.True(disclosure.CanConfirm(recoveryKeySaved: true, answered));
+    }
+
+    [Theory]
+    [InlineData(BackupState.NotAnswered, "D: drive", true, false)]
+    [InlineData(BackupState.Confirmed, "", true, false)]
+    [InlineData(BackupState.Confirmed, "  ", true, false)]
+    [InlineData(BackupState.Confirmed, "D: drive", false, false)]
+    [InlineData(BackupState.Confirmed, "D: drive", true, true)]
+    [InlineData(BackupState.Waived, "", false, true)]
+    public void TheConfirmButtonWaitsForACompleteBackupAnswer(BackupState state, string where, bool opened, bool answers)
+    {
+        var disclosure = InstallDisclosure.For(Brand, new NativeInstallGrant());
+        var backup = new BackupAnswer(state, where, opened);
+        Assert.Equal(answers, disclosure.CanConfirm(recoveryKeySaved: false, backup));
+        // An incomplete copy is reported as no answer.
+        Assert.Equal(answers, (string?)backup.ToPreflight()["state"] != "not-answered");
+    }
+
+    // The required fields of catalog/schema/preflight.v1.schema.json, "backup".
+    [Fact]
+    public void TheBackupAnswerHasTheFieldsOfThePreflightResult()
+    {
+        Assert.Equal(new[] { "state" }, new BackupAnswer(BackupState.NotAnswered).ToPreflight().Select(field => field.Key));
+        var waived = new BackupAnswer(BackupState.Waived).ToPreflight();
+        Assert.Equal(new[] { "state", "consequence" }, waived.Select(field => field.Key));
+        Assert.Equal("waived", (string?)waived["state"]);
+        Assert.False(string.IsNullOrWhiteSpace((string?)waived["consequence"]));
+        var confirmed = new BackupAnswer(BackupState.Confirmed, " D: drive ", Opened: true).ToPreflight();
+        Assert.Equal(new[] { "state", "what", "where", "verification" }, confirmed.Select(field => field.Key));
+        Assert.Equal("confirmed", (string?)confirmed["state"]);
+        Assert.Equal("D: drive", (string?)confirmed["where"]);
+        Assert.NotEmpty(confirmed["what"]!.AsArray());
+        Assert.False(string.IsNullOrWhiteSpace((string?)confirmed["verification"]));
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    public void AChoiceThatRepartitionsDoesNotGetTheKeepWindowsLine(bool replaceWindows, bool newVolume, bool changes)
+    {
+        var disclosure = InstallDisclosure.For(Brand, new NativeInstallGrant { ReplaceWindows = replaceWindows }, newVolume);
+        Assert.Equal(changes, disclosure.Lines[0] != InstallDisclosure.DataSafety(Brand));
     }
 }

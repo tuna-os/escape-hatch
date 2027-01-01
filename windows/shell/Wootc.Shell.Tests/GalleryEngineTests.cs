@@ -64,6 +64,16 @@ public sealed class GalleryEngineTests
         return gate;
     }
 
+    // The screen gallery shows the "switch and keep" choice (#948), so that
+    // a CI screenshot of the page can exist.
+    [Fact]
+    public async Task TheGalleryOffersTheSwitchKeepChoice()
+    {
+        var opened = await Open(GalleryScenes.Fresh, install: false);
+        var snapshot = await ((IConfigurationEngineSession)opened.Session).ReadConfigurationAsync(CancellationToken.None);
+        Assert.True(ConfigurationProjection.ToCatalogue(snapshot).SwitchKeepOffered);
+    }
+
     [Fact]
     public async Task TheRecordedConfigurationMakesACompletePlanAndAnInstallOnlyReplaysItsStream()
     {

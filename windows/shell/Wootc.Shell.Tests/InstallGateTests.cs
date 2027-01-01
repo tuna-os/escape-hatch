@@ -11,6 +11,30 @@ public sealed class InstallGateTests
 
     internal static readonly StepDefinition[] Steps = InstallProgressTests.Catalogue();
 
+    // The done page reads the mode after the grant is gone (#948).
+    [Fact]
+    public async Task TheGrantedSwitchModeOutlivesTheGrant()
+    {
+        var connector = new FakeConnector
+        {
+            Configure = install => install.Grant = (plan, session) => new NativeInstallGrant
+            {
+                SchemaVersion = 1, Session = session, BrandId = Brand, IntentId = Intent, ImageRef = plan.ImageRef,
+                StorageDrive = plan.StorageDrive, DiskSizeGB = plan.DiskSizeGB, Encryption = plan.Encryption, SwitchKeep = plan.SwitchKeep,
+            },
+        };
+        await using var gate = new InstallGate(connector, Brand);
+        var kept = Plan();
+        kept.SwitchKeep = true;
+        await gate.PrepareAsync(kept);
+        await gate.ConfirmAsync(Steps);
+        Assert.True(gate.SwitchKeep);
+
+        await using var other = new InstallGate(new FakeConnector(), Brand);
+        await other.PrepareAsync(Plan());
+        Assert.False(other.SwitchKeep);
+    }
+
     private static InstallConfig Plan() => new() { ImageRef = "ghcr.io/tuna-os/yellowfin:gnome", Username = "linux_user", Password = "public synthetic password", StorageDrive = "D", DiskSizeGB = 40, Encryption = "none", Bootloader = "auto" };
 
     private sealed class FakeInstallSession : IInstallEngineSession

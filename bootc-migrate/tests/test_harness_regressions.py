@@ -862,10 +862,86 @@ class LivedInPasswordLogin(unittest.TestCase):
         self.assert_fails(result)
         self.assertIn("python3", result.stdout)
 
+    def test_the_login_mode_takes_the_account_and_password(self):
+        # The package-install commit check logs in realuser through this mode.
+        script = (ROOT / "tests/lived-in.sh").read_text()
+        functions = script[script.index("fail() {") : script.index('case "$MODE" in')]
+        dispatch = script[script.index('case "$MODE" in') :]
+        stubs = """
+as_admin() { "$@"; }
+assert_password_login() { echo "login $ADMIN $ADMIN_PASSWORD"; }
+MODE="$1"
+"""
+        result = subprocess.run(
+            ["bash", "-c", "set -euo pipefail\n" + functions + stubs + dispatch,
+             "lived-in", "login", "realuser", "secret"],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.stdout, "login realuser secret\n", result.stderr)
+
     def test_the_assert_mode_runs_the_login(self):
         script = (ROOT / "tests/lived-in.sh").read_text()
         check = script[script.index("\nassert_lived_in() {") : script.index('case "$MODE" in')]
         self.assertRegex(check, r"(?m)^    assert_password_login$")
+
+
+class CommittedAccountChecks(unittest.TestCase):
+    """#1132: after the commit, the account, login, SSH key and profile stay."""
+
+    def run_check(self, broken="", before="uid=1000(realuser) groups=1000(realuser)"):
+        # check_committed with the guest replaced by a stub. `broken` names the
+        # one item that the commit lost.
+        start = HARNESS.index("        check_committed() {")
+        end = HARNESS.index("\n        }\n", start) + 11
+        stubs = r"""
+set -euo pipefail
+SSH_OPTS=; SCRIPT_DIR="$PWD/tests"
+soft_fail() { echo "FAIL: $*"; }
+ssh() {
+    case "${!#}" in
+        "id realuser"*) [ "$BROKEN" = id ] && echo "uid=1001(realuser)" || echo "$ID_BEFORE" ;;
+        *"bash -s -- login realuser e2e-package-password") cat >/dev/null; [ "$BROKEN" != login ] ;;
+        *authorized_keys*) [ "$BROKEN" != key ] ;;
+        *e2e-package.nmconnection*) [ "$BROKEN" != profile ] ;;
+        *home-package-marker*) echo package-home-data ;;
+        *os-release*) printf Bonito ;;
+        "efibootmgr -v") printf 'Boot0001* Bonito\tHD(1)/\\EFI\\fedora\\shimx64.efi\n' ;;
+    esac
+}
+"""
+        return subprocess.run(
+            ["bash", "-c", stubs + HARNESS[start:end] + 'check_committed "after commit"'],
+            cwd=ROOT,
+            env={**os.environ, "BROKEN": broken, "ID_BEFORE": before,
+                 "REALUSER_ID": before, "USER_HOME": "/var/home/realuser"},
+            capture_output=True, text=True, check=False,
+        )
+
+    def test_an_intact_account_passes(self):
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("FAIL:", result.stdout)
+
+    def test_each_loss_fails(self):
+        for broken, message in (
+            ("id", "uid or groups"),
+            ("login", "password login"),
+            ("key", "SSH key"),
+            ("profile", "NetworkManager"),
+        ):
+            with self.subTest(broken):
+                result = self.run_check(broken)
+                self.assertEqual(result.stdout.count("FAIL:"), 1, result.stdout + result.stderr)
+                self.assertIn(message, result.stdout)
+
+    def test_an_account_missing_before_the_commit_fails(self):
+        result = self.run_check(before="")
+        self.assertIn("uid or groups", result.stdout, result.stderr)
+
+    def test_the_account_is_recorded_before_the_commit(self):
+        record = HARNESS.index('REALUSER_ID=$(ssh $SSH_OPTS root@localhost "id realuser"')
+        self.assertLess(record, HARNESS.index("APP_OUT=$(app_way_back remove)"))
+        self.assertLess(record, HARNESS.index("bootc-rebase commit --apply --yes\""))
 
 
 class KnownFlakeSignature(unittest.TestCase):

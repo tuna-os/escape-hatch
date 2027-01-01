@@ -73,6 +73,14 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Check whether this computer can move to a new system beside the old
+    /// one (#889, docs/side-by-side.md). Reads only: it changes nothing and
+    /// cannot start a move.
+    SideBySideCheck {
+        /// Print the report as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Stash or restore a user's DE config around a cross-DE re-base (issue
     /// #68), for one explicitly-named DE and one explicitly-named home. The
     /// `rebase` flow does this automatically for every human account when
@@ -681,8 +689,14 @@ fn main() {
     // here so a lost terminal (or a reboot question afterwards) loses nothing.
     // The guard drains on plain returns via Drop; the error path below drops
     // it explicitly before exiting, since process::exit skips destructors.
-    let tee_guard = bootc_migrate_core::tee_log::install("/var/log/bootc-rebase.log", "re-base");
-    if let Err(e) = run() {
+    let cli = Cli::parse();
+    // The side-by-side check writes nothing to disk, so it keeps no log.
+    let tee_guard = if matches!(cli.command, Some(Commands::SideBySideCheck { .. })) {
+        None
+    } else {
+        bootc_migrate_core::tee_log::install("/var/log/bootc-rebase.log", "re-base")
+    };
+    if let Err(e) = run(cli) {
         // anyhow's own main-termination rendering, kept verbatim.
         eprintln!("Error: {e:?}");
         drop(tee_guard);
@@ -690,8 +704,7 @@ fn main() {
     }
 }
 
-fn run() -> Result<()> {
-    let cli = Cli::parse();
+fn run(cli: Cli) -> Result<()> {
     bootc_migrate_core::migration::kernel_options::set_debug_boot(cli.rebase_args.debug_boot);
     if let Some((txn, classification)) =
         bootc_migrate_core::ostree_install::inspect_boot_transaction()?
@@ -741,6 +754,16 @@ fn run() -> Result<()> {
         }
         Some(Commands::Preflight { json }) => {
             let report = bootc_migrate_core::host_report::gather();
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                print!("{}", report.render());
+            }
+            Ok(())
+        }
+        Some(Commands::SideBySideCheck { json }) => {
+            use bootc_migrate_core::side_by_side::{assess, gather};
+            let report = assess(gather());
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {

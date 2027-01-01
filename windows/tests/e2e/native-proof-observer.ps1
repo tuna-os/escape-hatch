@@ -281,7 +281,13 @@ function Observe($Journey, $Required) {
         framebufferFile="$Journey.png";framebufferSha256=(Get-FileHash -LiteralPath $frame -Algorithm SHA256).Hash.ToLowerInvariant()}
     if ($Journey -eq 'install-confirmation') {
         # The observer, not drive mode, accepts the real dialog, only AFTER capture.
-        # With a BitLocker warning, Install waits for the recovery key box.
+        # Install waits for the backup answer. The waiver needs no typing.
+        $waive = $elements.InstallConfirmation[0].FindFirst([Windows.Automation.TreeScope]::Descendants,
+            (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty, 'BackupWaive')))
+        if (-not $waive) { throw 'Backup choice unavailable in the install dialog' }
+        $waive.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        Start-Sleep -Milliseconds 500
+        # With a BitLocker warning, Install also waits for the recovery key box.
         $saved = $elements.InstallConfirmation[0].FindFirst([Windows.Automation.TreeScope]::Descendants,
             (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty, 'RecoveryKeySaved')))
         if ($saved) {

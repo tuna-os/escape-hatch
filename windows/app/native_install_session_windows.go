@@ -81,6 +81,7 @@ func newWindowsNativeInstallPrepare(ctx context.Context, app *App, user *nativeO
 			ProfileWarnings:    append([]string{}, profileAccountWarnings(validated.ProfileAccounts)...),
 			GraphicsWarnings:   graphicsWarnings(ctx, validated, readHostHardwareContext, info.SecureBootOn, info.SecureBootKnown, graphicsReadLimit),
 			ReplaceWindows:     validated.ReplaceWindows,
+			SwitchKeep:         validated.SwitchKeep,
 			WindowsDriveClosed: windowsDriveClosedFor(!engineActsForAnotherPerson(), info.BitLockerOn),
 		}, nil
 	}

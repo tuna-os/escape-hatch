@@ -234,6 +234,26 @@ public sealed class MigrateFlowTests
 
     // The review names the choice to replace Windows with one more line, and
     // the account page explains it. No sentence is pinned here.
+    // "Switch and keep" (#948): the review and the done page say what the
+    // chosen mode does. No sentence is pinned here.
+    [Fact]
+    public void TheReviewAndTheWayBackFollowTheSwitchMode()
+    {
+        var model = Model(Image("a", "green"));
+        model.ApplyCatalogue(new ConfigurationCatalogue(1, "wootc", "embedded", new string('a', 64), model.Images, "alpha", false,
+            new(30, "none", "auto", false, false), model.ObservedStorage!, SwitchKeepOffered: true));
+        Assert.True(model.SelectImage("a"));
+        Assert.True(model.SelectStorage(StorageId));
+        model.Username = "maria";
+        var trying = MigrateFlow.Review(model);
+        model.SwitchKeep = true;
+        var keeping = MigrateFlow.Review(model);
+        Assert.Equal(MigrateFlow.KeepWindowsDetail, Assert.Single(keeping.Except(trying)));
+
+        Assert.NotEqual(MigrateFlow.WayBack(Brand), MigrateFlow.WayBack(Brand, switchKeep: true));
+        Assert.DoesNotContain("Windows stays the default", MigrateFlow.WayBack(Brand, switchKeep: true));
+    }
+
     [Fact]
     public void TheReviewNamesTheChoiceToReplaceWindows()
     {

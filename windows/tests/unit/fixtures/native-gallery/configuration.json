@@ -13,6 +13,7 @@
     "customImageAllowed": false,
     "replaceWindowsOffered": true,
     "replaceWindowsComposefs": false,
+    "switchKeepOffered": false,
     "reason": "Alpha — only fully-tested images and unencrypted disks are offered. More unlock as testing goes green."
   },
   "branding": {

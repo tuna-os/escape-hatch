@@ -88,7 +88,12 @@ A failed check gives a plain reason and offers these routes:
   on the [`VZSharedDirectory`](https://developer.apple.com/documentation/virtualization/vzshareddirectory),
   so root in the guest cannot change it.
 - The app refuses `/`, the home folder, `/Users`, the root of a volume,
-  `~/Library`, and any folder that contains one of these.
+  `~/Library` and every folder inside it, and any folder that contains one of
+  these. It resolves symbolic links and `..` first and ignores case.
+  `/System/Volumes/Data` and `/Volumes` count as protected even when no volume
+  list names them, so their parents are refused too.
+- The app refuses a folder that is inside or around a picked one. Thus a
+  read-only folder is not writable through another entry.
 - The person sees the list and can remove a folder. If the app cannot remove it
   from a running VM, it stops the VM first.
 - The app keeps a security-scoped bookmark for each folder and no other path.

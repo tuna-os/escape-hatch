@@ -33,6 +33,12 @@ The helper uses ext4 scratch for both the container store and temporary files.
 Temporary files inside the bootc container use the same disk-backed store.
 It passes the target as a guest block device, without `--via-loopback`.
 
+## Native boot export
+
+The operation `export-boot` builds an initramfs that must mount the Windows NTFS
+volume. If the installed image has no `ntfs3` module and no `ntfs-3g`, the helper
+adds its own `ntfs-3g`, with its loader and libraries, in a private folder.
+
 ## Private account input
 
 The host passes a protected file through

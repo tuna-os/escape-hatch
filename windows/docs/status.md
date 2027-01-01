@@ -68,8 +68,8 @@ real BitLocker/TPM, signed setup, firmware mutation or VM promotion of the same 
 | Gate | Status | Evidence as of 2026-12-31 |
 |---|:--:|---|
 | Windows-hosted VM readiness | 🟡 | Experimental helper preflight passed under nested WHPX: both disks, DHCP, scratch mounts, and matching serial/IPC marker. That preflight installed no target; the next row has the fixture desktop. The app's own path to a desktop is unproven |
-| Persistent target preparation and first desktop | 🟡 | Fixture only, on a hosted Windows runner: runs `53007585997` and `53070015906` prepared the disk and showed its desktop in a QEMU window. The app's own launch path and the "Try first" screen are unproven |
-| Guest work survives VM restart and native promotion | 🟡 | Runs `53007585997` and `53070015906`: a marker file of the first boot is there in a second VM boot. The native boot export of a real prepared disk ran in `53070015906` and failed before it started its helper VM, so the export is unproven. A direct start of that disk is not run ([plan](experiments/vm-direct-start-plan.md)). Migration acceptance remains open |
+| Persistent target preparation and first desktop | 🟡 | Fixture only, on a hosted Windows runner: runs `53007585997`, `53070015906` and `53101491067` prepared the disk and showed its desktop in a QEMU window. The app's own launch path and the "Try first" screen are unproven |
+| Guest work survives VM restart and native promotion | 🟡 | Runs `53007585997`, `53070015906` and `53101491067`: a marker file of the first boot is there in a second VM boot. The native boot export of a real prepared disk failed in `53070015906` (before its helper VM) and in `53101491067` (no NTFS driver in the image), so the export is unproven. A direct start of that disk is not run ([plan](experiments/vm-direct-start-plan.md)). Migration acceptance remains open |
 
 On the review page of a first installation, the opt-in panel
 (`WOOTC_EXPERIMENTAL_VM=1`) has the heading "Try first". There, a PC that
@@ -352,6 +352,24 @@ environment now has `SystemDrive`, and the runtime check did not change. That
 this removes the file is unproven (unit test only, no Windows run). The app runs
 the same check before it uses the runtime. The app's own launch path and the
 "Try first" screen stay unproven.
+
+Run `53101491067` (attempt 1) repeats those boots and the native boot export:
+
+| Observable | Result |
+|---|---|
+| Preparation | `passed`, 468 seconds; detail empty |
+| First boot | `captured`, 600 seconds; marker `written`; shutdown `clean`. Guest pictures 1 to 10: the GNOME desktop overview; 11 to 20: black |
+| Second boot | `captured`, 300 seconds; marker `present`; shutdown `clean`. Guest pictures: the GNOME desktop overview |
+| Window boot | `opened` (`gdkWindowToplevel, 1296x839`), 180 seconds; shutdown `clean`. The 6 pictures of the Windows screen show the window `QEMU (TunaOS (VM))` with the GNOME desktop overview in it, cut off at the right and lower screen edges |
+| Native boot export | `failed`: `builder failed: installed kernel and userspace have no NTFS driver` |
+| Guest state | `mcelog.service` failed, so systemd reports `degraded`, in the first, second and window boots |
+
+The runtime check of the export passed this time. The export reached the helper
+VM and stopped before dracut: the image has no `ntfs3` module and no `ntfs-3g`.
+The helper now carries its own `ntfs-3g` with its loader and libraries, and adds
+it to the native initramfs of such an image. That the export then passes is
+unproven (unit tests, and a local start of the driver from Alpine 3.21; no
+Windows run). That the driver mounts the volume is not run.
 
 In run `52884018335`, that job stopped with a harness error: QEMU exited before
 the guest started. The helper's arguments used `-drive serial=`, which QEMU no
@@ -654,9 +672,9 @@ refuses it for real users. The design is in
   Boot off, the next native sync then adds an entry that can be selected and is
   not the default. It has no fallback and gets no pending `/var` move. It has
   unit tests only, and no VM run has booted it. A VM run is necessary before it
-  can be on by default. The own-kernel E2E knob does not work with
-  `--replace-windows`. A weekly VM test
-  run exists (`windows-e2e-own-kernel.yml`), and it can also be dispatched. Its
+  can be on by default. The own-kernel E2E knob now works with
+  `--replace-windows`, and then it also tests this entry (not run). A weekly VM
+  test run exists (`windows-e2e-own-kernel.yml`), and it can also be dispatched. Its
   runs up to 51674103839 tested a
   selected entry that was not the default. Its run 51558714042 proved the
   firmware seeding with the real VM image, and Secure Boot was off in Windows.

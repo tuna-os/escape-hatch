@@ -192,11 +192,35 @@ $record | ConvertTo-Json -Compress -Depth 3
     result=$(printf '%s' "$result" | python3 "${WOOTC_QGA_BOOT_PARSER:?Configure Windows boot parser first}") || return 1
     printf '%s\n' "$result"
 }
+# Why a restart showed no new boot. The wait's timeout is the same for a Windows
+# that did not boot and for a harness that cannot read it (#1198). Call it only
+# after a failed qga_restart_windows: it diagnoses, and proves nothing.
+# qga-silent does not say which of the two it is: read the screen and serial log.
+qga_classify_reboot_failure() {
+    local before="${WOOTC_QGA_REBOOT_BEFORE-}" observed
+    if [ -z "$before" ]; then
+        WOOTC_QGA_REBOOT_VERDICT=not-waited
+    elif ! WOOTC_QGA_CALL_TIMEOUT=5 qga_call ping >/dev/null 2>&1 && ! qga_reconnect_cycle; then
+        WOOTC_QGA_REBOOT_VERDICT=qga-silent
+    elif observed=$(qga_windows_boot_observe 5); then
+        if [ "$observed" = "$before" ]; then
+            WOOTC_QGA_REBOOT_VERDICT=same-boot
+        else
+            WOOTC_QGA_REBOOT_VERDICT=new-boot-after-deadline
+        fi
+    elif qga_linux_probe 5; then
+        WOOTC_QGA_REBOOT_VERDICT=linux
+    else
+        WOOTC_QGA_REBOOT_VERDICT=observation-failed
+    fi
+    info "Windows restart verdict: $WOOTC_QGA_REBOOT_VERDICT"
+}
 qga_wait_reboot() {
     local label="$1" before="${2-}" budget="${3-600}" deadline remaining observed pause
     [[ "$before" =~ ^[1-9][0-9]{8,18}$ ]] && wootc_qga_valid_timeout "$budget" || {
         infra_fail "Windows restart requires a successful pre-request boot observation"; return 2;
     }
+    WOOTC_QGA_REBOOT_BEFORE="$before"
     deadline=$(( $(date +%s) + budget ))
     while [ "$(date +%s)" -lt "$deadline" ]; do
         remaining=$((deadline - $(date +%s)))
@@ -218,6 +242,7 @@ qga_wait_reboot() {
 }
 qga_restart_windows() {
     local label="$1" budget="${2-600}" deadline baseline_deadline remaining before requested pause
+    WOOTC_QGA_REBOOT_BEFORE=""
     wootc_qga_valid_timeout "$budget" || { infra_fail "Invalid Windows restart deadline"; return 2; }
     deadline=$(( $(date +%s) + budget ))
     # One observation is capped at 5 s, and a busy guest (servicing just
