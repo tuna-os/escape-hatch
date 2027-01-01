@@ -19,7 +19,7 @@ const BUNDLED: &str = include_str!("../../../catalog/apps.json");
 pub struct ApplicationCatalog {
     pub version: u32,
     /// Host applications with a listed answer but no Flatpak.
-    #[serde(rename = "listedAnswers")]
+    #[serde(rename = "listedAnswers", default)]
     pub listed_answers: Vec<ListedAnswer>,
     /// Host applications with a Flatpak.
     pub applications: Vec<ApplicationMapping>,
@@ -328,10 +328,21 @@ fn validate_note(id: &str, note: &str) -> Result<(), String> {
 }
 
 fn valid_https_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = authority.rsplit('@').next().unwrap_or_default();
+    let host = host.split(':').next().unwrap_or_default();
     url.len() <= 512
-        && url
-            .strip_prefix("https://")
-            .is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/'))
+        && !authority.contains('@')
+        && host.len() <= 253
+        && host.split('.').all(|label| {
+            !label.is_empty()
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
         && !url.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
@@ -679,6 +690,17 @@ mod tests {
     }
 
     #[test]
+    fn listed_answers_may_be_absent_in_a_version_1_catalog() {
+        let raw = r#"{"version":1,"applications":[{"id":"a","relation":"same","flatpak":"org.example.A","portability":"none","note":"x","match":{"windowsDisplayName":["a"],"rpm":[],"deb":[],"pacman":[]}}]}"#;
+        assert!(
+            ApplicationCatalog::parse(raw)
+                .unwrap()
+                .listed_answers
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn rejects_invalid_relation_and_listed_answers() {
         let with_listed = |listed: &str| {
             format!(
@@ -710,6 +732,41 @@ mod tests {
             (
                 "web with http address",
                 with_listed(&item("w", "web", r#""url":"http://example.org/","#, r#""w-pkg""#)),
+                "needs an https address",
+            ),
+            (
+                "web with malformed host 0",
+                with_listed(&item("w", "web", r#""url":"https://?x","#, r#""w-pkg""#)),
+                "needs an https address",
+            ),
+            (
+                "web with malformed host 1",
+                with_listed(&item("w", "web", r#""url":"https://#x","#, r#""w-pkg""#)),
+                "needs an https address",
+            ),
+            (
+                "web with malformed host 2",
+                with_listed(&item("w", "web", r#""url":"https://:443/","#, r#""w-pkg""#)),
+                "needs an https address",
+            ),
+            (
+                "web with malformed host 3",
+                with_listed(&item("w", "web", r#""url":"https://user@example.org/","#, r#""w-pkg""#)),
+                "needs an https address",
+            ),
+            (
+                "web with malformed host 4",
+                with_listed(&item("w", "web", r#""url":"https://exa mple.org/","#, r#""w-pkg""#)),
+                "needs an https address",
+            ),
+            (
+                "web with malformed host 5",
+                with_listed(&item("w", "web", r#""url":"https://-bad.example/","#, r#""w-pkg""#)),
+                "needs an https address",
+            ),
+            (
+                "web with malformed host 6",
+                with_listed(&item("w", "web", r#""url":"https://example..org/","#, r#""w-pkg""#)),
                 "needs an https address",
             ),
             (

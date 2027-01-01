@@ -56,6 +56,10 @@ useful state, and `none` when the Flatpak is a replacement rather than a state
 migration target.
 
 The schema is versioned. Consumers must reject versions they do not implement.
+Version 1 stays, because `relation` and `listedAnswers` are additive: the Swift and
+shell readers ignore unknown keys, and the Rust reader treats an absent
+`listedAnswers` as empty. It still requires `relation` on every application, and
+refuses unknown keys, so older Rust readers cannot read this file.
 The Rust reader in `bootc_migrate_core::app_mapping` validates the bundled file
 and provides deterministic lookup for all four source inventories. The package-host
 software report asks it first and falls back to its own table.
