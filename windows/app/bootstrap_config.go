@@ -273,9 +273,10 @@ func readBootstrapConfigBytes(path string) ([]byte, string, string, error) {
 }
 
 // signatureFileExists says whether `<path>.sig` is there, without reading it.
-// exists is false only when the file is certainly absent.
+// It is false only when the file is certainly absent. Lstat does not follow a
+// link, so a dangling link counts as present and then fails to read.
 func signatureFileExists(path string) bool {
-	_, err := os.Stat(path + ".sig")
+	_, err := os.Lstat(path + ".sig")
 	return !errors.Is(err, fs.ErrNotExist)
 }
 

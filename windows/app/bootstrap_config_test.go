@@ -462,6 +462,16 @@ func TestAssessConfigSignature(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, "", true},
+		"dangling sig link": {bootstrapTry, keyed, func(path string) {
+			if err := os.Symlink(filepath.Join(filepath.Dir(path), "missing"), path); err != nil {
+				t.Skipf("no symlinks here: %v", err)
+			}
+		}, "", true},
+		"dangling sig link, no key": {bootstrapTry, ManagedPolicy{}, func(path string) {
+			if err := os.Symlink(filepath.Join(filepath.Dir(path), "missing"), path); err != nil {
+				t.Skipf("no symlinks here: %v", err)
+			}
+		}, signatureNoKey, false},
 	} {
 		r, code := signedBootstrap(t, tc.config, tc.policy, tc.sig)
 		if tc.refused {
