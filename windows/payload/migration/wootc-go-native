@@ -18,6 +18,8 @@
 #   wootc-go-native check           exit 0 if preconditions for going native hold
 #   wootc-go-native migrate ...     GUARDED — destructive repartition (stub)
 #
+# WOOTC_GN_BACKEND=fisherman (default) or bootc (unproven) picks the installer.
+#
 # Test hooks (fixtures, no real disks): WOOTC_GN_ROOT_SRC, WOOTC_GN_LSBLK,
 # WOOTC_GN_HOSTCONF, WOOTC_GN_HOME, WOOTC_GN_FORCE_LOOP, WOOTC_GN_ETC.
 
@@ -497,6 +499,167 @@ host_wootc_dir() {
     return 1
 }
 
+# ── The fisherman-free graduate path (WOOTC_GN_BACKEND=bootc) ────────────────
+# Off by default and UNPROVEN (docs/adr/0001). It takes one case: an ostree
+# image with grub2 from bootupd, on xfs, ext4 or btrfs. The disk and container
+# steps are those of the deployer's bootc path (deploy-bootc.sh).
+err() { printf '[wootc-go-native] %s\n' "$*" >&2; }
+
+gn_backend() {
+    case "${WOOTC_GN_BACKEND:-fisherman}" in
+        fisherman | bootc) printf '%s\n' "${WOOTC_GN_BACKEND:-fisherman}" ;;
+        *) die "unknown WOOTC_GN_BACKEND '$WOOTC_GN_BACKEND' (use fisherman or bootc)" ;;
+    esac
+}
+
+gn_is_block() { [[ -b "$1" ]]; }
+
+gn_load_bootc_lib() {
+    local dir lib
+    dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+    # deploy.sh installs it next to this script; the second path is the source tree.
+    lib="${WOOTC_GN_BOOTC_LIB:-$dir/wootc-deploy-bootc.sh}"
+    [[ -r "$lib" ]] || lib="$dir/../deployer/deploy-bootc.sh"
+    [[ -r "$lib" ]] || die "the bootc install helpers (wootc-deploy-bootc.sh) are missing"
+    # shellcheck source=../deployer/deploy-bootc.sh
+    source "$lib"
+}
+
+# Prints GRUB or SEALED for an image whose bootupd ships grub (the probe of
+# deploy.sh), and nothing for any other. $1 is the image's root.
+GN_BOOTC_PROBE='r=$1
+ls "$r"/usr/lib/bootupd/updates/EFI/*/grubx64.efi >/dev/null 2>&1 || {
+    test -f "$r/usr/lib/bootupd/updates/EFI.json" &&
+    find "$r/usr/lib/efi/grub2" -type f -name grubx64.efi 2>/dev/null | grep -q . &&
+    find "$r/usr/lib/efi/shim" -type f -name shimx64.efi 2>/dev/null | grep -q .; } || exit 0
+if grep -A8 "^\[composefs\]" "$r/usr/lib/ostree/prepare-root.conf" 2>/dev/null |
+    grep -qiE "enabled[[:space:]]*=[[:space:]]*(yes|true|1|signed)"; then echo SEALED; else echo GRUB; fi'
+
+# gn_bootc_supported <probe output> <filesystem>
+gn_bootc_supported() {
+    case "$1" in
+        GRUB) ;;
+        SEALED) [[ "$2" != xfs ]] || die "WOOTC_GN_BACKEND=bootc cannot put a sealed image on xfs, which has no fs-verity; nothing was written" ;;
+        *) die "WOOTC_GN_BACKEND=bootc needs an image with grub2 from bootupd; nothing was written" ;;
+    esac
+}
+
+# gn_bootc_check_target <disk>: a whole disk of 50 GiB or more that nothing uses.
+gn_bootc_check_target() {
+    local type size rows
+    type=$(lsblk -dnro TYPE "$1" 2>/dev/null) || type=""
+    [[ "$type" == disk ]] || die "not a whole disk: $1"
+    size=$(blockdev --getsize64 "$1" 2>/dev/null) || size=""
+    [[ "$size" =~ ^[0-9]+$ ]] || die "cannot read the size of $1"
+    (( size >= 50 * (1 << 30) )) || die "$1 is under the 50 GiB minimum"
+    # A mount or swap on any partition, or a mapper, LV or RAID on top of one.
+    rows=$(lsblk -nro TYPE,MOUNTPOINT "$1" 2>/dev/null) || die "cannot tell whether $1 is in use"
+    awk '($1 != "disk" && $1 != "part") || NF > 1 { busy = 1 } END { exit busy }' <<<"$rows" \
+        || die "$1 is mounted or in use"
+}
+
+# gn_bootc_preflight <disk> <image> <filesystem>: every refusal that needs no
+# image, before anything is pulled or written.
+gn_bootc_preflight() {
+    local target=$1 img=$2 fs=$3 cmdline bootloader="" probe tool
+    gn_load_bootc_lib
+    cmdline=" $(cat "${WOOTC_GN_CMDLINE:-/proc/cmdline}") "
+    [[ "$cmdline" != *" composefs="* ]] || die "WOOTC_GN_BACKEND=bootc does not support composefs"
+    [[ "$cmdline" == *" ostree="* ]] || die "WOOTC_GN_BACKEND=bootc cannot tell that this is an ostree system"
+    [[ ! -r "$HOSTCONF" ]] || bootloader=$(sed -n 's/^BOOTLOADER=//p' "$HOSTCONF" | tail -1)
+    [[ -z "$bootloader" || "$bootloader" == grub2 ]] \
+        || die "WOOTC_GN_BACKEND=bootc does not support the bootloader '$bootloader'"
+    probe=$(sh -c "$GN_BOOTC_PROBE" probe "${WOOTC_GN_ROOT:-}") || probe=""
+    gn_bootc_supported "$probe" "$fs"
+    # The update source of the installed system: a registry tag only.
+    case "$img" in
+        localhost/* | containers-storage:* | oci:* | *@*) die "'$img' cannot be the update source of the native system" ;;
+    esac
+    for tool in lsblk blockdev sfdisk partprobe udevadm mkfs.fat mkfs.ext4 "mkfs.$fs" podman efibootmgr jq; do
+        command -v "$tool" >/dev/null || die "WOOTC_GN_BACKEND=bootc needs $tool, which this system lacks"
+    done
+    gn_bootc_check_target "$target"
+}
+
+# gn_bootc_install <disk> <image> <filesystem>: partition the whole disk and run
+# bootc inside the pulled image. Runs in the staged child; call it as a plain
+# command, so that `set -e` stops at a failed step.
+gn_bootc_install() {
+    local mnt="${WOOTC_GN_TARGET_MNT:-/run/wootc-native-target}" probe
+    gn_load_bootc_lib
+    LOOP_DEV=$1 IMAGE=$2 SOURCE_IMAGE=$2 FILESYSTEM=$3
+    COMPOSEFS=0 BOOTLOADER=grub2 GENERIC_IMAGE=0 LUKS_TYPE=none
+    WOOTC_BOOTC_VARTMP=/var/fisherman-tmp/var-tmp
+    # The tag may be newer than the running system: ask the image itself.
+    probe=$(timeout 120 podman run --rm --network=none "$IMAGE" sh -c "$GN_BOOTC_PROBE" probe "") || probe=""
+    gn_bootc_supported "$probe" "$FILESYSTEM"
+    gn_bootc_check_target "$LOOP_DEV"
+    (
+        trap 'bootc_unmount "$mnt"' EXIT
+        bootc_partition
+        bootc_mount "$mnt"
+        bootc_run_install "$mnt"
+        fstrim "$mnt" || log "WARN: fstrim failed"
+        umount -R "$mnt"
+        BOOTC_MOUNTED=0
+    )
+}
+
+# gn_bootc_configure <deployment> <var> <host name> <settings> <user> <full name>
+# <hash> <flatpak count>: what fisherman writes into the new system.
+gn_bootc_configure() {
+    local dep=$1 var=$2 settings=$4 etc=${WOOTC_GN_ETC:-/etc} json variant model keymap option
+    local HOSTNAME=$3 VAULT_USER=$5 VAULT_FULL_NAME=$6 VAULT_PASSWORD_HASH=$7
+    local COMPOSEFS=0 SETTINGS_JSON=$settings
+    printf '%s\n' "$HOSTNAME" >"$dep/etc/hostname"
+    bootc_create_user "$dep" "$var"
+    bootc_write_settings "$dep"
+    # The deployer's settings come from Windows, which has a layout only. This
+    # system also has a variant, a model and a console keymap.
+    json="{${settings%,}}"
+    if [[ -n "$(jq -r '.keyboard.layout // empty' <<<"$json")" ]]; then
+        variant=$(jq -r '.keyboard.variant // empty' <<<"$json")
+        model=$(jq -r '.keyboard.model // empty' <<<"$json")
+        keymap=$(env_file_value "$etc/vconsole.conf" KEYMAP)
+        [[ ! "$keymap" =~ ^[A-Za-z0-9_.+-]+$ ]] || bootc_set_key "$dep/etc/vconsole.conf" KEYMAP "$keymap"
+        bootc_set_key "$dep/etc/vconsole.conf" XKBVARIANT "$variant"
+        bootc_set_key "$dep/etc/vconsole.conf" XKBMODEL "$model"
+        for option in "XkbVariant:$variant" "XkbModel:$model"; do
+            [[ -z "${option#*:}" ]] || sed -i "/^EndSection/i\\        Option \"${option%%:*}\" \"${option#*:}\"" \
+                "$dep/etc/X11/xorg.conf.d/00-keyboard.conf"
+        done
+    fi
+    if [[ -d "$etc/NetworkManager/system-connections" ]]; then
+        mkdir -p "$dep/etc/NetworkManager/system-connections"
+        cp -a "$etc/NetworkManager/system-connections/." "$dep/etc/NetworkManager/system-connections/" \
+            || log "WARN: the network profiles were not carried to the native install"
+    fi
+    # The whole system installation, runtimes included.
+    if (( $8 > 0 )); then
+        mkdir -p "$var/lib/flatpak"
+        cp -a "${WOOTC_GN_FLATPAK_DIR:-/var/lib/flatpak}/." "$var/lib/flatpak/" \
+            || log "WARN: the Flatpak installation was not copied completely"
+    fi
+}
+
+# gn_bootc_efi_entry <disk> <ESP partition> <ESP PARTUUID>: bootupd may have
+# made the entry already (unproven). If none names this ESP, create one outside
+# BootOrder; the caller sets BootNext.
+gn_bootc_efi_entry() {
+    local dir="${WOOTC_GN_TARGET_MNT:-/run/wootc-native-target}" shim="" path
+    [[ -n "$3" ]] || return 0
+    ! efibootmgr -v 2>/dev/null | grep -i "$3" >/dev/null || return 0
+    mkdir -p "$dir"
+    mount -o ro "$2" "$dir" || return 0
+    for path in "$dir"/EFI/*/shimx64.efi; do
+        [[ -f "$path" && "$path" != */EFI/BOOT/* ]] && shim=${path#"$dir"}
+    done
+    umount "$dir" || log "WARN: cannot unmount $dir"
+    [[ -n "$shim" ]] || return 0
+    efibootmgr -C -d "$1" -p 1 -L TunaOS -l "${shim//\//\\}" >/dev/null \
+        || log "WARN: could not create a UEFI entry for $1"
+}
+
 # native_install_staged — create the scratch, then pull <img> and run
 # fisherman <recipe> on it (cmd_staged_install, in a child process that
 # unmounts the scratch when it exits). Refuses with the numbers, before
@@ -592,7 +755,12 @@ cmd_staged_install() {
     # whatever the storage root.
     export TMPDIR=/var/fisherman-tmp/var-tmp
 
-    disk=$(grep -oP '"disk":\s*"\K[^"]+' "$recipe" 2>/dev/null || true)
+    # With WOOTC_GN_BACKEND=bootc the third argument is the target disk.
+    if [[ "$(gn_backend)" == bootc ]]; then
+        disk=$recipe
+    else
+        disk=$(grep -oP '"disk":\s*"\K[^"]+' "$recipe" 2>/dev/null || true)
+    fi
     stage_progress "$disk" &
     GN_PROGRESS_PID=$!
 
@@ -619,6 +787,10 @@ cmd_staged_install() {
         done
         [[ "$pull_ok" == true ]] || \
             die "cannot stage $img locally after 4 attempts — native install needs its content"
+    fi
+    if [[ "$(gn_backend)" == bootc ]]; then
+        gn_bootc_install "$disk" "$img" "$GN_BOOTC_FILESYSTEM"
+        return
     fi
     fisherman "$recipe" || die "fisherman native install failed"
 }
@@ -867,72 +1039,9 @@ label_repo_object_dirs() {
     done
 }
 
-# graduate_to_disk_execute — install the running OS onto a whole TARGET disk via
-# fisherman (reusing the local image, same as the deployer), migrate /home, and let
-# UEFI boot it. Reversible: Windows + root.disk on the original disk are
-# untouched, so this is the dual-boot graduate for a spare/second drive.
-# The person doing the migration: the first account with a UID of 1000 or
-# more that can log in. Images ship system accounts in that range too
-# (gdm-greeter, rpm-ostree, with nologin shells), and the first of those
-# would otherwise stand in for the person.
-first_person_account() {
-    # awk reads to the end (no early exit) so getent never dies of SIGPIPE
-    # under pipefail.
-    { getent passwd 2>/dev/null || true; } |
-        awk -F: '!found && $3 >= 1000 && $3 < 65534 && $7 !~ /\/(nologin|false)$/ {print $1; found = 1}'
-}
-
-graduate_to_disk_execute() {
-    local target="$1" img filesystem=xfs mnt=/run/wootc-native recipe=/run/wootc-native-recipe.json
-    [[ -b "$target" ]] || die "not a block device: $target"
-    [[ "$target" != "$DISK" ]] || die "refusing to install onto the Windows disk ($DISK)"
-    img=$(bootc_local_imgref)
-    if [[ -r "$HOSTCONF" ]]; then
-        filesystem=$(grep -oP '^SOURCE_FILESYSTEM=\K\S+' "$HOSTCONF" 2>/dev/null | head -1 || true)
-    fi
-    filesystem=${filesystem:-xfs}
-    case "$filesystem" in xfs|ext4|btrfs) ;; *) die "invalid recorded filesystem: $filesystem" ;; esac
-    log "Installing $img onto $target as $filesystem (wipes $target only) via fisherman…"
-    command -v fisherman >/dev/null || die "fisherman not found — deploy.sh must install it into the target root"
-
-    # Mirror the running system's primary account into the native install.
-    # A recipe without the user produced a native system holding the rsync'd
-    # home but NO matching passwd entry, no tmpfiles home pin, and foreign
-    # labels on everything under /var/home (run 20260723T0647) — a migration
-    # that loses the user is not a migration. The crypt hash is copied
-    # verbatim (fisherman passes $-prefixed hashes with chpasswd -e).
-    local guser gfull ghash guserjson=""
-    guser=$(first_person_account)
-    if [[ -n "$guser" ]]; then
-        gfull=$(getent passwd "$guser" | cut -d: -f5)
-        ghash=$(awk -F: -v u="$guser" '$1 == u {print $2}' /etc/shadow 2>/dev/null)
-        [[ "$ghash" == \$* ]] || ghash=""
-        guserjson=$(phase2_user_json "$guser" "$gfull" "$ghash") \
-            || die "cannot build the native install's account for $guser"
-        guserjson=",
-  \"user\": $guserjson"
-    fi
-
-    # The Phase-2 system's own settings, so the native system is the same
-    # machine: its hostname, time zone, language and keyboard, and its
-    # NetworkManager profiles (the Wi-Fi networks migrated from Windows).
-    local ghost gsettings
-    ghost=$(phase2_hostname)
-    gsettings=$(phase2_recipe_settings)
-    log "Carrying hostname $ghost${gsettings:+ and $(tr -d '\n' <<<"$gsettings")} to the native install"
-    # The Phase-2 system's Flatpak apps — the ones the installer put there
-    # (SPEC §4.3) and any the user added since. A non-empty list makes
-    # fisherman copy this system's whole installation, shared runtimes
-    # included; [] copies nothing, which lost every app at Phase 3.
-    local -a gflatpaks=()
-    mapfile -t gflatpaks < <(phase2_flatpak_apps)
-    local gflatpakjson="[]"
-    if (( ${#gflatpaks[@]} > 0 )); then
-        gflatpakjson="[$(printf '"%s",' "${gflatpaks[@]}")"
-        gflatpakjson="${gflatpakjson%,}]"
-        log "Carrying ${#gflatpaks[@]} Flatpak app(s) to the native install: ${gflatpaks[*]}"
-    fi
-
+# fisherman_native_install — write, check and run the recipe. It reads the
+# locals of graduate_to_disk_execute.
+fisherman_native_install() {
     # Fisherman recipe; fisherman handles partitioning, formatting,
     # bootc install (via podman run), user creation, EFI boot entry, cleanup.
     # The recipe holds the account's password hash, and every account can
@@ -962,6 +1071,100 @@ EOF
         || die "fisherman refuses this install (see above); nothing was downloaded or written"
     native_install_staged "$img" "$recipe"
     rm -f "$recipe"
+}
+
+# graduate_to_disk_execute — install the running OS onto a whole TARGET disk via
+# fisherman (reusing the local image, same as the deployer), migrate /home, and let
+# UEFI boot it. Reversible: Windows + root.disk on the original disk are
+# untouched, so this is the dual-boot graduate for a spare/second drive.
+# The person doing the migration: the first account with a UID of 1000 or
+# more that can log in. Images ship system accounts in that range too
+# (gdm-greeter, rpm-ostree, with nologin shells), and the first of those
+# would otherwise stand in for the person.
+first_person_account() {
+    # awk reads to the end (no early exit) so getent never dies of SIGPIPE
+    # under pipefail.
+    { getent passwd 2>/dev/null || true; } |
+        awk -F: '!found && $3 >= 1000 && $3 < 65534 && $7 !~ /\/(nologin|false)$/ {print $1; found = 1}'
+}
+
+graduate_to_disk_execute() {
+    local target="$1" img filesystem=xfs backend
+    local mnt=${WOOTC_GN_MNT:-/run/wootc-native} recipe=${WOOTC_GN_RECIPE:-/run/wootc-native-recipe.json}
+    backend=$(gn_backend)
+    gn_is_block "$target" || die "not a block device: $target"
+    local windows=$DISK
+    if [[ "$backend" == bootc ]]; then
+        # A link such as /dev/disk/by-id/... must not pass for another disk.
+        target=$(readlink -f "$target")
+        windows=$(readlink -f "$DISK")
+    fi
+    [[ "$target" != "$windows" ]] || die "refusing to install onto the Windows disk ($DISK)"
+    img=$(bootc_local_imgref)
+    if [[ -r "$HOSTCONF" ]]; then
+        filesystem=$(grep -oP '^SOURCE_FILESYSTEM=\K\S+' "$HOSTCONF" 2>/dev/null | head -1 || true)
+    fi
+    filesystem=${filesystem:-xfs}
+    case "$filesystem" in xfs|ext4|btrfs) ;; *) die "invalid recorded filesystem: $filesystem" ;; esac
+    log "Installing $img onto $target as $filesystem (wipes $target only) via $backend…"
+    if [[ "$backend" == bootc ]]; then
+        gn_bootc_preflight "$target" "$img" "$filesystem"
+    else
+        command -v fisherman >/dev/null || die "fisherman not found — deploy.sh must install it into the target root"
+    fi
+
+    # Mirror the running system's primary account into the native install.
+    # A recipe without the user produced a native system holding the rsync'd
+    # home but NO matching passwd entry, no tmpfiles home pin, and foreign
+    # labels on everything under /var/home (run 20260723T0647) — a migration
+    # that loses the user is not a migration. The crypt hash is copied
+    # verbatim (fisherman passes $-prefixed hashes with chpasswd -e).
+    local guser gfull ghash guserjson=""
+    guser=$(first_person_account)
+    if [[ -n "$guser" ]]; then
+        gfull=$(getent passwd "$guser" | cut -d: -f5)
+        ghash=$(awk -F: -v u="$guser" '$1 == u {print $2}' "${WOOTC_GN_SHADOW:-/etc/shadow}" 2>/dev/null)
+        [[ "$ghash" == \$* ]] || ghash=""
+        if [[ "$backend" == bootc ]]; then
+            [[ -n "$ghash" ]] || die "cannot read a password hash for $guser; nothing was downloaded or written"
+            # Only the sanitized full name: the hash must be in no argv.
+            gfull=$(phase2_user_json "$guser" "$gfull" "" | jq -r '.fullname // empty') \
+                || die "cannot build the native install's account for $guser"
+        else
+            guserjson=$(phase2_user_json "$guser" "$gfull" "$ghash") \
+                || die "cannot build the native install's account for $guser"
+            guserjson=",
+  \"user\": $guserjson"
+        fi
+    fi
+
+    # The Phase-2 system's own settings, so the native system is the same
+    # machine: its hostname, time zone, language and keyboard, and its
+    # NetworkManager profiles (the Wi-Fi networks migrated from Windows).
+    local ghost gsettings
+    ghost=$(phase2_hostname)
+    gsettings=$(phase2_recipe_settings)
+    log "Carrying hostname $ghost${gsettings:+ and $(tr -d '\n' <<<"$gsettings")} to the native install"
+    # The Phase-2 system's Flatpak apps — the ones the installer put there
+    # (SPEC §4.3) and any the user added since. A non-empty list makes
+    # fisherman copy this system's whole installation, shared runtimes
+    # included; [] copies nothing, which lost every app at Phase 3.
+    local -a gflatpaks=()
+    mapfile -t gflatpaks < <(phase2_flatpak_apps)
+    local gflatpakjson="[]"
+    if (( ${#gflatpaks[@]} > 0 )); then
+        gflatpakjson="[$(printf '"%s",' "${gflatpaks[@]}")"
+        gflatpakjson="${gflatpakjson%,}]"
+        log "Carrying ${#gflatpaks[@]} Flatpak app(s) to the native install: ${gflatpaks[*]}"
+    fi
+
+    if [[ "$backend" == bootc ]]; then
+        # No recipe. The staged child reads the filesystem from the environment.
+        export GN_BOOTC_FILESYSTEM="$filesystem"
+        native_install_staged "$img" "$target"
+    else
+        fisherman_native_install
+    fi
 
     # Post-fisherman: write wootc-specific state into the new install.
     # fisherman has already unmounted the target, so we remount the root
@@ -983,6 +1186,10 @@ EOF
     elif [[ -d "$mnt/state/deploy" ]]; then
         nvar="$mnt/state/os/default/var"
     fi
+    if [[ "$backend" == bootc ]]; then
+        [[ -n "$dep" ]] || die "bootc left no ostree deployment on $newroot"
+        gn_bootc_configure "$dep" "$nvar" "$ghost" "$gsettings" "$guser" "${gfull:-}" "${ghash:-}" "${#gflatpaks[@]}"
+    fi
     if (( ${#gflatpaks[@]} > 0 )); then
         verify_native_flatpaks "$nvar/lib/flatpak" "${gflatpaks[@]}"
     fi
@@ -998,7 +1205,14 @@ EOF
     # SELinux contexts are restored on first boot by fisherman's tmpfiles
     # Z line; ownership is ours to fix here.
     if [[ -n "$guser" && -d "$dest/$guser" ]]; then
-        chown -R "$(id -u "$guser"):$(id -g "$guser")" "$dest/$guser" \
+        local owner
+        if [[ "$backend" == bootc ]]; then
+            # The new account's ids, which can differ from this system's.
+            owner=$(awk -F: -v u="$guser" '$1 == u { print $3 ":" $4 }' "$dep/etc/passwd")
+        else
+            owner="$(id -u "$guser"):$(id -g "$guser")"
+        fi
+        chown -R "$owner" "$dest/$guser" \
             || log "WARN: chown of migrated home for $guser failed"
     fi
 
@@ -1370,6 +1584,7 @@ UNIT
     local esp_part espuuid bootnum
     esp_part=$(lsblk -nro PATH,TYPE "$target" | awk '$2=="part"{print $1; exit}')
     espuuid=$(blkid -s PARTUUID -o value "$esp_part" 2>/dev/null || true)
+    [[ "$backend" != bootc ]] || gn_bootc_efi_entry "$target" "$esp_part" "$espuuid"
     bootnum=""
     if [[ -n "$espuuid" ]]; then
         bootnum=$(efibootmgr -v 2>/dev/null | grep -i "$espuuid" \
@@ -1401,6 +1616,7 @@ cmd_migrate() {
         esac
         shift
     done
+    gn_backend >/dev/null
     [[ -n "$mode" ]] || die "choose --dual-boot [--to-disk DEV] (keep Windows) or --reclaim (delete Windows)"
 
     if ! discover_layout; then

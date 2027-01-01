@@ -8,13 +8,16 @@
 #
 # Two cases: ostree with grub2 on an xfs, ext4 or btrfs root, and composefs with
 # systemd-boot on an ext4 or btrfs root. The ostree case also takes a disk
-# passphrase (LUKS_TYPE=luks-passphrase), UNPROVEN until the PR cell
-# el10-gnome-win11pro-luks-bootc-backend passes. The ostree sequence follows
+# passphrase (LUKS_TYPE=luks-passphrase), which passed in the cell
+# el10-gnome-win11pro-luks-bootc-backend (run 53106557689, PR #1190's head
+# 636a2cce, not on main). The ostree sequence follows
 # fisherman at the revision of the windows/fisherman submodule. The composefs
 # one follows bootsahi-agent-bootc.sh.
 #
 # Sourced by deploy.sh, which defines log(), err() and acquire_image() and
-# sets the variables that the recipe is written from.
+# sets the variables that the recipe is written from. wootc-go-native sources a
+# copy in the installed system for its WOOTC_GN_BACKEND=bootc path; there
+# LOOP_DEV is the whole target disk.
 
 BOOTC_MOUNTED=0
 # The mapper of an encrypted root while this path writes it.
@@ -58,12 +61,19 @@ bootc_preflight() {
     return 1
 }
 
+# bootc_part <number>: /dev/loop7p1 and /dev/nvme0n1p1, but /dev/sda1.
+bootc_part() {
+    local sep=""
+    [[ "$LOOP_DEV" != *[0-9] ]] || sep=p
+    printf '%s%s%s\n' "$LOOP_DEV" "$sep" "$1"
+}
+
 # The root is the last partition, where deploy.sh's verification looks for it.
 bootc_root_partition() {
     if [[ "$COMPOSEFS" == 1 ]]; then
-        printf '%s\n' "${LOOP_DEV}p2"
+        bootc_part 2
     else
-        printf '%s\n' "${LOOP_DEV}p3"
+        bootc_part 3
     fi
 }
 
@@ -106,8 +116,8 @@ bootc_partition() {
     partprobe "$LOOP_DEV"
     udevadm settle --timeout=30
 
-    mkfs.fat -F32 -n EFI-SYSTEM "${LOOP_DEV}p1"
-    [[ "$COMPOSEFS" == 1 ]] || mkfs.ext4 -F -L boot "${LOOP_DEV}p2"
+    mkfs.fat -F32 -n EFI-SYSTEM "$(bootc_part 1)"
+    [[ "$COMPOSEFS" == 1 ]] || mkfs.ext4 -F -L boot "$(bootc_part 2)"
     [[ "$LUKS_TYPE" == none ]] || bootc_encrypt_root
     root=$(bootc_root_device)
     case "$FILESYSTEM" in
@@ -133,12 +143,12 @@ bootc_mount() {  # <target>
     BOOTC_MOUNTED=1
     mkdir -p "$1/boot"
     # Composefs has no /boot partition: the kernels are on the ESP.
-    [[ "$COMPOSEFS" == 1 ]] || mount -t ext4 "${LOOP_DEV}p2" "$1/boot"
+    [[ "$COMPOSEFS" == 1 ]] || mount -t ext4 "$(bootc_part 2)" "$1/boot"
     bootc_label_boot "$1/boot"
     mkdir -p "$1/boot/efi"
     # Before the ESP hides the directory.
     bootc_label_boot "$1/boot/efi"
-    mount -t vfat "${LOOP_DEV}p1" "$1/boot/efi"
+    mount -t vfat "$(bootc_part 1)" "$1/boot/efi"
 }
 
 # Releases the target after a failure. Safe to call twice.
@@ -163,7 +173,8 @@ bootc_run_install() {  # <target> [OCI layout, for composefs]
     if [[ -d /sys/firmware/efi/efivars ]]; then
         run+=(-v /sys/firmware/efi/efivars:/sys/firmware/efi/efivars)
     fi
-    run+=(-v /var/lib/containers:/var/lib/containers -v /var/tmp:/var/tmp
+    run+=(-v /var/lib/containers:/var/lib/containers
+        -v "${WOOTC_BOOTC_VARTMP:-/var/tmp}:/var/tmp"
         --mount "type=bind,src=$1,dst=/target,bind-propagation=rslave")
     # SOURCE_IMAGE, not IMAGE: a derived localhost/ image must never become the
     # reference for updates.
