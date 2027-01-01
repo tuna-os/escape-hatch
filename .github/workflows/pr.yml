@@ -63,6 +63,7 @@ jobs:
           - 'bootc-migrate/crates/bootc-migrate-core/src/migration/pull.rs'
           - 'bootc-migrate/crates/bootc-migrate-core/src/ostree_install_commit.rs'
           - 'bootc-migrate/crates/bootc-migrate-core/src/package_commit.rs'
+          - 'bootc-migrate/crates/bootc-migrate-core/src/package_rollback.rs'
           - 'bootc-migrate/crates/bootc-migrate-core/src/transaction.rs'
           - 'bootc-migrate/crates/bootc-migrate-core/src/xattr.rs'
           - 'bootc-migrate/tests/run-e2e.sh'

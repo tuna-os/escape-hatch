@@ -156,7 +156,10 @@ pub fn commit(dry_run: bool) -> Result<()> {
                 anyhow::bail!("failed to set GRUB default");
             }
             // Drop GRUB2-side OSTree fallback artifacts too.
-            let _ = std::fs::remove_file("/boot/loader/entries/ostree-fallback-0.conf");
+            // An entry that stays must not lose the system it boots.
+            let entry = Path::new("/boot/loader/entries/ostree-fallback-0.conf");
+            crate::package_commit::remove_boot_entry(entry)
+                .with_context(|| format!("failed to remove {}", entry.display()))?;
             let _ = std::fs::remove_dir_all("/boot/ostree-fallback");
         }
         println!(
@@ -321,7 +324,8 @@ fn finalize_systemd_boot_commit(
                 fallback_entry.display()
             );
         } else {
-            std::fs::remove_file(&fallback_entry)
+            // Synced: off the disk before what it boots is deleted.
+            crate::package_commit::remove_boot_entry(&fallback_entry)
                 .with_context(|| format!("failed to remove {}", fallback_entry.display()))?;
             println!("Removed OSTree fallback BLS entry from ESP.");
         }

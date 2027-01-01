@@ -15,7 +15,7 @@
 //!   rollback snapshot, which proves that the package route installed it.
 
 use std::fs::{self, File};
-use std::io::Write as _;
+use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -206,8 +206,10 @@ pub fn plan(layout: &Layout, cmdline: &str, mountinfo: &str) -> Result<Plan> {
     let mut plan = Plan::default();
     for name in OLD_OS_ENTRIES {
         let path = layout.physical_root.join(name);
-        let Ok(meta) = fs::symlink_metadata(&path) else {
-            continue;
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => return Err(e).with_context(|| format!("inspecting {}", path.display())),
         };
         if let Some(why) = busy(name, &mounts, &physical) {
             plan.kept.push((name.to_string(), why));
@@ -227,26 +229,24 @@ pub fn plan(layout: &Layout, cmdline: &str, mountinfo: &str) -> Result<Plan> {
 }
 
 /// Remove the rollback menu entry from a GRUB custom.cfg, keeping every
-/// other line (the entry-selection block and the user's own entries).
-fn without_rollback_menuentry(content: &str) -> String {
-    let mut out = String::new();
+/// other line (the entry-selection block and the user's own entries) byte
+/// for byte.
+fn without_rollback_menuentry(content: &[u8]) -> Vec<u8> {
+    let id = format!("--id {ROLLBACK_ENTRY_ID} ");
+    let mut out = Vec::new();
     let mut skipping = false;
-    for line in content.lines() {
+    for whole in content.split_inclusive(|&b| b == b'\n') {
+        let line = whole.trim_ascii_end();
         if !skipping
-            && line.starts_with("menuentry ")
-            && line.contains(&format!("--id {ROLLBACK_ENTRY_ID} "))
+            && line.starts_with(b"menuentry ")
+            && line.windows(id.len()).any(|w| w == id.as_bytes())
         {
             skipping = true;
-            continue;
+        } else if !skipping {
+            out.extend_from_slice(whole);
+        } else if line == b"}" {
+            skipping = false;
         }
-        if skipping {
-            if line == "}" {
-                skipping = false;
-            }
-            continue;
-        }
-        out.push_str(line);
-        out.push('\n');
     }
     out
 }
@@ -258,43 +258,93 @@ pub struct Outcome {
     pub reclaimed_bytes: u64,
 }
 
-/// Replace `path` so that a power cut or a full disk leaves the old or the
-/// new content, never a part: write beside it, sync, rename over it.
-fn replace_file(path: &Path, content: &str) -> std::io::Result<()> {
-    let path = fs::canonicalize(path)?;
-    let tmp = tmp_beside(&path);
-    let mut file = File::create(&tmp)?;
-    file.set_permissions(fs::metadata(&path)?.permissions())?;
-    file.write_all(content.as_bytes())?;
-    file.sync_all()?;
-    fs::rename(&tmp, &path)?;
-    path.parent()
-        .map_or(Ok(()), |dir| File::open(dir)?.sync_all())
+/// Make the names added to and removed from `dir` survive a power cut.
+fn sync_dir(dir: &Path) -> std::io::Result<()> {
+    match File::open(dir) {
+        Ok(dir) => dir.sync_all(),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
 }
 
-/// Take the "Previous system" entry out of the boot menu.
-fn remove_menu_entries(layout: &Layout) -> Result<()> {
+/// Delete a boot menu entry file and sync its directory, so that the entry
+/// is gone from disk before what it boots is deleted. A missing file is
+/// fine. Returns whether this call deleted it.
+pub(crate) fn remove_boot_entry(entry: &Path) -> std::io::Result<bool> {
+    let removed = match fs::remove_file(entry) {
+        Ok(()) => true,
+        Err(e) if e.kind() == ErrorKind::NotFound => false,
+        Err(e) => return Err(e),
+    };
+    // Also when it was gone already: an earlier run may not have synced.
+    entry.parent().map_or(Ok(()), sync_dir)?;
+    Ok(removed)
+}
+
+/// Replace `path` so that a power cut or a full disk leaves the old or the
+/// new content, never a part: write beside it, sync, rename over it.
+fn replace_file(path: &Path, content: &[u8]) -> std::io::Result<()> {
+    let path = fs::canonicalize(path)?;
+    let tmp = tmp_beside(&path);
+    let written = File::create(&tmp).and_then(|mut file| {
+        file.write_all(content)?;
+        file.set_permissions(fs::metadata(&path)?.permissions())?;
+        file.sync_all()?;
+        fs::rename(&tmp, &path)
+    });
+    if written.is_err() {
+        // A part file would keep the last free space.
+        let _ = fs::remove_file(&tmp);
+    }
+    written?;
+    path.parent().map_or(Ok(()), sync_dir)
+}
+
+/// [`replace_file`], or a test's stand-in for it.
+type MenuWriter<'a> = &'a dyn Fn(&Path, &[u8]) -> std::io::Result<()>;
+
+/// Take the "Previous system" entry out of the boot menu. Succeeds only
+/// when no menu has the entry any more, as far as the disk knows.
+fn remove_menu_entries(layout: &Layout, write: MenuWriter) -> Result<()> {
     let entry = layout.boot_root.join("loader/entries").join(ROLLBACK_ENTRY);
-    if entry.is_file() {
-        fs::remove_file(&entry).with_context(|| format!("deleting {}", entry.display()))?;
+    if remove_boot_entry(&entry).with_context(|| format!("deleting {}", entry.display()))? {
         println!("[commit] deleted {}", entry.display());
     }
     for custom in [
         layout.boot_root.join("grub2/custom.cfg"),
         layout.boot_root.join("grub/custom.cfg"),
     ] {
-        if let Ok(content) = fs::read_to_string(&custom)
-            && content.contains(ROLLBACK_ENTRY_ID)
-        {
-            replace_file(&custom, &without_rollback_menuentry(&content))
-                .with_context(|| format!("rewriting {}", custom.display()))?;
+        let content = match fs::read(&custom) {
+            Ok(content) => content,
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => {
+                return Err(e).with_context(|| format!("reading {}", custom.display()));
+            }
+        };
+        let kept = without_rollback_menuentry(&content);
+        if kept != content {
+            write(&custom, &kept).with_context(|| format!("rewriting {}", custom.display()))?;
             println!(
                 "[commit] removed the Previous system entry from {}",
                 custom.display()
             );
+        } else if let Some(dir) = custom.parent() {
+            sync_dir(dir).with_context(|| format!("syncing {}", dir.display()))?;
         }
     }
     Ok(())
+}
+
+/// Delete the entry's kernel copies below `/boot`.
+fn remove_kernel_copies(layout: &Layout) -> Result<()> {
+    let copies = layout.boot_root.join(ROLLBACK_DIR);
+    match fs::remove_dir_all(&copies) {
+        Ok(()) => println!("[commit] deleted {}", copies.display()),
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(e).with_context(|| format!("deleting {}", copies.display())),
+    }
+    // /boot can be its own filesystem: on disk before the snapshot goes.
+    sync_dir(&layout.boot_root).with_context(|| format!("syncing {}", layout.boot_root.display()))
 }
 
 /// Delete the rollback state, the snapshot last: [`applies`] needs it, so a
@@ -319,15 +369,37 @@ fn forget_state(state_dir: &Path) -> std::io::Result<()> {
 
 /// Delete the "Previous system" entry, the plan's targets, the entry's kernel
 /// copies and the rollback state (so the app stops offering the way back).
+/// Nothing of the old system goes while a menu still has the entry.
 /// `remove_firmware` runs while a second run is still possible.
 pub fn execute(layout: &Layout, plan: &Plan, remove_firmware: impl FnOnce()) -> Result<Outcome> {
+    execute_with(layout, plan, remove_firmware, &replace_file)
+}
+
+fn execute_with(
+    layout: &Layout,
+    plan: &Plan,
+    remove_firmware: impl FnOnce(),
+    write: MenuWriter,
+) -> Result<Outcome> {
     if let Some(why) = &plan.refusal {
         bail!("commit refused: {why}");
     }
     // First, so that a stop cannot leave an entry that boots a half-deleted
-    // system. A full disk can block the rewrite until the deletes below
-    // free space, so an error counts only on the second try.
-    let _ = remove_menu_entries(layout);
+    // system.
+    if let Err(error) = remove_menu_entries(layout, write) {
+        let full = error
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|e| e.kind() == ErrorKind::StorageFull);
+        if !full {
+            return Err(error.context("nothing of the old system was deleted"));
+        }
+        // The kernel copies are on the full filesystem, and the entry is of
+        // no use once the person has asked for the removal.
+        remove_kernel_copies(layout)?;
+        remove_menu_entries(layout, write).context(
+            "/boot is full; the old system's files are still there. Free some space on /boot",
+        )?;
+    }
     let mut outcome = Outcome::default();
     for target in &plan.targets {
         // Checked again right before the delete: only a known plain name.
@@ -340,7 +412,8 @@ pub fn execute(layout: &Layout, plan: &Plan, remove_firmware: impl FnOnce()) -> 
         let path = layout.physical_root.join(&target.name);
         let meta = match fs::symlink_metadata(&path) {
             Ok(meta) => meta,
-            Err(_) => continue,
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => return Err(e).with_context(|| format!("inspecting {}", path.display())),
         };
         if meta.is_dir() {
             fs::remove_dir_all(&path)
@@ -353,13 +426,7 @@ pub fn execute(layout: &Layout, plan: &Plan, remove_firmware: impl FnOnce()) -> 
         outcome.reclaimed_bytes += target.bytes;
     }
 
-    remove_menu_entries(layout)?;
-    let artifacts = layout.boot_root.join(ROLLBACK_DIR);
-    if artifacts.is_dir() {
-        fs::remove_dir_all(&artifacts)
-            .with_context(|| format!("deleting {}", artifacts.display()))?;
-        println!("[commit] deleted {}", artifacts.display());
-    }
+    remove_kernel_copies(layout)?;
     remove_firmware();
     forget_state(&layout.state_dir)
         .with_context(|| format!("deleting {}", layout.state_dir.display()))?;
@@ -447,8 +514,8 @@ pub fn run_host(apply: bool, confirm: &dyn Fn(&str) -> Result<bool>) -> Result<(
     if !run(&remount_command(&physical, false))? {
         bail!("could not make {physical} writable; nothing was deleted");
     }
-    // /boot is read-only on some OSTree systems; a failure here shows up as
-    // a failed delete below.
+    // /boot is read-only on some OSTree systems. If it stays so, the boot
+    // menu step fails and nothing of the old system is deleted.
     let _ = run(&remount_command("/boot", false));
     let result = execute(&layout, &plan, || {
         if let Ok(removal) = &firmware
@@ -624,7 +691,7 @@ mod tests {
              menuentry 'Previous system (Ubuntu)' --id {ROLLBACK_ENTRY_ID} {{\n    linux /b\n    initrd /c\n}}\n\
              ### BEGIN bootc-rebase entry selection ###\nset x=1\n### END bootc-rebase entry selection ###\n"
         );
-        let out = without_rollback_menuentry(&content);
+        let out = String::from_utf8(without_rollback_menuentry(content.as_bytes())).unwrap();
         assert!(!out.contains(ROLLBACK_ENTRY_ID));
         assert!(out.contains("--id mine") && out.contains("linux /a"));
         assert!(out.contains("### BEGIN bootc-rebase entry selection ###"));
@@ -735,12 +802,13 @@ mod tests {
         let (_, custom) = with_boot_entries(&layout);
         fs::set_permissions(&custom, fs::Permissions::from_mode(0o700)).unwrap();
         let before = fs::read_to_string(&custom).unwrap();
-        // The temporary file cannot be written, as on a full disk.
+        // The temporary file cannot be written, and no delete would help.
         let blocker = custom.with_extension("cfg.tmp");
         fs::create_dir(&blocker).unwrap();
         let plan = plan(&layout, OSTREE_CMDLINE, &mountinfo(&layout)).unwrap();
         assert!(execute(&layout, &plan, || {}).is_err());
         assert_eq!(fs::read_to_string(&custom).unwrap(), before);
+        assert!(layout.physical_root.join("usr/bin/bash").is_file());
         assert!(applies(&layout));
 
         fs::remove_dir(&blocker).unwrap();
@@ -751,5 +819,73 @@ mod tests {
         let mode = fs::metadata(&custom).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700);
         assert!(!blocker.exists());
+    }
+
+    #[test]
+    fn a_full_boot_frees_the_kernel_copies_before_the_old_system_goes() {
+        let tmp = tempdir().unwrap();
+        let layout = old_system(tmp.path());
+        let (_, custom) = with_boot_entries(&layout);
+        let copies = layout.boot_root.join(ROLLBACK_DIR);
+        fs::create_dir_all(&copies).unwrap();
+        fs::write(copies.join("vmlinuz"), "k").unwrap();
+        let usr = layout.physical_root.join("usr/bin/bash");
+        let plan = plan(&layout, OSTREE_CMDLINE, &mountinfo(&layout)).unwrap();
+
+        // A /boot that stays full: nothing of the old system goes.
+        let full = |_: &Path, _: &[u8]| Err(std::io::ErrorKind::StorageFull.into());
+        assert!(execute_with(&layout, &plan, || {}, &full).is_err());
+        assert!(usr.is_file() && applies(&layout));
+
+        // A /boot that has room only once the copies are gone.
+        fs::create_dir_all(&copies).unwrap();
+        fs::write(copies.join("vmlinuz"), "k").unwrap();
+        let full_until_freed = |path: &Path, content: &[u8]| {
+            if copies.exists() {
+                return Err(std::io::ErrorKind::StorageFull.into());
+            }
+            assert!(usr.is_file(), "the entry goes before the old system");
+            replace_file(path, content)
+        };
+        execute_with(&layout, &plan, || {}, &full_until_freed).unwrap();
+        assert_eq!(fs::read_to_string(&custom).unwrap(), "# mine\n");
+        assert!(!usr.exists() && !applies(&layout));
+    }
+
+    #[test]
+    fn a_full_disk_leaves_the_menu_whole_and_no_temporary_file() {
+        let tmp = tempdir().unwrap();
+        let custom = tmp.path().join("custom.cfg");
+        fs::write(&custom, "old\n").unwrap();
+        let temporary = tmp_beside(&custom);
+        // Every write to /dev/full fails with "no space left".
+        std::os::unix::fs::symlink("/dev/full", &temporary).unwrap();
+        let error = replace_file(&custom, b"new\n").unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::StorageFull);
+        assert_eq!(fs::read_to_string(&custom).unwrap(), "old\n");
+        assert!(fs::symlink_metadata(&temporary).is_err());
+    }
+
+    #[test]
+    fn a_menu_that_cannot_be_read_deletes_nothing() {
+        let tmp = tempdir().unwrap();
+        let layout = old_system(tmp.path());
+        fs::create_dir_all(layout.boot_root.join("grub2/custom.cfg")).unwrap();
+        let plan = plan(&layout, OSTREE_CMDLINE, &mountinfo(&layout)).unwrap();
+        assert!(execute(&layout, &plan, || {}).is_err());
+        assert!(layout.physical_root.join("usr/bin/bash").is_file());
+        assert!(applies(&layout));
+    }
+
+    #[test]
+    fn a_menu_with_other_encodings_keeps_its_bytes() {
+        let tmp = tempdir().unwrap();
+        let layout = old_system(tmp.path());
+        let (_, custom) = with_boot_entries(&layout);
+        let mut menu = fs::read(&custom).unwrap();
+        menu.extend_from_slice(b"# caf\xe9\r\n");
+        fs::write(&custom, menu).unwrap();
+        remove_again(&layout);
+        assert_eq!(fs::read(&custom).unwrap(), b"# mine\n# caf\xe9\r\n");
     }
 }

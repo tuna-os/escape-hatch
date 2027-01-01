@@ -845,6 +845,12 @@ pub fn mirror_forensics(layout: &Layout) -> Result<Vec<String>> {
                 fs::copy(entry.path(), &tmp)
                     .and_then(|_| fs::File::open(&tmp)?.sync_all())
                     .and_then(|()| fs::rename(&tmp, &to))
+                    // On disk before the originals are deleted.
+                    .and_then(|()| fs::File::open(dst.join(&rel_dir))?.sync_all())
+                    .inspect_err(|_| {
+                        // A part file would keep the last free space.
+                        let _ = fs::remove_file(&tmp);
+                    })
                     .with_context(|| format!("copying {}", entry.path().display()))?;
             } else {
                 continue;
@@ -1569,5 +1575,20 @@ mod tests {
         execute(&layout, &plan, "", false).unwrap();
         assert!(find_report(&layout).is_some());
         assert!(!blocker.exists());
+    }
+
+    #[test]
+    fn a_full_disk_leaves_no_part_copy_of_the_records() {
+        let (_d, layout) = fixture("cafe.0");
+        let report = Layout::state_dir_in(&layout.live_var).join(REPORT_FILE);
+        let temporary = tmp_beside(&report);
+        fs::create_dir_all(report.parent().unwrap()).unwrap();
+        // Every write to /dev/full fails with "no space left".
+        std::os::unix::fs::symlink("/dev/full", &temporary).unwrap();
+        let plan = plan(&layout, &facts()).unwrap();
+        assert!(execute(&layout, &plan, "", false).is_err());
+        assert!(layout.old_var().exists(), "nothing deleted");
+        assert!(!report.exists());
+        assert!(fs::symlink_metadata(&temporary).is_err());
     }
 }
