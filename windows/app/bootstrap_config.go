@@ -272,23 +272,27 @@ func readBootstrapConfigBytes(path string) ([]byte, string, string, error) {
 	return data, fmt.Sprintf("%x", sha256.Sum256(data)), "", nil
 }
 
-// signatureFileState reads the file beside a config: `<path>.sig`. exists is
-// false only when the file is certainly absent. An unreadable or wrong-sized
-// file has an error.
-func signatureFileState(path string) (sig []byte, exists bool, err error) {
+// signatureFileExists says whether `<path>.sig` is there, without reading it.
+// exists is false only when the file is certainly absent.
+func signatureFileExists(path string) bool {
+	_, err := os.Stat(path + ".sig")
+	return !errors.Is(err, fs.ErrNotExist)
+}
+
+// readSignatureFile reads the file beside a config: `<path>.sig`. An
+// unreadable or wrong-sized file has an error. It is a variable so a test can
+// see when it is called.
+var readSignatureFile = func(path string) ([]byte, error) {
 	f, err := os.Open(path + ".sig")
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, false, nil
-	}
 	if err != nil {
-		return nil, true, err
+		return nil, err
 	}
 	defer f.Close()
-	sig, err = io.ReadAll(io.LimitReader(f, ed25519.SignatureSize+1))
+	sig, err := io.ReadAll(io.LimitReader(f, ed25519.SignatureSize+1))
 	if err == nil && len(sig) != ed25519.SignatureSize {
 		err = fmt.Errorf("the signature file must be exactly %d bytes", ed25519.SignatureSize)
 	}
-	return sig, true, err
+	return sig, err
 }
 
 // verifyBootstrapSignature checks the exact bytes of a config against the
@@ -296,8 +300,7 @@ func signatureFileState(path string) (sig []byte, exists bool, err error) {
 // or a reason when a usable key is set and the signature is not good. The key
 // comes only from the policy.
 func verifyBootstrapSignature(data []byte, path string, policy func() (ManagedPolicy, error)) (string, *AssessReason) {
-	sig, exists, sigErr := signatureFileState(path)
-	if !exists {
+	if !signatureFileExists(path) {
 		return signatureNone, nil
 	}
 	m, err := policy()
@@ -311,6 +314,7 @@ func verifyBootstrapSignature(data []byte, path string, policy func() (ManagedPo
 	refused := func(format string, args ...any) (string, *AssessReason) {
 		return "", &AssessReason{Code: reasonConfigSignatureInvalid, Message: fmt.Sprintf(format, args...)}
 	}
+	sig, sigErr := readSignatureFile(path)
 	if sigErr != nil {
 		return refused("the signature file %s.sig cannot be used: %v", filepath.Base(path), sigErr)
 	}

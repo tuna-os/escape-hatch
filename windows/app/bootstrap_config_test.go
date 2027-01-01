@@ -502,6 +502,28 @@ func TestAssessConfigSignature(t *testing.T) {
 	}
 }
 
+func TestAssessConfigSignatureNotReadWithoutKey(t *testing.T) {
+	reads := 0
+	orig := readSignatureFile
+	readSignatureFile = func(path string) ([]byte, error) { reads++; return orig(path) }
+	t.Cleanup(func() { readSignatureFile = orig })
+	sig := func(path string) {
+		if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, policy := range map[string]ManagedPolicy{
+		"no key":        {},
+		"invalid key":   {Invalid: []string{"BootstrapPublicKey"}},
+		"short hex key": {BootstrapPublicKey: "abcd"},
+	} {
+		r, _ := signedBootstrap(t, bootstrapTry, policy, sig)
+		if r.Plan == nil || r.Plan.Signature != signatureNoKey || reads != 0 {
+			t.Errorf("%s: reads %d, plan %+v", name, reads, r.Plan)
+		}
+	}
+}
+
 func TestAssessConfigSignatureNeedsReadablePolicy(t *testing.T) {
 	d := bootstrapDeps(ManagedPolicy{})
 	d.policy = func() (ManagedPolicy, error) { return ManagedPolicy{}, errors.New("denied") }
