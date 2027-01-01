@@ -3363,6 +3363,9 @@ QGAEOF
     # "Check Your New System" (#1133): the welcome opens it; the app grid reopens it.
     mig_opt 755 wootc-first-boot-check "$DEPLOY_ROOT/var/usrlocal/bin/wootc-first-boot-check"
     mig_opt 644 wootc-first-boot-check.desktop "$DEPLOY_ROOT/var/usrlocal/share/applications/wootc-first-boot-check.desktop"
+    # "Go Back to Windows" (#1164).
+    mig_opt 755 wootc-go-back-windows "$DEPLOY_ROOT/var/usrlocal/bin/wootc-go-back-windows"
+    mig_opt 644 wootc-go-back-windows.desktop "$DEPLOY_ROOT/var/usrlocal/share/applications/wootc-go-back-windows.desktop"
     mig_opt 755 wootc-welcome "$DEPLOY_ROOT/var/usrlocal/bin/wootc-welcome"
     mig_opt 644 wootc-welcome.desktop "$DEPLOY_ROOT/etc/xdg/autostart/wootc-welcome.desktop"
     # Slurped Windows look (wallpaper/theme), if the installer collected it.

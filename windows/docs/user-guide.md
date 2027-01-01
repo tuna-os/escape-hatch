@@ -208,7 +208,12 @@ It works without the internet, keeps its result on your PC and sends nothing.
   Your Linux files stay unless you tick **Also delete my Linux data**.
   If the app offers to delete Linux and give its space back to Windows, removing it deletes your Linux files. Ask for help first.
   If wootc says that it could not finish setting up, choose **Read installation details**, then **Keep Windows only**.
-- **Go back to Windows:** restart. If a menu shows, choose **Windows**. If no menu shows, Windows starts by itself.
+- **Go back to Windows:** open **Go Back to Windows** from your apps. After you confirm and
+  give your password, the PC restarts into Windows. It works without the internet. Your files
+  and apps in Linux stay. If it cannot set the restart, it does not restart and tells you what
+  to do. It goes away when **Remove Windows** deletes Windows. The round trip is unproven:
+  it has not run on a real PC or a test VM.
+  You can also restart. If a menu shows, choose **Windows**.
 - **Come back to Linux:** Windows stays the default, unless you chose to keep Linux first.
   So each restart below can start Windows. Open wootc there and choose **Continue** if it shows.
   If not, choose **Read installation details**, allow the administrator prompt, then **Restart into &lt;distro&gt; →**.

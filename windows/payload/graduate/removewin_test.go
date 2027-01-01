@@ -345,6 +345,7 @@ func TestNoteBootCountsNativeBootsOnce(t *testing.T) {
 func TestRemoveWindowsWalksEveryStepToDone(t *testing.T) {
 	fx := newRWFixture(t)
 	fx.r.Drive = true
+	writeFile(t, fx.path(rwGoBackEntry), []byte("[Desktop Entry]\n"))
 	if err := fx.r.run(false); err == nil {
 		t.Fatal("started without confirmation")
 	}
@@ -368,6 +369,9 @@ func TestRemoveWindowsWalksEveryStepToDone(t *testing.T) {
 	if _, err := os.Stat(fx.path(rwRecordCopy)); err != nil {
 		t.Fatal("the records were not kept on the Linux root")
 	}
+	if _, err := os.Stat(fx.path(rwGoBackEntry)); err != nil {
+		t.Fatal("Go Back to Windows went while Windows is still there")
+	}
 	// A boot that still mounts Windows does not pass.
 	if err := fx.r.run(false); err == nil || errors.Is(err, errRebootRequired) {
 		t.Fatalf("a boot with the Windows drive passed: %v", err)
@@ -382,6 +386,9 @@ func TestRemoveWindowsWalksEveryStepToDone(t *testing.T) {
 	s = fx.state()
 	if s.Stage != "var-armed" || s.VarPartUUID == "" || s.VarFSUUID == "" || s.VarFS != "xfs" {
 		t.Fatalf("state %+v", s)
+	}
+	if _, err := os.Stat(fx.path(rwGoBackEntry)); !os.IsNotExist(err) {
+		t.Fatal("Go Back to Windows is still offered with Windows deleted")
 	}
 	calls = strings.Join(fx.sys.calls, "\n")
 	if !strings.Contains(calls, "sfdisk --no-reread --no-tell-kernel --delete /dev/vda 2 3") {

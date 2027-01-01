@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+# /var/usrlocal/bin/wootc-go-back-windows — "Go Back to Windows" (#1164).
+# Tells the Windows boot entry to start once (firmware BootNext) and restarts.
+# BootOrder is not changed. It works offline. When BootNext cannot be set and
+# read back, nothing restarts and the person reads why and what to do.
+#
+#   wootc-go-back-windows        the window
+#   wootc-go-back-windows --go   as root (pkexec): set, read back, restart
+import gettext
+import json
+import os
+import re
+import subprocess
+import sys
+
+_ = gettext.translation("wootc", fallback=True).gettext
+
+# From "windows-deleted" on there is no Windows (payload/graduate/removewin.go).
+REMOVED_STAGES = ("windows-deleted", "var-armed", "var-moved", "root-grown", "done")
+WINDOWS_LOADER = "\\efi\\microsoft\\boot\\bootmgfw.efi"
+
+
+def run(variable, name, *arguments):
+    """stdout of a tool, or None when it did not run or failed."""
+    try:
+        done = subprocess.run([os.environ.get(variable) or name, *arguments],
+                              capture_output=True, encoding="utf-8", errors="replace", timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def removed():
+    # The state is for root only; the offer file is the copy that a user reads.
+    for variable, path in (("WOOTC_RW_STATE", "/var/lib/wootc/remove-windows.json"),
+                           ("WOOTC_RW_OFFER", "/run/wootc/remove-windows-offer.json")):
+        try:
+            with open(os.environ.get(variable, path), encoding="utf-8") as stream:
+                if json.load(stream).get("stage") in REMOVED_STAGES:
+                    return True
+        except (OSError, ValueError, AttributeError):
+            pass
+    return False
+
+
+def windows_drive():
+    """"found", "none" or "unknown": is there still a drive in a Windows format?"""
+    listing = run("WOOTC_LSBLK_BIN", "lsblk", "-rno", "FSTYPE")
+    if listing is None:
+        return "unknown"
+    return "found" if {"ntfs", "BitLocker"} & set(listing.split()) else "none"
+
+
+def explain(state, drive="unknown"):
+    if state == "restarting":
+        return _("The computer restarts into Windows now.")
+    if state == "removed":
+        return _("Windows was removed from this computer, so there is no Windows to go back to.")
+    if state == "permission":
+        return _("Going back needs your password. Nothing was changed. Try again.")
+    if state == "restart-failed":
+        return _("The next start goes to Windows, but the computer did not restart. Save your "
+                 "work and restart it yourself.")
+    reason = {
+        "entry-missing": _("Windows is not on this computer's startup list."),
+        "list-unreadable": _("The startup list of this computer could not be read."),
+    }.get(state, _("This computer did not accept the request to start Windows."))
+    found = {
+        "found": _("A drive in the Windows format is still on this computer."),
+        "none": _("No drive in the Windows format was found on this computer."),
+    }.get(drive, _("It could not be checked whether the Windows drive is still here."))
+    return "\n\n".join((reason, found, _(
+        "The computer did not restart. Do not erase any drive. To try Windows yourself, save "
+        "your work, restart, press your computer's boot menu key while it starts (often F12, "
+        "F11, F9 or Esc) and choose “Windows Boot Manager”. If it is not there, ask for help "
+        "before you change anything.")))
+
+
+def go():
+    """The state after trying: "restarting", or why there was no restart."""
+    if removed():
+        return "removed"
+    listing = run("EFIBOOTMGR", "efibootmgr", "-v")
+    entries = re.findall(r"^Boot([0-9A-Fa-f]{4})(\*?) (.*)$", listing or "", re.M)
+    if not entries:
+        return "list-unreadable"
+    # "*" marks an entry that the firmware may start.
+    number = next((number for number, active, rest in entries
+                   if active and WINDOWS_LOADER in rest.lower()), None)
+    if number is None:
+        return "entry-missing"
+    if run("EFIBOOTMGR", "efibootmgr", "--bootnext", number) is None:
+        return "write-failed"
+    written = run("EFIBOOTMGR", "efibootmgr") or ""
+    if f"BootNext: {number}" not in written.splitlines():
+        return "write-failed"
+    if run("WOOTC_SYSTEMCTL_BIN", "systemctl", "reboot") is None:
+        return "restart-failed"
+    return "restarting"
+
+
+def ask_root():
+    """(state, message) from the root half of this program."""
+    try:
+        done = subprocess.run(["pkexec", os.path.realpath(__file__), "--go"],
+                              capture_output=True, encoding="utf-8", errors="replace")
+        answer = json.loads(done.stdout)
+        return answer["state"], answer["message"]
+    except (OSError, ValueError, KeyError, TypeError):
+        # pkexec printed no answer: the password was not given.
+        return "permission", explain("permission")
+
+
+def build_gui():
+    import threading
+    import gi
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Adw", "1")
+    from gi.repository import Adw, GLib, Gtk  # noqa: E402
+    GLib.set_prgname("wootc-go-back-windows")
+
+    class Win(Adw.ApplicationWindow):
+        def __init__(self, app):
+            super().__init__(application=app, title=_("Go Back to Windows"),
+                             default_width=520, width_request=360, height_request=294)
+            view = Adw.ToolbarView()
+            view.add_top_bar(Adw.HeaderBar())
+            self.text = Gtk.Label(wrap=True, xalign=0, selectable=True)
+            self.button = Gtk.Button(label=_("Restart and Go Back"), halign=Gtk.Align.CENTER,
+                                     css_classes=["suggested-action", "pill"])
+            self.button.connect("clicked", lambda _button: self.start())
+            body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
+                           margin_top=18, margin_bottom=18, margin_start=18, margin_end=18)
+            body.append(self.text)
+            body.append(self.button)
+            view.set_content(Gtk.ScrolledWindow(child=body, vexpand=True,
+                                                propagate_natural_height=True))
+            self.set_content(view)
+            if removed():
+                self.show_end(explain("removed"))
+            else:
+                self.text.set_label("\n\n".join((
+                    _("This computer restarts and starts Windows. Save your work first. You will "
+                      "be asked for your password."),
+                    _("Your files and apps in this system stay here. You can come back."),
+                    _("To come back: restart from Windows. If this system does not start, open "
+                      "wootc in Windows. Choose “Continue” if it shows. If not, choose “Read "
+                      "installation details”, allow the administrator prompt, then choose the "
+                      "button that starts with “Restart into”. Do not choose “Reinstall”."))))
+
+        def show_end(self, message):
+            self.text.set_label(message)
+            self.button.set_visible(False)
+
+        def start(self):
+            self.button.set_sensitive(False)
+
+            def work():
+                state, message = ask_root()
+                GLib.idle_add(self.finish, state, message)
+            threading.Thread(target=work, daemon=True).start()
+
+        def finish(self, state, message):
+            if state == "permission":
+                self.text.set_label(message)
+                self.button.set_sensitive(True)
+            else:
+                self.show_end(message)
+
+    app = Adw.Application(application_id="org.tunaos.wootc.gobackwindows")
+    app.connect("activate", lambda a: (a.props.active_window or Win(a)).present())
+    return app
+
+
+def main(argv):
+    if "--go" in argv:
+        state = go()
+        drive = "none" if state == "removed" else windows_drive()
+        json.dump({"state": state, "drive": drive, "message": explain(state, drive)},
+                  sys.stdout, ensure_ascii=False)
+        print()
+        return 0 if state == "restarting" else 1
+    return build_gui().run(argv[:1])
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
