@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/ed25519"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"regexp"
@@ -24,6 +26,7 @@ const (
 	policyAllowedImages     = "AllowedImages"
 	policyDefaultImage      = "DefaultImage"
 	policyDiskSizeGB        = "DiskSizeGB"
+	policyBootstrapKey      = "BootstrapPublicKey"
 	policyManagedInstall    = "ManagedInstall"
 	policyManagedEnabled    = "Enabled"
 	policyManagedImage      = "Image"
@@ -85,8 +88,11 @@ type ManagedPolicy struct {
 	// not offered.
 	DefaultImage string `json:"defaultImage"`
 	// DiskSizeGB fixes the root-disk size. 0 means not fixed.
-	DiskSizeGB     int                  `json:"diskSizeGB"`
-	ManagedInstall ManagedInstallPolicy `json:"managedInstall"`
+	DiskSizeGB int `json:"diskSizeGB"`
+	// BootstrapPublicKey is the Ed25519 key, as 64 lowercase hex characters,
+	// that must have signed a bootstrap config. Empty means no usable key.
+	BootstrapPublicKey string               `json:"bootstrapPublicKey"`
+	ManagedInstall     ManagedInstallPolicy `json:"managedInstall"`
 	// Invalid names the values the engine ignored because of a wrong type
 	// or range, for example "DiskSizeGB" or `ManagedInstall\RebootPolicy`.
 	Invalid []string `json:"invalid"`
@@ -215,6 +221,17 @@ func parseManagedPolicy(key string, raw rawPolicyKey, present bool) ManagedPolic
 			p.DiskSizeGB = int(v.DWord)
 		} else {
 			p.Invalid = append(p.Invalid, policyDiskSizeGB)
+		}
+	}
+	if v, ok := raw.value(policyBootstrapKey); ok {
+		key := ""
+		if v.Kind == policyValueString && len(v.Strings) == 1 {
+			key = strings.ToLower(strings.TrimSpace(v.Strings[0]))
+		}
+		if decoded, err := hex.DecodeString(key); err == nil && len(decoded) == ed25519.PublicKeySize {
+			p.BootstrapPublicKey = key
+		} else {
+			p.Invalid = append(p.Invalid, policyBootstrapKey)
 		}
 	}
 	if allowed, ok := raw.subkey(policyAllowedImages); ok {

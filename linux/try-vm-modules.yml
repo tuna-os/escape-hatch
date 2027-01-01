@@ -1,0 +1,111 @@
+# QEMU and virtiofsd for the "Try first" VM (docs/adr/0004-linux-try-vm.md).
+# One module that holds the three builds, so a manifest lists it with one line:
+#   modules:
+#     - try-vm-modules.yml
+# Only org.tunaos.MediaWriter.TryVMTest.yml includes it today, so the product
+# bundle does not grow. x86_64 only: the aarch64 machine ("virt") is unproven.
+#
+# Every source is pinned by a sha256 or a commit:
+#   qemu-11.1.4.tar.xz   the sha256 of the file; its .sig verified against the
+#                        release signing key CEAC C9E1 5534 EBAB B82D 3FA0 3353 C9CE F108 B584
+#   libcap-ng-0.8.5      the sha256 of the file from people.redhat.com
+#   virtiofsd v1.15.0    the commit that the tag peels to; Cargo.lock is
+#                        in the tree and cargo runs with --locked
+name: tunaos-try-vm
+buildsystem: simple
+build-commands:
+  - 'true'
+modules:
+  # virtiofsd links it through the capng crate. The GNOME runtime does not ship it.
+  - name: libcap-ng
+    buildsystem: autotools
+    config-opts:
+      - --without-python3
+      - --disable-static
+    cleanup:
+      - /bin
+      - /include
+      - /share/man
+      - /lib/pkgconfig
+      - '*.la'
+    sources:
+      - type: archive
+        url: https://people.redhat.com/sgrubb/libcap-ng/libcap-ng-0.8.5.tar.gz
+        sha256: 3ba5294d1cbdfa98afaacfbc00b6af9ed2b83e8a21817185dfd844cc8c7ac6ff
+
+  # Only what try_vm.launch_plan starts: the q35 machine with KVM, a memfd
+  # memory backend, a raw virtio-blk disk, virtio-vga, virtio input, the GTK
+  # window, vhost-user-fs folders and a firmware file. No network device, so no
+  # slirp. qemu-img is for the test guest's disk. The blobs in share/qemu
+  # (option ROMs, SeaBIOS, edk2) come from the tarball.
+  - name: qemu
+    buildsystem: simple
+    build-options:
+      no-debuginfo: true
+      strip: true
+      # configure installs the Python wheel "wheel" into its build venv from PyPI.
+      build-args:
+        - --share=network
+    only-arches: [x86_64]
+    build-commands:
+      - |
+        ./configure --prefix=/app --target-list=x86_64-softmmu \
+          --without-default-features --enable-system --enable-tools --enable-kvm \
+          --enable-gtk --enable-pixman --enable-vhost-user --enable-zstd \
+          --disable-docs --disable-guest-agent --disable-werror
+      - make -j"$FLATPAK_BUILDER_N_JOBS"
+      - make install
+    cleanup:
+      - /share/applications
+      - /share/icons
+      - /share/man
+      - /include
+    sources:
+      - type: archive
+        url: https://download.qemu.org/qemu-11.1.4.tar.xz
+        sha256: 2ec793f6eb71425797906837e05f7539df2ba580810d5bcfcbb06f2dc9b07458
+
+  # /app/libexec/virtiofsd, the path of Fedora's package. The same pinned Rust
+  # as the bootc-rebase module of org.tunaos.MediaWriter.yml. Crate downloads
+  # need the network at build time.
+  - name: virtiofsd
+    buildsystem: simple
+    only-arches: [x86_64]
+    build-options:
+      no-debuginfo: true
+      strip: true
+      build-args:
+        - --share=network
+      env:
+        CARGO_HOME: /run/build/virtiofsd/.cargo
+        # rust-lld ignores LIBRARY_PATH, so libcap-ng in /app/lib needs a search path.
+        RUSTFLAGS: -L native=/app/lib
+    build-commands:
+      - for component in rustc cargo rust-std-gnu; do (cd "$component" && ./install.sh --prefix=/run/build/virtiofsd/rust --disable-ldconfig) || exit 1; done
+      - |
+        export PATH="/run/build/virtiofsd/rust/bin:$PATH"
+        cargo build --release --locked
+        install -Dm755 target/release/virtiofsd /app/libexec/virtiofsd
+    sources:
+      - type: git
+        url: https://gitlab.com/virtio-fs/virtiofsd.git
+        tag: v1.15.0
+        commit: 697f63cebc85d7fa06995599116e0e15b4591d7c
+      - type: archive
+        url: https://static.rust-lang.org/dist/2026-11-27/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz
+        mirror-urls:
+          - https://mirrors.ustc.edu.cn/rust-static/dist/2026-11-27/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz
+        sha256: e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e
+        dest: rustc
+      - type: archive
+        url: https://static.rust-lang.org/dist/2026-11-27/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz
+        mirror-urls:
+          - https://mirrors.ustc.edu.cn/rust-static/dist/2026-11-27/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz
+        sha256: f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638
+        dest: cargo
+      - type: archive
+        url: https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz
+        mirror-urls:
+          - https://mirrors.ustc.edu.cn/rust-static/dist/2026-11-27/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz
+        sha256: 27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1
+        dest: rust-std-gnu
