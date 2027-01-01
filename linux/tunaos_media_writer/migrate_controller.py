@@ -9,7 +9,8 @@ results into MigrateFlow. The window only calls the public methods here.
   The NVIDIA graphics cards come from /sys, without a command.
 - check: `bootc-rebase scan --json IMAGE` (a package host: `rebase
   --target-image IMAGE --dry-run`, its readiness report) and `bootc-rebase
-  rebase --target-image IMAGE --plan`, unprivileged, side by side.
+  rebase --target-image IMAGE --plan`, unprivileged, side by side. A bootc
+  host also runs `bootc-rebase preflight --json`; the review waits for it.
 - migrate: `pkexec bootc-rebase rebase --target-image IMAGE`, output
   streamed line by line, with the flags that the review settled
   (MigrateFlow.move_flags).
@@ -57,6 +58,7 @@ from .migrate import (
     load_offers,
     nvidia_gpus,
     package_source,
+    parse_host_report,
     parse_package_readiness,
     parse_scan,
     parse_way_back,
@@ -316,6 +318,13 @@ class MigrateController:
             else:
                 self.flow.planned(PlanResult(text, True, route=plan_route(text)))
 
+        def preflighted(code: int, out: list[str], err: list[str]) -> None:
+            if not current():
+                return
+            report = parse_host_report("\n".join(out)) if code == 0 else None
+            error = "" if report else f"preflight (exit {code}): {last_line(err) or last_line(out)}"
+            self.flow.preflighted(report, error)
+
         def progressed(percent: int) -> None:
             if current():
                 self.flow.scan_progressed(percent)
@@ -323,18 +332,21 @@ class MigrateController:
         self._checks = []
         check = ((*self._target(offer), "--dry-run", *self.flow.move_flags) if package
                  else ("scan", "--json", self.flow.effective_image_ref(offer)))
-        for args, done in (
-            (check, scanned),
-            ((*self._target(offer), "--plan"), planned),
-        ):
+        commands = [(check, scanned), ((*self._target(offer), "--plan"), planned)]
+        if not package:
+            self.flow.preflight_started()
+            commands.append((("preflight", "--json"), preflighted))
+        for args, done in commands:
             proc = self._run(self.host.argv(self._rebase(*args)), done, progressed)
             if proc is None:
                 if not current():
                     return
                 if done is scanned:
                     self.flow.scanned(ScanResult(None, error=strings.ERROR_HELPER_MISSING))
-                else:
+                elif done is planned:
                     self.flow.planned(PlanResult("", False, strings.ERROR_HELPER_MISSING))
+                else:
+                    self.flow.preflighted(None, strings.ERROR_HELPER_MISSING)
             else:
                 self._checks.append(proc)
 
