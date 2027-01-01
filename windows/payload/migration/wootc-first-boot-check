@@ -54,8 +54,14 @@ def recovery_steps(users_visible, windows_removed=False):
                  "open wootc in Windows. Choose “Continue” if it shows. If not, choose “Read "
                  "installation details”, allow the administrator prompt, then choose the button "
                  "that starts with “Restart into”. Do not choose “Reinstall”.")
-    to_windows = _("Save your work and restart. If a menu shows, choose “Windows”. If no menu "
-                   "shows, Windows starts by itself.")
+    # A plain restart can start Linux again, so it is not the way to Windows.
+    # "Go Back to Windows" is the Name= of wootc-go-back-windows.desktop.
+    to_windows = (
+        _("Save your work. Open “Go Back to Windows” from your apps, confirm and give your "
+          "password. The computer restarts into Windows."),
+        _("If that does not work, or the entry is not there, restart, press your computer's boot "
+          "menu key while it starts (often F12, F11, F9 or Esc) and choose “Windows Boot "
+          "Manager”."))
     if users_visible:
         find_files = _("Open the file manager and choose “Windows drive” at the side. Look in the "
                        "folder “Users”, then in the folder with your Windows name.")
@@ -115,14 +121,14 @@ def recovery_steps(users_visible, windows_removed=False):
             _("Windows is not on the startup list"),
             _("Do not remove or erase any drive."),
             way_back,
-            to_windows,
+            _("Save your work and restart. If a menu shows, choose “Windows”."),
             _("If Windows does not start, press your computer's boot menu key while it starts "
               "(often F12, F11, F9 or Esc) and look for “Windows Boot Manager”."),
             _("If Windows is in neither place, ask for help before you change anything.")),
         "windows-entry-unknown": entry(
             _("Test that Windows still starts"),
             way_back,
-            to_windows),
+            *to_windows),
         "updates-failed": entry(
             _("The last update did not finish"),
             _("Connect to the internet and leave the computer on for a while."),
@@ -143,7 +149,7 @@ def recovery_steps(users_visible, windows_removed=False):
               "screen. Your Windows files are not affected: you can go back to Windows.")),
         "go-back": entry(
             _("Go back to Windows"),
-            to_windows),
+            *to_windows),
         "linux-does-not-start": entry(
             _("If Linux does not start"),
             _("Hold the power button until the computer is off, then turn it on."),
