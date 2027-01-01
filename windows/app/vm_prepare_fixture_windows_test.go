@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -114,6 +115,8 @@ func TestVMPrepareRealHelperWHPX(t *testing.T) {
 		"marker_first_boot": "not run", "marker_second_boot": "not run",
 		// Whether QEMU opens a window with the display of the app.
 		"window_outcome": "not run",
+		// The read-only native boot export of the disk. Not a direct start.
+		"export_outcome": "not run",
 		// The runner's processor: hosted runners do not all have the same one.
 		"host_cpu": os.Getenv("PROCESSOR_IDENTIFIER"),
 		// The processor that the accelerator gave the helper's guest.
@@ -172,9 +175,63 @@ func TestVMPrepareRealHelperWHPX(t *testing.T) {
 	if again.outcome == "harness error" {
 		t.Fatal(again.detail)
 	}
+	// Before the window boot: the export needs the clean stop of the second
+	// boot, and a window boot that is not shut down would take that away.
+	receipt["export_outcome"], receipt["export_detail"] = reportNativeExport(t)
+	t.Logf("native boot export: %s", writeReceipt())
 	reportDesktopWindow(t, cap, state, logs+"-window", receipt)
 	t.Logf("boot with the app's display: %s", writeReceipt())
 	reportBootLogs(t, logs+"-window", hash)
+}
+
+// reportNativeExport runs the app's native boot export on the stopped disk.
+// Every result is recorded and none fails the test.
+func reportNativeExport(t *testing.T) (outcome, detail string) {
+	t.Helper()
+	state, err := readVMState(vmStatePath(wootcDir()))
+	if err != nil {
+		return "not run", err.Error()
+	}
+	if state.Phase != vmStopped {
+		return "not run", fmt.Sprintf("the disk is %s, not %s: %s", state.Phase, vmStopped, state.Error)
+	}
+	// A plain go test has no embedded key.
+	oldKey := artifactPublicKey
+	t.Cleanup(func() { artifactPublicKey = oldKey })
+	artifactPublicKey = os.Getenv("WOOTC_TEST_ARTIFACT_PUBLIC_KEY")
+	if err := trustFixtureState(wootcDir()); err != nil {
+		return "not run", "make the fixture state folder trusted: " + err.Error()
+	}
+	if err := NewApp().prepareVMNativeExport(); err != nil {
+		return "failed", err.Error()
+	}
+	return "passed", ""
+}
+
+// trustFixtureState gives the fixture's state tree the owner and access rules
+// that the app creates it with. The runtime install of the job made it with
+// inherited rights, which the app refuses and never repairs.
+func trustFixtureState(root string) error {
+	sd, err := windows.SecurityDescriptorFromString(stateDirectorySDDL)
+	if err != nil {
+		return err
+	}
+	owner, _, err := sd.Owner()
+	if err != nil {
+		return err
+	}
+	acl, _, err := sd.DACL()
+	if err != nil {
+		return err
+	}
+	return filepath.WalkDir(root, func(path string, _ fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
+			windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
+			owner, nil, acl, nil)
+	})
 }
 
 // reportDesktopWindow boots the same disk once more with the display of the

@@ -155,29 +155,46 @@ mount() { echo MOUNTED; exit 92; }
             self.assertIn(reason, result.stdout)
             self.assertNotIn('MOUNTED', result.stdout)
 
-    def test_native_export_rejects_kernel_module_mismatch_before_overlay(self):
+    def native_export_closure(self, modules):
+        """Run the export's kernel check with these module trees, up to the first mount."""
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)
             deployment = root / 'deployment'
-            modules = deployment / 'usr/lib/modules/6.1'
-            modules.mkdir(parents=True)
-            (modules / 'vmlinuz').write_bytes(b'another kernel')
+            for version, content in modules.items():
+                tree = deployment / 'usr/lib/modules' / version
+                tree.mkdir(parents=True)
+                (tree / 'vmlinuz').write_bytes(content)
+            deployment.mkdir(exist_ok=True)
             (root / 'kernel').write_bytes(b'boot entry kernel')
-            (root / 'entry.conf').write_text('version 6.1\n')
+            # ostree writes a sort number here, not the kernel version.
+            (root / 'entry.conf').write_text('version 1\n')
             source = '. "' + str(ROOT / 'payload/builder/wootc-export.sh') + '"\n'
             script = source + f'''
 deployment="{deployment}"
 entry="{root / 'entry.conf'}"
 boot_root="{root}"
+export_root="{root / 'export'}"
 kernel=/kernel
-mount() {{ echo MOUNTED; exit 92; }}
+mount() {{ echo "MOUNTED kver=$kver"; exit 92; }}
 prepare_native_initramfs
 '''
-            result = self.run_helper(script)
-            self.assertEqual(result.returncode, 91, result.stderr)
-            self.assertIn('kernel and module tree differ', result.stdout)
+            return self.run_helper(script)
+
+    def test_native_export_takes_kernel_version_from_the_matching_module_tree(self):
+        result = self.native_export_closure({'6.0': b'another kernel', '6.1': b'boot entry kernel'})
+        self.assertEqual(result.returncode, 92, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.strip(), 'MOUNTED kver=6.1')
+
+    def test_native_export_rejects_kernel_without_one_module_tree_before_overlay(self):
+        for modules, reason in [
+                ({}, 'no matching module tree'),
+                ({'1': b'another kernel'}, 'no matching module tree'),
+                ({'6.0': b'boot entry kernel', '6.1': b'boot entry kernel'}, 'more than one module tree'),
+                ({'6 1': b'boot entry kernel'}, 'unsupported installed kernel version')]:
+            result = self.native_export_closure(modules)
+            self.assertEqual(result.returncode, 91, (modules, result.stderr))
+            self.assertIn(reason, result.stdout)
             self.assertNotIn('MOUNTED', result.stdout)
-            self.assertEqual((root / 'kernel').read_bytes(), b'boot entry kernel')
 
     def test_no_deployment_cannot_be_verified(self):
         with tempfile.TemporaryDirectory() as temporary:

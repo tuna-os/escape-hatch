@@ -69,7 +69,7 @@ real BitLocker/TPM, signed setup, firmware mutation or VM promotion of the same 
 |---|:--:|---|
 | Windows-hosted VM readiness | 🟡 | Experimental helper preflight passed under nested WHPX: both disks, DHCP, scratch mounts, and matching serial/IPC marker. That preflight installed no target; the next row has the fixture desktop. The app's own path to a desktop is unproven |
 | Persistent target preparation and first desktop | 🟡 | Fixture only, on a hosted Windows runner: run `53007585997` prepared the disk and showed its desktop in a QEMU window. The app's own launch path and the "Try first" screen are unproven |
-| Guest work survives VM restart and native promotion | 🟡 | Run `53007585997`: a marker file of the first boot is there in a second VM boot. A direct start of that disk is not run ([plan](experiments/vm-direct-start-plan.md)). Migration acceptance remains open |
+| Guest work survives VM restart and native promotion | 🟡 | Run `53007585997`: a marker file of the first boot is there in a second VM boot. The job now also tries the native boot export of the disk, report only; on a real prepared disk it is not run until a receipt shows it. A direct start of that disk is not run ([plan](experiments/vm-direct-start-plan.md)). Migration acceptance remains open |
 
 On the review page of a first installation, the opt-in panel
 (`WOOTC_EXPERIMENTAL_VM=1`) has the heading "Try first". There, a PC that
@@ -610,7 +610,15 @@ refuses it for real users. The design is in
   with its own kernel. It is now the default, with a fallback to the deployer
   kernel after a failed try. Run 51737720245 passed with the default (see below;
   pictures not looked at). The fallback is unproven (VM run not run). After
-  "Replace Windows" the native entry is the default, with the installer's kernel. A weekly VM test
+  "Replace Windows" the native entry is the default, with the installer's kernel.
+  The native system also has an own-kernel entry, off by default and for testers
+  only. A tester turns it on with the file `EFI\wootc\native-own-kernel` on the
+  ESP ([steps](systemd-boot.md#the-own-kernel-entry-experimental)). With Secure
+  Boot off, the next native sync then adds an entry that can be selected and is
+  not the default. It has no fallback and gets no pending `/var` move. It has
+  unit tests only, and no VM run has booted it. A VM run is necessary before it
+  can be on by default. The own-kernel E2E knob does not work with
+  `--replace-windows`. A weekly VM test
   run exists (`windows-e2e-own-kernel.yml`), and it can also be dispatched. Its
   runs up to 51674103839 tested a
   selected entry that was not the default. Its run 51558714042 proved the
@@ -654,7 +662,7 @@ refuses it for real users. The design is in
   `set default=0` and Windows returned. The serial log of this run does not have
   the two GRUB lines that the test adds. The VM has no NVIDIA GPU, so the pass
   says nothing about the NVIDIA driver. Still open: Secure Boot on (not run), the
-  native entries (not run) and the check on an NVIDIA PC (not run).
+  native own-kernel entry (not run) and the check on an NVIDIA PC (not run).
 - The fallback is unproven (unit tests only, no VM run). The entry records
   `wootc_own_try=<kernel copy>` in `EFI\wootc\grubenv` before it loads the
   kernel. The boot-time sync on a boot of that kernel clears it; the sync at
