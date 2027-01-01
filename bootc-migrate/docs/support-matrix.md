@@ -40,6 +40,9 @@ Reference runs used below. The first two ran `e2e-tests.yml` in
   cited only to show where the Workstation and Aurora cells changed.
 - `main` 52846261707 (2026-12-30): a single-cell dispatch of the Fedora
   Workstation package cell.
+- `main` 53190971696 (2027-01-01): a single-cell dispatch of the Debian
+  package cell, `package/debian-cloud` to `quay.io/fedora/fedora-bootc:43`
+  (ext4, package-install), green.
 
 Non-gating cells disagree between runs (image-swap, opensuse, one tunaOS
 cell each flipped). A status changes only on a new `main` run. When you
@@ -60,7 +63,7 @@ Source of truth for the table shape:
 | composefs → composefs | ImageSwap | **RED** for `dakota -> utah`; **UNPROVEN** for `dakota -> ohio` | `dakota -> utah` red on main 33891928677, green on PR 36215098705. The matrix has no `dakota -> ohio` cell; green on branch `fix/firstboot-order-cycle` (signal only) with the first-boot ordering fix (#552): 51031090479, 51039441319 |
 | ostree → ostree | OstreeDeploy | **PROVEN** | `bluefin ostree re-base` green on main 33891928677 (gating) |
 | composefs → ostree | OstreeInstall | **RED** for `dakota -> fedora-bootc`; **UNPROVEN** for `dakota -> bluefin` | `dakota -> fedora-bootc` red on main 33891928677 and on PR 36215098705, untriaged. The matrix has no `dakota -> bluefin` cell; with commit green on branch `test/linux-migration-combined` (signal only): 50983380292 |
-| package → ostree | PackageInstall | **PROVEN** (non-gating) for Fedora Cloud and Ubuntu Cloud to `fedora-bootc:43`, and for Fedora Workstation to Bluefin; **PROVEN** from the Linux app for Fedora Cloud to Bonito with `undo` or `commit` | both `fedora-bootc:43` cells green on main 51069946214 (2026-12-22), 52440730114 and 52616253091 (2026-12-29), and in all 11 `main` runs that ran them from 2026-12-19 to 2026-12-29. The Workstation cell is green on main 52846261707 (2026-12-30), a single-cell dispatch, with mislabels under `/var/home/linuxbrew` allowed (#972); it was red on main 51034481926 (2026-12-22) and 52616253091 (2026-12-29), before that allowance. Fedora Cloud to Bonito, moved from the app, is green on main: then `undo` 52837887212, or `commit` 52837909269 (2026-12-30) |
+| package → ostree | PackageInstall | **PROVEN** (non-gating) for Fedora Cloud, Ubuntu Cloud and Debian Cloud to `fedora-bootc:43`, and for Fedora Workstation to Bluefin; **PROVEN** from the Linux app for Fedora Cloud to Bonito with `undo` or `commit` | the Fedora Cloud and Ubuntu Cloud `fedora-bootc:43` cells green on main 51069946214 (2026-12-22), 52440730114 and 52616253091 (2026-12-29), and in all 11 `main` runs that ran them from 2026-12-19 to 2026-12-29. The Workstation cell is green on main 52846261707 (2026-12-30), a single-cell dispatch, with mislabels under `/var/home/linuxbrew` allowed (#972); it was red on main 51034481926 (2026-12-22) and 52616253091 (2026-12-29), before that allowance. The Debian Cloud cell is green on main 53190971696 (2027-01-01), a single-cell dispatch. Fedora Cloud to Bonito, moved from the app, is green on main: then `undo` 52837887212, or `commit` 52837909269 (2026-12-30) |
 
 What RED means for the red pairs: nobody triaged the failure, so
 this file makes no claim about *why*. The image-swap red does not prove
@@ -93,11 +96,12 @@ A green UEFI/ext4 row does not promote btrfs, XFS, or BIOS.
 | Fedora Cloud | rpm | btrfs subvolume | UEFI | plain | **PROVEN** (non-gating) | Fedora Cloud → `fedora-bootc:43` cell green on main 52440730114 and 52616253091 (2026-12-29) |
 | Fedora Server | rpm | XFS | UEFI | plain | **UNPROVEN** | Fedora Server → fedora-bootc cell green on `main` |
 | Ubuntu | dpkg | ext4 | UEFI | plain | **PROVEN** (non-gating) | Ubuntu Cloud → `fedora-bootc:43` cross-family cell green on main 52440730114 and 52616253091 (2026-12-29) |
-| Debian | dpkg | ext4 | UEFI | plain | **UNPROVEN** | Debian cross-family cell green on `main` |
+| Debian | dpkg | ext4 | UEFI | plain | **PROVEN** (non-gating) | Debian Cloud → `fedora-bootc:43` cell green on main 53190971696 (2027-01-01), a single-cell dispatch |
 | Arch Linux | pacman | ext4 | UEFI | plain | **UNPROVEN** | Arch cross-family cell green on `main` |
 | postmarketOS / Alpine | apk | ext4 | UEFI | LUKS root with unencrypted ESP at /boot | **UNPROVEN** | arm64 VM cell with pmOS layout green on `main` (#461) |
 | Fedora, Ubuntu, Debian or Arch | matching database above | btrfs, XFS or ext4 | BIOS/CSM | plain | **UNPROVEN; preflight refuses** | per-distribution BIOS cell plus implementation that passes preflight |
-| Fedora, Ubuntu, Debian or Arch | matching database above | btrfs, XFS or ext4 | UEFI | LUKS and/or LVM | **UNPROVEN; preflight refuses** | per-layout cell plus implementation that passes preflight |
+| Fedora, Ubuntu, Debian or Arch | matching database above | btrfs, XFS or ext4 | UEFI | LUKS root with a plaintext `/boot` | **UNPROVEN; preflight accepts** | per-layout cell; preflight reports a warning, not a refusal |
+| Fedora, Ubuntu, Debian or Arch | matching database above | btrfs, XFS or ext4 | UEFI | LVM, LVM on LUKS, or LUKS with an encrypted or unreadable `/boot` | **UNPROVEN; preflight refuses** | per-layout cell plus implementation that passes preflight |
 
 A **PROVEN** row here covers the move, the boot of the target, and a one-shot
 boot of `Previous system` in a VM. It does not cover `bootc-rebase undo` or
@@ -105,7 +109,8 @@ boot of `Previous system` in a VM. It does not cover `bootc-rebase undo` or
 ran them from the Linux app, on Fedora Cloud to Bonito. Fedora Cloud on ext4 has no cell and stays
 **UNPROVEN**.
 
-Package-host readiness now allows only UEFI, btrfs/XFS/ext4, and no LUKS/LVM.
+Package-host readiness allows only UEFI and btrfs/XFS/ext4. It refuses LVM roots, and
+it accepts a LUKS root only when `/boot` is readable and not on LUKS or LVM.
 That gate does not claim support.
 PackageInstall alone cannot make a row PROVEN.
 The software report (#377), rollback entry (#374), guided commit (#378), and
