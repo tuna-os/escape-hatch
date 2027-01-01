@@ -24,8 +24,8 @@ primary button can look paler here than on your Mac.
 - An Apple Silicon Mac (M1 or M2). M3 and later are not supported by Asahi yet.
 - macOS 13 or later, and an administrator account.
 - Free space to give Linux. The installer will show you the split.
-- A backup. This repartitions the disk your Mac is running from. It is
-  designed not to touch macOS, and you should still have a backup.
+- A backup is highly recommended, but not required. This repartitions the disk
+  your Mac is running from. It is designed not to touch macOS.
 
 ---
 
@@ -101,6 +101,26 @@ decisions rather than missing work:
   unencrypted and world-readable, so a password stored there would be readable
   by anyone with the machine. See
   [issue #21](https://github.com/tuna-os/bootc-installer-asahi/issues/21).
+
+## Before the move starts
+
+A build with an installer backend shows one more page before the backend
+starts. The released app has no backend, so you cannot reach this page in it.
+
+The page says what you can lose and gives a short backup checklist. Then select
+one of two choices. Neither is selected for you:
+
+- **I have a copy.** Type where the copy is, and turn on **I opened a file from
+  the copy**.
+- **Continue without a backup.** The page shows what this means. You type
+  nothing.
+
+A backup is highly recommended, but not required. The button that starts the
+move stays disabled until your answer is complete. If you go back and return,
+the page asks again.
+
+Pictures of this page are in the `gui-screenshots` artifact of CI
+(`03b-backup` and `03c-backup-copy`). This page has no copy of them yet.
 
 ## 4. Decide the split
 

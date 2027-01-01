@@ -32,12 +32,7 @@ struct InstallProgressView: View {
         } else if flow.step == .diskSlider {
             // The backend has not run yet: a spinner here would say that the
             // move already runs.
-            StatusPage(windowTitle: Strings.movePageTitle, symbol: "laptopcomputer",
-                       title: Text(Strings.moveConfirmTitle), message: Text(Strings.moveConfirmBody(name: name)),
-                       back: { flow.backToOptions() }) {
-                Button(Strings.moveStart(name: name)) { flow.startBundledBackend() }
-                    .primaryAction()
-            }
+            BackupConfirmView()
         } else {
             WizardPage(windowTitle: Strings.movePageTitle, title: Text(Strings.moveRunning(name: name))) {
                 VStack(spacing: Metrics.itemSpacing) {
