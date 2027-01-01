@@ -28,7 +28,8 @@ UPDATERS = ("uupd", "bootc-fetch-apply-updates", "rpm-ostreed-automatic")
 # and only the person can tell that their password works.
 ALWAYS = ("login", "go-back", "linux-does-not-start")
 # Stages of "Remove Windows" (payload/graduate/removewin.go). From "converted"
-# on, the Windows folders are copied into Linux and nothing connects them.
+# on, the folders that were connected are copied into Linux and nothing
+# connects them.
 # From "windows-deleted" on, there is no Windows to start.
 COPIED_STAGES = ("converted", "detach-armed", "detached", "windows-deleted", "var-armed",
                  "var-moved", "root-grown", "done")
@@ -115,8 +116,8 @@ def recovery_steps(users_visible, windows_removed=False):
             _("Do not remove or erase any drive."),
             way_back,
             to_windows,
-            _("If Windows does not start, press your computer's boot menu key while it starts (often F12, F11, "
-              "F9 or Esc) and look for “Windows Boot Manager”."),
+            _("If Windows does not start, press your computer's boot menu key while it starts "
+              "(often F12, F11, F9 or Esc) and look for “Windows Boot Manager”."),
             _("If Windows is in neither place, ask for help before you change anything.")),
         "windows-entry-unknown": entry(
             _("Test that Windows still starts"),
@@ -170,8 +171,9 @@ def recovery_steps(users_visible, windows_removed=False):
     steps["files-unknown"] = entry(
         _("Look at your files yourself"),
         _("Open the file manager, then open Documents and Pictures. Open a file that you know."),
-        _("Your Windows files were copied into these folders. If one is missing, do not delete or "
-          "reinstall anything. Ask for help."))
+        _("Removing Windows copied only the folders that were connected at that time. A folder "
+          "that was turned off or not connected then was not copied."),
+        _("If a file or folder is missing, do not delete or reinstall anything. Ask for help."))
     steps["login"] = entry(
         _("Test your password"),
         _("Save your work, lock the screen, then unlock it with your password."),
@@ -293,40 +295,44 @@ def removal_stage():
 
 
 def files(copied):
-    """copied: "Remove Windows" copied the folders into Linux."""
+    """copied: "Remove Windows" passed its copy step."""
     def result(status, detail, recovery=None):
         return check("files", _("Your Windows files"), status, detail, recovery)
 
     home = os.path.realpath(os.path.expanduser("~"))
-    if copied:
-        if not any(has_files(os.path.join(home, name)) for name in FOLDERS):
-            return result("unknown", _("Your folders are empty."), "files-unknown")
-        return result("ok", _("Your files were copied to Linux. Open a file that you know to be "
-                              "sure."))
-    mounts = mount_points()
+    mounts = set() if copied else mount_points()
     if mounts is None:
         return result("unknown", _("Your folders could not be checked."), "files-unknown")
-    # wootc-convert-dir leaves this marker for a folder that now lives on Linux.
-    connected = [name for name in FOLDERS
-                 if os.path.join(home, name) in mounts
-                 or os.path.exists(os.path.join(home, ".config", "wootc", f"converted-{name}"))
-                 or (name == "Documents" and documents_copied(home))]
-    missing = [name for name in FOLDERS if name not in connected]
+    # A folder is here when it is connected, or when there is a record of its
+    # copy: wootc-convert-dir leaves a marker for each folder that it copied.
+    # "Remove Windows" copies only the folders that are connected at that
+    # moment, so after it only a record counts.
+    present = [name for name in FOLDERS
+               if os.path.join(home, name) in mounts
+               or os.path.exists(os.path.join(home, ".config", "wootc", f"converted-{name}"))
+               or (name == "Documents" and documents_copied(home))]
+    missing = [name for name in FOLDERS if name not in present]
     if missing:
         category_off = turned_off("files")
         missing = [] if category_off else [n for n in missing if not turned_off("files", n)]
-        if category_off or not (connected or missing):
+        if not (present or missing):
             return result("ok", _("You turned off your Windows files in “Bring Over From "
                                   "Windows”, so no folder is expected."))
-    if missing and not connected:
+    if missing and copied:
+        # An empty Windows folder leaves no record either, so this is no problem yet.
+        return result("unknown", _("No record of a copy: {folders}").format(
+            folders=", ".join(missing)), "files-unknown")
+    if missing and not present:
         return result("problem", _("None of your Windows folders is connected."), "files-missing")
     if missing:
         return result("unknown", _("Not connected: {folders}").format(folders=", ".join(missing)),
                       "files-partial")
-    if not any(has_files(os.path.join(home, name)) for name in connected):
-        return result("unknown", _("Your folders are connected, but they are empty."),
-                      "files-unknown")
-    return result("ok", _("Your folders are connected. Open a file that you know to be sure."))
+    if not any(has_files(os.path.join(home, name)) for name in present):
+        return result("unknown", _("Your folders are empty."), "files-unknown")
+    if copied:
+        return result("ok", _("Copied to Linux: {folders}. Open a file that you know to be "
+                              "sure.").format(folders=", ".join(present)))
+    return result("ok", _("Your folders are here. Open a file that you know to be sure."))
 
 
 def windows_entry():

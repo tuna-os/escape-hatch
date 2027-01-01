@@ -314,6 +314,20 @@ no_windows_entry() {
     fake efibootmgr 'printf "BootOrder: 0001\nBoot0001* wootc\tHD(1)/File(\\\\EFI\\\\fedora\\\\shimx64.efi)\n"'
 }
 
+copied() { # copied <folder>...  — the record wootc-convert-dir leaves for a copy
+    local folder
+    mkdir -p "$HOME/.config/wootc"
+    for folder in "$@"; do : > "$HOME/.config/wootc/converted-$folder"; done
+}
+
+all_copied() { copied Documents Pictures Downloads Music Videos Desktop; }
+
+detail() { # detail <check id>
+    python3 -c 'import json,sys
+print(next(c for c in json.loads(sys.argv[1])["checks"] if c["id"] == sys.argv[2])["detail"])' \
+        "$output" "$1"
+}
+
 removal() { # removal <stage of "Remove Windows">
     printf '{"offered": false, "stage": "%s", "bridged": []}' "$1" > "$WOOTC_RW_OFFER"
 }
@@ -321,6 +335,7 @@ removal() { # removal <stage of "Remove Windows">
 @test "after Remove Windows nothing reports Windows as missing or starts it" {
     no_windows_entry
     mounted
+    all_copied
     for stage in windows-deleted "done"; do
         removal $stage
         run_check
@@ -340,6 +355,7 @@ for key, entry in report["recovery"].items():
 @test "after Remove Windows, empty folders are not ok and need no Windows step" {
     mounted
     rm "$HOME/Documents/letter.odt"
+    all_copied
     removal "done"
     run_check
     [ "$(result files)" = "unknown files-unknown" ]
@@ -349,8 +365,69 @@ for key, entry in report["recovery"].items():
 @test "a removal that copied the files still checks the Windows boot entry" {
     no_windows_entry
     mounted
+    all_copied
     removal converted
     run_check
     [ "$(result files)" = "ok -" ]
     [ "$(result windows-entry)" = "problem windows-entry-missing" ]
+}
+
+# The removal copies only the folders that are connected then. A file in the
+# home does not show that anything came from Windows.
+@test "after the removal, Files turned off is not reported as a copy" {
+    mounted
+    all_copied
+    removal "done"
+    run_check
+    local after_copy
+    after_copy="$(detail files)"
+    rm -r "$HOME/.config/wootc"
+    choose '{"on": false}'
+    for stage in converted "done"; do
+        removal $stage
+        run_check
+        [ "$(result files)" = "ok -" ]
+        [ "$(detail files)" != "$after_copy" ]
+    done
+}
+
+@test "after the removal, a folder without a record of a copy is unknown and named" {
+    mounted
+    copied Documents Pictures Downloads Videos Desktop
+    for stage in converted "done"; do
+        removal $stage
+        run_check
+        [ "$(result files)" = "unknown files-unknown" ]
+        [[ "$(detail files)" == *Music* ]]
+        [[ "$(detail files)" != *Pictures* ]]
+    done
+    rm -r "$HOME/.config/wootc"
+    run_check
+    [ "$(result files)" = "unknown files-unknown" ]
+}
+
+@test "after the removal, only the copied folders are claimed and looked into" {
+    choose '{"on": true, "items": {"Music": false}}'
+    mounted
+    copied Documents Pictures Downloads Videos Desktop
+    removal "done"
+    run_check
+    [ "$(result files)" = "ok -" ]
+    [[ "$(detail files)" == *Documents* ]]
+    [[ "$(detail files)" != *Music* ]]
+    rm "$HOME/Documents/letter.odt"
+    mkdir -p "$HOME/Music"
+    : > "$HOME/Music/song.ogg"
+    run_check
+    [ "$(result files)" = "unknown files-unknown" ]
+}
+
+@test "after the removal, a finished Documents copy is a record of a copy" {
+    mounted
+    copied Pictures Downloads Music Videos Desktop
+    mkdir -p "$HOME/.local/state/wootc"
+    printf 'version=2\nstate=complete\n' > "$HOME/.local/state/wootc/bitlocker-documents-import-v2-abc"
+    removal "done"
+    run_check
+    [ "$(result files)" = "ok -" ]
 }
