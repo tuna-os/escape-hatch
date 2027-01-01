@@ -35,7 +35,7 @@ has the newest set from `main`.
 | `tunaos_media_writer/catalog.py` | `catalog` event model, host-arch standard/generic defaults |
 | `tunaos_media_writer/flow.py` | the four-step write flow as a pure state machine |
 | `tunaos_media_writer/kvm.py` | can this computer run the "Try first" VM; no screen uses it yet ([ADR 0004](../docs/adr/0004-linux-try-vm.md)) |
-| `tunaos_media_writer/try_vm.py` | the "Try first" VM's sparse disk, its list of shared folders, and the `virtiofsd` and QEMU command lines; starts no process, and no screen uses it yet |
+| `tunaos_media_writer/try_vm.py` | the "Try first" VM's sparse disk, its list of shared folders, and the `virtiofsd` and QEMU command lines; starts no process, and no screen uses it yet; CI boots its plan (see [Tests](#tests)) |
 | `tunaos_media_writer/listing.py` | the Bootables list: grouping, order, search and filter, as in the macOS app |
 | `tunaos_media_writer/launch.py` | `--target ID` / `tunaos-media-writer://build?target=ID` / `?bootables=OWNER/ID` / `?system=ID` parsing |
 | `tunaos_media_writer/custom_image.py` | the form of a typed image and of the repository that must have signed it |
@@ -468,7 +468,16 @@ cd linux
 python3 -m pytest                      # protocol, catalog, flow, controller (fake helper), migrate (fake host), real GLib loop
 xvfb-run -a dbus-run-session -- python3 tests/ui_smoke.py --out /tmp/shots   # walks all steps of both modes, PNG per step
 sudo python3 tests/loop_e2e.py         # udisks2 loop device: unmount → OpenDevice → write --fd → verify
+python3 tests/try_vm_boot_e2e.py       # needs KVM: boot the "Try first" plan, check its shared folders
 ```
+
+`try_vm_boot_e2e.py` downloads a Fedora Cloud image as a test guest and uses
+temporary `HOME` and data folders. It needs `/dev/kvm`, QEMU, `qemu-img`,
+`virtiofsd`, OVMF and `genisoimage`, and fails when one is missing. The
+`try-vm-boot` CI job runs it with system programs and no window. It does not
+check QEMU or `virtiofsd` inside the Flatpak, portal folders, the GTK window, a
+person's own host or the direct start
+([ADR 0004](../docs/adr/0004-linux-try-vm.md#the-boot-check-in-ci)).
 
 `loop_e2e.py` never touches a real disk: it creates a file-backed loop
 device, mounts a FAT filesystem on it, and runs the controller's write step.

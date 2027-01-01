@@ -185,3 +185,27 @@ jobs:
           name: media-writer-linux-screenshots-${{ matrix.arch }}
           path: screenshots/
           if-no-files-found: warn
+
+  # The "Try first" launch plan (docs/adr/0004) boots a test guest with KVM and
+  # checks its shared folders. Fedora has a virtiofsd with --readonly, and OVMF.
+  # x86_64 only: the arm64 runners have no /dev/kvm.
+  try-vm-boot:
+    name: Try first VM boots (x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    container:
+      image: registry.fedoraproject.org/fedora:44
+      options: --device=/dev/kvm
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install QEMU, virtiofsd and OVMF
+        run: |
+          dnf install -y --setopt=retries=5 python3 qemu-system-x86-core qemu-device-display-virtio-vga \
+            qemu-img virtiofsd edk2-ovmf genisoimage
+          rpm -q qemu-system-x86-core virtiofsd edk2-ovmf
+      - name: Boot the launch plan and check the shared folders
+        run: python3 linux/tests/try_vm_boot_e2e.py
