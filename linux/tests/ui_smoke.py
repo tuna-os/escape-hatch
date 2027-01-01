@@ -610,12 +610,32 @@ def scenario(app: Application, out: str):
     migrate.offer_rows[dakota].emit("activated")
     yield lambda: migrate.flow.step is MigrateStep.REVIEW
     assert not migrate.gpu_row.get_visible()
+    assert migrate.computer_group.get_visible() and not migrate.unread_row.get_visible()
+    assert not migrate.warning_row.get_visible() and not migrate.refusal_row.get_visible()
     shot("7-migrate-review")
     migrate.technical.set_expanded(True)
     yield None
     shot("7-migrate-review-details")
     migrate.nav.pop()
     yield lambda: migrate.flow.step is MigrateStep.CHOOSE
+    # The computer check: warnings and unread values do not block, a refusal
+    # does, and a check that cannot be read only says so.
+    for mode in ("warning", "refused", "failed"):
+        os.environ["FAKE_HOST_PREFLIGHT"] = mode
+        migrate.offer_rows[dakota].emit("activated")
+        yield lambda: migrate.flow.step is MigrateStep.REVIEW
+        assert migrate.review_continue.get_sensitive() is (mode != "refused")
+        assert migrate.warning_row.get_visible() is (mode == "warning")
+        assert migrate.refusal_row.get_visible() is (mode == "refused")
+        assert migrate.unread_row.get_visible() is (mode == "failed")
+        assert migrate.summary_group.get_visible() is (mode != "refused")
+        shot(f"7-migrate-computer-{mode}")
+        migrate.review_stack.get_visible_child().get_vadjustment().set_value(220)
+        yield None
+        shot(f"7-migrate-computer-{mode}-rows")
+        migrate.nav.pop()
+        yield lambda: migrate.flow.step is MigrateStep.CHOOSE
+    del os.environ["FAKE_HOST_PREFLIGHT"]
     yield from to_confirm()
     shot("7-migrate-confirm")
     assert migrate.sheet_button.get_mapped() and migrate.sheet_button.get_sensitive()
@@ -739,6 +759,7 @@ def main() -> int:
                 "7-start", "7-migrate-unavailable", "7-migrate-choose", "7-migrate-choose-end",
                 "7-migrate-nvidia",
                 "7-migrate-incompatible",
+                "7-migrate-computer-warning", "7-migrate-computer-refused", "7-migrate-computer-failed",
                 "7-migrate-review", "7-migrate-review-details", "7-migrate-confirm", "7-migrate-failed",
                 "7-migrate-failed-unchanged",
                 "7-migrate-running", "7-migrate-running-details", "7-migrate-quit-confirm", "7-migrate-done",

@@ -340,6 +340,29 @@ MIGRATE_INCOMPATIBLE_BODY = _("{name} cannot replace the system on this computer
 MIGRATE_UNCHECKED = _("Could Not Check This System")
 MIGRATE_UNCHECKED_BODY = _("Check your internet connection, then go back and try again.")
 MIGRATE_CHECK_FAILED = _("The check stopped unexpectedly.")
+# The computer check (`bootc-rebase preflight`) on the review page.
+MIGRATE_COMPUTER_TITLE = _("This Computer")
+MIGRATE_COMPUTER_DISTRO = _("Distribution")
+MIGRATE_COMPUTER_HOST = _("System type")
+MIGRATE_COMPUTER_HOSTS = {
+    "ostree": _("bootc system (OSTree)"),
+    "composefs": _("bootc system (composefs)"),
+    "package": _("Package-managed system, not bootc"),
+}
+MIGRATE_COMPUTER_ROOT_FS = _("Root filesystem")
+MIGRATE_COMPUTER_LUKS = _("Disk encryption (LUKS)")
+MIGRATE_COMPUTER_LVM = _("Logical volumes (LVM)")
+MIGRATE_COMPUTER_ESP = _("EFI system partition")
+MIGRATE_COMPUTER_ESP_AT = _("Mounted at {path}")
+MIGRATE_YES = _("Yes")
+MIGRATE_NO = _("No")
+MIGRATE_UNKNOWN = _("Unknown")
+MIGRATE_COMPUTER_WARNINGS = _("Warnings")
+MIGRATE_COMPUTER_REFUSALS = _("Why this computer cannot move now")
+MIGRATE_COMPUTER_UNREAD = _("Could not read the computer check")
+MIGRATE_COMPUTER_UNREAD_BODY = _("The move still checks this computer before it changes anything.")
+MIGRATE_REFUSED = _("This Computer Cannot Move Yet")
+MIGRATE_REFUSED_BODY = _("See the reasons under “This Computer”.")
 MIGRATE_PLAN_TITLE = _("What Will Happen")
 MIGRATE_SUMMARY = (
     _("Your files and settings stay"),
