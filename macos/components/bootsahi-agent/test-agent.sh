@@ -760,11 +760,29 @@ mkdir -p "$BB"
 for t in mkfs.ext4 mkfs.btrfs mkfs.xfs mkfs.vfat mount umount fstrim chown; do
 	printf '#!/bin/sh\necho "%s $*" >>"%s"\n' "$t" "$CALLS" >"$BB/$t"
 done
+# STUB_DISK is the directory that stands for the target. A format empties it,
+# but not boot/efi, which stands for the ESP.
+for t in mkfs.ext4 mkfs.btrfs; do
+	cat >>"$BB/$t" <<'EOF'
+[ -d "${STUB_DISK:-}" ] && find "$STUB_DISK" -mindepth 1 ! -path "$STUB_DISK/boot" \
+	! -path "$STUB_DISK/boot/efi" ! -path "$STUB_DISK/boot/efi/*" -delete
+exit 0
+EOF
+done
+for t in sgdisk wipefs; do
+	printf '#!/bin/sh\necho "%s $*" >>"%s"\n' "$t" "$CALLS" >"$BB/$t"
+done
 cp "$STUBS/bin-ok/cosign" "$BB/cosign"
 cat >"$BB/skopeo" <<EOF
 #!/bin/sh
 [ "\$1" = inspect ] && exec cat "\${STUB_INDEX:-$STUBS/index.json}"
 echo "skopeo \$*" >>"$CALLS"
+for a in "\$@"; do case "\$a" in oci:*) oci=\${a#oci:} ;; esac; done
+if [ "\${STUB_CUT:-}" = copy-export ]; then
+	mkdir -p "\$oci" && echo partial >"\$oci/blob"
+	kill -9 \$PPID
+fi
+[ -z "\${STUB_SKOPEO_ERROR:-}" ] || { echo "\$STUB_SKOPEO_ERROR" >&2; exit 1; }
 EOF
 # `podman run` lays down what bootc would: one composefs deployment in the
 # directory bind-mounted at /target.
@@ -772,6 +790,11 @@ cat >"$BB/podman" <<EOF
 #!/bin/sh
 echo "podman \$*" >>"$CALLS"
 if [ "\$1" = pull ]; then
+	if [ "\${STUB_CUT:-}" = download ]; then
+		echo partial >"\$TMPDIR/layer.partial"
+		kill -9 \$PPID
+	fi
+	[ -z "\${STUB_PULL_ERROR:-}" ] || { echo "\$STUB_PULL_ERROR" >&2; exit 125; }
 	[ "\$(grep -c '^podman pull' "$CALLS")" -gt "\${STUB_PULL_FAILURES:-0}" ]
 	exit
 fi
@@ -780,6 +803,17 @@ fi
 for a in "\$@"; do
 	case "\$a" in type=bind,src=*) t=\${a#type=bind,src=}; t=\${t%%,*} ;; esac
 done
+if [ "\${STUB_CUT:-}" = copy ]; then
+	mkdir -p "\$t/state/deploy/partial" "\$t/ostree/deploy/default/deploy"
+	echo partial >"\$t/partial-image"
+	kill -9 \$PPID
+fi
+if [ "\${STUB_CUT:-}" = bootloader ]; then
+	mkdir -p "\$t/boot/efi/EFI/systemd"
+	echo partial >"\$t/boot/efi/EFI/systemd/systemd-bootaa64.efi"
+	kill -9 \$PPID
+fi
+[ -z "\${STUB_RUN_ERROR:-}" ] || { echo "\$STUB_RUN_ERROR" >&2; exit 1; }
 case " \$* " in
 *" --composefs-backend "*) d="\$t/state/deploy/abc123/etc" ;;
 *)
@@ -1084,6 +1118,96 @@ r=$(run_agent "$WORK/bootc.json" "$STUBS/fisherman-dump" BOOTSAHI_PLATFORM=intel
 check_exit "exit code (intel-mac default backend)" 0 "$r"
 check "intel-mac default hands fisherman a recipe" "grub2" "$(jq -r .bootloader "$r/recipe-captured.json" 2>/dev/null)"
 not_called "intel-mac default runs no bootc install" '^(podman|mkfs)'
+
+# ── Interruption matrix, macOS beside (#1134) ─────────────────────────────
+# /dev/null stands for the target, /dev/zero for the ESP. Nothing else may be
+# formatted, retyped or mounted: the macOS partitions stay as they were.
+only_installer_disks() { # description rundir
+	check "$1: no write outside the target and the installer's ESP" "" \
+		"$(grep -E '^(mkfs|sgdisk|wipefs|mount)' "$CALLS" |
+			grep -vE "^mkfs\.(ext4|btrfs) .* /dev/null$|^mount -t [a-z0-9]+ /dev/(null|zero) $2/target(/boot/efi)?$|^mount --bind $2/target/|^mount --bind $2/target/.* $CONTAINERS$" || true)"
+}
+stopped_cleanly() { # description rundir
+	check_exit "$1: exit code" 1 "$2"
+	check "$1: config kept" "yes" "$([ -f "$2/install-config.json" ] && echo yes)"
+	only_installer_disks "$1" "$2"
+}
+NET_ERROR='dial tcp: connect: network is unreachable'
+FULL_ERROR='write: no space left on device'
+PARENT="$WORK/scratch-parent"
+mkdir -p "$PARENT/not-ours"
+
+echo "==> interruption: download, network drop and disk full"
+for err in "$NET_ERROR" "$FULL_ERROR"; do
+	for run in run_bootc run_intel_bootc; do
+		r=$($run "$WORK/bootc.json" STUB_PULL_ERROR="$err" BOOTSAHI_SCRATCH_PARENT="$PARENT")
+		stopped_cleanly "$run pull, $err" "$r"
+		check "$run pull, $err: three tries" "3" "$(grep -c '^podman pull' "$CALLS")"
+		not_called "$run pull, $err: nothing installed" '^podman run'
+		[ "$run" = run_intel_bootc ] || not_called "$run pull, $err: nothing formatted" '^(mkfs|mount)'
+	done
+done
+
+echo "==> interruption: copy and bootloader, network drop and disk full"
+for err in "$NET_ERROR" "$FULL_ERROR"; do
+	r=$(run_bootc "$WORK/bootc.json" STUB_SKOPEO_ERROR="$err" BOOTSAHI_SCRATCH_PARENT="$PARENT")
+	stopped_cleanly "image export, $err" "$r"
+	not_called "image export, $err: nothing formatted" '^(mkfs|mount)'
+	# bootc copies the system and installs the boot loader in one run.
+	for run in run_bootc run_intel_bootc; do
+		r=$($run "$WORK/bootc.json" STUB_RUN_ERROR="$err" BOOTSAHI_SCRATCH_PARENT="$PARENT")
+		stopped_cleanly "$run install, $err" "$r"
+		called "$run install, $err: target unmounted" "umount -R $r/target"
+	done
+done
+
+# A power cut is a kill -9 from inside a step: no trap runs. The second run
+# gets the same disk and the same scratch parent.
+power_cut_retry() { # runner step
+	local first r
+	first=$($1 "$WORK/bootc.json" STUB_CUT="$2" BOOTSAHI_SCRATCH_PARENT="$PARENT")
+	check_exit "$1, power cut at $2: the run is killed" 137 "$first"
+	check "$1, power cut at $2: config kept" "yes" "$([ -f "$first/install-config.json" ] && echo yes)"
+	mkdir -p "$first/target/boot/efi/m1n1"
+	echo firmware >"$first/target/boot/efi/m1n1/boot.bin"
+	r=$($1 "$WORK/bootc.json" BOOTSAHI_RUN_DIR="$first" STUB_DISK="$first/target" \
+		BOOTSAHI_SCRATCH_PARENT="$PARENT")
+	check_exit "$1, power cut at $2: the retry finishes" 0 "$r"
+	only_installer_disks "$1, power cut at $2" "$first"
+	check "$1, power cut at $2: no partial files left on the target" "" \
+		"$(find "$first/target" -name '*partial*' -o -name .bootsahi-scratch)"
+	check "$1, power cut at $2: other ESP files kept" "firmware" \
+		"$(cat "$first/target/boot/efi/m1n1/boot.bin" 2>/dev/null)"
+	check "$1, power cut at $2: no scratch left on the bootstrap" "not-ours" "$(ls "$PARENT")"
+}
+echo "==> interruption: download, power loss"
+power_cut_retry run_bootc download
+power_cut_retry run_intel_bootc download
+echo "==> interruption: copy, power loss"
+power_cut_retry run_bootc copy-export
+power_cut_retry run_bootc copy
+power_cut_retry run_intel_bootc copy
+echo "==> interruption: bootloader, power loss"
+power_cut_retry run_bootc bootloader
+power_cut_retry run_intel_bootc bootloader
+
+echo "==> interruption: fisherman backend, network drop, disk full and power loss"
+# The default backend. fisherman is a stub, so only the agent's part is covered.
+for err in "$NET_ERROR" "$FULL_ERROR"; do
+	printf '#!/bin/sh\necho "%s" >&2\nexit 1\n' "$err" >"$STUBS/fisherman-error"
+	chmod +x "$STUBS/fisherman-error"
+	: >"$CALLS"
+	r=$(run_agent "$WORK/bootc.json" "$STUBS/fisherman-error" PATH="$BB:$PATH")
+	stopped_cleanly "fisherman, $err" "$r"
+	check "fisherman, $err: recipe removed" "" "$(ls "$r/recipe.json" 2>/dev/null || true)"
+done
+printf '#!/bin/sh\nkill -9 $PPID\n' >"$STUBS/fisherman-cut"
+chmod +x "$STUBS/fisherman-cut"
+first=$(run_agent "$WORK/bootc.json" "$STUBS/fisherman-cut" PATH="$BB:$PATH")
+check_exit "fisherman, power cut: the run is killed" 137 "$first"
+check "fisherman, power cut: config kept" "yes" "$([ -f "$first/install-config.json" ] && echo yes)"
+r=$(run_agent "$WORK/bootc.json" "$STUBS/fisherman-ok" BOOTSAHI_RUN_DIR="$first" PATH="$BB:$PATH")
+check_exit "fisherman, power cut: the retry finishes" 0 "$r"
 
 # ── D1 recipe validated by the REAL fisherman (issue #26) ─────────────────
 # Every assertion above is OUR opinion of what fisherman accepts. That is
