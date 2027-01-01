@@ -268,7 +268,7 @@ public sealed class MigrateFlowTests
         Assert.Equal(beside.Count + 1, replace.Count);
         var added = Assert.Single(replace.Except(beside));
         Assert.Contains("67", added);
-        Assert.NotEqual("", MigrateFlow.ReplaceWindowsChoice);
+        Assert.Equal(SwitchStrings.ReplaceName, MigrateFlow.ReplaceWindowsChoice);
         Assert.NotEqual("", MigrateFlow.ReplaceWindowsDetail);
         Assert.DoesNotContain("partition", MigrateFlow.ReplaceWindowsDetail, StringComparison.OrdinalIgnoreCase);
     }

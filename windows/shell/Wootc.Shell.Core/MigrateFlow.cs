@@ -223,7 +223,7 @@ public static class MigrateFlow
 
     // "Replace Windows": the choice on the account page and its review line.
     // Plain words only: Windows stays until the person is sure.
-    public const string ReplaceWindowsChoice = "Replace Windows when I am sure";
+    public const string ReplaceWindowsChoice = SwitchStrings.ReplaceName;
     public const string ReplaceWindowsDetail = "The app sets aside space on drive C: now, and Linux moves there later. Windows stays until you are sure. Then Linux can remove Windows, keep your files and use all the space. Until then, you can go back to Windows and give the space back.";
     // Engine sets aside diskSizeGB GiB root + 2 GiB boot + 16 MiB slack (linux_room.go linuxRoomBytes); rounded up to whole GB, so diskSizeGb + 3.
     public static string ReplaceWindowsReview(int diskSizeGb) =>

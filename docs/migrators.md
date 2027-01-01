@@ -34,7 +34,14 @@ engines therefore need two parts: a direct switch, and a finish step.
 
 The names and help texts that the apps use are in
 [`brand/strings.json`](../brand/strings.json). After a change, run
-`python3 brand/gen_strings.py`. No app shows them on a screen yet.
+`python3 brand/gen_strings.py`. The apps show these names on their screens:
+
+- Windows: "Try first" and "Switch now, keep the old system" in the switch
+  choice, which only E2E drive mode shows, and "Switch now, replace the old
+  system" on the replace checkbox. The text with the checkbox
+  says that Windows stays until the person is sure.
+- Linux: "Switch now, keep the old system" on the review page before a move.
+- macOS: none of the three.
 
 The Windows app also has an opt-in panel, "Try first", that runs Linux in a
 window. On a PC that cannot run it, the panel says why and offers the restart
@@ -47,7 +54,7 @@ trial. This is unproven (unit tests only, no Windows run).
 | Check | Proven. Refusal codes in `app/headless_managed.go`. | Proven in the app for a computer that passes (run 52837930881); a refusal is unproven in the app. `bootc-rebase scan --json` gives one verdict, the base and desktop changes, and the hardware that stops working. | Partial. Model gate only. FileVault and power checks absent. |
 | Try first | Proven: VM, then a one-time native start. Hosted run 46935387773. | Absent in the app. For a link with `switch=try` or `switch=replace`, the app says that it keeps the old system. | Absent. |
 | Switch now, keep | Proven: the one-time deployer start. Run 38844455285 in tuna-os/wootc. The Windows default stays. Proven in E2E drive mode (run 53074825523: a QEMU VM, GNOME, GRUB through shim, C: not encrypted): the app sends the choice, the Linux entry is first in BootOrder, Windows Boot Manager stays listed, and a restart starts Linux again. The policy offers the choice only in E2E drive mode, so people do not see it. Not run: the engine option `-switch-keep` from the command line. | Engine proven on `main`: Fedora Cloud and Ubuntu Cloud hosts to `fedora-bootc:43` (run 52616253091); ostree to composefs, ostree to ostree and niri to COSMIC (run 33891928677 in tuna-os/bootc-migrate); XFCE to GNOME with its system accounts (run 51270795525, #531); GNOME to KDE (Bluefin to Aurora, run 52616253091); Fedora Workstation to Bluefin, with Homebrew's SELinux mislabels allowed (run 52846261707, #972). Fails on `main`: `dakota` to `fedora-bootc` (composefs to ostree) and `dakota` to Utah (composefs to composefs), both in run 33891928677. Unproven, with green branch runs only: `dakota` to Bluefin Classic (composefs to ostree) and `dakota` to Ohio (composefs to composefs). Proven from the app, with a bootables.org link: Fedora Cloud to `bonito:gnome` (runs 52837887212 and 52837909269) and `bluefin:stable` to `dakota:stable` (run 52837930881). | Unproven: Bootsahi installs beside macOS. No run on a Mac yet. |
-| Switch now, replace | Proven on one cell: yellowfin:gnome, C: not encrypted (run 49196929194). The app offers "Replace Windows"; Windows is removed later, from Linux, after a separate confirmation. A cancelled removal and a power loss are not run. | The "Remove" row after the move runs `bootc-rebase commit`. Proven from the app for a package host (run 52837909269). The choice before the move is absent. | Absent. |
+| Switch now, replace | Proven on one cell: yellowfin:gnome, C: not encrypted (run 49196929194). The app offers "Switch now, replace the old system"; Windows is removed later, from Linux, after a separate confirmation. A cancelled removal and a power loss are not run. | The "Remove" row after the move runs `bootc-rebase commit`. Proven from the app for a package host (run 52837909269). The choice before the move is absent. | Absent. |
 | Undo before step 6 | Proven: the one-time start returns to Windows. Manage page in the app. | "Go back" runs `bootc-rebase undo` for a package host and `bootc-rebase rollback` after ostree to composefs. Proven from the app for a package host (run 52837887212) and after ostree to composefs (run 52837930881), also with a separate `/boot` partition (run 52845984059) and on an encrypted disk (run 52845987681). | Absent. |
 | Account | A new account, with name and full name from Windows | The existing accounts carry over | A new account |
 | Files | Folders, browsers, Wi-Fi, Office, Steam and WSL | `/home` and `/var` stay in place | Absent |
