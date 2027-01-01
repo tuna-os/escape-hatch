@@ -206,6 +206,13 @@ host's polkit agent asks for the administrator password.
    give the hardware. The "What Will Happen" list then adds that programs
    from the package manager do not move over.
 4. **Confirm**: the user types the system's name or `migrate`.
+   Before the move, the confirm page offers **Save Go-Back Instructions…**. It
+   writes a plain-text sheet through the file chooser portal, to print or to copy
+   to another device; saving is not required. `go_back_sheet.py` makes the text
+   for the same three routes as the way back on the last page: a package host,
+   ostree to composefs, and every other move. The sheet links
+   [`docs/support.md`](../docs/support.md). It is unproven with a real user, and
+   no run has followed its steps for a new system that does not start.
 5. **Migrate**: `pkexec bootc-rebase rebase --target-image IMAGE
    --target-backend BACKEND`, stdin `/dev/null`, with the flags from the
    review. A package host always adds `--accept-cross-base`. No package moves

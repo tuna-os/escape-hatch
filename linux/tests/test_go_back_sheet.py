@@ -1,0 +1,86 @@
+"""The go-back sheet that the confirm page offers to save before a move:
+its text for each route, and the button that writes it."""
+
+from datetime import date
+from unittest.mock import MagicMock
+
+import pytest
+from test_migrate import BLUEFIN
+
+from tunaos_media_writer import go_back_sheet, strings
+from tunaos_media_writer.migrate import MigrateFlow, PlanResult, Route, ScanResult, load_offers
+from tunaos_media_writer.window import Gio, GLib, MigratePages
+
+DAY = date(2026, 3, 4)
+
+
+def sheet(route):
+    return go_back_sheet.sheet_text(route, "Old System 1", "New System 2", DAY)
+
+
+@pytest.mark.parametrize("route", list(Route))
+def test_a_sheet_names_the_move_and_where_to_ask(route):
+    text = sheet(route)
+    for fact in ("Old System 1", "New System 2", "2026-03-04", strings.SUPPORT_URL):
+        assert fact in text
+    assert all(heading in text for heading in strings.SHEET_HEADINGS)
+    assert "{" not in text and "sudo" not in text  # filled in, and no commands
+
+
+def test_each_route_has_its_own_steps():
+    assert len({sheet(route) for route in Route}) == len(Route)
+    # Only these names of boot entries are documented.
+    assert "Previous system" in sheet(Route.PACKAGE)
+    assert "Fedora" in sheet(Route.COMPOSEFS) and "Previous system" not in sheet(Route.COMPOSEFS)
+    assert "Fedora" not in sheet(Route.OTHER) and "Previous system" not in sheet(Route.OTHER)
+
+
+def confirming(booted=BLUEFIN, route=None):
+    flow = MigrateFlow()
+    flow.probed(booted, load_offers(), package_host=booted is None)
+    flow.select(flow.visible_offers[0])
+    flow.scanned(ScanResult(True))
+    flow.planned(PlanResult("", True, route=route))
+    flow.proceed()
+    return flow
+
+
+@pytest.mark.parametrize("booted, plan, route", [
+    (None, None, Route.PACKAGE),
+    (BLUEFIN, ("ostree", "composefs"), Route.COMPOSEFS),
+    (BLUEFIN, ("ostree", "ostree"), Route.OTHER),
+    (BLUEFIN, ("composefs", "ostree"), Route.OTHER),
+])
+def test_the_flow_picks_the_route_of_its_way_back(booted, plan, route):
+    assert confirming(booted, plan).route is route
+
+
+def saving(path):
+    pages = MagicMock()
+    pages.flow = confirming()
+    MigratePages.write_sheet(pages, Gio.File.new_for_path(str(path)))
+    return pages, pages.window.toasts.add_toast.call_args.args[0].get_title()
+
+
+def test_the_sheet_is_written_to_the_chosen_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(GLib, "get_os_info", lambda _key: "Running System 3")
+    monkeypatch.setattr(go_back_sheet, "HOST_OS_RELEASE", str(tmp_path / "none"))
+    pages, toast = saving(tmp_path / "sheet.txt")
+    text = (tmp_path / "sheet.txt").read_text(encoding="utf-8")
+    assert "Running System 3" in text and pages.flow.selected.title in text
+    assert toast == strings.SHEET_SAVED
+
+
+def test_a_failed_save_says_so(tmp_path):
+    _pages, toast = saving(tmp_path / "no-such-folder" / "sheet.txt")
+    assert toast == strings.SHEET_SAVE_FAILED
+
+
+@pytest.mark.parametrize("content, name", [
+    ('NAME=x\nPRETTY_NAME="Host Linux 5"\n', "Host Linux 5"),
+    ("PRETTY_NAME=Plain\n", "Plain"),
+])
+def test_the_current_system_is_the_host_not_the_sandbox(tmp_path, monkeypatch, content, name):
+    (tmp_path / "os-release").write_text(content, encoding="utf-8")
+    monkeypatch.setattr(go_back_sheet, "HOST_OS_RELEASE", str(tmp_path / "os-release"))
+    assert go_back_sheet.current_system("fallback") == name
