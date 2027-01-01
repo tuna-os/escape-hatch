@@ -1,0 +1,303 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// A simulated EFI partition after the installer staged it: the deployer pair
+// and the signed chain, the menus, and an ownership manifest. armed records
+// the hashes as configureBCD does.
+type restoreRig struct {
+	esp, install string
+	armed        ArmedState
+	cfg          InstallConfig
+}
+
+const testImageRef = "ghcr.io/tuna-os/yellowfin:gnome"
+
+func newRestoreRig(t *testing.T, bootloader string) *restoreRig {
+	t.Helper()
+	r := &restoreRig{esp: t.TempDir(), install: t.TempDir()}
+	r.armed = ArmedState{
+		ImageRef:      testImageRef,
+		Bootloader:    bootloader,
+		BootParams:    &ArmedBootParams{Encryption: "none", Hostname: "host"},
+		EspFileHashes: map[string]string{},
+	}
+	cfg, err := repairConfigFromArmed(r.armed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.cfg = cfg
+
+	files := map[string]string{
+		"EFI/wootc/deployer-vmlinuz":       "kernel",
+		"EFI/wootc/deployer-initramfs.img": "initramfs",
+		"EFI/systemd/systemd-bootx64.efi":  "loader",
+		"EFI/fedora/shimx64.efi":           "shim",
+		"EFI/fedora/grubx64.efi":           "grub",
+		"EFI/fedora/mmx64.efi":             "mok",
+	}
+	if bootloader == "systemd-boot" {
+		delete(files, "EFI/fedora/shimx64.efi")
+		delete(files, "EFI/fedora/grubx64.efi")
+		delete(files, "EFI/fedora/mmx64.efi")
+	} else {
+		delete(files, "EFI/systemd/systemd-bootx64.efi")
+	}
+	for rel, content := range files {
+		writeFile(t, filepath.Join(r.esp, filepath.FromSlash(rel)), content)
+		name := filepath.Base(rel)
+		if strings.HasPrefix(rel, "EFI/systemd/") {
+			name = "" // no copy in the install folder
+		}
+		if name != "" {
+			writeFile(t, filepath.Join(r.install, name), content)
+		}
+		if err := recordESPOwnership(r.esp, []string{rel}); err != nil {
+			t.Fatal(err)
+		}
+		h, err := hashFile(filepath.Join(r.esp, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.armed.EspFiles = append(r.armed.EspFiles, normalizeESPPath(rel))
+		r.armed.EspFileHashes[normalizeESPPath(rel)] = h
+	}
+	if bootloader == "systemd-boot" {
+		entry, err := systemdBootEntry(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(r.esp, "loader", "loader.conf"), deployerLoaderConf)
+		writeFile(t, filepath.Join(r.esp, "loader", "entries", "wootc-deployer.conf"), entry)
+		return r
+	}
+	menu, err := signedChainMenu(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"EFI/fedora/grub.cfg", "EFI/redhat/grub.cfg", "EFI/wootc/grub.cfg"} {
+		writeFile(t, filepath.Join(r.esp, filepath.FromSlash(rel)), menu)
+	}
+	return r
+}
+
+func (r *restoreRig) path(rel string) string { return filepath.Join(r.esp, filepath.FromSlash(rel)) }
+
+func (r *restoreRig) read(t *testing.T, rel string) string {
+	t.Helper()
+	b, err := os.ReadFile(r.path(rel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func (r *restoreRig) ensure() error {
+	return ensureDeployerStartable(r.esp, r.install, r.armed, true, true)
+}
+
+// snapshot lists every file on the partition with its content.
+func (r *restoreRig) snapshot(t *testing.T) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	err := filepath.WalkDir(r.esp, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		out[p] = string(b)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func sameSnapshot(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if w, ok := b[k]; !ok || w != v {
+			return false
+		}
+	}
+	return true
+}
+
+// The deployer removes its initramfs first. A power cut after that leaves the
+// partition unable to start it, with state.json still "deploying".
+func TestDeployerInitramfsMissingIsPutBack(t *testing.T) {
+	r := newRestoreRig(t, "auto")
+	if err := os.Remove(r.path("EFI/wootc/deployer-initramfs.img")); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ensure(); err != nil {
+		t.Fatalf("ensureDeployerStartable: %v", err)
+	}
+	if got := r.read(t, "EFI/wootc/deployer-initramfs.img"); got != "initramfs" {
+		t.Errorf("initramfs on the ESP = %q, want the install folder copy", got)
+	}
+	h, _ := hashFile(r.path("EFI/wootc/deployer-initramfs.img"))
+	if h != r.armed.EspFileHashes[normalizeESPPath("EFI/wootc/deployer-initramfs.img")] {
+		t.Error("the restored file does not match the recorded hash")
+	}
+	owned, _ := readESPOwnership(r.esp)
+	if !owned["efi/wootc/deployer-initramfs.img"] {
+		t.Error("the restored file is not claimed in the ownership manifest")
+	}
+}
+
+// Half-written Phase 2 files take the room that the deployer pair needs, and
+// the deployer kernel may be gone too.
+func TestPartialPhase2FilesAreRemovedFirst(t *testing.T) {
+	r := newRestoreRig(t, "auto")
+	for _, rel := range []string{"EFI/wootc/deployer-initramfs.img", "EFI/wootc/deployer-vmlinuz"} {
+		os.Remove(r.path(rel))
+	}
+	for _, rel := range []string{"EFI/wootc/phase2-vmlinuz", "EFI/wootc/phase2-initramfs.img", "EFI/wootc/phase2-overlay.cpio", "EFI/wootc/bootc_composefs-abc.img"} {
+		writeFile(t, r.path(rel), "partial")
+	}
+	if err := r.ensure(); err != nil {
+		t.Fatalf("ensureDeployerStartable: %v", err)
+	}
+	for _, rel := range []string{"EFI/wootc/phase2-vmlinuz", "EFI/wootc/phase2-initramfs.img", "EFI/wootc/phase2-overlay.cpio", "EFI/wootc/bootc_composefs-abc.img"} {
+		if _, err := os.Stat(r.path(rel)); !os.IsNotExist(err) {
+			t.Errorf("%s was left on the ESP", rel)
+		}
+	}
+	if r.read(t, "EFI/wootc/deployer-vmlinuz") != "kernel" || r.read(t, "EFI/wootc/deployer-initramfs.img") != "initramfs" {
+		t.Error("the deployer pair is not back")
+	}
+}
+
+// A menu cut off mid-write, and the Phase 2 menu of the deployer, both name
+// files that the installer chain does not have.
+func TestHalfWrittenAndPhase2MenusAreReplaced(t *testing.T) {
+	r := newRestoreRig(t, "auto")
+	want, _ := signedChainMenu(r.cfg)
+	writeFile(t, r.path("EFI/fedora/grub.cfg"), want[:len(want)/2])
+	writeFile(t, r.path("EFI/redhat/grub.cfg"), "# wootc Phase 2 — boot installed system\nmenuentry \"Linux\" {}\n")
+	writeFile(t, r.path("EFI/wootc/grub.cfg"), "")
+	writeFile(t, r.path("EFI/fedora/grub.cfg.new"), "partial")
+	if err := r.ensure(); err != nil {
+		t.Fatalf("ensureDeployerStartable: %v", err)
+	}
+	for _, rel := range []string{"EFI/fedora/grub.cfg", "EFI/redhat/grub.cfg", "EFI/wootc/grub.cfg"} {
+		if got := r.read(t, rel); got != want {
+			t.Errorf("%s is not the installer menu: %q", rel, got)
+		}
+	}
+	if _, err := os.Stat(r.path("EFI/fedora/grub.cfg.new")); !os.IsNotExist(err) {
+		t.Error("the half-written grub.cfg.new was left")
+	}
+}
+
+func TestSystemdBootPhase2MenuIsReplaced(t *testing.T) {
+	r := newRestoreRig(t, "systemd-boot")
+	os.Remove(r.path("EFI/wootc/deployer-initramfs.img"))
+	writeFile(t, r.path("loader/loader.conf"), "# wootc\ndefault wootc.conf\n")
+	writeFile(t, r.path("loader/entries/wootc.conf"), "title phase 2\n")
+	if err := recordESPOwnership(r.esp, []string{"loader/entries/wootc.conf"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ensure(); err != nil {
+		t.Fatalf("ensureDeployerStartable: %v", err)
+	}
+	if r.read(t, "loader/loader.conf") != deployerLoaderConf {
+		t.Error("loader.conf is not the installer's")
+	}
+	if _, err := os.Stat(r.path("loader/entries/wootc.conf")); !os.IsNotExist(err) {
+		t.Error("the Phase 2 entry was left")
+	}
+	if r.read(t, "EFI/wootc/deployer-initramfs.img") != "initramfs" {
+		t.Error("initramfs not back")
+	}
+}
+
+// Another system's files are never replaced. Every case leaves the partition
+// as it was, even the leftovers that this install could have removed.
+func TestForeignFilesRefuseAndChangeNothing(t *testing.T) {
+	cases := map[string]func(r *restoreRig, t *testing.T){
+		"another Linux's grub.cfg": func(r *restoreRig, t *testing.T) {
+			writeFile(t, r.path("EFI/fedora/grub.cfg"), "set root=(hd0,gpt2)\nmenuentry \"Fedora\" {}\n")
+		},
+		"another Linux's redhat grub.cfg": func(r *restoreRig, t *testing.T) {
+			writeFile(t, r.path("EFI/redhat/grub.cfg"), "menuentry \"RHEL\" {}\n")
+		},
+		"a shim that was not claimed": func(r *restoreRig, t *testing.T) {
+			writeFile(t, r.path("EFI/fedora/shimx64.efi"), "someone else's shim")
+			os.Remove(r.path("EFI/fedora/grub.cfg"))
+			if err := os.WriteFile(espManifestPath(r.esp), []byte("efi/wootc/deployer-vmlinuz\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newRestoreRig(t, "auto")
+			os.Remove(r.path("EFI/wootc/deployer-initramfs.img"))
+			writeFile(t, r.path("EFI/wootc/phase2-vmlinuz"), "partial")
+			setup(r, t)
+			before := r.snapshot(t)
+			err := r.ensure()
+			if err == nil {
+				t.Fatal("expected a refusal")
+			}
+			if !strings.Contains(err.Error(), "Windows is still the default") {
+				t.Errorf("the message does not say where Windows stands: %v", err)
+			}
+			if !sameSnapshot(before, r.snapshot(t)) {
+				t.Error("the refusal changed the partition")
+			}
+		})
+	}
+}
+
+// The install folder copy must be the file that was recorded, or the chain on
+// the ESP would no longer match armed.json.
+func TestChangedInstallCopyRefuses(t *testing.T) {
+	r := newRestoreRig(t, "auto")
+	os.Remove(r.path("EFI/wootc/deployer-initramfs.img"))
+	writeFile(t, filepath.Join(r.install, "deployer-initramfs.img"), "another build")
+	if err := r.ensure(); err == nil {
+		t.Fatal("expected a refusal")
+	}
+	if _, err := os.Stat(r.path("EFI/wootc/deployer-initramfs.img")); !os.IsNotExist(err) {
+		t.Error("a file that does not match the record was written")
+	}
+}
+
+func TestIntactPartitionIsNotTouched(t *testing.T) {
+	r := newRestoreRig(t, "auto")
+	before := r.snapshot(t)
+	if err := r.ensure(); err != nil {
+		t.Fatalf("ensureDeployerStartable: %v", err)
+	}
+	if !sameSnapshot(before, r.snapshot(t)) {
+		t.Error("an intact partition was changed")
+	}
+}
+
+// Without armed.json the install choices are unknown: the pair is restored and
+// an installer menu is recognised, a Phase 2 menu is not.
+func TestWithoutTheRecordOnlyThePairIsRestored(t *testing.T) {
+	r := newRestoreRig(t, "auto")
+	os.Remove(r.path("EFI/wootc/deployer-initramfs.img"))
+	if err := ensureDeployerStartable(r.esp, r.install, ArmedState{}, false, true); err != nil {
+		t.Fatalf("ensureDeployerStartable: %v", err)
+	}
+	if r.read(t, "EFI/wootc/deployer-initramfs.img") != "initramfs" {
+		t.Error("initramfs not back")
+	}
+	writeFile(t, r.path("EFI/fedora/grub.cfg"), "# wootc Phase 2 — boot installed system\n")
+	if err := ensureDeployerStartable(r.esp, r.install, ArmedState{}, false, true); err == nil {
+		t.Fatal("a Phase 2 menu must not pass as the installer's")
+	}
+}
