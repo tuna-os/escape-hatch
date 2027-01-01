@@ -9,7 +9,8 @@ from pathlib import Path
 import t2_matrix as m
 
 CATALOG = json.loads(Path(__file__).with_name("t2_catalog_fixture.json").read_text(encoding="utf-8"))
-DIGEST = CATALOG["entries"][0]["check"]["digest"]
+CHECK = CATALOG["entries"][0]["check"]
+DIGEST = CHECK["digest"]
 NOW = datetime(2027, 1, 10, tzinfo=timezone.utc)
 
 
@@ -22,6 +23,12 @@ def jobs(*results, catalog=CATALOG):
     return m.matrix(catalog, list(results), NOW)["jobs"]
 
 
+def with_entry(**changes):
+    catalog = copy.deepcopy(CATALOG)
+    catalog["entries"][0].update(changes)
+    return catalog
+
+
 class Matrix(unittest.TestCase):
     def evidence(self, *results):
         return jobs(*results)[0]["evidence"]
@@ -32,9 +39,7 @@ class Matrix(unittest.TestCase):
         self.assertFalse(m.matrix(CATALOG, [], NOW)["gating"])
 
     def test_no_gating_record_gives_no_job(self):
-        catalog = copy.deepcopy(CATALOG)
-        catalog["entries"][0]["gating"] = []
-        self.assertEqual([], jobs(catalog=catalog))
+        self.assertEqual([], jobs(catalog=with_entry(gating=[])))
 
     def test_current(self):
         self.assertEqual("current", self.evidence(result()))
@@ -56,10 +61,24 @@ class Matrix(unittest.TestCase):
         self.assertEqual("failed", self.evidence(result(passed="false")))
 
     def test_unknown_digest_is_never_current(self):
-        for check in ({}, {"ok": False, "digest": DIGEST}):
-            catalog = copy.deepcopy(CATALOG)
-            catalog["entries"][0]["check"] = check
-            self.assertEqual("digest-unknown", jobs(result(), catalog=catalog)[0]["evidence"])
+        # Bootables publishes null for a listing that has no check result.
+        for check in (None, {}, {**CHECK, "ok": False}, {**CHECK, "digest": None}):
+            self.assertEqual("digest-unknown", jobs(result(), catalog=with_entry(check=check))[0]["evidence"], check)
+
+    def test_an_old_check_does_not_confirm_the_digest(self):
+        def evidence(checked_at):
+            catalog = with_entry(check={**CHECK, "checkedAt": checked_at})
+            return jobs(result(), catalog=catalog)[0]["evidence"]
+
+        self.assertEqual("current", evidence("2027-01-08T00:00:00Z"))
+        for checked_at in ("2027-01-07T23:59:59Z", None, "yesterday"):
+            self.assertEqual("digest-unknown", evidence(checked_at), checked_at)
+
+    def test_missing_or_null_gating_gives_no_job(self):
+        self.assertEqual([], jobs(catalog=with_entry(gating=None)))
+        catalog = copy.deepcopy(CATALOG)
+        del catalog["entries"][0]["gating"]
+        self.assertEqual([], jobs(catalog=catalog))
 
 
 if __name__ == "__main__":
