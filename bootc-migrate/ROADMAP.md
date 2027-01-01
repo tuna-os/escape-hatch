@@ -108,6 +108,7 @@ validation named in that issue's own scope never shipped.
 
 | Path | State | Validation gap | Tracking |
 |---|---|---|---|
+| `side-by-side-check` | Unit-tested against fixtures | Not run on a real computer or in a VM, nor on an X13s | #889 |
 | `migrate-bootloader` live GRUB2→sd-boot | implemented: stages ESP kernels/BLS entries, leaves GRUB as fallback, arms a one-boot `BootNext` trial, and supports guarded `--promote`, `--undo`, plus a `kernel-install` resync hook | the gating `bootloader-trial` cell swaps OVMF `BootOrder` around the trial reboot and asserts resync, promotion, and undo | #65, #189, #382 |
 | Boot-entry cleanup (`efibootmgr` executor) | implemented, dry-run default, typed confirmation, NVRAM snapshot + `--undo` | live rename + snapshot restore run in the gating OSTree re-base cell; real-hardware validation remains advisable | #31, #189, #204 |
 | Cross-base remap + `/etc` conflict policy | implemented in `OstreeDeploy` | #191 covers the gate; same-family E2E remains; #259 covers the cross-family path | #67, #187, #259 |
