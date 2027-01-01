@@ -42,8 +42,8 @@ record. Each proposal below is **unproven** and needs its own change and tests.
 | Admin server at first boot | Out | — | Nothing. The [enterprise proposal](../../windows/docs/specs/enterprise-migration.md) names an optional fleet controller | First boot comes after the move, so it cannot describe the move. A fetch before the move belongs to the PXE row |
 | Management tool copies the file (Intune, ConfigMgr, RMM) | In, with `--config` | The Windows engine, from a task of the signed-in user | [Group Policy](../../windows/docs/group-policy.md) has a scheduled task example for `install --managed` | An example for `--config` |
 | Network share (UNC path) | In, with `--config` | The Windows engine | The engine opens the path that it gets. Not tested | A test, and one read of the file so that it cannot change between check and use |
-| `tunaos-media-writer://` link | Out | — | Links name an image only | A web page can open a link. It must not carry a move |
-| MSI property | Out | — | No MSI property can start a migration | Installing the tools must stay separate from a move |
+| `tunaos-media-writer://` link | Out | — | A build link names a target (with an optional installer image and digest), a listing or a system. A migrate link names an image and can pre-select `keep`, `replace` or `try` ([protocol](../../helper/PROTOCOL.md#migrating-this-computer-from-a-link)). No link starts a move | Any web page can open a link. A link may select an image and a switch mode. It never starts a move, and it must not carry or point to a bootstrap config |
+| MSI property | Out | — | No MSI property can start or change a migration | Installing the tools must stay separate from a move. A deployment tool copies the file and runs the engine |
 | File built into the installer or ISO | Out | — | Nothing | Each change needs a new build, and the file needs the same signature anyway |
 | BMC virtual media | Later | The boot runner | Nothing | The same as a booted stick |
 
@@ -63,7 +63,8 @@ record. Each proposal below is **unproven** and needs its own change and tests.
 ### Signing (proposal)
 
 - A detached signature (`bootstrap.json.sig`) covers the exact bytes of the
-  file. The file names the image digest (`sha256:…`), so the signature covers
+  file, not a canonical form. The runner reads the file one time, then checks
+  and parses those bytes. The file names the image digest (`sha256:…`), so the signature covers
   the file and the digest. The runner installs only that digest. Version 1
   cannot do this: a signed image there must be given by tag.
 - This signature does not replace the image signature. Both must pass.
@@ -75,9 +76,12 @@ record. Each proposal below is **unproven** and needs its own change and tests.
   chain. How to do that is open. Until it is solved, a boot runner treats every
   file as unsigned.
 - The signed file has `notBefore`, `expiresAt` and a `rolloutId`. An expired
-  file is refused. A clock that cannot be trusted counts as expired.
+  file is refused. A clock that cannot be trusted counts as expired. The runner
+  checks this before a new write or boot change. Expiry never interrupts a disk
+  write.
 - Replay: the computer records the `rolloutId` that it finished, and does not
-  run it again. A wiped disk loses this record, so expiry is still necessary.
+  run it again. A wiped disk or a restored snapshot loses this record. Until
+  the file expires, it can then run again.
 - A bad signature or a changed file is refused. It does not become an unsigned
   file.
 - An unsigned file always behaves as `confirm-each`, whatever it says. An
@@ -92,6 +96,8 @@ record. Each proposal below is **unproven** and needs its own change and tests.
   enough.
 - A mismatch stops before the first write, with its own reason code. So does an
   identifier that cannot be read, or an empty or placeholder serial number.
+- An unattended run needs a serial number or asset tag match. A hostname or a
+  MAC address is never the only identity.
 - Matching prevents mistakes. It is not a security check: a person can change a
   hostname or a MAC address.
 - A replace needs a serial number or asset tag match, and the person types the
@@ -110,8 +116,8 @@ record. Each proposal below is **unproven** and needs its own change and tests.
   describes.
 - PXE servers, imaging, MDM and identity enrollment stay with their own tools.
   This file describes one move. It is not a fleet manager.
-- A boot runner does not read Windows policy today. It must read the policy of
-  the installed Windows, or refuse.
+- A boot runner, which does not exist yet, must read the policy of the
+  installed Windows, or refuse.
 
 ### Dry run and audit log
 
@@ -122,14 +128,32 @@ those, and a test that shows that no disk and no boot entry changes.
 
 An audit log needs, for each computer: the hash of the file, the signature
 result and key id, the image digest, the match and preflight results, the users
-and files moved or skipped, the outcome and the times. It holds no password. It
-must survive the removal of Windows, and an administrator must be able to export
+and files moved or skipped, the outcome and the times. It holds no password,
+recovery key, browser token or file content. By default it holds no full user
+name either, as section 7 of the enterprise proposal says. It must survive the removal of Windows, and an administrator must be able to export
 it. The plan has `configSha256` today. No audit log of this form was found.
 The diagnostic bundle of
 [#1136](https://github.com/tuna-os/escape-hatch/issues/1136) is separate.
 
 A second run on a moved computer must detect the move and change nothing. This
 is not designed for a boot runner.
+
+## Relation to the enterprise proposal
+
+For the bootstrap config, this record replaces these parts of the
+[enterprise proposal](../../windows/docs/specs/enterprise-migration.md). Its
+other rules still apply.
+
+| Topic | Enterprise proposal | This record, and the reason |
+|---|---|---|
+| File format (section 5) | An illustrative payload for one device | The bootstrap schema. It exists, and `assess --config` reads it |
+| Signed bytes (section 5) | The canonical bytes | The exact bytes. No canonical form must be defined and kept the same in each runner. `configSha256` already hashes the exact bytes. An edit of only spaces or line ends breaks the signature |
+| Replay (sections 3 and 5) | A plan bound to a device, with a nonce, an expiry and a monotonic sequence. Stale operations are refused after a snapshot restore | `rolloutId`, `notBefore`, `expiresAt` and a local record. One file serves many computers, and no fleet controller exists to issue a value for each one |
+| MSI (section 4) | `WOOTC_POLICY_FILE` passes the path of a policy file | No MSI property passes a bootstrap config. The engine gets the path with `--config` |
+
+The replay rule here is weaker. It does not refuse an unexpired file after a
+wiped disk or a restored snapshot. A short expiry limits this. A fleet
+controller that signs a plan for each device can add the stronger binding.
 
 ## What stays unsupported
 
