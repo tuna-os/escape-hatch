@@ -177,15 +177,17 @@ It leaves these out on purpose:
 
 The deployer path is behind the kernel argument `wootc.backend=bootc`
 (`windows/payload/deployer/deploy-bootc.sh`). Nothing in the product sets it, so
-the default is still fisherman. Three PR smoke cells of `windows-e2e-matrix.yml`
+the default is still fisherman. Four PR smoke cells of `windows-e2e-matrix.yml`
 set it and fail if the path does not run. The unit tests stub every disk,
 container and account tool.
 
-The path takes two cases, both without LUKS: an ostree image with grub2 on an
-xfs, ext4 or btrfs root, and a composefs image with systemd-boot on an ext4 or
-btrfs root. A sealed image needs ext4 or btrfs. Composefs from an offline bundle
-is refused, because the path does not handle the `oci:` bundle source. Every
-other case is refused before the target disk is written.
+The path takes two cases: an ostree image with grub2 on an xfs, ext4 or btrfs
+root, and a composefs image with systemd-boot on an ext4 or btrfs root. The
+ostree case also takes a disk passphrase (`luks-passphrase`): ESP and `/boot`
+stay unencrypted, the root is LUKS2, and bootc gets `rd.luks.name=<UUID>=root`.
+A sealed image needs ext4 or btrfs. Composefs from an offline bundle is refused,
+because the path does not handle the `oci:` bundle source. TPM2, LUKS with
+composefs and every other case are refused before the target disk is written.
 
 - Passed: run 52993141789, cell `el10-gnome-win11pro-bootc-backend`
   (`yellowfin:gnome`, ostree, grub2, no LUKS). It ran on a PR head (aa6dd559),
@@ -198,19 +200,23 @@ other case is refused before the target disk is written.
   path makes no subvolumes. The `windows/fisherman` source was not read for
   this: `deploy.sh` reads the deployment at the top of the root filesystem and
   adds no `rootflags`.
-- **UNPROVEN**: composefs with systemd-boot, until the cell
-  `bluefin-dakota-win11pro-bootc-backend` (`dakota:stable`) passes. It does not
-  count as evidence for the default path. These parts are inferred, not read
-  from the `windows/fisherman` source: the ESP (2 GiB, mounted at `/boot/efi`)
-  and the root with the x86-64 root type as p1 and p2 (from `deploy.sh`), the
-  export to an OCI layout and `--source-imgref` (from
-  `bootsahi-agent-bootc.sh`, run 52881728922), and `useradd --root` with the
-  initramfs tools. The image's `/usr` is asked of `podman run` for the time
-  zone and the console keymap.
+- Passed: run 53048587827, cell `bluefin-dakota-win11pro-bootc-backend`
+  (`dakota:stable`, composefs, systemd-boot, no LUKS). It ran on a PR head
+  (5fb076b8), not on main. It does not count as evidence for the default path.
+  These parts are inferred, not read from the `windows/fisherman` source: the
+  ESP (2 GiB, mounted at `/boot/efi`) and the root with the x86-64 root type as
+  p1 and p2 (from `deploy.sh`), the export to an OCI layout and
+  `--source-imgref` (from `bootsahi-agent-bootc.sh`, run 52881728922), and
+  `useradd --root` with the initramfs tools. The image's `/usr` is asked of
+  `podman run` for the time zone and the console keymap.
+- **UNPROVEN**: a disk passphrase on ostree with grub2, until the cell
+  `el10-gnome-win11pro-luks-bootc-backend` (`yellowfin:gnome`) passes. It passes
+  the passphrase on the deployer's command line, as only a test does. It does
+  not count as evidence for the default path.
 
 Still missing:
 
-- LUKS (every type).
+- TPM2, and LUKS with composefs.
 - Composefs from an offline bundle.
 - Graduate.
 
@@ -242,6 +248,5 @@ in `windows-ci.yml`, and the bats tests of the recipe, such as
 
 ## Open
 
-ADR 0018 in tuna-os/tunaOS still has to name both apps in its retirement
-conditions. It waits for Windows and does not mention the Mac. #952 stays open
-for that edit and for the migrations.
+ADR 0018 in tuna-os/tunaOS names both apps in its retirement conditions
+(tuna-os/tunaOS#6642). #952 stays open for the migrations.

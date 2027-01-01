@@ -1,10 +1,13 @@
 # shellcheck shell=bash
-# The disk passphrase cell (run-e2e.sh --luks-passphrase, #604): the native
-# shell installs with passphrase encryption, and Phase 2 must ask for that
-# passphrase and start from a root on LUKS.
+# The disk passphrase cell (run-e2e.sh --luks-passphrase, #604): an install with
+# passphrase encryption, where Phase 2 must ask for that passphrase and start
+# from a root on LUKS.
 #
 #   1. gui-drive-directive.py adds the encryption and the passphrase to the
-#      install directive (WOOTC_E2E_LUKS_PASSPHRASE_INSTALL=1);
+#      native shell's install directive (WOOTC_E2E_LUKS_PASSPHRASE_INSTALL=1).
+#      With WOOTC_E2E_BACKEND=bootc (docs/adr/0001) the script path can do it:
+#      setup-wootc.ps1 passes the same test passphrase on the deployer's
+#      command line;
 #   2. the Phase-2 wait finds systemd's prompt on the serial console and types
 #      the passphrase on the VM's keyboard, as a person does;
 #   3. the installed system says whether its root is on a LUKS mapping.
@@ -30,8 +33,8 @@ LUKS_SCAN_BYTE=""
 # boot Phase 2 on a path that does not answer the prompt.
 luks_options_valid() {
     local why=""
-    if [ "$GUI_INSTALL" != true ]; then why="needs --gui-install: the wizard's path is what it proves"
-    elif [ "$GUI_FRONTEND" != native ]; then why="needs the native frontend, not '$GUI_FRONTEND'"
+    if [ "$GUI_INSTALL" != true ] && [ "${WOOTC_E2E_BACKEND:-}" != bootc ]; then why="needs --gui-install: the wizard's path is what it proves (the script path only with WOOTC_E2E_BACKEND=bootc)"
+    elif [ "$GUI_INSTALL" = true ] && [ "$GUI_FRONTEND" != native ]; then why="needs the native frontend, not '$GUI_FRONTEND'"
     elif [ "${RUN_PHASE3:-false}" = true ]; then why="cannot combine with --phase3"
     elif [ "$REPLACE_WINDOWS" = true ]; then why="cannot combine with --replace-windows"
     elif [ "$REMOVE_WINDOWS" = true ]; then why="cannot combine with --remove-windows"

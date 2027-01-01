@@ -273,6 +273,7 @@ class WorkflowContract(unittest.TestCase):
             'el10-gnome-win11pro-bootc-backend',
             'fedora-gnome-win11pro-btrfs-bootc-backend',
             'bluefin-dakota-win11pro-bootc-backend',
+            'el10-gnome-win11pro-luks-bootc-backend',
         }
         self.assertEqual({case['name'] for case in planned}, expected)
         bootc = {case['name']: case for case in planned if case['backend']}
@@ -283,7 +284,11 @@ class WorkflowContract(unittest.TestCase):
                           'fedora-gnome-win11pro-btrfs-bootc-backend':
                               ('ghcr.io/tuna-os/bonito:gnome', 'btrfs', 'bootc', False),
                           'bluefin-dakota-win11pro-bootc-backend':
-                              ('ghcr.io/projectbluefin/dakota:stable', '', 'bootc', False)})
+                              ('ghcr.io/projectbluefin/dakota:stable', '', 'bootc', False),
+                          'el10-gnome-win11pro-luks-bootc-backend':
+                              ('ghcr.io/tuna-os/yellowfin:gnome', '', 'bootc', False)})
+        self.assertEqual({case['name'] for case in planned if case['luks_passphrase']},
+                         {'el10-gnome-win11pro-luks-bootc-backend'})
         self.assertEqual({case['image'] for case in planned if case['name'] not in bootc},
                          {'ghcr.io/tuna-os/yellowfin:gnome'})
 
