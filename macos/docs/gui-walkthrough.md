@@ -57,7 +57,8 @@ No real Mac has proven these results. The
 
 The same page, **What Will Happen**, also lists the steps. macOS stays installed.
 The system you choose downloads on first start-up, not now. The final step
-happens in Apple's recovery environment after a shutdown.
+happens in Apple's recovery environment after a shutdown. The last step in the
+list is **Go back to macOS**, with the way to [return to macOS](#go-back-to-macos).
 
 Below the steps the app shows the name of your Mac model and a caution for
 that model. Read the caution, then turn on **I have read this and want to
@@ -144,6 +145,21 @@ menu.
 The QR code on this screen points at the online version of these instructions.
 Scan it before you shut down: the Mac's screen is about to go dark, and the
 instructions you need are the ones you can still read.
+
+The last screen also shows **Go back to macOS**. Read it or take a photo of it
+before you shut down.
+
+## Go back to macOS
+
+1. Shut down the Mac.
+2. Press and hold the power button until the startup options appear.
+3. Choose your macOS disk, usually **Macintosh HD**.
+
+You need no network and no Terminal. macOS and its files stay. Files and apps in
+the new system stay there, and you can go back to them the same way. The Mac
+starts its default system by itself. You pick the other one from the startup
+options (see [The default OS](MIGRATION.md#apple-silicon-m1-m2-and-m3-later)). No real Mac has proven this
+return yet.
 
 ## 7. First start-up in Linux
 
