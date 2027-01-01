@@ -23,8 +23,9 @@ name: macos-move
 #            windows/payload/migration against it, unchanged
 #            (mac-move-import.sh), then compares the home folder with the
 #            box manifest.
-#   ui       The first screen of the move flow for each generation, in
-#            the real app (MoveWelcomeTests), as screenshots.
+#   ui       The first screen of the move flow for each generation, and
+#            the check page of the normal mode (MoveWelcomeTests), as
+#            screenshots.
 #
 # The dockur/macos VM E2E is a different workflow, with its own
 # concurrency group (D19).
@@ -261,6 +262,7 @@ jobs:
           swift test --filter MoveWelcomeTests
           ls -l "$BOOTSAHI_MOVE_CAPTURE_DIR"
           [ "$(find "$BOOTSAHI_MOVE_CAPTURE_DIR" -name 'move-*.png' | wc -l)" -eq 5 ]
+          [ "$(find "$BOOTSAHI_MOVE_CAPTURE_DIR" -name 'check-*.png' | wc -l)" -eq 7 ]
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:

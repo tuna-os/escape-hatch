@@ -23,6 +23,11 @@ final class AppModeModelTests: XCTestCase {
         model: "MacBookAir10,1", name: "MacBook Air (M1, 2020)",
         product: "J313AP", soc: "T8103", caution: "Read this.")
 
+    /// An app whose check of this Mac is done, on an M1.
+    private func checkedApp(_ screen: AppModeModel.Screen = .installCheck) -> AppModeModel {
+        AppModeModel(screen: screen, macProfile: MoveWelcomeTests.generations[2].profile)
+    }
+
     // MARK: The install choice keeps the hardware gate
 
     func testAnUnlistedMacCannotEnterTheInstall() {
@@ -36,7 +41,7 @@ final class AppModeModelTests: XCTestCase {
     }
 
     func testAListedMacNeedsTheCautionAcknowledged() {
-        let app = AppModeModel(screen: .installCheck)
+        let app = checkedApp()
         XCTAssertFalse(app.chooseInstall(gate: .supported(listed), acknowledged: false))
         XCTAssertEqual(app.screen, .installCheck)
         XCTAssertTrue(app.chooseInstall(gate: .supported(listed), acknowledged: true))
@@ -64,7 +69,7 @@ final class AppModeModelTests: XCTestCase {
     // MARK: Back
 
     func testBackFromTheCatalogReturnsToTheCheckAndTheInstallCanReopen() {
-        let app = AppModeModel(screen: .installCheck)
+        let app = checkedApp()
         let flow = InstallFlowViewModel()
         XCTAssertTrue(app.chooseInstall(gate: .supported(listed), acknowledged: true))
         flow.advanceToCatalog()
@@ -247,7 +252,7 @@ final class AppModeModelTests: XCTestCase {
     func testAMigrateLinkOpensTheInstallOnItsSystem() throws {
         let writer = try makeWriter()
         let install = try makeInstall()
-        let app = AppModeModel()
+        let app = checkedApp(.chooser)
         app.open(link: migrateLink, writer: writer, install: install, installStep: .welcome)
         XCTAssertEqual(app.screen, .installCheck, "the hardware gate is on the check page")
         XCTAssertNil(app.linkRefusal)

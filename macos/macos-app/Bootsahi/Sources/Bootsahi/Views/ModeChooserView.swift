@@ -1,3 +1,4 @@
+import MacMoveCore
 import MediaWriterCore
 import SwiftUI
 
@@ -39,7 +40,8 @@ struct ModeChooserView: View {
 
 /// Can this Mac do it, and what will happen: between the start page and the
 /// list of systems. A Mac that can't gets the reason and the other mode,
-/// never a form that ends in a failure.
+/// never a form that ends in a failure. Both show what the check of this Mac
+/// found (`MacCompatibility`).
 struct InstallCheckView: View {
     @EnvironmentObject var app: AppModeModel
     @EnvironmentObject var flow: InstallFlowViewModel
@@ -54,9 +56,21 @@ struct InstallCheckView: View {
     }
 
     var body: some View {
+        page.task { await app.checkThisMac() }
+    }
+
+    private var check: MacCompatibility? { app.compatibility(hardware: hardware) }
+
+    @ViewBuilder
+    private var page: some View {
         switch (app.installChoice(hardware: hardware), hardware) {
         case (.available, .supported(let model)):
-            review(model)
+            if let check, check.beside.verdict == .noGo {
+                // The reasons are in the check below.
+                unavailable(nil)
+            } else {
+                review(model)
+            }
         case (.turnedOff, _):
             unavailable(ManagedPolicy.turnedOffText)
         case (.missingBackend, _):
@@ -70,13 +84,17 @@ struct InstallCheckView: View {
         }
     }
 
-    private func unavailable(_ reason: String) -> some View {
-        StatusPage(windowTitle: Strings.movePageTitle, symbol: "laptopcomputer",
-                   title: Text(Strings.moveUnavailableTitle), message: Text(reason),
-                   back: { app.backToStart() }) {
+    private func unavailable(_ reason: String?) -> some View {
+        WizardPage(windowTitle: Strings.movePageTitle, title: Text(Strings.moveUnavailableTitle),
+                   subtitle: reason.map { Text($0) }, back: { app.backToStart() }) {
+            MoveCompatibilityView(check: check)
+        } actions: {
             if app.writeChoice == .available {
                 Button(Strings.modeWrite) { app.chooseWrite() }
                     .primaryAction()
+            } else {
+                Button(Strings.backButton) { app.backToStart() }
+                    .secondaryAction()
             }
         }
     }
@@ -84,6 +102,8 @@ struct InstallCheckView: View {
     private func review(_ model: SupportedModel) -> some View {
         WizardPage(windowTitle: Strings.movePageTitle, title: Text(Strings.movePlanTitle), back: { app.backToStart() }) {
             VStack(spacing: Metrics.groupSpacing) {
+                // First: it is what to know before any change.
+                MoveCompatibilityView(check: check)
                 RowGroup {
                     ForEach(Array(Strings.movePlan.enumerated()), id: \.offset) { index, line in
                         if index > 0 { Divider() }
@@ -106,7 +126,7 @@ struct InstallCheckView: View {
         } actions: {
             Button(Strings.continueButton, action: proceed)
                 .primaryAction()
-                .disabled(!HardwareGate.canContinue(hardware, acknowledged: cautionAcknowledged))
+                .disabled(check == nil || !HardwareGate.canContinue(hardware, acknowledged: cautionAcknowledged))
         }
     }
 
