@@ -187,9 +187,9 @@ def scenario(app: Application, out: str):
 
     # Step 1 lists the systems of Bootables, the suggested ones first.
     yield lambda: flow.step is Step.CHOOSE and flow.listings and win.listing_rows
-    pc_only = ["fake/pc-os"] if win.platform == "linux/amd64" else []
-    tunaos = ["tuna-os/yellowfin-gnome"] if pc_only else []
-    assert [i for i, _row in win.listing_rows] == ["fake/known-os", *pc_only, "fake/other-os", *tunaos]
+    # Every system, whatever this computer's own processor is.
+    tunaos = "tuna-os/yellowfin-gnome"
+    assert [i for i, _row in win.listing_rows] == ["fake/known-os", "fake/arm-os", "fake/pc-os", "fake/other-os", tunaos]
     assert not win.desktop_flow.get_visible() and not win.choose_view.get_reveal_bottom_bars()
     assert win.this_computer.get_visible() and win.others_group.get_visible()
     shot("1-choose")
@@ -218,21 +218,29 @@ def scenario(app: Application, out: str):
     yield None
     shot("1-system-end")
     scroll.set_value(0)
+    # The stick can be for another kind of computer than this one.
+    assert win.platform_row.get_visible() and not win.fact_rows["platform"].get_visible()
+    assert flow.platform_of(flow.listed) == "linux/amd64" and win.platform_row.get_selected() == 0
+    win.platform_row.set_selected(1)
+    yield lambda: flow.platform_of(flow.listed) == "linux/arm64"
+    shot("1-system-arm")
     win.version_row.set_selected(1)
     yield lambda: flow.selected_listing == "fake/known-os-kde" and win.variant_note.get_visible()
+    assert flow.platform_of(flow.listed) == "linux/arm64"  # this version has that build too
     win.nav.pop()
     yield lambda: win.nav.get_visible_page().get_tag() == "choose" and not flow.selected_listing
-    if tunaos:  # a TunaOS image goes on as its catalog target, and Back returns to the page
-        win.listing_rows[-1][1].emit("activated")
-        yield lambda: win.nav.get_visible_page().get_tag() == "system"
-        win.system_continue.emit("clicked")
-        yield lambda: flow.step is Step.DESTINATION and flow.source.page == tunaos[0]
-        assert flow.source.target_id == "yellowfin:gnome:linux/amd64"
-        assert strings.TRY_ONLY not in win.drives_group.get_description()
-        win.nav.pop()
-        yield lambda: win.nav.get_visible_page().get_tag() == "system"
-        win.nav.pop()
-        yield lambda: win.nav.get_visible_page().get_tag() == "choose"
+    # A TunaOS image goes on as its catalog target, and Back returns to the page.
+    win.listing_rows[-1][1].emit("activated")
+    yield lambda: win.nav.get_visible_page().get_tag() == "system"
+    assert not win.platform_row.get_visible() and win.fact_rows["platform"].get_visible()
+    win.system_continue.emit("clicked")
+    yield lambda: flow.step is Step.DESTINATION and flow.source.page == tunaos
+    assert flow.source.target_id == "yellowfin:gnome:linux/amd64"
+    assert strings.TRY_ONLY not in win.drives_group.get_description()
+    win.nav.pop()
+    yield lambda: win.nav.get_visible_page().get_tag() == "system"
+    win.nav.pop()
+    yield lambda: win.nav.get_visible_page().get_tag() == "choose"
 
     # Without a list (offline, an older helper) step 1 has the desktop cards.
     flow.listings_loaded(())
@@ -392,13 +400,12 @@ def scenario(app: Application, out: str):
     win.system_continue.emit("clicked")
     assert flow.checking_listing and not win.system_continue.get_visible()
     yield lambda: flow.step is Step.DESTINATION and flow.source.bootables
-    # The helper adds the installer for Intel and AMD. The app asks for an ARM
-    # listing on an ARM computer, and that stick is to try only.
-    arm = win.platform == "linux/arm64"
-    medium = strings.TRY_TEXT if arm else strings.INSTALLER_TEXT
+    # The page picks Intel or AMD on every computer, also on an ARM one, and
+    # the helper adds the installer for those.
+    medium = strings.INSTALLER_TEXT
     assert flow.source.bootables == "fake/known-os" and flow.destination is None, flow.source
     about = win.drives_group.get_description()
-    assert strings.BOOTABLES_IMAGE.format(signer="fake/known-os") in about and (strings.TRY_ONLY in about) is arm, about
+    assert strings.BOOTABLES_IMAGE.format(signer="fake/known-os") in about and strings.TRY_ONLY not in about, about
     assert win.save_row.get_title() == medium.save
     shot("6-bootables-link")
     # A listing that the helper refuses: a visible notice, nothing selected.
@@ -917,7 +924,7 @@ def main() -> int:
     status = app.run([sys.argv[0], "--fake-helper", helper, "--target", LAUNCH_TARGET])
     if state["failed"] is not None:
         return 1
-    expected = {"0-link-destination", "1-choose", "1-choose-end", "1-list-filtered", "1-system", "1-system-end", "1-cards", "1-cards-untested",
+    expected = {"0-link-destination", "1-choose", "1-choose-end", "1-list-filtered", "1-system", "1-system-end", "1-system-arm", "1-cards", "1-cards-untested",
                 "6-bootables-page",
                 "2-destination-untested", "2-confirm-erase-untested", "2-destination", "2-confirm-erase", "3-progress-downloading",
                 "3-progress-building", "3-quit-confirm", "3-progress-writing",

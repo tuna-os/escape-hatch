@@ -156,6 +156,23 @@ public enum Strings {
         String(localized: "The system changed after the app checked it. \(signer) no longer signs it. Nothing was written. Open the link again.")
     }
 
+    // An image of the person's own, in the Linux app's words
+    // (linux/tunaos_media_writer/strings.py).
+    public static let imageTitle = String(localized: "Use Your Own Image")
+    public static let imageSubtitle = String(localized: "Put an image that you name on a USB stick")
+    public static let imageIntro = String(localized: "Write the image as ghcr.io/owner/name:tag or quay.io/owner/name:tag. Then write the GitHub repository that must have signed it, as owner/name or owner/name@branch.")
+    public static let imageWarning = String(localized: "The signature shows only who built the image, not that it is safe or that it starts.")
+    public static let imageField = String(localized: "Image")
+    public static let imageSignerField = String(localized: "Signed by GitHub repository")
+    public static let imageCheck = String(localized: "Check the Image")
+    public static let imageChecking = String(localized: "Checking who signed the image…")
+    public static let imageForm = String(localized: "Write the image as ghcr.io/owner/name:tag or quay.io/owner/name:tag, in lowercase and without a digest.")
+    public static let imageSignerForm = String(localized: "Write the GitHub repository that must have signed the image as owner/name or owner/name@branch.")
+    public static func imageCheckFailed(signer: String) -> String {
+        String(localized: "The app could not confirm that \(signer) signed this image.")
+    }
+    public static let imageChanged = String(localized: "The image changed after the app checked it. Nothing was written. Check the image again.")
+
     // Systems that are not bootc images (Vanilla OS, …build?system=ID)
     public static let otherSystemsLabel = String(localized: "Other Image-Based Systems")
     public static let otherSystemsSubtitle = String(localized: "Put another project's own installer on a USB stick")

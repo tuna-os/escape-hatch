@@ -26,7 +26,11 @@ both together. The start page asks what to do:
   then `--platform` on `check-image` and `build`). A link names none, so it
   gets the Intel or AMD build. The window starts
   neutral and takes the logo and color of the system that the user picks
-  (`Views/Brand.swift`, `BrandLook.swift`). When `AllowedImages` is set, the
+  (`Views/Brand.swift`, `BrandLook.swift`). **Use Your Own Image** under the list takes an
+  image and the GitHub repository that must have signed it, with the rules of
+  the Linux app ([`linux/README.md`](../../../linux/README.md#your-own-image)).
+  A stick made this way on a Mac is unproven: the tests use a fake helper.
+  When `AllowedImages` is set, the
   app offers only the builder for TunaOS images. Choose → USB stick
   → Create → Done. A catalog target is built with `build --target`; a link
   that names a prepared installer cell is staged with

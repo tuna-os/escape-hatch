@@ -11,6 +11,7 @@ struct SystemPickerView: View {
     @EnvironmentObject private var flow: InstallFlowViewModel
     @Environment(\.hardware) private var hardware
     @State private var showingSystems = false
+    @State private var showingImage = false
 
     private var state: FlowState { writer.state }
     private var search: String { app.listPlace.search }
@@ -76,7 +77,7 @@ struct SystemPickerView: View {
                         }
                     }
                 }
-                if search.isEmpty, desktop.isEmpty, !state.systems.isEmpty { more }
+                if search.isEmpty, desktop.isEmpty { more }
                 Link(Strings.pickSource, destination: Strings.bootablesURL)
                     .font(.callout)
                     .frame(maxWidth: .infinity)
@@ -101,6 +102,7 @@ struct SystemPickerView: View {
         .sheet(isPresented: $showingSystems) {
             OtherSystemsSheet(systems: state.systems) { writer.send(.openSystem($0)) }
         }
+        .sheet(isPresented: $showingImage) { OwnImageSheet() }
     }
 
     /// The systems that install on the Mac in use. A row opens the check of
@@ -166,8 +168,13 @@ struct SystemPickerView: View {
 
     private var more: some View {
         RowGroup(title: Text(Strings.pickMore)) {
-            NavigationRow(title: Text(Strings.otherSystemsLabel), lines: [Strings.otherSystemsSubtitle],
-                          action: { showingSystems = true }) { RowIcon(symbol: "square.stack.3d.up") }
+            if !state.systems.isEmpty {
+                NavigationRow(title: Text(Strings.otherSystemsLabel), lines: [Strings.otherSystemsSubtitle],
+                              action: { showingSystems = true }) { RowIcon(symbol: "square.stack.3d.up") }
+                Divider()
+            }
+            NavigationRow(title: Text(Strings.imageTitle), lines: [Strings.imageSubtitle],
+                          action: { showingImage = true }) { RowIcon(symbol: "shippingbox") }
         }
     }
 }

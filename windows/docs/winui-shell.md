@@ -300,7 +300,12 @@ page still to come does not open after **Continue** on the stick step.
 The page has the content and words of the Mac page: the project, the
 logo, the name, the summary, **For a Different Computer**, the tag, the version,
 the computer type, the desktop, the base, the variant note and the link to the
-screenshots. The computer type is always **Intel or AMD PC** (#946). The
+screenshots. The computer type is a choice when the system has an Intel or AMD
+build and an ARM build, and plain text when it has one. The default is Intel or
+AMD when the system has it, on every PC. The choice goes as `--platform` to
+`check-image` and `build`, and the name of the selected image says **ARM PC**.
+A `bootables` link opened before the list has loaded checks the Intel or AMD
+build, so it refuses a system with only an ARM build (#946). The
 system's colour from its listing is on **Continue**, on the screenshots link and
 on the tile behind the letter (`ImageLook.PageLook`). In light and dark, the
 button label and the letter read at 4.5:1 on their shade. The link reads at 4.5:1
@@ -310,10 +315,7 @@ the page keeps the window's colours and has no tile. Each row of the list has
 the same tile behind its letter. **Good First Desktop** is green and **Preview**
 is in the caution colour, as on the Mac. The page's **Back** is the only one:
 the window's **Back** is hidden while the page is open. **Continue** checks who signed it, and only then makes it the installer
-image. An organization or a brand that limits the systems gets no list. An ARM
-PC gets no list either and refuses a `bootables` link. Some of these systems
-have an `arm64` build, but the Windows writer cannot make a stick from it yet
-(#946).
+image. An organization or a brand that limits the systems gets no list.
 If the Windows writer pictures in the tuna-os/docs install guide change, take
 them again from the CI screenshots.
 
@@ -403,6 +405,17 @@ them (`system --id ID`). The app downloads the project's own installer with
 `"verified":true`. The window says where the installer comes from. A stick that
 is too small for it cannot be written.
 
+**Use your own image** opens two fields: the image, and the GitHub repository
+that must have signed it. They work as in the Linux app
+([`linux/README.md`](../../linux/README.md#your-own-image)):
+`check-image --image REF --signed-by SIGNER` must pass before the image is
+selected, and `build --image REF --signed-by SIGNER` must report the same signer
+and digest, or nothing is written. No link can fill in either field. A stick
+made this way on a PC is **unproven**: the tests use a fake helper.
+A brand with its own `catalog` hides the button. `hideCustomImage` alone does
+not: in the released Escape Hatch brand (`tunaos`) it is only about a move of
+this computer.
+
 Testable logic lives in `Wootc.Shell.Core/MediaWriter`, with tests in
 `Wootc.Shell.Tests` (`MediaHelperClientTests`, `MediaWriterFlowTests`,
 `LaunchLinkTests`); the screens are `Wootc.Shell/MediaWriter/MediaWriterView`.
@@ -422,11 +435,11 @@ changes what the window offers.
 - With `DisableWriteMedia` set, the window refuses a `tunaos-media-writer://`
   link or `--target` with the same text and selects nothing.
 - With `AllowedImages` set, the window refuses a `bootables` or `system`
-  link and selects nothing. The writer shows no Bootables list and none of
-  the other systems.
+  link and selects nothing. The writer shows no Bootables list, none of
+  the other systems and no fields for an image of your own.
 - A brand that names its own `catalog` also has no Bootables list and refuses
   a `bootables` link. A brand without one, such as `tunaos`, has both, also
-  with `hideCustomImage`, except on an ARM PC.
+  with `hideCustomImage`.
 - With `hideCustomImage` in the brand, the window refuses a `system` link and
   has none of the other systems.
 - The engine's configuration snapshot holds only the images that match
@@ -605,7 +618,7 @@ The screens are `startup` (the mode page), `system`, `apps`, `account`, `review`
 `done-restart-failed` (the gallery refuses the restart),
 `install-failed` (the install stopped with an error, with ✖ at the failed step and Back in place of Cancel),
 `writer` and `writer-untested` (the USB installer, with a tested and an untested
-image), `usb-start`, `usb-choose`, `usb-this-computer`, `usb-systems` (the top of
+image), `usb-start`, `usb-choose`, `usb-own-image` (the fields for an image that you name), `usb-this-computer`, `usb-systems` (the top of
 the Bootables list), `usb-systems-rows` (its project groups, with a preview),
 `usb-system` (the page of one system), `usb-confirm`, `usb-building`,
 `usb-writing` and `usb-done` (a whole USB write), `interrupted` (with Details open),

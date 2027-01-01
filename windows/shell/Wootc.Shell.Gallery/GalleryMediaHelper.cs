@@ -33,7 +33,7 @@ public sealed class GalleryMediaHelper : IMediaHelper
     private static readonly HelperListings Listed = new(
     [
         new("ublue-os/bazzite", "Bazzite", "", "Bazzite", "A desktop for games.", "", "kde", "KDE Plasma", "Fedora",
-            "universal-blue", "Universal Blue", "Images built on Fedora.", false, true, "", "", "#6841ea"),
+            "universal-blue", "Universal Blue", "Images built on Fedora.", false, true, "", "", "#6841ea", ["amd64", "arm64"]),
         new("ublue-os/bluefin", "Bluefin", "", "Bluefin", "A desktop for daily work and for developers.", "", "gnome", "GNOME", "Fedora",
             "universal-blue", "Universal Blue", "Images built on Fedora.", false, false, "", "", ""),
         new("tuna-os/yellowfin-gnome", "Yellowfin", "GNOME", "Yellowfin GNOME", "Modern GNOME desktop with long-term support.", "", "gnome", "GNOME", "AlmaLinux Kitten 10",
@@ -62,6 +62,8 @@ public sealed class GalleryMediaHelper : IMediaHelper
                 "systems" => new HelperSystems([]),
                 "listings" => Listed,
                 "moves" => Listings,
+                // Only an image that the person typed; no listing passes here.
+                "check-image" when arguments[1] == "--image" => new HelperSignature(CustomImage.FullReference(arguments[2]), CustomImage.SignerRepository(arguments[4]), "keyless", "", "sha256:gallery"),
                 "build" => await Replay(new HelperProgress("erofs", 45, 100, "steps", "Building the system image"), new HelperDone("staged.iso", null, ImageBytes, null, null, true)),
                 "write" => await Replay(new HelperProgress("write", 2_834_000_000, ImageBytes, "bytes", "Writing to the USB drive"), new HelperDone(null, @"\\.\PhysicalDrive1", ImageBytes, null, null, true)),
                 _ => null,

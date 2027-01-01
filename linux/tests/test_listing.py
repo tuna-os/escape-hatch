@@ -7,7 +7,7 @@ import pytest
 from conftest import FAKE_HELPER
 
 from tunaos_media_writer import listing as systems
-from tunaos_media_writer import protocol
+from tunaos_media_writer import protocol, strings
 from tunaos_media_writer.controller import Controller
 from tunaos_media_writer.flow import FileDestination, Flow, Notice, Source, Step
 from tunaos_media_writer.policy import Policy
@@ -81,12 +81,33 @@ def loaded(flow, ctl, run_until):
     run_until(lambda f=flow: f.step is Step.CHOOSE and f.listings is not None)
 
 
-def test_the_list_has_the_builds_for_this_computer(fake_env, run_until):
-    for platform in ("linux/amd64", "linux/arm64"):
-        flow, ctl = controller(fake_env, platform)
-        loaded(flow, ctl, run_until)
-        assert flow.offered_listings
-        assert all(platform in item.platforms for item in flow.offered_listings)
+@pytest.mark.parametrize("computer", ["linux/amd64", "linux/arm64"])
+def test_the_list_and_its_default_do_not_depend_on_this_computer(fake_env, run_until, computer):
+    flow, ctl = controller(fake_env, computer)
+    loaded(flow, ctl, run_until)
+    default = {item.listing: flow.platform_of(item) for item in flow.offered_listings}
+    assert default["fake/arm-os"] == "linux/arm64"
+    assert default["fake/known-os"] == default["fake/pc-os"] == "linux/amd64"
+
+
+def test_the_picked_computer_type_stays_only_where_it_exists(fake_env, run_until):
+    flow, ctl = controller(fake_env)
+    loaded(flow, ctl, run_until)
+    flow.select_listing("fake/known-os")
+    flow.select_platform("linux/arm64")
+    flow.select_listing("fake/known-os-kde")  # another version, with that build
+    assert flow.platform_of(flow.listed) == "linux/arm64"
+    flow.select_listing("fake/pc-os")
+    flow.select_platform("linux/arm64")  # it has no such build
+    assert flow.platform_of(flow.listed) == "linux/amd64"
+    flow.select_listing("fake/known-os")
+    flow.select_platform("linux/arm64")
+    flow.select_listing("")
+    flow.select_listing("fake/known-os")
+    assert flow.platform_of(flow.listed) == "linux/amd64"
+    flow.select_platform("linux/arm64")
+    ctl.open_listing_link("fake/known-os")  # a link names no kind of computer
+    assert flow.platform_of(flow.listed) == "linux/amd64"
 
 
 def test_no_list_when_listings_fails(fake_env, run_until, monkeypatch):
@@ -120,17 +141,24 @@ def test_a_link_to_an_unlisted_system_says_why(fake_env, run_until):
 
 
 def test_continue_checks_and_back_returns_to_the_page(fake_env, run_until):
-    for platform, extra in (("linux/amd64", []), ("linux/arm64", ["--platform", "linux/arm64"])):
-        flow, ctl = controller(fake_env, platform)
+    sources = []
+    for platform in ("linux/amd64", "linux/arm64"):
+        flow, ctl = controller(fake_env)
         loaded(flow, ctl, run_until)
         flow.select_listing("fake/known-os")
+        flow.select_platform(platform)
         ctl.check_listing("fake/known-os")
         assert flow.checking_listing
         run_until(lambda f=flow: f.step is Step.DESTINATION)
-        assert flow.source.build_args() == ["--bootables", "fake/known-os", *extra]
+        assert any(f"check-image --bootables fake/known-os --platform {platform}" in line for line in ctl.details)
+        assert flow.source.build_args() == ["--bootables", "fake/known-os", "--platform", platform]
+        sources.append(flow.source)
         assert not flow.checking_listing and flow.destination is None
         flow.back()
-        assert flow.selected_listing == "fake/known-os"
+        assert flow.selected_listing == "fake/known-os" and flow.platform_of(flow.listed) == platform
+    pc, arm = sources
+    assert pc.key != arm.key and pc.save_name != arm.save_name  # no ISO of one is taken for the other
+    assert strings.PLATFORM_LABELS["linux/arm64"] in arm.label
 
 
 def test_leaving_the_page_stops_the_check(fake_env, run_until):

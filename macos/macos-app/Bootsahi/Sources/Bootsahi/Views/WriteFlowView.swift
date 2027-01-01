@@ -202,6 +202,74 @@ struct OtherSystemsSheet: View {
     }
 }
 
+/// An image that the person types, and the GitHub repository that must have
+/// signed it. A refusal shows here, so that the fields can be corrected.
+struct OwnImageSheet: View {
+    @EnvironmentObject private var writer: FlowController
+    @Environment(\.dismiss) private var dismiss
+    @State private var image = ""
+    @State private var signer = ""
+    /// What the app itself put in the signer field.
+    @State private var filled = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.itemSpacing) {
+            Text(Strings.imageTitle).font(.headline)
+            Text(Strings.imageIntro)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Group {
+                field(Strings.imageField, text: $image)
+                field(Strings.imageSignerField, text: $signer)
+            }
+            .disabled(writer.checkingImage)
+            Text(Strings.imageWarning)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if writer.checkingImage {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text(Strings.imageChecking).foregroundStyle(.secondary)
+                }
+            } else if !writer.imageProblem.isEmpty {
+                Text(writer.imageProblem)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Spacer()
+                Button(Strings.cancelButton) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button(Strings.imageCheck) { writer.open(image: image, signer: signer) }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(writer.checkingImage)
+            }
+        }
+        .padding(Metrics.margin)
+        .frame(width: 480)
+        // ghcr.io/OWNER/NAME names its repository, until the person says otherwise.
+        .onChange(of: image) { typed in
+            guard signer == filled else { return }
+            filled = CustomImage.defaultSigner(typed.trimmingCharacters(in: .whitespacesAndNewlines))
+            signer = filled
+        }
+        // The check passed: step 2 is open behind this sheet.
+        .onChange(of: writer.state.step) { _ in dismiss() }
+        .onDisappear { writer.closeImage() }
+    }
+
+    private func field(_ title: String, text: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+            TextField(title, text: text)
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .disableAutocorrection(true)
+        }
+    }
+}
+
 private struct WriteDesktopCard: View {
     // Qualified: Bootsahi's own `Catalog` is the Mac install catalog.
     let desktop: MediaWriterCore.Catalog.Desktop
@@ -248,6 +316,8 @@ private extension FlowState {
                 base: catalog?.bases.first { $0.id == target.base }?.label ?? target.base)
         case .bootables(_, let displayName, _, _, _)?:
             return displayName
+        case .image(let reference, _, _, _, _)?:
+            return reference.split(separator: "/").last.map(String.init) ?? reference
         case .system(let system)?:
             return system.name
         case nil:
@@ -258,7 +328,7 @@ private extension FlowState {
     /// The picked system's name, where it has a short one.
     func systemName(of source: BuildSource?) -> String? {
         switch source {
-        case .bootables?, .system?: return label(of: source)
+        case .bootables?, .image?, .system?: return label(of: source)
         case .target?, .cell?: return Strings.tunaOS
         case .request?, nil: return nil
         }
@@ -283,7 +353,7 @@ private struct WriteDestinationView: View {
         switch state.source {
         case .cell(_, let ref, let digest)?:
             return Strings.cellImage(digest.isEmpty ? ref : digest)
-        case .bootables(_, _, let signedBy, _, _)?:
+        case .bootables(_, _, let signedBy, _, _)?, .image(_, _, let signedBy, _, _)?:
             return Strings.bootablesImage(signer: signedBy)
         case .system(let system)?:
             return [Strings.systemSource(name: system.name, from: system.from), Strings.systemChecksum, system.note]
@@ -388,7 +458,7 @@ private struct WriteDestinationView: View {
         if state.isUntestedSource { parts.insert(Strings.untestedWarning, at: 0) }
         switch state.source {
         case .system(let system)?: parts.append(Strings.systemSource(name: system.name, from: system.from))
-        case .bootables(_, _, let signer, _, _)?: parts.append(Strings.bootablesImage(signer: signer))
+        case .bootables(_, _, let signer, _, _)?, .image(_, _, let signer, _, _)?: parts.append(Strings.bootablesImage(signer: signer))
         default: break
         }
         if !medium.note.isEmpty { parts.append(medium.note) }
