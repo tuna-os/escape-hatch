@@ -6,8 +6,8 @@
 ## Context
 
 A person wants the Linux equivalents of the apps they have now, and wants to
-choose them. This is what the code has today. It comes from reading the code,
-not from a run.
+choose them. This is what the code has today. It comes from reading the code.
+Where a run checked something, the record names the run.
 
 ### App maps
 
@@ -30,9 +30,15 @@ not from a run.
 
 ### Where app names can leave the computer
 
-I found no code that uploads the inventory. A person can share it in these
-ways:
+I found no code that uploads the inventory as a whole. App names can leave the
+computer in these ways:
 
+- **Download from Flathub.** The Windows deployer runs `flatpak install` for each
+  app that the person kept checked
+  ([`flatpak-install.sh`](../../windows/payload/deployer/flatpak-install.sh)).
+  So Flathub learns which apps this computer asks for. Every box starts checked,
+  and the Apps page says that the apps come from Flathub. With `-flatpaks` on
+  the command line, only the named apps are installed.
 - **Windows repair bundle.** Each boot check writes a folder under
   `install\repair` to attach to a bug report, and people attach it to public
   issues. It copies the deployer's logs, and the deployer logs the ID of each
@@ -100,6 +106,13 @@ ways:
    file that is meant to be shared, such as a support bundle, unless the person
    chooses that. The inventory includes what is derived from it: the IDs of the
    matched and chosen apps say which programs the person has.
+   - **One exception: the download of a chosen app.** The request tells Flathub
+     which app to send. It is allowed only for an app that the person confirmed,
+     and for what that app needs to run. Before the install starts, the screen
+     shows the list and says that the apps come from Flathub. A box that stays
+     checked on that screen is a confirmed choice. On the command line, the IDs
+     in `-flatpaks` are the choice. No request is made for an app that was
+     matched but not chosen, and nothing else of the inventory is sent.
    - Local reports and logs are allowed, so the software report, the engine log
      and the deployer log stay as they are. A copy of one in a shared file is
      not local: no file of the repair bundle may hold app IDs. The bundle is
@@ -108,7 +121,7 @@ ways:
    - Text that the app only shows is allowed. "Show details" shows the whole
      text, and the person presses Copy, so that is their choice.
      [Get help](../support.md) must name app lists as a thing to remove.
-   - An upload needs a new decision and an explicit choice by the person.
+   - Any other upload needs a new decision and an explicit choice by the person.
 5. **Keep only what is used.** The app says that it reads the list of programs,
    and the person can refuse. A refusal does not stop the move. Files that the
    Windows or macOS side hands to Linux hold only the fields that the import
@@ -121,7 +134,9 @@ ways:
      Flatpak step. The apps must go on the VM disk, which the direct start then
      keeps. Whether the helper installs them or the first boot does is open.
    - **The restart trial**, which starts the installed system. The deployer
-     installs the chosen Flatpaks in it. This is unproven.
+     installs the chosen Flatpaks in it. The
+     [data contract](../data-contract.md) marks this as carried ("Windows,
+     keep", "Apps"). The limits of that run are under the proof table.
 
    Linux and macOS have no Try yet ([migrators](../migrators.md), #1160, #1161).
 7. **Shared files** stay a separate piece of work (#953): only chosen folders,
@@ -132,16 +147,37 @@ it.
 
 ## Proof for each system
 
-The last column covers uploads and shared files. The Windows restart trial
-cannot pass it while the repair bundle holds app IDs.
+The last column uses decision 4. A Flathub download of a confirmed app passes.
+A request for any other app, any other upload of the inventory, or app IDs in a
+shared file fail. A network capture shows the servers, not the app names inside
+HTTPS. So the proof also compares the list that the installer requested with the
+confirmed choice. The Windows restart trial cannot pass this column while the
+repair bundle holds app IDs.
 
 | System | Inventory and mapping | Chosen apps after the direct start | Nothing uploaded or put in a shared file |
 |---|---|---|---|
 | Windows, VM trial | unproven | not run (no code) | unproven |
-| Windows, restart trial | unproven | unproven | unproven |
-| macOS | unproven | unproven | unproven |
+| Windows, restart trial | unproven | proven in a VM for one case (see below) | unproven |
+| macOS | unproven | not run (no code) | unproven |
 | Linux, package host | unproven (no choice in the app) | not run (no code) | unproven |
 | Linux, bootc host | not run (no inventory) | not run | not run |
+
+The one case is run
+[44911373316](https://github.com/tuna-os/wootc/actions/runs/44911373316)
+(2026-11-21). The result here comes from the data contract and the
+[coverage table](../../windows/docs/e2e-coverage.md). I did not open the run's
+files for this record.
+
+- `check_flatpaks` in
+  [`migration-check.py`](../../windows/tests/e2e/migration-check.py) found the
+  two chosen apps (Audacity and Inkscape) in the started system, before and
+  after the move to its own disk. Each started headless for the user. The
+  unchecked app (GIMP) was absent.
+- The limits: a VM, one image (`bluefin:stable`), Windows still installed,
+  seeded program entries, and a choice made by the test and not by a person.
+  Other images and real hardware are unproven.
+- The same run checked `apps-detected` with seeded program entries and folders
+  only. So it does not prove the mapping of a real computer's inventory.
 
 ## Order of work
 
@@ -169,4 +205,5 @@ Each item is one PR or more.
 9. Linux: build the choice on the software report, which already is the
    inventory of a package host. Then the Try work.
 10. macOS: the choice and the Try work.
-11. The proof for each system.
+11. The proof for each cell that is not proven, and for wider cases than the one
+    above.
