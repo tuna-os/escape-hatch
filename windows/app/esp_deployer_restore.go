@@ -28,7 +28,7 @@ import (
 // EFI\wootc. They are never part of the installer's boot chain.
 var phase2LeftoverFiles = []string{
 	"EFI/wootc/phase2-vmlinuz", "EFI/wootc/phase2-initramfs.img",
-	"EFI/wootc/phase2-overlay.cpio", "EFI/wootc/stage1-initramfs.img",
+	"EFI/wootc/phase2-overlay.cpio",
 }
 
 const phase2EntryInitrdGlob = "EFI/wootc/bootc_composefs-*"
