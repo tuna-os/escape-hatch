@@ -785,6 +785,7 @@ def scenario(app: Application, out: str):
         assert migrate.refusal_row.get_visible() is (mode == "refused")
         assert migrate.unread_row.get_visible() is (mode == "failed")
         assert migrate.summary_group.get_visible() is (mode != "refused")
+        assert migrate.summary_group.get_description() == strings.SWITCH_MODE_TEXT["keep"][0]
         assert migrate.keep_group.get_visible() is (mode != "refused")
         shot(f"7-migrate-computer-{mode}")
         migrate.review_stack.get_visible_child().get_vadjustment().set_value(220)
