@@ -77,7 +77,10 @@ drive() {
             case "${SERIAL-ok}" in
                 stale) return 1 ;;
                 ok|empty) ;;
-                *) printf "%s\n" "$SERIAL" > "$PTY"; return 0 ;;
+                # Printed by this boot: nothing of it before the restart.
+                *)  : > "$PTY"
+                    ! grep -qx windows-reboot "$CALLS" || printf "%s\n" "$SERIAL" > "$PTY"
+                    return 0 ;;
             esac
             {
                 echo "earlier boot: Command line: OLD-BOOT"
@@ -241,6 +244,28 @@ PY
     annotate "$OWN_CMDLINE"
     [ "$status" -eq 0 ]
     [ -z "$output" ]
+    # With --replace-windows the native boot has a record of its own: a failed
+    # Phase 2 one stays annotated beside it, and each annotation names its boot.
+    native() {
+        printf 'cmdline=%s\nrelease=7\nmodules_dir=present\nEND\n' "$1" > "$evidence/r1/own-kernel-native-boot.txt"
+    }
+    native "$OWN_CMDLINE"
+    annotate 'BOOT_IMAGE=/EFI/wootc/deployer-vmlinuz'
+    [ "$status" -eq 0 ]
+    [ "${#lines[@]}" = 1 ]
+    [[ "$output" == '::error title=Own-kernel boot check failed::'* ]]
+    native 'BOOT_IMAGE=/EFI/wootc/deployer-vmlinuz'
+    annotate "$OWN_CMDLINE"
+    [ "${#lines[@]}" = 1 ]
+    [[ "$output" == '::error title=Native own-kernel boot check failed::'* ]]
+    annotate 'BOOT_IMAGE=/EFI/wootc/deployer-vmlinuz'
+    [ "${#lines[@]}" = 2 ]
+    [[ "${lines[0]}" == '::error title=Own-kernel boot check failed::'* ]]
+    [[ "${lines[1]}" == '::error title=Native own-kernel boot check failed::'* ]]
+    # No Phase 2 record: the native one is still read.
+    rm "$evidence/r1/own-kernel-boot.txt"
+    cd "$REPO_ROOT" && GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary" run bash -eo pipefail "$script"
+    [ "${#lines[@]}" = 1 ]
 }
 
 @test "a missing or second entry, or a menu with the wrong default, fails before any boot" {
@@ -923,7 +948,15 @@ native_drive() {
         deadline_in() { echo 3; }
         T=0; past_deadline() { T=$((T + 1)); [ "$T" -gt "$1" ]; }
         sleep() { :; }
-        snapshot_serial() { echo "GRUB version" > "$PTY"; }
+        # The serial grows: the Phase 2 boot, then the native one after the restart.
+        snapshot_serial() {
+            {
+                echo "wootc-e2e-grub: default=PHASE2-STALE"
+                echo "error: PHASE2-STALE"
+                ! grep -qx windows-reboot "$CALLS" || echo "GRUB version NATIVE"
+            } > "$PTY"
+        }
+        reset_vm() { BOOTED=windows; }
         # The root check has its own tests (test_linux_graduation_check.py).
         python3() {
             case "$1" in
@@ -939,6 +972,7 @@ native_drive() {
                     data=$(sed -n "s/.*FromBase64String(\"\([^\"]*\)\").*/\1/p" <<<"$1")
                     base64 -d <<<"$data" > "$ESP/$rel" ;;
                 *ReadAllBytes*)
+                    [ "$BOOTED" != none ] || return 1
                     for rel in EFI/fedora/grub.cfg EFI/wootc/grub.cfg; do
                         echo "CFG $rel $(base64 -w0 < "$ESP/$rel")"
                     done
@@ -967,7 +1001,7 @@ native_drive() {
         }
         p2_reboot_observe() { echo windows; }
         qga_wait_windows() { [ "$BOOTED" = windows ]; }
-        own_kernel_native_check "{guid-1}" "C:" true record.json room.json
+        own_kernel_native_check "{guid-1}" "C:" reset_vm record.json room.json
         echo "rc=$?"
     '
     echo "$output"
@@ -1113,4 +1147,50 @@ native_put_back() {
     }
     [ "$(stage true)" = 'linux-native-boot arm windows after Native boot check ' ]
     [ "$(stage false)" = 'linux-native-boot windows after Native boot ' ]
+}
+
+# phase2_records — what the earlier Phase 2 stage of a combined run left.
+phase2_records() {
+    local name
+    for name in boot serial-boot serial-tail lsmod; do
+        echo PHASE2-STALE > "$ARTIFACT_DIR/own-kernel-$name.txt"
+    done
+    for name in synced after; do
+        printf 'set default=0\nmenuentry %s {\n' "'PHASE2-STALE'" > "$ARTIFACT_DIR/own-kernel-$name-EFI-fedora-grub.cfg"
+        printf 'ENV %s\nEND\n' "$(echo wootc_own_try=PHASE2-STALE | base64 -w0)" > "$ARTIFACT_DIR/own-kernel-esp-$name.txt"
+    done
+}
+
+phase2_records_kept() {
+    local name
+    for name in boot serial-boot serial-tail lsmod; do
+        [ "$(cat "$ARTIFACT_DIR/own-kernel-$name.txt")" = PHASE2-STALE ]
+    done
+}
+
+@test "a silent native boot is diagnosed without anything of the Phase 2 boot" {
+    native_setup
+    phase2_records
+    native_drive none
+    [[ "$output" == *"rc=0"* ]]
+    grep -q '^product_fail Native own-kernel boot' "$CALLS"
+    local diagnosis="$ARTIFACT_DIR/own-kernel-diagnosis.txt"
+    grep -q 'serial: GRUB version NATIVE' "$diagnosis"
+    grep -q 'native-selected EFI/fedora/grub.cfg: set default=wootc-own-kernel' "$diagnosis"
+    absent -qE 'PHASE2|synced-in-linux' "$diagnosis"
+    absent -q PHASE2 "$ARTIFACT_DIR/own-kernel-native-serial-tail.txt"
+    phase2_records_kept
+    native_put_back
+}
+
+@test "a failed native kernel check keeps its records apart from those of Phase 2" {
+    native_setup
+    phase2_records
+    CMDLINE='BOOT_IMAGE=(hd0,gpt1)/EFI/wootc/deployer-vmlinuz root=UUID=2' native_drive linux
+    grep -q '^product_fail Native own-kernel boot' "$CALLS"
+    absent -q '^product_fail Own-kernel boot' "$CALLS"
+    grep -q deployer-vmlinuz "$ARTIFACT_DIR/own-kernel-native-boot.txt"
+    [ -s "$ARTIFACT_DIR/own-kernel-native-serial-boot.txt" ]
+    absent -q PHASE2 "$ARTIFACT_DIR/own-kernel-diagnosis.txt"
+    phase2_records_kept
 }

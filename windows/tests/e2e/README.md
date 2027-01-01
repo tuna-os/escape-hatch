@@ -225,8 +225,9 @@ native boot:
    The later stages then run as before.
 
 The required result is `native-own-kernel-boot`. The records are the
-`own-kernel-native-*` and `own-kernel-esp-native-*` files. The facts of the
-earlier Phase 2 boot move to `own-kernel-phase2-boot.txt`.
+`own-kernel-native-*` and `own-kernel-esp-native-*` files. They do not replace
+those of the earlier Phase 2 boot. If Windows cannot read the ESP after the
+native boot, the diagnosis says so and shows no older menu.
 
 Still open: Secure Boot on (not run), the native own-kernel entry (not run) and
 the check on an NVIDIA PC (not run). Run 51674103839 passed only with the selected,
@@ -274,7 +275,7 @@ a boot-time sync that ran is a good boot.
   In CI, read them in the small artifact
   `own-kernel-logs-<case>-<run id>-<attempt>`. It also has `results.jsonl`, the
   serial log, the console log and the failure ledger. A failed boot check also
-  gives one error annotation.
+  gives one error annotation, which names the boot: Phase 2 or native.
 - The knob does not work with `--remove-windows`, a `db` cell, BitLocker, `--offline`,
   `--msix-package`, `--engine-install`, `--phase3`,
   `--mok-miss-first`, `--small-esp-refusal` (it needs a 200 MiB ESP), a recovery
