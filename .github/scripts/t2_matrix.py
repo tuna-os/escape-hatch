@@ -28,27 +28,6 @@ MAX_AGE = timedelta(days=7)
 CHECK_MAX_AGE_DAYS = 2
 # The start of the name of the windows-e2e-hosted.yml step that runs the harness.
 HARNESS_STEP = "Run the E2E"
-# The assertion run-e2e.sh records when Windows has staged the handoff. Before
-# it, nothing has used the image.
-HANDOFF = "layer-windows-oem"
-# The starts of the untyped run-e2e.sh failures that say the image did not
-# deploy or boot. Any other untyped failure can come from the host, the harness,
-# the guest agent or the Windows fixture, so it gives no result.
-IMAGE_FAILURES = (
-    "Deployer did NOT complete",
-    "Deployer is gone",
-    "Deployer error",
-    "Deployer process died",
-    "Deployer requested its reboot, but Windows never came back",
-    "Deployment FAILED",
-    "Deployment did not complete",
-    "Phase 2 dropped to an emergency shell",
-    "Boot failure detected",
-    "Phase 2 FAILED",
-    "Phase 2 Linux system did not boot",
-    "Passthrough: unrecoverable errors",
-    "Installed Linux first-boot record is absent",
-)
 
 
 def confirmed_digest(check, now):
@@ -99,10 +78,9 @@ def verdict(e2e_result, jobs, flake, ledger):
     """True or False for the image, or None when the run says nothing about it.
 
     A job also fails for a native build, a download, KVM or an upload, so a
-    failure counts only when the harness step failed, without a known flake.
-    In its result ledger a product failure counts. Untyped failures (domain
-    "runner") count only after the handoff, with no infrastructure failure, and
-    when the first of them, the cause of the others, is in IMAGE_FAILURES.
+    failure counts only when the harness step failed, without a known flake,
+    and its result ledger has a product failure. An untyped failure (domain
+    "runner") does not name its cause, so it gives no result.
     """
     harness = [step["conclusion"] for job in jobs["jobs"] for step in job.get("steps") or []
                if step["name"].startswith(HARNESS_STEP)]
@@ -112,14 +90,8 @@ def verdict(e2e_result, jobs, flake, ledger):
         return True
     if e2e_result != "failure":
         return None
-    failures = [row for row in ledger if row.get("kind") == "failure"]
-    if any(row["domain"] == "product" for row in failures):
-        return False
-    handoff = any(row.get("kind") == "assertion" and row.get("assertionId") == HANDOFF for row in ledger)
-    if (not handoff or not failures or any(row["domain"] != "runner" for row in failures)
-            or not failures[0].get("message", "").startswith(IMAGE_FAILURES)):
-        return None
-    return False
+    product = any(row.get("kind") == "failure" and row.get("domain") == "product" for row in ledger)
+    return False if product else None
 
 
 def read_ledger(evidence_dir):

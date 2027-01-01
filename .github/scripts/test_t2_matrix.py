@@ -2,7 +2,6 @@
 
 import copy
 import json
-import re
 import subprocess
 import sys
 import tempfile
@@ -163,46 +162,20 @@ class Verdict(unittest.TestCase):
     def test_pass(self):
         self.assertIs(True, self.verdict("success", "success"))
 
-    def test_the_harness_failed_on_the_image(self):
-        # "runner" is the domain of an untyped fail, for example "did not boot".
-        for domains in (("product",), ("runner",), ("infrastructure", "product")):
+    def test_a_product_failure_counts_against_the_image(self):
+        for domains in (("product",), ("runner", "product"), ("infrastructure", "product")):
             self.assertIs(False, self.verdict("failure", "failure", *domains), domains)
 
-    def test_an_untyped_failure_before_the_handoff_says_nothing(self):
-        # For example QEMU did not start, or Windows setup did not complete.
-        for reached in ((), (RESET,)):
+    def test_an_untyped_failure_says_nothing(self):
+        # "runner" is the domain of an untyped fail. Its cause is not known.
+        for reached in ((), (RESET,), (RESET, HANDOFF)):
             self.assertIsNone(self.verdict("failure", "failure", "runner", reached=reached), reached)
 
-    def test_every_known_failure_of_the_image_counts(self):
-        for marker in m.IMAGE_FAILURES:
-            self.assertIs(False, self.verdict("failure", "failure", failure("runner", marker + ": detail")), marker)
-
-    def test_any_other_untyped_failure_says_nothing(self):
-        # The host, the harness, the Windows fixture or the guest agent.
-        for message in ("Runner disk is FULL: only 2 GiB free", "Windows OEM setup failed:",
-                        "Cannot verify user data: the Phase-2 guest agent never answered", "A new harness failure"):
-            rows = (failure("runner", message),)
-            self.assertIsNone(self.verdict("failure", "failure", *rows), message)
-            self.assertIs(False, self.verdict("failure", "failure", "product", *rows), message)
-
-    def test_the_first_untyped_failure_is_the_cause(self):
-        host = failure("runner", "Windows OEM setup failed (read through QGA):")
-        after = failure("runner", "Deployment did not complete within 90 minutes")
-        self.assertIsNone(self.verdict("failure", "failure", host, after))
-        self.assertIs(False, self.verdict("failure", "failure", after, host))
-
-    def test_the_windows_ui_check_says_nothing_unless_it_is_a_product_failure(self):
-        rows = (failure("runner", "Native return UIA/framebuffer observation timed out after 900s"),
-                failure("runner", "Control-panel proof: the installed native shell did not render "
-                                  "this boot's observed facts"))
+    def test_a_registry_outage_says_nothing(self):
+        rows = (failure("runner", "Deployer error: [ 41.2] [wootc] [FAIL] deployer failed with status 1; "
+                                  "rebooting to Windows in 30s"),
+                failure("runner", "Deployment FAILED after 2m"))
         self.assertIsNone(self.verdict("failure", "failure", *rows))
-        self.assertIs(False, self.verdict("failure", "failure", "product", *rows))
-
-    def test_a_crash_of_the_harness_says_nothing(self):
-        # wootc_report_abort in lib/result-runner.sh writes this form.
-        crash = failure("runner", 'qga_powershell "$x" (exit 1) during: Schedule Phase 2')
-        self.assertIsNone(self.verdict("failure", "failure", crash))
-        self.assertIs(False, self.verdict("failure", "failure", "runner", crash))
 
     def test_a_flake_says_nothing(self):
         for flake in ("qga-channel-lost", "serial-feed-lost"):
@@ -232,26 +205,6 @@ class Wiring(unittest.TestCase):
 
     def test_the_harness_step_exists(self):
         self.assertEqual(1, self.read("windows-e2e-hosted.yml").count("- name: " + m.HARNESS_STEP))
-
-    HARNESS = Path(__file__).parents[2] / "windows" / "tests" / "e2e"
-
-    def test_the_harness_writes_what_the_script_reads(self):
-        source = (self.HARNESS / "run-e2e.sh").read_text(encoding="utf-8")
-        for marker in m.IMAGE_FAILURES:
-            self.assertIn('fail "' + marker, source)
-        self.assertIn("wootc_layer_oem ", source)
-        layers = (self.HARNESS / "lib" / "layer-evidence.sh").read_text(encoding="utf-8")
-        self.assertIn("assertion product " + m.HANDOFF.removeprefix("layer-"), layers)
-
-    def test_no_failure_of_the_windows_ui_check_counts_against_the_image(self):
-        # With gui_install false the run ends in verify_oem_native_summary.
-        messages = []
-        for name in ("oem-native-summary.sh", "native-proof.sh"):
-            source = (self.HARNESS / "lib" / name).read_text(encoding="utf-8")
-            messages += re.findall(r'(?<![\w])fail "([^"$]+)', source)
-        self.assertIn("Independent first-boot UI facts unavailable", messages)
-        for message in messages:
-            self.assertFalse(message.startswith(m.IMAGE_FAILURES), message)
 
     def test_the_record_job_reads_the_flake_verdict(self):
         source = self.read("t2-golden-path.yml")
