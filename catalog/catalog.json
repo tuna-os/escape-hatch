@@ -855,6 +855,31 @@
       },
       "logo": "https://raw.githubusercontent.com/projectbluefin/common/cc74c4edd754ab269c6be49e6265a42f690e30e7/system_files/bluefin/usr/share/pixmaps/fedora-logo-icon.png",
       "color": "#3550ec"
+    },
+    {
+      "id": "silverblue-main",
+      "listing": "ublue-os/silverblue-main",
+      "name": "Silverblue Main",
+      "description": "Fedora Silverblue with codecs and common hardware support added. A base for your own image.",
+      "emoji": "🐧",
+      "base": "Fedora",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/silverblue-main:latest",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue",
+          "minDiskGiB": 25
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/silverblue-main:latest"
+        }
+      },
+      "logo": "https://raw.githubusercontent.com/ublue-os/website/00b768fa9eb9028fb2278178c2f74a8d9c08623b/docs/assets/logo.png"
     }
   ]
 }

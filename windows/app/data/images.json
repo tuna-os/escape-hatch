@@ -542,5 +542,23 @@
     "status": "experimental",
     "mokEnroll": "universalblue",
     "minDiskGiB": 50
+  },
+  {
+    "id": "silverblue-main",
+    "listing": "ublue-os/silverblue-main",
+    "name": "Silverblue Main",
+    "emoji": "🐧",
+    "logo": "https://raw.githubusercontent.com/ublue-os/website/00b768fa9eb9028fb2278178c2f74a8d9c08623b/docs/assets/logo.png",
+    "base": "Fedora",
+    "desktop": "gnome",
+    "desktopName": "GNOME",
+    "imageRef": "ghcr.io/ublue-os/silverblue-main:latest",
+    "description": "Fedora Silverblue with codecs and common hardware support added. A base for your own image.",
+    "bootloader": "grub2",
+    "composeFs": false,
+    "family": "fedora",
+    "status": "experimental",
+    "mokEnroll": "universalblue",
+    "minDiskGiB": 25
   }
 ]
