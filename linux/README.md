@@ -353,7 +353,11 @@ host's polkit agent asks for the administrator password.
    entry and puts back the old firmware boot order. Then it restarts the
    computer. The files in `/home` stay, because both systems use the same
    `/home`. If the command fails, a message tells the user to pick "Previous
-   system" in the boot menu.
+   system" in the boot menu. When `undo` refuses because the rollback entry
+   or the files it boots are missing (it changed nothing), the message says
+   instead that the start entry is missing or incomplete, that nothing was
+   changed, that the old system's files were not checked, and to keep the
+   old system and the drive as they are and ask for help.
    After a move from ostree to composefs, the app offers "Go back" too. It
    runs `pkexec bootc-rebase rollback --reboot`, which puts the old system
    first in the boot order of the firmware. The app does not offer to remove
