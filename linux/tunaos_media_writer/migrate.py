@@ -37,6 +37,22 @@ from .rules import CATALOG_PATH, Rules
 
 CONFIRM_WORD = "migrate"
 
+# The "linux-keep" column of docs/data-contract.json (tests/test_migrate.py
+# fails when they differ). Its evidence covers one case only: see keep_proven.
+LINUX_KEEP = {
+    "files": "carried",
+    "account": "carried",
+    "password": "carried",
+    "wifi": "carried",
+    "wallpaper": "unproven",
+    "browser": "unproven",
+    "apps": "unproven",
+    "dotfiles": "carried",
+    "ssh": "unproven",
+}
+# PRETTY_NAME of Bluefin, "Bluefin (Version: …)". Not "Bluefin LTS".
+_BLUEFIN = re.compile(r"Bluefin( \(.*)?")
+
 
 class MigrateStep(enum.Enum):
     PROBING = "probing"
@@ -862,6 +878,20 @@ class MigrateFlow:
         if self.plan is not None and self.plan.route == ("ostree", "composefs"):
             return strings.MIGRATE_SUMMARY_COMPOSEFS
         return strings.MIGRATE_SUMMARY
+
+    @property
+    def keep_proven(self) -> bool:
+        """This move is the one that the contract's evidence covers: Bluefin
+        to Dakota, starting from ostree, btrfs on LUKS."""
+        report = self.preflight
+        return (report is not None and self.selected is not None and self.selected.id == "dakota"
+                and report.host == "ostree" and _BLUEFIN.fullmatch(report.distro) is not None
+                and report.root_fs == "btrfs" and report.luks is True)
+
+    @property
+    def keep_statuses(self) -> dict[str, str]:
+        """The status of each class of data for this move."""
+        return dict(LINUX_KEEP) if self.keep_proven else dict.fromkeys(LINUX_KEEP, "unproven")
 
     @property
     def route(self) -> Route:

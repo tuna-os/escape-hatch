@@ -236,6 +236,17 @@ host's polkit agent asks for the administrator password.
    **unproven** in a VM and on real hardware. A package host keeps its
    readiness report instead.
 
+   "What Is Kept" lists each class of data of
+   [`docs/data-contract.json`](../docs/data-contract.json) as kept, not kept or
+   not proven, and says that layered rpm-ostree packages are not carried and
+   that no result comes from real hardware. A class shows as kept only in the
+   case that the "Linux, keep" evidence covers: Bluefin (not Bluefin LTS) to
+   Dakota, starting from ostree, btrfs on LUKS. In every other case (package
+   hosts and unread values too) every class is not proven, and the page says to
+   back up first. It does not block Continue, and a refused move hides it. The
+   app keeps a copy of the column (`LINUX_KEEP` in `migrate.py`); a test fails
+   when it differs. This group is **unproven** in a VM and on real hardware.
+
    The scan reasons and the plan text are under "Technical Details".
    Continue is disabled unless `compatible` is true, the plan's `Route:`
    is implemented and the computer check did not refuse. On a package host, the dry run `rebase --target-image

@@ -626,6 +626,9 @@ def scenario(app: Application, out: str):
     yield lambda: migrate.flow.step is MigrateStep.REVIEW
     assert not migrate.gpu_row.get_visible()
     assert migrate.computer_group.get_visible() and not migrate.unread_row.get_visible()
+    # The fake host has no LUKS, so nothing shows as kept; Continue is open.
+    assert migrate.keep_group.get_visible() and not migrate.keep_rows["carried"].get_visible()
+    assert migrate.keep_rows["unproven"].get_visible() and migrate.review_continue.get_sensitive()
     assert not migrate.warning_row.get_visible() and not migrate.refusal_row.get_visible()
     shot("7-migrate-review")
     migrate.technical.set_expanded(True)
@@ -663,6 +666,7 @@ def scenario(app: Application, out: str):
         assert migrate.refusal_row.get_visible() is (mode == "refused")
         assert migrate.unread_row.get_visible() is (mode == "failed")
         assert migrate.summary_group.get_visible() is (mode != "refused")
+        assert migrate.keep_group.get_visible() is (mode != "refused")
         shot(f"7-migrate-computer-{mode}")
         migrate.review_stack.get_visible_child().get_vadjustment().set_value(220)
         yield None
