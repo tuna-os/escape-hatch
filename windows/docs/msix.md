@@ -142,13 +142,16 @@ checklist item N`.
 Each status below is "proven", "unproven" or "not run". A status is
 "proven" only when a run id shows it.
 
-Items 4, 5, 7 and 8 also have a VM run. The workflow `windows-e2e-msix.yml`
-("E2E MSIX (manual)", `workflow_dispatch` only) calls the hosted KVM E2E
-with `msix_package` and `gui_install`. The guest installs the dev-signed
-MSIX from the same bundle instead of the preview installer, starts the
-shell through its package application id, and the engine elevates by
-itself. The run prints one `PASS`, `FAIL` or `NOT RUN` line for each item,
-with its number. Item 8 runs only when the input `update_check` is on.
+Items 4, 5, 7 and 8 also have a VM run. The workflow
+`windows-e2e-msix.yml` ("E2E MSIX") calls the hosted KVM E2E with
+`msix_package` and `gui_install`. A person can dispatch it. A push to
+`main` that changes the workflow file or `tests/e2e/lib/msix.sh` also
+starts it, with the uninstall and update checks on and the USB write
+off. The guest installs the dev-signed MSIX from the same bundle instead
+of the preview installer, starts the shell through its package
+application id, and the engine elevates by itself. The run prints one
+`PASS`, `FAIL` or `NOT RUN` line for each item, with its number. Item 8
+runs only on such a push, or when the input `update_check` is on.
 In CI, read the results in the small artifact
 `msix-results-<case>-<run id>-<attempt>`. It has `msix-checklist.txt`,
 `msix-checklist-reasons.txt` (the reason of each line, the diagnostics of a
