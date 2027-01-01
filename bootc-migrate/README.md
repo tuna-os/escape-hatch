@@ -184,7 +184,7 @@ These systems are package hosts, not bootc deployments.
 The TUI shows the same route, limits the image picker to OSTree targets, and keeps the run read-only.
 
 > **Current status: proven only for some sources, in VMs.** `bootc-rebase` can run the `PackageInstall` engine; the TUI only previews it.
-> On `main`, non-gating VM cells pass for Fedora Cloud (btrfs) and Ubuntu Cloud (ext4) to `fedora-bootc:43`.
+> On `main`, non-gating VM cells pass for Fedora Cloud (btrfs), Ubuntu Cloud (ext4) and Debian Cloud (ext4) to `fedora-bootc:43`.
 > The Fedora Workstation (btrfs) to Bluefin cell passed once, with Homebrew's SELinux mislabels allowed.
 > `undo` and `commit` have no VM cell. They passed only from the Linux app, on Fedora Cloud to Bonito.
 > Every other source and target is unproven (see the [support matrix](docs/support-matrix.md#package-based-source-hosts)).
@@ -814,6 +814,7 @@ and push to `main` runs a round-robin slice of the gating cells (see the
 | package install (exploratory) | Fedora Cloud → fedora-bootc:43 | btrfs | 40G |
 | package install (exploratory) | Fedora Workstation → Bluefin Classic | btrfs + separate /boot | 60G |
 | package install (exploratory) | Ubuntu Cloud → fedora-bootc:43 (cross-family) | ext4 | 40G |
+| package install (exploratory) | Debian Cloud → fedora-bootc:43 (cross-family) | ext4 | 40G |
 
 Of the composefs migration cells, only the two `xfs*` cells exercise the
 ext4-loopback composefs store (XFS has no fs-verity); btrfs and ext4 seal in
