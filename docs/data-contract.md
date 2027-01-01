@@ -29,7 +29,7 @@ To change a cell, edit [`data-contract.json`](data-contract.json) and run `node 
 | --- | --- | --- | --- |
 | Windows, keep | Proven | The password that you set in the app. A wrong one is refused. Checked with `su`, not at the login screen. | [44911373316](https://github.com/tuna-os/wootc/actions/runs/44911373316) (2026-11-21), [`migration-check.py`](../windows/tests/e2e/migration-check.py) |
 | Windows, replace | Unproven | The password that you set in the app. No login was checked after the removal. |  |
-| Linux, keep | Unproven | Your old password. The hash is unchanged, but no login was typed. |  |
+| Linux, keep | Proven | Your old password. A wrong one is refused. Checked with `su`, not at the login screen. Bluefin to Dakota only. | [53095504038](https://github.com/tuna-os/escape-hatch/actions/runs/53095504038) (2027-01-01), [`lived-in.sh`](../bootc-migrate/tests/lived-in.sh), [`run-e2e.sh`](../bootc-migrate/tests/run-e2e.sh) |
 | Linux, replace | Unproven | Your old password. |  |
 | macOS, USB stick | Unproven | The password that you set during the installation from the stick. |  |
 | macOS, beside | Unproven | The password that you set in the app. |  |

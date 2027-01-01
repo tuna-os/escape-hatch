@@ -46,6 +46,7 @@ for (const [file, name, [body, empty]] of [
     .map((name) => [PY, name, python(name)]),
   ['windows/tests/e2e/remove-windows-check.py', 'check', python('check')],
   [LIVED_IN, 'assert_lived_in', shell('assert_lived_in')],
+  [LIVED_IN, 'assert_password_login', shell('assert_password_login')],
   [E2E, 'assert_package_install', shell('assert_package_install')],
   [E2E, 'check_committed', shell('check_committed', '        ')],
 ]) {

@@ -3,6 +3,7 @@
     "windows-gate": {"repo": "tuna-os/wootc", "id": "44911373316", "date": "2026-11-21"},
     "windows-remove": {"repo": "tuna-os/escape-hatch", "id": "49196929194", "date": "2026-12-14"},
     "linux-nightly": {"repo": "tuna-os/escape-hatch", "id": "51034481926", "date": "2026-12-22"},
+    "linux-login": {"repo": "tuna-os/escape-hatch", "id": "53095504038", "date": "2027-01-01"},
     "linux-replace-app": {"repo": "tuna-os/escape-hatch", "id": "52837909269", "date": "2026-12-30"}
   },
   "paths": [
@@ -239,7 +240,17 @@
         ]
       }}},
     "windows-replace": {"status": "unproven", "note": "The password that you set in the app. No login was checked after the removal."},
-    "linux-keep": {"status": "unproven", "note": "Your old password. The hash is unchanged, but no login was typed."},
+    "linux-keep": {"status": "proven", "note": "Your old password. A wrong one is refused. Checked with `su`, not at the login screen. Bluefin to Dakota only.",
+      "evidence": {"run": "linux-login", "checks": {
+        "bootc-migrate/tests/lived-in.sh": [
+          "assert_password_login",
+          "if ! transcript=$(su_login \"$ADMIN_PASSWORD\" 2>&1); then",
+          "elif su_login \"$ADMIN_PASSWORD-wrong\" >/dev/null 2>&1; then"
+        ],
+        "bootc-migrate/tests/run-e2e.sh": [
+          "ssh $SSH_OPTS root@localhost \"bash -s -- assert\" < \"$SCRIPT_DIR/lived-in.sh\""
+        ]
+      }}},
     "linux-replace": {"status": "unproven", "note": "Your old password."},
     "macos-usb": {"status": "unproven", "note": "The password that you set during the installation from the stick."},
     "macos-beside": {"status": "unproven", "note": "The password that you set in the app."}

@@ -102,6 +102,13 @@ Each package cell creates and checks these fixtures:
 - A NetworkManager profile and a rootless Podman image.
 - System and user Flatpak fixtures, and the package-only `cowsay` CLI.
 
+With `package_commit`, the cell removes the previous system from the CLI or the
+app. After the commit, and again after a restart, it checks that the old system
+and its boot entries are gone and that the `/home` marker stays. It also checks
+that `realuser` has the same uid and groups as before the commit, that a typed
+`su` login accepts the password and refuses a wrong one, and that
+`authorized_keys` and the NetworkManager profile stay.
+
 After the target reboot, it checks `bootc status`, health, the software report
 and precedence for the target vendor's `/etc` files. Then it selects the
 generated `Previous system` entry, verifies the old distribution and data,
