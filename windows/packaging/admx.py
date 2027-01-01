@@ -80,7 +80,8 @@ def strings_for(product):
         'BootstrapPublicKey_Help': (
             'Type an Ed25519 public key as 64 hexadecimal characters. '
             '"assess --config" checks the signature file beside a bootstrap config against this key. '
-            'A file without a valid signature is never trusted, and it always asks for confirmation at each step. '
+            'A file that is not verified is never trusted: the plan shows it as "confirm-each". '
+            'This release only reports that plan. It cannot install from a bootstrap config yet. '
             'A signature file that does not match the file is refused.\n\n'
             'Type only the public key. Never type a private key.\n\n'
             'If you disable or do not configure this policy, or the value is not 64 hexadecimal characters, '

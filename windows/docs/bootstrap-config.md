@@ -89,8 +89,9 @@ does not verify is refused with `config-signature-invalid` (exit 30, no plan).
 It never falls back to unsigned. Without a usable key the engine does not read
 the content of the `.sig` file.
 
-A file that is not `verified` always behaves as `confirm-each`: `plan.interaction`
-says so, whatever the file says. The `config-match-required` rule still uses the
+For a file that is not `verified`, `plan.interaction` is always `confirm-each`,
+whatever the file says. This release only reports that plan; it cannot install
+from a config. The `config-match-required` rule still uses the
 `interaction` in the file.
 
 To make a signature with OpenSSL 3 (this example was not run for this change):

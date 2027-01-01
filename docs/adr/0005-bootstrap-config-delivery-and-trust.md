@@ -95,7 +95,7 @@ hardware.
   the file expires, it can then run again.
 - A bad signature or a changed file is refused. It does not become an unsigned
   file.
-- An unsigned file always behaves as `confirm-each`, whatever it says. An
+- An unsigned file is always planned as `confirm-each`, whatever it says. An
   unsigned or tampered file can never run an unattended replace.
 - Key creation, custody, rotation and revocation are not decided. This record
   creates no key.
