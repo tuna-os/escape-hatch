@@ -161,14 +161,14 @@ def recovery_steps(users_visible, windows_removed=False):
             _("Get sound working"),
             _("Check that your speakers or headphones are plugged in and turned on."),
             _("Open Settings, then Sound, and look at the output devices."),
-            _("Restart the computer once, then check again."),
             way_back,
+            _("Restart the computer once, then check again."),
             _("If there is still no output, try USB headphones or speakers, and ask for help.")),
         "sound-unknown": entry(
             _("Test the sound yourself"),
             _("Open Settings, then Sound, and play the test sound."),
-            _("If you hear nothing, restart the computer once and try again."),
-            way_back),
+            way_back,
+            _("If you hear nothing, restart the computer once and try again.")),
         "login": entry(
             _("Test your password"),
             _("Save your work, lock the screen, then unlock it with your password."),
@@ -406,12 +406,13 @@ def apps():
         return unknown
     if not requested:
         return None
-    # "info" fails for a missing app, so first see that flatpak itself works.
-    if run("WOOTC_FLATPAK_BIN", "flatpak", "list", "--system", "--app",
-           "--columns=application") is None:
+    # One list, not "info" per app: a failed or slow "info" would read as missing.
+    listing = run("WOOTC_FLATPAK_BIN", "flatpak", "list", "--system", "--app",
+                  "--columns=application")
+    if listing is None:
         return unknown
-    missing = [app for app in requested
-               if run("WOOTC_FLATPAK_BIN", "flatpak", "info", "--system", app) is None]
+    installed = set(listing.split())
+    missing = [app for app in requested if app not in installed]
     # The installer can record an app as failed although flatpak finds it: without
     # SELinux labels it cannot run. It may have been installed again since.
     doubtful = [app for app in requested if app in failed_ids and app not in missing]

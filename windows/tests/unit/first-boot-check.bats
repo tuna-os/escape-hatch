@@ -34,7 +34,7 @@ setup() {
     # Only org.gimp.GIMP is installed.
     fake flatpak 'case "$1" in
 list) echo org.gimp.GIMP ;;
-info) [ "${!#}" = org.gimp.GIMP ] ;;
+*) exit 1 ;;
 esac'
     fake busctl 'printf "b true\nb true\n"'
     fake nmcli 'case "$*" in
@@ -112,6 +112,17 @@ arrival() { ids '[c["id"] for c in report["arrival"]]' || echo "no arrival"; }
     [[ "$(detail apps)" == *Audacity* ]]
     [[ "$(detail apps)" != *GIMP* ]]
     [ "$(arrival)" = "files windows" ]
+}
+
+# A "flatpak info" that fails or times out says nothing about the app, so the
+# list of installed apps decides.
+@test "an app is installed or missing by the list of installed apps" {
+    receipt '["org.gimp.GIMP"]'
+    run_check
+    [ "$(result apps)" = "ok -" ]
+    fake flatpak 'case "$1" in list) echo org.gimp.GIMP.Devel ;; esac'
+    run_check
+    [ "$(result apps)" = "problem apps-missing" ]
 }
 
 # flatpak-install.sh records an app without SELinux labels as failed: flatpak
@@ -260,15 +271,23 @@ esac'
 }
 
 # A plain restart starts Windows on a default install, so every step that
-# restarts to come back to Linux must also give the way back.
-@test "every recovery that restarts Linux gives the same way back from Windows" {
+# restarts to come back to Linux must also give the way back, and give it first.
+# "go-back" and "linux-does-not-start" start in Windows on purpose.
+@test "every recovery that restarts Linux gives the way back before the restart" {
     run_check
-    python3 -c 'import json,sys
+    python3 -c 'import json,re,sys
 recovery = json.loads(sys.argv[1])["recovery"]
 ids = ("files-missing", "files-partial", "updates-failed", "updates-unknown",
-       "windows-entry-unknown", "sound-none", "sound-unknown")
+       "windows-entry-missing", "windows-entry-unknown", "sound-none", "sound-unknown")
 shared = set.intersection(*(set(recovery[key]["steps"]) for key in ids))
-assert shared, "no common way back"' "$output"
+assert len(shared) == 1, "no single common way back"
+way_back = shared.pop()
+restarts = {key: [n for n, step in enumerate(entry["steps"])
+                  if step != way_back and re.search(r"\brestart\b", step, re.I)]
+            for key, entry in recovery.items() if key not in ("go-back", "linux-does-not-start")}
+assert set(ids) == {key for key, found in restarts.items() if found}, restarts
+for key in ids:
+    assert recovery[key]["steps"].index(way_back) < restarts[key][0], key' "$output"
 }
 
 # With BitLocker, the drive behind "Windows drive" holds no profiles.
