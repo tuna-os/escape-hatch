@@ -20,6 +20,7 @@ linked PR at once and name it in the first PR.
 |---|---|
 | The directories and the status of the apps | `README.md` |
 | Status and plans of one app | `windows/docs/status.md`, `macos/ROADMAP.md` and the other roadmaps in each directory |
+| Ohio's installer image pin | `.github/workflows/sibling-pins.yml` moves it each day. Do not edit it by hand. |
 | Pictures of every screen | The `screenshots` branch. The `Screenshots` workflow writes it. Do not edit it by hand. |
 | Name, app id, icons and links | `brand/brand.json`. Run `python3 brand/apply.py`. |
 | Media Writer pages of the install guide, and their pictures | `docs/install-guide/get-media-writer.mdx`, `write-usb-stick.mdx` and `static/img/guide/` in tuna-os/docs |

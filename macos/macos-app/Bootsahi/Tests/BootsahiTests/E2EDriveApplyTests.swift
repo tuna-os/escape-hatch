@@ -75,6 +75,7 @@ final class E2EDriveApplyTests: XCTestCase {
     /// where the flow moved on without a backend ever running.
     func testStartBackendWithNoBackendFails() {
         let flow = InstallFlowViewModel.fixture(step: .diskSlider)
+        flow.apply(.setBackup(BackupAnswer(state: .waived)))
         flow.apply(.startBackend)
         guard case .failed(let reason) = flow.step else {
             return XCTFail("expected .failed, got \(flow.step)")
