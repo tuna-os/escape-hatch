@@ -97,7 +97,10 @@ When no version or more than one version is installed, the sync does not guess: 
 When the E2E check finds a failed `wootc-` unit, it saves the journal of the ESP sync in `esp-sync-refusal.log` and shows the refusals in an annotation.
 
 The deployer puts its own files in front of the initramfs on the ESP.
-Thus that initramfs is not identical to the one in `/boot` until one normal sync completes.
+Thus that initramfs is not identical to the one in `/boot`.
+The files of the deployer stay there after a normal sync.
+An OS update replaces only the part after them.
+No VM run has proven this (unproven).
 The menu update accepts that form: the files of the deployer, then the exact bytes of the initramfs in `/boot`.
 It refuses all other differences.
 
