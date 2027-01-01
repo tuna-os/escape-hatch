@@ -425,8 +425,9 @@ not run and the second done-when item of #953 stays open.
 Run `53198823022` was green under its 165-minute limit, so the job fit in it;
 the duration is **not recorded**: the artifact holds no job timing. The limits
 are now 155 minutes for the job and 130 for `go test`, unproven until a run. The receipt's own timers add up to 1,771
-seconds (546 + 600 + 300 + 180 + 145), about 30 minutes, without the export and
-the VHD copy. Read the real duration on the run page before judging the limit.
+seconds (546 + 600 + 300 + 180 + 145), about 30 minutes. The 145 s of
+`native_disk_elapsed_seconds` count from before the VHD is made, so they hold the
+VHD creation, the sparse copy and the boot; only the export has no timer. Read the real duration on the run page before judging the limit.
 
 In run `52884018335`, that job stopped with a harness error: QEMU exited before
 the guest started. The helper's arguments used `-drive serial=`, which QEMU no

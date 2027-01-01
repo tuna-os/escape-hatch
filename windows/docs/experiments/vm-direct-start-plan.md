@@ -158,15 +158,16 @@ and powered off. It is not a direct start, and the direct start (Step B and the
 ESP work) is **not run**.
 
 The job's wall-clock time is not in the artifact, so it is not recorded. The
-receipt's timers add up to about 30 minutes (546 + 600 + 300 + 180 + 145 s),
-without the export and the VHD copy. Run `53198823022` was green under the
-165-minute limit of that time, so the job fit in it; the duration is not
-recorded.
+receipt's timers add up to about 30 minutes (546 + 600 + 300 + 180 + 145 s).
+`native_disk_elapsed_seconds` (145 s) is measured from before the VHD is made,
+so it holds the VHD creation, the sparse copy and the boot of Step A together.
+Only the export has no timer. Run `53198823022` was green under the 165-minute
+limit, so the job fit in it; the duration is not recorded.
 
 The limits now are 130m for `go test` and 155m for the job: 10 minutes less
 than the limits of run `53198823022`, which were not measured either. Step A
-adds the boot window of 8 minutes (`vmNativeDiskBootWindow`) and the VHD copy,
-which is not timed; together about 20 minutes of the increase over the earlier
-boots. The new limits are unproven until a run.
+took 145 s in that run and the boot window allows up to 8 minutes
+(`vmNativeDiskBootWindow`); the export is the only unmeasured part. The new
+limits are unproven until a run.
 
 Neither part changes the ESP, the firmware or a screen.

@@ -32,6 +32,7 @@ func reportNativeDisk(t *testing.T, cap VMCapability, state VMState, logs string
 	defer func() {
 		receipt["native_disk_outcome"], receipt["native_disk_detail"] = outcome, detail
 	}()
+	// Counts from before the VHD is made: the VHD, the copy and the boot.
 	start := time.Now()
 	boot, err := bootNativeDiskCopy(t, cap, state, logs)
 	receipt["native_disk_elapsed_seconds"] = int(time.Since(start).Seconds())
