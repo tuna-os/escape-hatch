@@ -1042,6 +1042,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         var state = installGate?.State ?? InstallGateState.Idle;
         bool busy = state is InstallGateState.Preparing or InstallGateState.Confirming or InstallGateState.Started;
         PrepareInstallButton.IsEnabled = !busy && configuration is { FormProblem.Length: 0 } && controller.Connection == ConnectionState.Ready;
+        RenderGraphicsWarnings();
         InstallButton.IsEnabled = installGate?.CanInstall == true;
         // A refused check, or a plan changed after the check, can be checked again here.
         RecheckButton.Visibility = state is InstallGateState.Idle or InstallGateState.Refused or InstallGateState.Failed or InstallGateState.Cancelled
@@ -1350,6 +1351,22 @@ public sealed partial class MainWindow : Window, IE2EDriveView
                 RenderProfileAccounts();
             }
             UpdateInstallGate();
+        }
+    }
+
+    // The granted plan's graphics warnings, on the review page above Install.
+    // Unchanged lines stay, so a screen reader does not hear them again.
+    private void RenderGraphicsWarnings()
+    {
+        var warnings = installGate?.GraphicsWarnings ?? Array.Empty<string>();
+        if (ReviewGraphicsWarnings.Children.OfType<TextBlock>().Select(line => line.Text).SequenceEqual(warnings)) return;
+        ReviewGraphicsWarnings.Children.Clear();
+        for (int index = 0; index < warnings.Count; index++)
+        {
+            var text = new TextBlock { Text = warnings[index], TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetAutomationId(text, $"ReviewGraphicsWarning{index}");
+            AutomationProperties.SetLiveSetting(text, AutomationLiveSetting.Polite);
+            ReviewGraphicsWarnings.Children.Add(text);
         }
     }
 

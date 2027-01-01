@@ -31,6 +31,9 @@ type NativeInstallGrant struct {
 	SecureBootChainWarning      string           `json:"secureBootChainWarning"`
 	ProfileAccounts             []ProfileAccount `json:"profileAccounts"`
 	ProfileWarnings             []string         `json:"profileWarnings"`
+	// GraphicsWarnings are the GPU warnings for this image on this PC
+	// (gpu_steering.go). They do not refuse the plan.
+	GraphicsWarnings []string `json:"graphicsWarnings"`
 	// ReplaceWindows discloses the "Replace Windows" choice: the install also
 	// sets aside space on C: for Linux. Absent means install beside Windows.
 	ReplaceWindows bool `json:"replaceWindows,omitempty"`

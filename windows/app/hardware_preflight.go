@@ -150,13 +150,25 @@ func enforceHardwareCompatibility(report HardwareReport, step string, percent fl
 	return report.blockingError()
 }
 
+// graphicsWarnings is the GPU part of the staged hardware report for the
+// install grant, which the review page shows before the install starts (#717).
+// It needs no image. The result is a list, empty when there is no warning.
+func graphicsWarnings(cfg InstallConfig, readHost func() HostHardware, secureBoot func() (bool, bool)) []string {
+	findings := gpuSteeringFindings(readHost(), cfg.ImageRef, plansOwnKernelWith(cfg, secureBoot))
+	return append([]string{}, HardwareReport{Findings: findings}.warningMessages()...)
+}
+
 // plansOwnKernel applies startsOwnKernel to this install. It asks for the
 // Secure Boot state, which costs a PowerShell start, only for the images whose
 // warning depends on it.
 func plansOwnKernel(cfg InstallConfig) bool {
+	return plansOwnKernelWith(cfg, secureBootState)
+}
+
+func plansOwnKernelWith(cfg InstallConfig, secureBoot func() (bool, bool)) bool {
 	if !isComposefsNvidiaImage(cfg.ImageRef) {
 		return false
 	}
-	on, known := secureBootState()
+	on, known := secureBoot()
 	return startsOwnKernel(cfg.Bootloader, on, known)
 }

@@ -921,7 +921,8 @@ native plan/confirmation contracts do **not** accept positional arrays.
 The native install grant returns `schemaVersion`, `session`, `brandId`,
 `intentId`, admitted `imageRef`, `storageDrive`, `diskSizeGB`, `encryption`,
 `bitLockerOn`, `bitLockerRecoveryKeyWarning`, `fastStartupOn`, and
-`secureBootChainWarning`, `profileAccounts` and `profileWarnings`. It adds
+`secureBootChainWarning`, `profileAccounts`, `profileWarnings` and
+`graphicsWarnings` (GPU warnings for the image; they refuse nothing). It adds
 `replaceWindows` and `windowsDriveClosed` only when they apply. Display the
 engine's grant and mapping before confirmation; do not manufacture a grant
 from the form. Confirmation is:
