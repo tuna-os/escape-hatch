@@ -1,0 +1,54 @@
+# The "Get Help" button of the Linux app fills these fields in through the
+# link, by id (linux/tunaos_media_writer/help_request.py). Change both together.
+name: Get help
+description: Something went wrong when you moved to a new system.
+labels: ["support", "newcomer"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue is public.** Before you post text or a photo, remove:
+
+        - passwords;
+        - recovery keys;
+        - names of people and of the computer;
+        - serial numbers.
+
+        If your computer is at risk, [go back first](https://github.com/tuna-os/escape-hatch/blob/main/docs/support.md).
+  - type: input
+    id: stopped
+    attributes:
+      label: Where it stopped
+      description: The step or the page.
+  - type: textarea
+    id: app-said
+    attributes:
+      label: What the app said
+  - type: textarea
+    id: old-starts
+    attributes:
+      label: Does the old system still start?
+      description: Say what you saw when you restarted, if you did.
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+  - type: input
+    id: computer
+    attributes:
+      label: Computer maker and model
+  - type: input
+    id: old-system
+    attributes:
+      label: Old system
+  - type: input
+    id: new-system
+    attributes:
+      label: New system
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics (optional)
+      description: >-
+        Paste the text under "Technical Details", or drag a file or a photo here.
+        Remove private information first.

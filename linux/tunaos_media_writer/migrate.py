@@ -932,15 +932,21 @@ class MigrateFlow:
     def failure_text(self) -> tuple[str, str]:
         """(title, body) of the failed page in plain words: what happened,
         what to do next, and whether the old system still starts."""
-        title, body = self._failure_reason_text()
-        safety = strings.MIGRATE_OLD_SYSTEM_STARTS
-        if self.unfinished:
-            safety = strings.MIGRATE_OLD_SYSTEM_UNSURE
-            if self.error:  # else the page has no Technical details
-                safety = f"{safety} {strings.MIGRATE_PHOTO_DETAILS}"
+        title, body = self.failure_summary
+        safety = self.failure_safety
+        if self.unfinished and self.error:  # else the page has no Technical details
+            safety = f"{safety} {strings.MIGRATE_PHOTO_DETAILS}"
         return title, f"{body}\n\n{safety}"
 
-    def _failure_reason_text(self) -> tuple[str, str]:
+    @property
+    def failure_safety(self) -> str:
+        """Whether the old system still starts, as far as the app knows."""
+        return strings.MIGRATE_OLD_SYSTEM_UNSURE if self.unfinished else strings.MIGRATE_OLD_SYSTEM_STARTS
+
+    @property
+    def failure_summary(self) -> tuple[str, str]:
+        """(title, body): what happened and what to do next. The app's own
+        words and the picked system's name, nothing that a tool printed."""
         name = self.selected.title if self.selected else ""
         title = strings.MIGRATE_FAILED_TITLE.format(name=name)
         if self.failure is Failure.NO_SPACE:
