@@ -170,6 +170,10 @@ jobs:
           dbus-run-session -- flatpak run --filesystem="$GITHUB_WORKSPACE" --filesystem="$RUNNER_TEMP" \
             --env=PYTHONPATH="/app/share/tunaos-media-writer:$RUNNER_TEMP/pytest" \
             --command=python3 "$APP" -m pytest -v -p no:cacheprovider linux/tests
+      - name: Preflight result against its schema (needs jsonschema, which the runtime lacks)
+        run: |
+          python3 -m pip install -q --retries 5 --timeout 30 --break-system-packages pytest==9.2.0 jsonschema==4.26.0
+          python3 -m pytest -v -p no:cacheprovider linux/tests/test_preflight_result.py
       - name: UI smoke (both modes, every step, screenshots)
         run: |
           mkdir -p screenshots
