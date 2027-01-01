@@ -489,9 +489,22 @@ temporary `HOME` and data folders. It needs `/dev/kvm`, QEMU, `qemu-img`,
 `virtiofsd`, OVMF and `genisoimage`, and fails when one is missing. It can run
 as an ordinary user with access to `/dev/kvm`. As root in a container it also
 needs `--cap-add=DAC_READ_SEARCH`, or `virtiofsd` does not start. The
-`try-vm-boot` CI job runs it with system programs and no window. It does not
-check QEMU or `virtiofsd` inside the Flatpak, portal folders, the GTK window, a
-person's own host or the direct start
+`try-vm-boot` CI job runs it with system programs and no window.
+
+The `linux-try-vm.yml` workflow runs the same script inside the Flatpak
+sandbox (`--qemu`, `--virtiofsd`, `--firmware`, `--display gtk`,
+`--genisoimage` and `--work-dir` choose the programs and the display). It
+builds `org.tunaos.MediaWriter.TryVMTest.yml`, a test-only manifest that
+includes `try-vm-modules.yml` (QEMU 11.1.4, virtiofsd 1.15.0) and the app's
+Python code, under Xvfb. `org.tunaos.MediaWriter.yml` does not include the
+modules, so the released bundle is unchanged. The job is not in the merge gate
+and no release calls it. The test folders reach the sandbox with
+`flatpak run --filesystem=`, which is not the portal path. The job summary
+lists what the modules add to the bundle (in the job summary of run
+[53199162734](https://github.com/tuna-os/escape-hatch/actions/runs/53199162734),
+which passed: QEMU, `qemu-img` and `virtiofsd` ran inside the sandbox with
+`-display gtk` under Xvfb and two vhost-user-fs folders). Neither job checks
+portal folders, the screens, a person's own host, aarch64 or the direct start
 ([ADR 0004](../docs/adr/0004-linux-try-vm.md#the-boot-check-in-ci)).
 
 `loop_e2e.py` never touches a real disk: it creates a file-backed loop
