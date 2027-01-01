@@ -97,6 +97,17 @@ final class AppModeModelTests: XCTestCase {
 
     // MARK: Back
 
+    /// Back from a system returns to the same search and place in the list;
+    /// only leaving the USB writer forgets them.
+    func testLeavingTheWriterForgetsThePlaceInTheList() throws {
+        let app = AppModeModel()
+        app.chooseWrite()
+        app.listPlace = .init(search: "niri", desktop: "", opened: "tuna-os/bonito-niri")
+        app.leaveWrite(writer: try makeWriter())
+        XCTAssertEqual(app.screen, .chooser)
+        XCTAssertEqual(app.listPlace, .init())
+    }
+
     func testBackFromTheCatalogReturnsToTheCheckAndTheInstallCanReopen() {
         let app = checkedApp()
         let flow = InstallFlowViewModel()
