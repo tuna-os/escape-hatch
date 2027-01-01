@@ -96,8 +96,11 @@ type RecoveryVerdict struct {
 	CanRepair   bool     `json:"canRepairBoot"`
 	// CanContinue: Windows started before the installed system recorded
 	// its first boot, and one more one-shot into it is allowed (#270).
-	CanContinue bool   `json:"canContinue,omitempty"`
-	Timestamp   string `json:"timestamp"`
+	CanContinue bool `json:"canContinue,omitempty"`
+	// keyRequestPending: Continue leads to the blue screen next. It is not
+	// part of the verdict file; logonStatusFor copies it.
+	keyRequestPending bool
+	Timestamp         string `json:"timestamp"`
 }
 
 // armedBootParams returns the boot choices of cfg that armed.json keeps.

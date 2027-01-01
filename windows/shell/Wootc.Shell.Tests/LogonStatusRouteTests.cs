@@ -64,6 +64,23 @@ public sealed class LogonStatusRouteTests
         Assert.Contains(view!.Buttons, b => b.Id == "ContinueSetup" && b.Enabled);
     }
 
+    // The blue screen waits only seconds, so a standard account has to read
+    // about it before the Continue that leads there.
+    [Theory]
+    [InlineData(",\"keyRequestPending\":true", true)]
+    [InlineData(",\"keyRequestPending\":false", false)]
+    [InlineData(",\"keyRequestPending\":\"true\"", false)]
+    [InlineData("", false)]
+    public void ContinueWarnsAboutTheBlueScreenOnlyWhileTheKeyRequestIsPending(string field, bool warns)
+    {
+        var snapshot = LogonStatusRoute.Parse(Valid[..^1] + field + "}")!;
+        var view = MaintenanceScreen.For(StartupRoute.Manage, snapshot, null, new Branding { Name = "x", ProductName = "y" }, s => s, WindowsAccount.Standard)!;
+        Assert.Contains(view.Buttons, b => b.Id == "ContinueSetup" && b.Enabled);
+        var lines = view.Lines.Where(line => line.Id == "ResumeKeyRequest").ToList();
+        Assert.Equal(warns ? 1 : 0, lines.Count);
+        if (warns) Assert.Contains(MokGuide.ShortUrl, lines[0].Text);
+    }
+
     [Fact]
     public void TheManagePageShowsBeforeAnyConnectionOnlyForTheLogonRoute()
     {

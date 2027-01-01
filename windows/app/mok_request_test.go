@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // #286: a missed MokManager countdown deletes the key request, and GRUB then
@@ -420,6 +421,28 @@ func TestContinueWarnsWhileTheKeyRequestIsStillPending(t *testing.T) {
 	}
 	if !strings.Contains(pending.Message, mokGuideShortURL) {
 		t.Fatalf("the warning does not say where the steps are: %q", pending.Message)
+	}
+	// This Continue leads to the blue screen, not to the system.
+	if pending.Details == enrolled.Details {
+		t.Fatalf("the details still promise a start: %q", pending.Details)
+	}
+	// A standard account reads only the status file before its Continue.
+	for verdict, want := range map[*RecoveryVerdict]bool{&pending: true, &enrolled: false} {
+		status, ok := logonStatusFor(ArmedState{PersonSID: testPersonSID}, *verdict, time.Now())
+		if !ok {
+			t.Fatal("no logon status")
+		}
+		data, err := marshalJSON(status)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var file map[string]any
+		if err := unmarshalJSON(data, &file); err != nil {
+			t.Fatal(err)
+		}
+		if got := file["keyRequestPending"] == true; got != want {
+			t.Fatalf("keyRequestPending = %v, want %v: %s", got, want, data)
+		}
 	}
 	// Past the resume limit there is no Continue and no blue screen to warn about.
 	stopped := firstBootPendingVerdict(true, maxFirstBootResumes, "", "")

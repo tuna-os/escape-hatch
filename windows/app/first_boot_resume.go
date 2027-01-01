@@ -171,6 +171,8 @@ func mokTimedOutVerdict(v RecoveryVerdict, o MokObservation) RecoveryVerdict {
 	name := installedSystemName()
 	if o.RequestPending {
 		v.Message = "Click Continue to finish installing " + name + ". Your PC then restarts and shows a blue screen. Stay at your PC and press any key within about 10 seconds. The steps and the password are at " + mokGuideShortURL + "."
+		v.Details = "Windows stays the default system. If Windows starts again after the blue screen, click Continue once more to start " + name + "."
+		v.keyRequestPending = true
 		return v
 	}
 	switch o.Action {

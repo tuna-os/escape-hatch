@@ -6,7 +6,7 @@ namespace Wootc.Shell.Core;
 
 // What install\logon-status.json says (LogonStatus in app/standard_account.go).
 // WrittenAt is null when the file has no usable date.
-public sealed record LogonStatus(string Verdict, bool CanContinue, DateTimeOffset? WrittenAt, string ShellPath)
+public sealed record LogonStatus(string Verdict, bool CanContinue, DateTimeOffset? WrittenAt, string ShellPath, bool KeyRequestPending = false)
 {
     public bool OffersContinue => Verdict == "deployed" && CanContinue;
 }
@@ -56,7 +56,8 @@ public static class LogonStatusRoute
             DateTimeOffset? writtenAt = root.TryGetProperty("writtenAt", out var written) && written.ValueKind == JsonValueKind.String &&
                 DateTimeOffset.TryParse(written.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date) ? date : null;
             string shellPath = root.TryGetProperty("shellPath", out var shell) && shell.ValueKind == JsonValueKind.String ? shell.GetString()! : "";
-            return new LogonStatus(verdict.GetString()!, canContinue, writtenAt, shellPath);
+            bool keyRequestPending = root.TryGetProperty("keyRequestPending", out var pending) && pending.ValueKind == JsonValueKind.True;
+            return new LogonStatus(verdict.GetString()!, canContinue, writtenAt, shellPath, keyRequestPending);
         }
         catch (JsonException) { return null; }
     }
@@ -64,11 +65,12 @@ public static class LogonStatusRoute
     // The startup snapshot for the Continue screen, or null when the file is
     // malformed or says anything but "Continue is offered after a deployed
     // install". Null means: take today's flow (Check this PC).
-    public static StartupSnapshot? Parse(string? json) => ParseStatus(json) is { OffersContinue: true }
+    public static StartupSnapshot? Parse(string? json) => ParseStatus(json) is { OffersContinue: true } status
         ? new StartupSnapshot(
             new InstallStatus { Existing = true },
             new RecoveryVerdict { Verdict = "deployed", CanContinue = true },
-            new LifecycleState { State = "deployed" })
+            new LifecycleState { State = "deployed" },
+            KeyRequestPending: status.KeyRequestPending)
         : null;
 
     // The Continue screen from the one drive that offers it.
