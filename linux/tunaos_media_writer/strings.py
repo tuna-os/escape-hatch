@@ -547,11 +547,10 @@ HELP_INTRO = _("This is a draft of a GitHub issue. Read it first. “Open on Git
 HELP_NO_ACCOUNT = _("No GitHub account? You can make one, also on a phone:\n"
                     "1. Open https://github.com/signup\n"
                     "2. Enter your email address, a password and a user name.\n"
-                    "3. Enter the code that GitHub sends to your email address.\n"
-                    "To send from a phone or later, save the draft. Then open the link in it and copy "
-                    "the text into the form.")
+                    "3. Enter the code that GitHub sends to your email address.")
+HELP_SEND_LATER = _("To send from a phone or later, save the draft.")
 HELP_OPEN = _("Open on GitHub")
-HELP_OPEN_FAILED = _("Could not open the browser. Save the draft and send it from another device.")
+HELP_OPEN_FAILED = _("Could not open the browser. Save the draft instead.")
 HELP_SAVE = _("Save Draft…")
 HELP_SAVE_DIALOG = _("Save the draft")
 HELP_FILE_NAME = "help-request.txt"
@@ -574,7 +573,8 @@ HELP_FILL_IN = _("(fill this in)")
 HELP_DIAGNOSTICS = _("The app adds no logs. You can attach or paste the text under Technical Details yourself. "
                      "First remove passwords, recovery keys, names of people and of the computer, "
                      "and serial numbers.")
-HELP_LINK = _("Send it here: {url}")
+HELP_LINK = _("To send it, from this computer or another device, open {url}, sign in and copy this text into "
+              "the form.")
 
 MIGRATE_REBOOT = _("Restart Now")
 MIGRATE_RESTART_LATER = _("Restart Later")

@@ -13,7 +13,7 @@ from test_migrate import BLUEFIN
 
 from tunaos_media_writer import help_request, strings
 from tunaos_media_writer.migrate import CONFIRM_WORD, BackupState, Failure
-from tunaos_media_writer.window import Gio, MigratePages
+from tunaos_media_writer.window import Gio, GLib, Gtk, MigratePages
 
 FORM = Path(__file__).resolve().parents[2] / ".github" / "ISSUE_TEMPLATE" / help_request.TEMPLATE
 CUSTOM = "ghcr.io/somebody/private-build:latest"
@@ -89,11 +89,19 @@ def test_values_are_encoded_and_the_link_stays_short():
     assert query(help_request.build(flow))["new-system"] == "A & B #1? =ä"
 
 
+def said(pages, toasts):
+    """The one message in the dialog's overlay. The window's overlay is under
+    the dialog, so a message there is hidden."""
+    pages.window.toasts.add_toast.assert_not_called()
+    toasts.add_toast.assert_called_once()
+    return toasts.add_toast.call_args.args[0].get_title()
+
+
 def saving(path):
-    pages = MagicMock()
+    pages, toasts = MagicMock(), MagicMock()
     draft = help_request.build(failed())
-    MigratePages.write_draft(pages, Gio.File.new_for_path(str(path)), draft)
-    return draft, pages.window.toasts.add_toast.call_args.args[0].get_title()
+    MigratePages.write_draft(pages, Gio.File.new_for_path(str(path)), draft, toasts)
+    return draft, said(pages, toasts)
 
 
 def test_the_draft_is_written_to_the_chosen_file(tmp_path):
@@ -105,3 +113,32 @@ def test_the_draft_is_written_to_the_chosen_file(tmp_path):
 def test_a_failed_save_of_the_draft_says_so(tmp_path):
     _draft, toast = saving(tmp_path / "no-such-folder" / "help.txt")
     assert toast == strings.HELP_SAVE_FAILED
+
+
+def failing(monkeypatch, widget, start, finish, code):
+    """Replace a Gtk dialog class by one whose request ends with this error."""
+    fake = MagicMock()
+    request = fake.return_value
+    getattr(request, finish).side_effect = GLib.Error.new_literal(Gtk.DialogError.quark(), "no", code)
+    getattr(request, start).side_effect = lambda _parent, _cancel, done: done(request, None)
+    monkeypatch.setattr(Gtk, widget, fake)
+
+
+@pytest.mark.parametrize("code, message", [(Gtk.DialogError.FAILED, strings.HELP_OPEN_FAILED),
+                                           (Gtk.DialogError.DISMISSED, None)])
+def test_a_browser_that_does_not_open_says_so_in_the_dialog(monkeypatch, code, message):
+    failing(monkeypatch, "UriLauncher", "launch", "launch_finish", code)
+    pages, toasts = MagicMock(), MagicMock()
+    MigratePages._open_issue(pages, help_request.FORM_URL, toasts)
+    if message:
+        assert said(pages, toasts) == message
+    else:
+        toasts.add_toast.assert_not_called()
+
+
+def test_a_file_chooser_error_shows_where_the_caller_says(monkeypatch):
+    failing(monkeypatch, "FileDialog", "save", "save_finish", Gtk.DialogError.FAILED)
+    pages, toasts, write = MagicMock(), MagicMock(), MagicMock()
+    MigratePages._ask_where(pages, "title", "name", write, toasts)
+    assert said(pages, toasts) == strings.HELP_SAVE_FAILED
+    write.assert_not_called()
