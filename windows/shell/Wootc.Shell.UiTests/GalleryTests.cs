@@ -236,6 +236,8 @@ public sealed class GalleryTests
                 // keyboard checks.
                 Assert.False(fresh.Find("RebootNow").IsEnabled, "Restart now is enabled before I'm ready");
                 Assert.NotEmpty(fresh.Find("MokGuidePassword").Name);
+                // Saving the recovery steps is optional and does not wait for "I'm ready".
+                Assert.True(fresh.Find("SaveRecoverySheet").IsEnabled, "Save these instructions is disabled");
                 await Capture(fresh, "done-mok-guide", "MokGuideLink", await fresh.Reach("MokGuideLink"));
                 await fresh.Press("MokReady");
                 await fresh.WaitFor("RebootNow", element => element.IsEnabled, 10);

@@ -1188,6 +1188,42 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             words.Children.Add(text);
             RestartGuideSections.Children.Add(words);
         }
+        SaveRecoverySheetButton.Content = RecoverySheet.Button;
+        RecoverySheetHint.Text = RecoverySheet.Hint;
+    }
+
+    private async void SaveRecoverySheet_Click(object sender, RoutedEventArgs args)
+    {
+        // One dialog at a time. Restart now does not wait for this.
+        SaveRecoverySheetButton.IsEnabled = false;
+        Show(RecoverySheetStatus, false);
+        var day = DateOnly.FromDateTime(DateTime.Now);
+        var result = await RecoverySheet.SaveAsync(
+            RecoverySheet.Text(brand, day, doneImage, installGate?.SwitchKeep == true), day,
+            PickRecoverySheetPathAsync, (path, text) => File.WriteAllTextAsync(path, text));
+        if (result is not null)
+        {
+            RecoverySheetStatus.Text = result.Message;
+            Show(RecoverySheetStatus, true);
+        }
+        SaveRecoverySheetButton.IsEnabled = true;
+    }
+
+    // The save dialog. The Windows App SDK picker also works in an elevated
+    // process ("Run as administrator"); the WinRT FileSavePicker does not.
+    // The screen gallery and the E2E drive have nobody to answer a dialog:
+    // for them it is a Cancel.
+    private async Task<string?> PickRecoverySheetPathAsync(string fileName)
+    {
+#if NATIVE_GALLERY
+        bool unattended = true;
+#else
+        bool unattended = driveMode;
+#endif
+        if (unattended) return null;
+        var picker = new Microsoft.Windows.Storage.Pickers.FileSavePicker(AppWindow.Id) { SuggestedFileName = fileName };
+        picker.FileTypeChoices.Add("Text file", new List<string> { ".txt" });
+        return (await picker.PickSaveFileAsync())?.Path;
     }
 
     // The MOK guide on the done screen (MokGuide), built once per image. A
