@@ -17,6 +17,9 @@ public enum MacGeneration: String, Codable, Equatable, CaseIterable {
 public enum AppleChip: String, Codable, Equatable {
     case m1, m2, m3
     case m4OrLater = "m4-or-later"
+    /// An Apple chip outside the M series, for example "Apple A18 Pro".
+    case other
+    /// The brand string could not be read, or names no chip.
     case unknown
 }
 
@@ -64,7 +67,7 @@ public enum MacClassifier {
         guard let index = words.firstIndex(where: { $0.hasPrefix("M") && Int($0.dropFirst()) != nil }),
               let number = Int(words[index].dropFirst()),
               words[..<index].contains("Apple") else {
-            return .unknown
+            return namesAnotherAppleChip(words) ? .other : .unknown
         }
         switch number {
         case 1: return .m1
@@ -72,6 +75,14 @@ public enum MacClassifier {
         case 3: return .m3
         case 4...: return .m4OrLater
         default: return .unknown
+        }
+    }
+
+    /// A word such as "A18" after "Apple".
+    private static func namesAnotherAppleChip(_ words: [Substring]) -> Bool {
+        guard let apple = words.firstIndex(of: "Apple") else { return false }
+        return words[words.index(after: apple)...].contains {
+            $0.first?.isUppercase == true && Int($0.dropFirst()) != nil
         }
     }
 
@@ -96,8 +107,10 @@ public enum MoveRefusal: String, Codable, Equatable, CaseIterable {
     case generationUnknown = "generation-unknown"
     /// Apple silicon M3: Asahi support is initial work only.
     case chipNotYet = "chip-not-yet"
-    /// Apple silicon M4 or later, or a chip this code does not know.
+    /// Apple silicon M4 or later, or an Apple chip outside the M series.
     case chipUnsupported = "chip-unsupported"
+    /// Apple silicon, and the brand string could not be read or names no chip.
+    case chipUnknown = "chip-unknown"
     /// Asahi needs macOS 13.5 or later on Apple silicon.
     case macOSTooOld = "macos-too-old"
     case bootDiskNotAPFS = "boot-disk-not-apfs"
@@ -162,7 +175,8 @@ public struct MoveEligibility: Codable, Equatable {
             switch macClass.chip ?? .unknown {
             case .m1, .m2: break
             case .m3: refusals.append(.chipNotYet)
-            case .m4OrLater, .unknown: refusals.append(.chipUnsupported)
+            case .m4OrLater, .other: refusals.append(.chipUnsupported)
+            case .unknown: refusals.append(.chipUnknown)
             }
             if !versionAtLeast(profile.os.productVersion, appleSiliconMinimumMacOS) {
                 refusals.append(.macOSTooOld)
@@ -195,11 +209,16 @@ public struct MoveEligibility: Codable, Equatable {
         return MoveEligibility(macClass: macClass, refusals: refusals, notes: notes)
     }
 
+    /// "13.5.1" gives [13, 5, 1]. nil when the version does not parse.
+    static func versionNumbers(_ version: String) -> [Int]? {
+        let parts = version.split(separator: ".").map { Int($0) }
+        guard !parts.isEmpty, !parts.contains(where: { $0 == nil }) else { return nil }
+        return parts.compactMap { $0 }
+    }
+
     /// "13.5.1" against [13, 5]. A version that does not parse is too old.
     static func versionAtLeast(_ version: String, _ minimum: [Int]) -> Bool {
-        let parts = version.split(separator: ".").map { Int($0) }
-        guard !parts.isEmpty, !parts.contains(where: { $0 == nil }) else { return false }
-        let numbers = parts.compactMap { $0 }
+        guard let numbers = versionNumbers(version) else { return false }
         for (index, want) in minimum.enumerated() {
             let have = index < numbers.count ? numbers[index] : 0
             if have != want { return have > want }

@@ -86,4 +86,14 @@ final class HardwareGateTests: XCTestCase {
         XCTAssertFalse(HardwareGate.canContinue(refused, acknowledged: true),
                        "acknowledging cannot unlock an unlisted model")
     }
+
+    func testTheGateFollowsWhatWasRead() throws {
+        let list = try bundled()
+        XCTAssertTrue(HardwareGate.status(arch: "x86_64", model: "MacBookPro16,1", in: list).isIntel)
+        XCTAssertTrue(isSupported(HardwareGate.status(arch: "arm64", model: "Mac14,2", in: list)))
+        let unread = HardwareGate.status(arch: "arm64", model: "", in: list)
+        guard case .unsupported(let model, _) = unread else { return XCTFail("an unread model passed") }
+        XCTAssertEqual(model, "unknown")
+        XCTAssertFalse(unread.isIntel)
+    }
 }

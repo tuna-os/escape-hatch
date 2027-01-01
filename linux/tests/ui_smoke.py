@@ -98,6 +98,46 @@ def capture(window: Gtk.Window, path: str) -> None:
     print(f"screenshot {path} ({width}x{height})", flush=True)
 
 
+def _request_failed(*_):
+    raise GLib.Error.new_literal(Gtk.DialogError.quark(), "no", Gtk.DialogError.FAILED)
+
+
+class FailingLauncher:
+    """A Gtk.UriLauncher on a computer where no browser opens."""
+
+    def __init__(self, **_):
+        pass
+
+    def launch(self, _parent, _cancellable, done):
+        done(self, None)
+
+    launch_finish = _request_failed
+
+
+class FailingFileDialog:
+    """A Gtk.FileDialog whose portal answers with an error."""
+
+    def __init__(self, **_):
+        pass
+
+    def save(self, _parent, _cancellable, done):
+        done(self, None)
+
+    save_finish = _request_failed
+
+
+def shown_label(widget, text: str) -> Gtk.Label | None:
+    """The label on screen with this text, in this widget or inside it."""
+    if isinstance(widget, Gtk.Label) and widget.get_mapped() and widget.get_label() == text:
+        return widget
+    child = widget.get_first_child()
+    while child is not None:
+        if found := shown_label(child, text):
+            return found
+        child = child.get_next_sibling()
+    return None
+
+
 def assert_icons_exist() -> None:
     """An icon that the theme does not have shows as a broken image."""
     source = os.path.join(os.path.dirname(tunaos_media_writer.__file__), "window.py")
@@ -335,10 +375,14 @@ def scenario(app: Application, out: str):
     win.system_continue.emit("clicked")
     assert flow.checking_listing and not win.system_continue.get_visible()
     yield lambda: flow.step is Step.DESTINATION and flow.source.bootables
+    # The helper adds the installer for Intel and AMD. The app asks for an ARM
+    # listing on an ARM computer, and that stick is to try only.
+    arm = win.platform == "linux/arm64"
+    medium = strings.TRY_TEXT if arm else strings.INSTALLER_TEXT
     assert flow.source.bootables == "fake/known-os" and flow.destination is None, flow.source
     about = win.drives_group.get_description()
-    assert strings.BOOTABLES_IMAGE.format(signer="fake/known-os") in about and strings.TRY_ONLY in about, about
-    assert win.save_row.get_title() == strings.TRY_TEXT.save
+    assert strings.BOOTABLES_IMAGE.format(signer="fake/known-os") in about and (strings.TRY_ONLY in about) is arm, about
+    assert win.save_row.get_title() == medium.save
     shot("6-bootables-link")
     # A listing that the helper refuses: a visible notice, nothing selected.
     third = launch_again("tunaos-media-writer://build?bootables=fake%2Funknown-os")
@@ -383,13 +427,15 @@ def scenario(app: Application, out: str):
     yield lambda: flow.step is Step.DESTINATION and win._drive_rows
     assert win.image_dialog is None and flow.source.image == "ghcr.io/fake/own-os:latest", flow.source
     about = win.drives_group.get_description()
-    assert strings.BOOTABLES_IMAGE.format(signer="fake/own-os") in about and strings.TRY_ONLY in about, about
-    assert win.save_row.get_title() == strings.TRY_TEXT.save
+    # The app names no platform for a typed image, so it is an Intel or AMD
+    # stick with the installer on every computer.
+    assert strings.BOOTABLES_IMAGE.format(signer="fake/own-os") in about and strings.TRY_ONLY not in about, about
+    assert win.save_row.get_title() == strings.INSTALLER_TEXT.save
     yield None
     shot("6-own-image-destination")
     win.confirm_erase(win.controller.drives[0])
     assert strings.ERASE_BOOTABLES.format(signer="fake/own-os") in win.confirm_dialog.get_body()
-    assert strings.TRY_ONLY in win.confirm_dialog.get_body()
+    assert strings.TRY_ONLY not in win.confirm_dialog.get_body()
     yield None
     shot("6-own-image-erase")
     win.confirm_dialog.force_close()
@@ -402,7 +448,7 @@ def scenario(app: Application, out: str):
     assert win.choose_another_button.get_visible() and not win.retry_button.get_visible()
     shot("6-own-image-changed")
     win.choose_another_button.emit("clicked")
-    # The same image to a file: no page of the job calls it an installer.
+    # The same image to a file: every page of the job calls it an installer.
     yield lambda: flow.step is Step.CHOOSE
     win.show_own_image()
     win.image_row.set_text("ghcr.io/fake/own-os")
@@ -410,10 +456,10 @@ def scenario(app: Application, out: str):
     yield lambda: flow.step is Step.DESTINATION
     win.save_to(iso + ".own")
     yield lambda: flow.stage is Stage.BUILDING
-    assert win.stage_label.get_label() == strings.TRY_TEXT.building
+    assert win.stage_label.get_label() == strings.INSTALLER_TEXT.building
     yield lambda: flow.step is Step.DONE
-    assert win.done_status.get_title() == strings.TRY_TEXT.done_file
-    assert strings.TRY_ONLY in win.done_status.get_description() and not win.docs_link.get_visible()
+    assert win.done_status.get_title() == strings.INSTALLER_TEXT.done_file
+    assert strings.TRY_ONLY not in win.done_status.get_description() and not win.docs_link.get_visible()
     shot("6-own-image-done")
     flow.start_over()
 
@@ -693,6 +739,28 @@ def scenario(app: Application, out: str):
     assert migrate.failed_retry.get_visible()
     assert strings.MIGRATE_OLD_SYSTEM_UNSURE in migrate.flow.failure_text[1]
     shot("7-migrate-failed")
+    assert migrate.help_button.get_mapped()
+    migrate.help_button.emit("clicked")
+    yield lambda: migrate.help_dialog is not None and migrate.help_open.get_mapped()
+    assert migrate.help_save.get_mapped()
+    shot("7-migrate-help")
+    # A failed request says so on the dialog, not in the window under it.
+    real = Gtk.UriLauncher, Gtk.FileDialog
+    Gtk.UriLauncher, Gtk.FileDialog = FailingLauncher, FailingFileDialog
+    try:
+        for button, message in ((migrate.help_open, strings.HELP_OPEN_FAILED),
+                                (migrate.help_save, strings.HELP_SAVE_FAILED)):
+            button.emit("clicked")
+            yield lambda message=message: shown_label(migrate.help_dialog, message)
+            shot("7-migrate-help-open-failed" if button is migrate.help_open else "7-migrate-help-save-failed")
+            assert message not in toasts
+            assert not shown_label(migrate.help_dialog, message).get_layout().is_ellipsized(), message
+            migrate.help_toasts.dismiss_all()
+            yield lambda message=message: not shown_label(migrate.help_dialog, message)
+    finally:
+        Gtk.UriLauncher, Gtk.FileDialog = real
+    migrate.help_dialog.force_close()
+    yield None
     del os.environ["FAKE_HOST_REBASE"]
     migrate.controller.back()
     yield lambda: migrate.flow.step is MigrateStep.CHOOSE
@@ -796,7 +864,8 @@ def main() -> int:
                 "7-migrate-computer-warning", "7-migrate-computer-refused", "7-migrate-computer-failed",
                 "7-migrate-review", "7-migrate-review-details", "7-migrate-confirm", "7-migrate-failed",
                 "7-migrate-confirm-unanswered", "7-migrate-confirm-waived",
-                "7-migrate-failed-unchanged",
+                "7-migrate-failed-unchanged", "7-migrate-help",
+                "7-migrate-help-open-failed", "7-migrate-help-save-failed",
                 "7-migrate-running", "7-migrate-running-details", "7-migrate-quit-confirm", "7-migrate-done",
                 "8-migrate-usb-only", "8-usb-preselected"}
     missing = expected - {os.path.splitext(f)[0] for f in os.listdir(out)}

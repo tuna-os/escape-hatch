@@ -53,7 +53,9 @@ final class WriterScreenshotTests: XCTestCase {
         try await capture(system, "writer-2-system", to: out)
 
         var destination = system
-        destination.reduce(.openBootables(listing: Self.picked, displayName: "Bonito GNOME", signedBy: "tuna-os/tunaOS"))
+        // An Intel or AMD stick gets the TunaOS installer.
+        destination.reduce(.openBootables(listing: Self.picked, displayName: "Bonito GNOME", signedBy: "tuna-os/tunaOS",
+                                          installer: true))
         destination.reduce(.drivesUpdated(drives))
         try await capture(destination, "writer-3-destination", to: out)
         try await capture(destination, "writer-4-erase", to: out, eraseDrive: try XCTUnwrap(drives.first))
