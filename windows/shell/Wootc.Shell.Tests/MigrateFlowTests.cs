@@ -268,7 +268,10 @@ public sealed class MigrateFlowTests
         Assert.Equal(beside.Count + 1, replace.Count);
         var added = Assert.Single(replace.Except(beside));
         Assert.Contains("67", added);
-        Assert.Equal(SwitchStrings.ReplaceName, MigrateFlow.ReplaceWindowsChoice);
+        Assert.NotEqual("", MigrateFlow.ReplaceWindowsChoice);
+        // The box only sets aside space and Windows stays the default, so it
+        // must not carry the name of the mode that removes the old system (#948).
+        Assert.NotEqual(SwitchStrings.ReplaceName, MigrateFlow.ReplaceWindowsChoice);
         Assert.NotEqual("", MigrateFlow.ReplaceWindowsDetail);
         Assert.DoesNotContain("partition", MigrateFlow.ReplaceWindowsDetail, StringComparison.OrdinalIgnoreCase);
     }
