@@ -166,7 +166,7 @@ final class WriterScreenshotTests: XCTestCase {
             let sheet = NSWindow(contentViewController: NSHostingController(
                 rootView: OwnImageSheet().environmentObject(writer)))
             sheet.isReleasedWhenClosed = false
-            window.beginSheet(sheet)
+            window.beginSheet(sheet, completionHandler: nil)
             await waitUntil("the image fields") { window.attachedSheet != nil }
         }
         // Lets the crossfade and the sheet's animation end.
