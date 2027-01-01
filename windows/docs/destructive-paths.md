@@ -121,7 +121,7 @@ has no individual report IDs in its body or comments. The open #302 cohort and
 absence of reports into a no-loss claim.
 
 The report form itself remains the authoritative intake path:
-`.github/ISSUE_TEMPLATE/manual-test-report.yml`.
+[`.github/ISSUE_TEMPLATE/manual-test-report.yml`](../../.github/ISSUE_TEMPLATE/manual-test-report.yml).
 
 ## Remaining verification
 

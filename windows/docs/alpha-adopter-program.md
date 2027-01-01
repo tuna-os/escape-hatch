@@ -7,7 +7,7 @@
 [#598](https://github.com/tuna-os/wootc/issues/598)
 
 As of 2026-11-02, the field-report template is present at
-[manual-test-report.yml](../.github/ISSUE_TEMPLATE/manual-test-report.yml).
+[manual-test-report.yml](../../.github/ISSUE_TEMPLATE/manual-test-report.yml).
 The assigned recruitment issues contain no participant counts or completed
 external reports. That means **unknown**, not zero participants or a passed
 gate. The October 11 comment on #302 proposed October 15–November 1 recruitment
@@ -40,7 +40,7 @@ Recruitment starts only after all of the following are true:
   working days.
 - the selected build's [status](status.md) and manual protocol match the UI and supported image/storage path.
   A legacy protocol does not qualify a native WinUI or VM-first journey;
-- the owner opens an [aggregate cohort tracker](../.github/ISSUE_TEMPLATE/alpha-cohort.yml)
+- the owner opens an [aggregate cohort tracker](../../.github/ISSUE_TEMPLATE/alpha-cohort.yml)
   and links it from #302 and #210.
   The owner enters the release, channel, dates for recruitment/reports, and owners for intake and deputy duties.
   The owner must explicitly approve the launch.

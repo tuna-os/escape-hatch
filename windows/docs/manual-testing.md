@@ -78,7 +78,7 @@ diagnostics and requests a reboot. Confirm the Windows desktop after that reques
 a reboot request does not prove a Windows return.
 
 Collect, in this order, and attach to a GitHub issue. The
-[real hardware test report form](../.github/ISSUE_TEMPLATE/manual-test-report.yml)
+[real hardware test report form](../../.github/ISSUE_TEMPLATE/manual-test-report.yml)
 asks for each item and records the machine details needed to triage it:
 
 | What | Where |
@@ -197,7 +197,7 @@ Do each step of the run in this order. Record a pass or a fail for each step:
 8. Uninstall. Restart two times, and then run `verify-uninstall.ps1 verify`.
 
 File one report for each run with the
-[real hardware test report form](../.github/ISSUE_TEMPLATE/manual-test-report.yml).
+[real hardware test report form](../../.github/ISSUE_TEMPLATE/manual-test-report.yml).
 File a report for a run that fails too. Attach `checklist.md` from step 8.
 
 A maintainer then gives each report one of these results:
@@ -232,7 +232,7 @@ Each pass needs all of these:
 1. Linux reaches its first boot.
 2. The PC returns to Windows.
 3. A report through the
-   [real hardware test report form](../.github/ISSUE_TEMPLATE/manual-test-report.yml).
+   [real hardware test report form](../../.github/ISSUE_TEMPLATE/manual-test-report.yml).
 4. Screenshots or photos of the installer, the screens at restart, the Linux
    desktop and Windows after the return. Open each picture before you attach
    it. Remove account names and recovery keys.
@@ -249,7 +249,24 @@ A fixture passes when Windows still starts and the next step is clear.
 | Fixture | Status | Evidence |
 |---|---|---|
 | Declined or missed MokManager screen | proven for `bazzite:stable` with the old boot order only; the Windows-first order is **unproven** | Run [50156899479](https://github.com/tuna-os/escape-hatch/actions/runs/50156899479) in [status](status.md). It is older than [#1188](https://github.com/tuna-os/escape-hatch/pull/1188). |
-| The saved BitLocker key no longer opens the drive | **unproven** | Unit tests only (`tests/unit/bitlocker-key-lifecycle.bats`). VM run: not run. Real-PC run: not run. |
+| The saved BitLocker key no longer opens the drive | **unproven** | Unit tests only (`tests/unit/bitlocker-key-lifecycle.bats`, `tests/unit/bitlocker-stale-key.bats`). VM run: not run. Real-PC run: not run. |
+
+#### Dispatch the BitLocker stale-key VM fixture
+
+The fixture is off by default. Scheduled and pull-request runs do not use it.
+Dispatch **E2E nightly** (`windows-e2e-nightly.yml`) with `bitlocker_stale_key`
+on and `bitlocker` set to `on`. Locally, run
+`WOOTC_E2E_BITLOCKER=on tests/e2e/run-e2e.sh --bitlocker-stale-key`. The run
+refuses to start without the BitLocker axis.
+
+After the normal Linux boot has read the Windows file through the unlocked
+drive, the run returns to Windows. In the throwaway VM it replaces the
+recovery password protector of `C:` and checks that the protector ID changed
+and `C:` is still protected. Then Linux must start without the Windows mount,
+the journal of `wootc-passthrough.service` must show `bitlkOpen failed`, the
+saved key file in `/etc/wootc` must be unchanged (by hash), and Windows must
+start again. A fixture that could not be set up or observed is reported as a
+failure, never as a pass. No recovery password is printed or saved.
 
 ## Games outside Steam on an installed system
 
