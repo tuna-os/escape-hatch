@@ -1,8 +1,6 @@
 package main
 
 import (
-	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -57,8 +55,8 @@ func TestCheckImageBootables(t *testing.T) {
 	if s["event"] != "signature" || s["signedBy"] != imagesigtest.Repo || s["method"] != "keyless" || s["image"] != customRef || s["platformDigest"] != d {
 		t.Fatalf("signature event: %d %v", code, evs)
 	}
-	// No live overlay, so no installer (#1000): apps must not call it one.
-	if b["installer"] != false || s["installer"] != false {
+	// The apps call the stick an installer only when this says so (#1000).
+	if b["installer"] != true || s["installer"] != true {
 		t.Fatalf("installer flag: %v %v", b, s)
 	}
 	if len(site.UserAgents) != 2 || !strings.HasPrefix(site.UserAgents[0], "tunaos-media-helper/") {
@@ -210,20 +208,9 @@ func TestBuildBootablesPinsTheCatalogDigest(t *testing.T) {
 	if s := eventNamed(evs, "signature"); s == nil || s["signedDigest"] != index || s["platformDigest"] != amd64 {
 		t.Fatalf("signature event: %v", evs)
 	}
-	var req struct {
-		CustomImage    bool   `json:"customImage"`
-		Image          string `json:"image"`
-		ResolvedInputs struct {
-			PlatformManifestDigest string `json:"platformManifestDigest"`
-			IndexDigest            string `json:"indexDigest"`
-		} `json:"resolvedInputs"`
-	}
-	b, _ := os.ReadFile(seen)
-	if err := json.Unmarshal(b, &req); err != nil {
-		t.Fatal(err)
-	}
 	// The installed system follows the tag; the build uses the checked digest.
-	if !req.CustomImage || req.Image != listingImage+":stable" || req.ResolvedInputs.IndexDigest != index || req.ResolvedInputs.PlatformManifestDigest != amd64 {
-		t.Fatalf("engine got %s", b)
+	req := readStick(t, seen)
+	if ri := req.ResolvedInputs; req.Image != listingImage+":stable" || ri.IndexDigest != index || ri.PlatformManifestDigest != amd64 || req.InstallerKit.Name == "" {
+		t.Fatalf("request %+v", req)
 	}
 }
