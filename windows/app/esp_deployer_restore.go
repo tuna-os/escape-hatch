@@ -94,7 +94,10 @@ func planDeployerRestore(espPath, installDir string, armed ArmedState, armedKnow
 		{"deployer-vmlinuz", "EFI/wootc/deployer-vmlinuz", false},
 		{"deployer-initramfs.img", "EFI/wootc/deployer-initramfs.img", false},
 	}
-	systemd := armedKnown && armed.Bootloader == "systemd-boot"
+	systemd := armed.Bootloader == "systemd-boot"
+	if !armedKnown {
+		systemd = detectSystemdChain(espPath, owned)
+	}
 	if armedKnown && !systemd {
 		sources = append(sources,
 			source{"shimx64.efi", "EFI/fedora/shimx64.efi", false},
@@ -176,6 +179,30 @@ func planDeployerRestore(espPath, installDir string, armed ArmedState, armedKnow
 	return plan, nil
 }
 
+// detectSystemdChain tells the systemd-boot installer chain from the GRUB one
+// when armed.json is gone: it has the deployer loader entry or the claimed
+// systemd-boot binary, and no claimed Fedora shim.
+func detectSystemdChain(espPath string, owned map[string]bool) bool {
+	if owned[normalizeESPPath("EFI/fedora/shimx64.efi")] {
+		return false
+	}
+	if owned[normalizeESPPath("EFI/systemd/systemd-bootx64.efi")] {
+		return true
+	}
+	_, err := os.Lstat(filepath.Join(espPath, "loader", "entries", "wootc-deployer.conf"))
+	return err == nil
+}
+
+// intactDeployerEntry recognises a complete installer loader entry when the
+// install choices are unknown and it cannot be rebuilt.
+func intactDeployerEntry(content string) bool {
+	return strings.HasPrefix(content, "title ") && strings.HasSuffix(content, "\n") &&
+		strings.Contains(content, "\nlinux /EFI/wootc/deployer-vmlinuz\n") &&
+		strings.Contains(content, "\ninitrd /EFI/wootc/deployer-initramfs.img\n") &&
+		strings.Contains(content, "\noptions wootc.image=") &&
+		strings.Contains(content, "wootc.bootloader=systemd")
+}
+
 // resolveESPPath finds rel under espPath whatever the case of its parts: the
 // ownership record keeps lower-case paths, and a FAT volume does not care.
 func resolveESPPath(espPath, rel string) string {
@@ -213,6 +240,10 @@ type menuSpec struct {
 	nameIsOurs bool
 	// create: write the menu when it is absent.
 	create bool
+	// recognise: with no expected text, what an intact menu looks like.
+	recognise func(string) bool
+	// required: an absent menu that cannot be rebuilt is a refusal.
+	required bool
 }
 
 func planDeployerMenus(espPath string, armed ArmedState, armedKnown, systemd bool, owned map[string]bool) ([]restoreMenu, error) {
@@ -230,12 +261,12 @@ func planDeployerMenus(espPath string, armed ArmedState, armedKnown, systemd boo
 				return nil, err
 			}
 		}
+		// loader.conf needs no install choices. The entry does, so without
+		// them it can only be recognised.
 		specs = []menuSpec{
-			{rel: "loader/loader.conf", expected: deployerLoaderConf, create: cfgErr == nil},
-			{rel: "loader/entries/wootc-deployer.conf", expected: entry, allowEmpty: true, nameIsOurs: true, create: entry != ""},
-		}
-		if cfgErr != nil {
-			specs[0].expected = ""
+			{rel: "loader/loader.conf", expected: deployerLoaderConf, create: true},
+			{rel: "loader/entries/wootc-deployer.conf", expected: entry, allowEmpty: true, nameIsOurs: true,
+				create: entry != "", recognise: intactDeployerEntry, required: true},
 		}
 	} else {
 		var menu string
@@ -260,6 +291,8 @@ func planDeployerMenus(espPath string, armed ArmedState, armedKnown, systemd boo
 		if errors.Is(err, os.ErrNotExist) {
 			if sp.create {
 				writes = append(writes, restoreMenu{sp.rel, sp.expected})
+			} else if sp.required && sp.expected == "" {
+				return nil, fmt.Errorf("the boot menu %s is missing, and it cannot be rebuilt because the install choices were not recorded", sp.rel)
 			}
 			continue
 		}
@@ -270,7 +303,11 @@ func planDeployerMenus(espPath string, armed ArmedState, armedKnown, systemd boo
 		if sp.expected == "" {
 			// Without the install choices the menu cannot be rebuilt, only
 			// recognised.
-			if !strings.Contains(content, wootcGrubMarker) {
+			ok := strings.Contains(content, wootcGrubMarker)
+			if sp.recognise != nil {
+				ok = sp.recognise(content)
+			}
+			if !ok {
 				return nil, fmt.Errorf("the boot menu %s is not the installer's menu, and it cannot be rebuilt because the install choices were not recorded", sp.rel)
 			}
 			sawInstallerMenu = true

@@ -301,3 +301,48 @@ func TestWithoutTheRecordOnlyThePairIsRestored(t *testing.T) {
 		t.Fatal("a Phase 2 menu must not pass as the installer's")
 	}
 }
+
+// Without armed.json the systemd-boot chain is told from the GRUB one on the
+// partition, and its intact entry is recognised rather than refused.
+func TestWithoutTheRecordSystemdBootIsRestored(t *testing.T) {
+	r := newRestoreRig(t, "systemd-boot")
+	os.Remove(r.path("EFI/wootc/deployer-initramfs.img"))
+	writeFile(t, r.path("EFI/wootc/phase2-vmlinuz"), "partial")
+	entry := r.read(t, "loader/entries/wootc-deployer.conf")
+	if err := ensureDeployerStartable(r.esp, r.install, ArmedState{}, false, true); err != nil {
+		t.Fatalf("ensureDeployerStartable: %v", err)
+	}
+	if r.read(t, "EFI/wootc/deployer-initramfs.img") != "initramfs" {
+		t.Error("initramfs not back")
+	}
+	if _, err := os.Stat(r.path("EFI/wootc/phase2-vmlinuz")); !os.IsNotExist(err) {
+		t.Error("the Phase 2 file was left")
+	}
+	if r.read(t, "loader/entries/wootc-deployer.conf") != entry || r.read(t, "loader/loader.conf") != deployerLoaderConf {
+		t.Error("the intact menus changed")
+	}
+
+	writeFile(t, r.path("loader/entries/wootc-deployer.conf"), entry[:len(entry)/2])
+	if err := ensureDeployerStartable(r.esp, r.install, ArmedState{}, false, true); err == nil {
+		t.Fatal("a half-written entry cannot be rebuilt and must refuse")
+	}
+}
+
+// An older armed.json for a systemd-boot install has no boot parameters: the
+// entry cannot be rebuilt, but an intact one needs no rebuilding.
+func TestSystemdBootWithoutBootParamsKeepsIntactEntry(t *testing.T) {
+	r := newRestoreRig(t, "systemd-boot")
+	os.Remove(r.path("EFI/wootc/deployer-initramfs.img"))
+	r.armed.BootParams = nil
+	before := r.read(t, "loader/entries/wootc-deployer.conf")
+	if err := r.ensure(); err != nil {
+		t.Fatalf("ensureDeployerStartable: %v", err)
+	}
+	if r.read(t, "EFI/wootc/deployer-initramfs.img") != "initramfs" || r.read(t, "loader/entries/wootc-deployer.conf") != before {
+		t.Error("the pair is not back, or the entry changed")
+	}
+	os.Remove(r.path("loader/entries/wootc-deployer.conf"))
+	if err := r.ensure(); err == nil {
+		t.Fatal("a missing entry cannot be rebuilt and must refuse")
+	}
+}
