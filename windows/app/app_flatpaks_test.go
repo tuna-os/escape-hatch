@@ -91,6 +91,14 @@ func TestDetectAppsFromDisplayNames(t *testing.T) {
 		{"once-per-flatpak", []string{"GIMP 2.10.36", "GIMP 2.10.38 (user)"}, []DetectedApp{{Flatpak: "org.gimp.GIMP", Name: "GIMP", DisplayName: "GIMP 2.10.36"}}},
 		{"two-matches-one-flatpak", []string{"Adobe Acrobat Reader DC", "Adobe Reader XI"}, []DetectedApp{{Flatpak: "org.gnome.Evince", Name: "Evince", DisplayName: "Adobe Acrobat Reader DC"}}},
 		{"non-matching", []string{"Microsoft Office Professional Plus 2021", "Logitech Options", "Windows Subsystem for Linux", "", "   "}, []DetectedApp{}},
+		{"part-of-a-word", []string{"TeamSpeak", "Adobe Photoshop Elements", "Logitech Options", "SteamCMD2", "2Zoom"}, []DetectedApp{}},
+		{"whole-words", []string{"Microsoft Teams", "Element", "7-Zip 23.01 (x64)", "Notepad++ (64-bit x64)"}, []DetectedApp{
+			{Flatpak: "com.microsoft.Teams", Name: "Microsoft Teams", DisplayName: "Microsoft Teams"},
+			{Flatpak: "im.riot.Riot", Name: "Element", DisplayName: "Element"},
+			{Flatpak: "org.gnome.FileRoller", Name: "File Roller", DisplayName: "7-Zip 23.01 (x64)"},
+			{Flatpak: "com.notepadqq.Notepadqq", Name: "Notepadqq", DisplayName: "Notepad++ (64-bit x64)"},
+		}},
+		{"later-position", []string{"Steamworks for Steam"}, []DetectedApp{{Flatpak: "com.valvesoftware.Steam", Name: "Steam", DisplayName: "Steamworks for Steam"}}},
 		{"none", nil, []DetectedApp{}},
 	} {
 		t.Run(test.name, func(t *testing.T) {

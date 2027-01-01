@@ -1,6 +1,7 @@
 # ADR 0004: one app catalog, and an inventory that stays on the computer
 
-- Status: proposed (2027-01-01). No code changes with this record.
+- Status: proposed (2027-01-01). No code changes with this record. Item 1 of
+  the order of work is done since.
 - Issue: [#1162](https://github.com/tuna-os/escape-hatch/issues/1162)
 
 ## Context
@@ -66,13 +67,11 @@ computer in these ways:
   never matches Edge. The `map_candidates` entry for Teams does not include the
   Flatpak that the Windows table installs, so neither the taskbar pin nor the
   desktop shortcut is restored.
-- **Names match parts of words today.** In the Windows table and in the shared
-  catalog, "TeamSpeak" matches `teams` and "Adobe Photoshop Elements" matches
-  `element`. So a person with TeamSpeak is offered Microsoft Teams, with the
-  box already checked. The shared catalog also matches `git` in "Logitech
-  Options". In `wootc-apply-look`, "1Password" matches `*word*`. When Writer
-  is installed, a "1Password" pin becomes a Writer pin, and a "1Password"
-  desktop shortcut puts a Writer launcher on the desktop.
+- **Names matched parts of words. Fixed (item 1 of the order of work).**
+  "TeamSpeak" matched `teams`, "Adobe Photoshop Elements" matched `element`,
+  "Logitech Options" matched `git`, and a "1Password" pin or shortcut matched
+  `*word*` in `wootc-apply-look`. All four matchers now match whole words: no
+  ASCII letter or digit directly before or after the name.
 - Only a free-text note tells the same app (Firefox) from a replacement
   (Evince for Adobe Acrobat). `portability` is about the data, not about this.
 - No rule says what of the inventory may leave the computer, and the repair
@@ -183,13 +182,13 @@ files for this record.
 
 Each item is one PR or more.
 
-1. Fix the live matching fault: match whole words in `app_flatpaks.go`,
-   `wootc-detect-apps`, `app_mapping` and `wootc-apply-look`, with tests. The
-   tests for `wootc-apply-look` cover taskbar pins and desktop shortcuts.
-   **This is next.**
+1. **Done.** Fix the live matching fault: match whole words in
+   `app_flatpaks.go`, `wootc-detect-apps`, `app_mapping` and
+   `wootc-apply-look`, with tests. The tests for `wootc-apply-look` cover
+   taskbar pins and desktop shortcuts.
 2. Remove the app IDs from every file of the Windows repair bundle, with a test
    that puts them in the deployer logs and in `recovery-verdict.json`. Name app
-   lists in [Get help](../support.md).
+   lists in [Get help](../support.md). **This is next.**
 3. Add `relation` and the `web` and `none` list to the catalog and its Rust
    reader, with tests. The reader refuses unknown fields, so both change
    together.

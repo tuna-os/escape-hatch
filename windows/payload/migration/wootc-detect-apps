@@ -92,6 +92,7 @@ detect_browsers() {
     python3 - "$INSTALL_ROOT" "$W" "$(session_state chrome)" "$(session_state edge)" <<'PY'
 import json
 import os
+import re
 import sys
 
 host, root, chrome_state, edge_state = sys.argv[1:]
@@ -105,7 +106,7 @@ try:
         if not isinstance(name, str):
             continue
         for app, marker in (("firefox", "firefox"), ("chrome", "google chrome"), ("edge", "microsoft edge")):
-            if marker in name.lower():
+            if re.search(rf"(?<![a-z0-9]){re.escape(marker)}(?![a-z0-9])", name.lower()):
                 installed.add(app)
 except (OSError, ValueError):
     pass
@@ -300,7 +301,8 @@ fi
 # an AppData footprint.
 #
 # DisplayNames are matched against app-flatpaks.json: a DisplayName matches
-# an app when, lowercased, it contains one of the app's `match` strings; the
+# an app when, lowercased, it contains one of the app's `match` strings as
+# whole words (no ASCII letter or digit directly before or after it); the
 # first app in file order wins. The map's `session`/`note` describe the app.
 base="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 APP_MAP=""
@@ -334,6 +336,7 @@ elif [[ -f "$REGJSON" ]]; then
         fi
     done < <(python3 - "$REGJSON" "$APP_MAP" <<'PY'
 import json
+import re
 import sys
 
 try:
@@ -352,7 +355,8 @@ for program in programs if isinstance(programs, list) else []:
     if not lower:
         continue
     for app in apps:
-        if any(match in lower for match in app["match"]):
+        if any(re.search(rf"(?<![a-z0-9]){re.escape(match)}(?![a-z0-9])", lower)
+               for match in app["match"]):
             print("\t".join((app["key"], app["flatpak"], app.get("session", "signin"),
                              " ".join(app.get("note", "Installed on Windows.").split()), name)))
             break
