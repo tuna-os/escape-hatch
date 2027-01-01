@@ -34,6 +34,7 @@ has the newest set from `main`.
 | `tunaos_media_writer/protocol.py` | JSONL event parser (protocol v1) |
 | `tunaos_media_writer/catalog.py` | `catalog` event model, host-arch standard/generic defaults |
 | `tunaos_media_writer/flow.py` | the four-step write flow as a pure state machine |
+| `tunaos_media_writer/kvm.py` | can this computer run the "Try first" VM; no screen uses it yet ([ADR 0004](../docs/adr/0004-linux-try-vm.md)) |
 | `tunaos_media_writer/listing.py` | the Bootables list: grouping, order, search and filter, as in the macOS app |
 | `tunaos_media_writer/launch.py` | `--target ID` / `tunaos-media-writer://build?target=ID` / `?bootables=OWNER/ID` / `?system=ID` parsing |
 | `tunaos_media_writer/custom_image.py` | the form of a typed image and of the repository that must have signed it |
@@ -80,7 +81,7 @@ Step 1 shows the TunaOS desktop cards and base row instead of the list when
 `AllowedImages` sets a limit: a listing names no image before its check, so
 the app cannot tell which listings the limit allows.
 
-## How writing works (no `/dev` access in the sandbox)
+## How writing works (no access to disk devices in the sandbox)
 
 1. The ISO is built first (`helper build … --out ~/.var/app/org.tunaos.MediaWriter/cache/tunaos-media-writer/<name>.iso`); no prompt.
 2. Only then, for the write step: every mounted filesystem on the chosen disk

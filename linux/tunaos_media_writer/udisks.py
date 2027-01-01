@@ -1,9 +1,10 @@
 """udisks2 over GDBus: hotplug notifications, unmounting, and opening the
 target disk for writing behind a polkit prompt.
 
-Inside the Flatpak the app has no /dev access; udisks2 opens the device
-(Block.OpenDevice, polkit `org.freedesktop.udisks2.open-device`) and hands
-back a file descriptor that is passed on to `tunaos-media-helper write --fd`.
+Inside the Flatpak the app has no access to disk devices; udisks2 opens the
+device (Block.OpenDevice, polkit `org.freedesktop.udisks2.open-device`) and
+hands back a file descriptor that is passed on to `tunaos-media-helper write
+--fd`.
 """
 
 from __future__ import annotations
