@@ -74,6 +74,7 @@
          A tunaos-media-writer:// link or the target argument opens its mode
          past this page. Policy can turn either mode off, and then refuses links. -->
     <StackPanel x:Name="ModePage" Visibility="Collapsed" Spacing="12" AutomationProperties.AutomationId="ModePage">
+      <TextBlock x:Name="PathNotice" Style="{StaticResource SecondaryBodyTextBlockStyle}" TextWrapping="Wrap" AutomationProperties.AutomationId="PathNotice" />
       <RadioButtons x:Name="ModeChoice" MaxColumns="1" AutomationProperties.AutomationId="ModeChoice">
         <RadioButton x:Name="MigrateModeChoice" AutomationProperties.AutomationId="MigrateMode" />
         <RadioButton x:Name="WriteModeChoice" AutomationProperties.AutomationId="WriteMode" />

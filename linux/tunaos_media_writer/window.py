@@ -258,6 +258,8 @@ class MainWindow(Adw.ApplicationWindow):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24, margin_top=24, margin_bottom=24,
                       margin_start=12, margin_end=12)
         box.append(_label(strings.START_TITLE, "title-1"))
+        # No golden path has passed its gate (docs/support-matrix.md). A notice only.
+        box.append(_label(f"{strings.NOT_TESTED}. {strings.WARNING_PATH_UNTESTED}", "dim-label"))
         group = Adw.PreferencesGroup()
         self.mode_rows: dict[Mode, Adw.ActionRow] = {}
         for mode, title, subtitle, icon in (

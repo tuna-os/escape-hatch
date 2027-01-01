@@ -15,6 +15,7 @@ public static class SwitchStrings
     public const string NotTested = "Not tested";
     public const string Preview = "Preview";
     public const string UntestedWarning = "This system is not tested. It may not install or start.";
+    public const string PathUntestedWarning = "This way of moving to a new system has not passed a test on a real computer yet.";
     public const string EraseBodyWarning = "Everything on it will be deleted.";
     public const string EraseDrivesWarning = "Everything on the USB stick you pick will be erased";
     public const string KeepStickInWarning = "Keep the USB stick plugged in until this finishes";

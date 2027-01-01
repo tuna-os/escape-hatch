@@ -73,7 +73,14 @@ hold on Mac hardware still applies.
 
 ### What this changes in the apps
 
-Nothing yet. No catalog entry is "recommended"
+While a path in the [support matrix](../support-matrix.md) is "Not tested", a
+notice on the first screen says so: the start page of the Linux app (both Linux
+paths), of the macOS app and of the Windows app. The download section of the
+ISO builder shows it while any path is "Not tested". The apps take the text from
+`brand/strings.json`; the site holds its own copy. `catalog/tests` checks that
+each surface still uses it. It is a notice only: it blocks nothing.
+
+No catalog entry is "recommended"
 ([display names](../../catalog/README.md#display-names)), and the picker stays
 neutral until a person picks a system
 ([#937](https://github.com/tuna-os/escape-hatch/issues/937)). The golden path
@@ -85,6 +92,6 @@ way.
 - No new system is marketed to newcomers until the golden path passes.
 - `just check` in `catalog/` refuses a pass in the matrix with an incomplete
   record. It does not read the evidence: a reviewer must open it.
-- Not done: the "Not tested" labels in the apps and on the website, the picker
+- Not done: the picker
   data ([tuna-os/bootables#148](https://github.com/tuna-os/bootables/issues/148))
   and the hardware runs.

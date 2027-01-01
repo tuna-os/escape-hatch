@@ -118,6 +118,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         LinuxReplaceWindowsDetail.Text = MigrateFlow.ReplaceWindowsDetail;
         foreach (var (step, title, page) in new[] { (SystemStep, SystemTitle, MigratePage.System), (AppsStep, AppsTitle, MigratePage.Apps), (AccountStep, AccountTitle, MigratePage.Account), (ReviewStep, ReviewTitle, MigratePage.Review) })
         { step.Text = MigrateFlow.Step(page); title.Text = MigrateFlow.Title(page); }
+        // No golden path has passed its gate (docs/support-matrix.md). A notice only.
+        PathNotice.Text = $"{SwitchStrings.NotTested}. {SwitchStrings.PathUntestedWarning}";
         ModeChoice.Header = MigrateFlow.Title(MigratePage.Mode);
         AutomationProperties.SetName(ModeChoice, MigrateFlow.Title(MigratePage.Mode));
         foreach (var next in new[] { ModeNextButton, SystemNextButton, AppsNextButton, PrepareInstallButton }) next.Content = MigrateFlow.Next;

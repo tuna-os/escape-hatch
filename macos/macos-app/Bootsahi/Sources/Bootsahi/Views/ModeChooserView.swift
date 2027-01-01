@@ -14,6 +14,11 @@ struct ModeChooserView: View {
     var body: some View {
         WizardPage(title: Text(Strings.startTitle)) {
             VStack(spacing: Metrics.groupSpacing) {
+                // No golden path has passed its gate (docs/support-matrix.md). A notice only.
+                Text(verbatim: "\(SwitchStrings.notTested). \(SwitchStrings.pathUntestedWarning)")
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                 RowGroup {
                     row(Strings.modeMove, Strings.modeMoveSubtitle, symbol: "laptopcomputer",
                         enabled: !app.policy.disableMigrate) { app.openInstallCheck() }
