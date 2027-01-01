@@ -65,6 +65,24 @@ final class MacCompatibilityTests: XCTestCase {
         XCTAssertEqual(result.beside, .init(.noGo, reasons: [.move(.chipUnknown)]))
     }
 
+    /// The chip was read. It is only not one of the M series.
+    func testAChipOutsideTheMSeriesIsCalledUnsupported() throws {
+        var profile = try Fixtures.profile("apple-m1-macbookair10-1")
+        profile.hardware.cpuBrand = "Apple A18 Pro"
+        let result = MacCompatibility.evaluate(profile, modelListed: true)
+        XCTAssertEqual(result.beside, .init(.noGo, reasons: [.move(.chipUnsupported)]))
+    }
+
+    /// "Apple processor" names no chip.
+    func testABrandThatNamesNoChipIsNotCalledUnsupported() throws {
+        var profile = try Fixtures.profile("apple-m1-macbookair10-1")
+        for brand in ["", "Apple processor"] {
+            profile.hardware.cpuBrand = brand
+            let result = MacCompatibility.evaluate(profile, modelListed: true)
+            XCTAssertEqual(result.beside, .init(.noGo, reasons: [.move(.chipUnknown)]), brand)
+        }
+    }
+
     func testAModelThatCouldNotBeReadIsNotCalledUnlisted() throws {
         var profile = try Fixtures.profile("apple-m1-macbookair10-1")
         profile.hardware.model = ""

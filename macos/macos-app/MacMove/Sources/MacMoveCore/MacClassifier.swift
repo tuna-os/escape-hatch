@@ -17,6 +17,9 @@ public enum MacGeneration: String, Codable, Equatable, CaseIterable {
 public enum AppleChip: String, Codable, Equatable {
     case m1, m2, m3
     case m4OrLater = "m4-or-later"
+    /// An Apple chip outside the M series, for example "Apple A18 Pro".
+    case other
+    /// The brand string could not be read, or names no chip.
     case unknown
 }
 
@@ -64,7 +67,7 @@ public enum MacClassifier {
         guard let index = words.firstIndex(where: { $0.hasPrefix("M") && Int($0.dropFirst()) != nil }),
               let number = Int(words[index].dropFirst()),
               words[..<index].contains("Apple") else {
-            return .unknown
+            return namesAnotherAppleChip(words) ? .other : .unknown
         }
         switch number {
         case 1: return .m1
@@ -72,6 +75,14 @@ public enum MacClassifier {
         case 3: return .m3
         case 4...: return .m4OrLater
         default: return .unknown
+        }
+    }
+
+    /// A word such as "A18" after "Apple".
+    private static func namesAnotherAppleChip(_ words: [Substring]) -> Bool {
+        guard let apple = words.firstIndex(of: "Apple") else { return false }
+        return words[words.index(after: apple)...].contains {
+            $0.first?.isUppercase == true && Int($0.dropFirst()) != nil
         }
     }
 
@@ -96,9 +107,9 @@ public enum MoveRefusal: String, Codable, Equatable, CaseIterable {
     case generationUnknown = "generation-unknown"
     /// Apple silicon M3: Asahi support is initial work only.
     case chipNotYet = "chip-not-yet"
-    /// Apple silicon M4 or later.
+    /// Apple silicon M4 or later, or an Apple chip outside the M series.
     case chipUnsupported = "chip-unsupported"
-    /// Apple silicon, and the chip could not be read from the brand string.
+    /// Apple silicon, and the brand string could not be read or names no chip.
     case chipUnknown = "chip-unknown"
     /// Asahi needs macOS 13.5 or later on Apple silicon.
     case macOSTooOld = "macos-too-old"
@@ -164,7 +175,7 @@ public struct MoveEligibility: Codable, Equatable {
             switch macClass.chip ?? .unknown {
             case .m1, .m2: break
             case .m3: refusals.append(.chipNotYet)
-            case .m4OrLater: refusals.append(.chipUnsupported)
+            case .m4OrLater, .other: refusals.append(.chipUnsupported)
             case .unknown: refusals.append(.chipUnknown)
             }
             if !versionAtLeast(profile.os.productVersion, appleSiliconMinimumMacOS) {

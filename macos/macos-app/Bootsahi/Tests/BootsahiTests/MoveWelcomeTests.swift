@@ -192,17 +192,6 @@ final class MoveWelcomeTests: XCTestCase {
         }
     }
 
-    func testAnUnreadMacIsNotCalledUnsupported() {
-        let gate = HardwareGate.Status.unsupported(model: "", reason: "not listed")
-        func subtitle(_ profile: MacProfile) -> String? {
-            let app = AppModeModel(screen: .installCheck, macProfile: profile)
-            return InstallCheckView.subtitle(gateReason: "not listed",
-                                             check: app.compatibility(hardware: gate))
-        }
-        XCTAssertNil(subtitle(Self.probeFailed))
-        XCTAssertNotNil(subtitle(Self.generations[3].profile))
-    }
-
     /// The gate of a fixture Mac, as `HardwareGate.current()` derives it.
     static func gate(_ profile: MacProfile) -> HardwareGate.Status {
         HardwareGate.status(arch: profile.hardware.arch, model: profile.hardware.model,

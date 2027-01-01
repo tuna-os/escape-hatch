@@ -33,7 +33,7 @@ enum MoveCopy {
             case .m2: return String(localized: "Mac with Apple M2")
             case .m3: return String(localized: "Mac with Apple M3")
             case .m4OrLater: return String(localized: "Mac with Apple M4 or later")
-            case .unknown: return String(localized: "Mac with Apple silicon")
+            case .other, .unknown: return String(localized: "Mac with Apple silicon")
             }
         case .unknown: return String(localized: "Unknown Mac")
         }
