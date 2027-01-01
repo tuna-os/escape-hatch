@@ -214,6 +214,43 @@ results.
 [#210]: https://github.com/tuna-os/wootc/issues/210
 [#216]: https://github.com/tuna-os/wootc/issues/216
 
+## Real-PC passes for the Windows preflight (#1129)
+
+**Tracking**: [#1129](https://github.com/tuna-os/escape-hatch/issues/1129)
+
+**All four passes are "not run".** One PC can satisfy more than one pass.
+
+| Pass | PC under test | Status |
+|---|---|---|
+| BitLocker on | Drive `C:` is encrypted. The released alpha refuses such a drive, so use a build that admits it. | not run |
+| Secure Boot on | Vendor firmware with Secure Boot on. | not run |
+| Small EFI system partition | An EFI system partition of 100 to 200 MiB. | not run |
+| Standard account | You are signed in to Windows with a standard account, not an administrator. | not run |
+
+Each pass needs all of these:
+
+1. Linux reaches its first boot.
+2. The PC returns to Windows.
+3. A report through the
+   [real hardware test report form](../.github/ISSUE_TEMPLATE/manual-test-report.yml).
+4. Screenshots or photos of the installer, the screens at restart, the Linux
+   desktop and Windows after the return. Open each picture before you attach
+   it. Remove account names and recovery keys.
+
+**Small EFI system partition.** An image whose startup files do not fit must be
+refused, with nothing changed: no new Linux disk file, no new file on the EFI
+system partition and no new boot entry. A refusal does not reach first boot, so
+this pass also needs an image that fits.
+
+### Failure fixtures
+
+A fixture passes when Windows still starts and the next step is clear.
+
+| Fixture | Status | Evidence |
+|---|---|---|
+| Declined or missed MokManager screen | proven for `bazzite:stable` with the old boot order only; the Windows-first order is **unproven** | Run [50156899479](https://github.com/tuna-os/escape-hatch/actions/runs/50156899479) in [status](status.md). It is older than [#1188](https://github.com/tuna-os/escape-hatch/pull/1188). |
+| The saved BitLocker key no longer opens the drive | **unproven** | Unit tests only (`tests/unit/bitlocker-key-lifecycle.bats`). VM run: not run. Real-PC run: not run. |
+
 ## Games outside Steam on an installed system
 
 **Tracking**: [#842](https://github.com/tuna-os/escape-hatch/issues/842)
