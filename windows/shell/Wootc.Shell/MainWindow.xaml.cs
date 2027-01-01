@@ -1410,7 +1410,10 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         var grant = gate?.Grant;
         if (gate is null || !gate.CanInstall || grant is null) return;
         var picked = configuration?.Images.FirstOrDefault(candidate => candidate.ImageRef == grant.ImageRef);
-        var disclosure = InstallDisclosure.For(BrandIdentity.ForScreens(brand, picked), grant);
+        // Any edit of the form discards the grant, so the chosen drive is the
+        // one the grant covers.
+        bool newVolume = configuration?.SelectedStorage is { NewVolume: true } chosen && chosen.DriveLetter == grant.StorageDrive;
+        var disclosure = InstallDisclosure.For(BrandIdentity.ForScreens(brand, picked), grant, newVolume);
         var lines = new StackPanel { Spacing = 8 };
         for (int index = 0; index < disclosure.Lines.Count; index++)
         {
@@ -1420,19 +1423,47 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         }
         var dialog = new ContentDialog
         {
-            Title = "Ready to install", Content = lines, PrimaryButtonText = disclosure.Action, CloseButtonText = disclosure.Cancel,
+            Title = "Ready to install", Content = new ScrollViewer { Content = lines, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, PrimaryButtonText = disclosure.Action, CloseButtonText = disclosure.Cancel,
             DefaultButton = ContentDialogButton.Close, XamlRoot = Content.XamlRoot, Style = DialogStyle,
         };
         AutomationProperties.SetAutomationId(dialog, "InstallConfirmation");
+        CheckBox? saved = null;
         if (disclosure.RecoveryKeyConfirmation is { } confirmation)
         {
-            var saved = new CheckBox { Content = confirmation };
+            saved = new CheckBox { Content = confirmation };
             AutomationProperties.SetAutomationId(saved, "RecoveryKeySaved");
-            saved.Checked += (_, _) => dialog.IsPrimaryButtonEnabled = disclosure.CanConfirm(true);
-            saved.Unchecked += (_, _) => dialog.IsPrimaryButtonEnabled = disclosure.CanConfirm(false);
             lines.Children.Add(saved);
-            dialog.IsPrimaryButtonEnabled = disclosure.CanConfirm(false);
         }
+        // Each new dialog starts with no backup answer.
+        T Add<T>(T element, string id, string name) where T : FrameworkElement
+        {
+            AutomationProperties.SetAutomationId(element, id);
+            AutomationProperties.SetName(element, name);
+            lines.Children.Add(element);
+            return element;
+        }
+        TextBlock Say(string text, string id) => Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap }, id, text);
+        Say(BackupAnswer.Warning, "BackupWarning");
+        for (int index = 0; index < BackupAnswer.Checklist.Count; index++) Say(BackupAnswer.Checklist[index], $"BackupStep{index}");
+        var have = Add(new RadioButton { Content = BackupAnswer.HaveChoice, GroupName = "Backup" }, "BackupHave", BackupAnswer.HaveChoice);
+        var copyPlace = Add(new TextBox { Header = BackupAnswer.WhereQuestion, Visibility = Visibility.Collapsed }, "BackupWhere", BackupAnswer.WhereQuestion);
+        var opened = Add(new CheckBox { Content = BackupAnswer.OpenedStatement, Visibility = Visibility.Collapsed }, "BackupOpened", BackupAnswer.OpenedStatement);
+        var waive = Add(new RadioButton { Content = BackupAnswer.WaiveChoice, GroupName = "Backup" }, "BackupWaive", BackupAnswer.WaiveChoice);
+        AutomationProperties.SetHelpText(waive, BackupAnswer.Consequence);
+        Say(BackupAnswer.Consequence, "BackupConsequence");
+        void Refresh()
+        {
+            copyPlace.Visibility = opened.Visibility = have.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            var state = have.IsChecked == true ? BackupState.Confirmed : waive.IsChecked == true ? BackupState.Waived : BackupState.NotAnswered;
+            dialog.IsPrimaryButtonEnabled = disclosure.CanConfirm(saved?.IsChecked == true, new BackupAnswer(state, copyPlace.Text, opened.IsChecked == true));
+        }
+        foreach (var toggle in new Control?[] { saved, have, opened, waive }.OfType<Microsoft.UI.Xaml.Controls.Primitives.ToggleButton>())
+        {
+            toggle.Checked += (_, _) => Refresh();
+            toggle.Unchecked += (_, _) => Refresh();
+        }
+        copyPlace.TextChanged += (_, _) => Refresh();
+        Refresh();
         InstallButton.IsEnabled = false;
         var answer = await dialog.ShowAsync();
         if (answer == ContentDialogResult.Primary)

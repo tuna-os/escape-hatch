@@ -187,7 +187,11 @@ public sealed class GalleryTests
         Assert.Null(session.Maybe("ReadVMStatus")); // the unproven Linux window needs an opt-in
         await session.Press("InstallLinux");
         await session.WaitFor("InstallConfirmation");
-        await Shoot("install-confirm", "PrimaryButton", await session.Reach("PrimaryButton"));
+        // The button waits for the backup answer; the waiver needs no typing.
+        Assert.False(session.Find("PrimaryButton").IsEnabled);
+        await session.Press("BackupWaive");
+        await session.WaitFor("PrimaryButton", element => element.IsEnabled, 10);
+        await Shoot("install-confirm", "PrimaryButton", await session.Reach("BackupHave", "BackupWaive", "PrimaryButton"));
         Assert.NotEmpty(session.Find("PrimaryButton").Name);
         Keyboard.Type(VirtualKeyShort.SPACE);
     }
