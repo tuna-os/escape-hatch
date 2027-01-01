@@ -21,7 +21,7 @@ The unattended fleet example does not run unattended yet.
 PXE and HTTP Boot delivery do not exist yet.
 [ADR 0005](../../docs/adr/0005-bootstrap-config-delivery-and-trust.md) proposes
 the delivery options, signing and machine matching. Of these, only the `match`
-check is built.
+check and the signature check of `assess --config` are built.
 The PXE-delivered example shows only the file.
 It names a custom image that does not exist. Use your own image and repository.
 
@@ -43,9 +43,9 @@ Group Policy limits win over the file.
 |---|---|
 | `schemaVersion` | Required. `1` or `2`. |
 | `image` | Required. A catalog ID, a listing or an image reference. See [Image rules](#image-rules). |
-| `signedBy` | `owner/name[@branch]`, the GitHub repository that must sign the image. `assess` shows it and does not check the signature. |
+| `signedBy` | `owner/name[@branch]`, the GitHub repository that must sign the image. `assess` shows it and does not check the image signature. |
 | `mode` | Required. `try`, `switch-keep` or `switch-replace`. `switch-keep` is unproven: no VM run has shown that Linux becomes the default. A config file cannot use `switch-replace` in this release. |
-| `interaction` | `confirm-each` (default), `confirm-once` or `unattended`. Nothing acts on it yet. |
+| `interaction` | `confirm-each` (default), `confirm-once` or `unattended`. Nothing acts on it yet. The plan shows `confirm-each` for a file that is not verified, whatever it says. |
 | `backup` | `recommended` (default) or `required`. Nothing acts on it yet. |
 | `diskSizeGB` | 20 to 2048. Without it, the engine uses its default. |
 | `account.username` | Required. The Linux user name. |
@@ -62,6 +62,52 @@ The modes:
   Unproven (unit tests only): no VM run has shown that Linux becomes the default.
 - `switch-replace`: Linux is to be the default, and Windows is to be removed.
   `assess --config` refuses this mode.
+
+## Signature
+
+A file can have a signature file beside it: the same path with `.sig` added, for
+example `bootstrap.json.sig`. It holds the raw 64 bytes of an Ed25519 signature
+over the exact bytes of the config file, with no prefix and no canonical form.
+A byte order mark is part of the signed bytes. Change one byte of the file, and
+you must sign it again.
+
+The key is the machine policy value
+[`BootstrapPublicKey`](group-policy.md#policy-values): 64 hex characters. The
+engine never reads a key from the file, from beside the file, from HKCU or from
+a command flag.
+
+`plan.signature` is one of:
+
+| Value | Meaning |
+|---|---|
+| `none` | There is no `.sig` file. |
+| `no-key` | There is a `.sig` file, but the policy has no usable key (absent, or listed in `invalid`). The file is not trusted. |
+| `verified` | The signature matches the file and the key. `plan.signed` is `true` only for this value. |
+
+With a usable key, a `.sig` file that is not exactly 64 bytes, cannot be read or
+does not verify is refused with `config-signature-invalid` (exit 30, no plan).
+It never falls back to unsigned. Without a usable key the engine does not read
+the content of the `.sig` file.
+
+For a file that is not `verified`, `plan.interaction` is always `confirm-each`,
+whatever the file says. This release only reports that plan; it cannot install
+from a config. The `config-match-required` rule still uses the
+`interaction` in the file.
+
+To make a signature with OpenSSL 3 (this example was not run for this change):
+
+```sh
+openssl genpkey -algorithm ed25519 -out bootstrap-signing.pem
+openssl pkey -in bootstrap-signing.pem -pubout -outform DER | tail -c 32 | xxd -p -c 64
+openssl pkeyutl -sign -rawin -inkey bootstrap-signing.pem -in bootstrap.json -out bootstrap.json.sig
+```
+
+The second command prints the 64 hex characters for the policy. Keep the private
+key off the stick and off the computers. This release creates no key, and has no
+command that signs.
+
+Only unit tests cover this check. It is unproven on real Windows hardware, and
+`install` does not accept `--config`.
 
 ## Match a computer
 
@@ -110,7 +156,7 @@ hardware, and the Windows queries that read the computer were not run.
 - A signed image is on `ghcr.io` or `quay.io`. Give it by tag, not by digest.
   Without a tag, `latest` applies.
 
-The signature, the network and the image itself are checked only by an install.
+The image signature, the network and the image itself are checked only by an install.
 
 The file has no field for a password.
 It has no policy for other Windows users, files or settings.
@@ -131,6 +177,7 @@ The engine refuses a file that it does not fully understand. The exit code is 30
 | `config-image-invalid` | The image reference is bad, or the catalog does not know the name. |
 | `config-mode-unsupported` | The mode is not one of the three. |
 | `config-value-invalid` | Another value is wrong, `null` or empty. |
+| `config-signature-invalid` | The policy has a usable `BootstrapPublicKey`, and the `.sig` file cannot be read, is not 64 bytes or does not verify. |
 
 A valid file can still be one that this release cannot install.
 The exit code is then 20 and the result has a plan.
