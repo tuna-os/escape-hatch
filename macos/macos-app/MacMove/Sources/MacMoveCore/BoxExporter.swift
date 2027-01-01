@@ -585,11 +585,9 @@ public struct BoxExporter {
         """
     }
 
-    /// `macos/apps.json`: the bundle ID, name and version of each `.app`.
-    static func applicationsJSON(_ folders: [URL]) -> Data {
-        struct App: Codable { var bundleId: String; var name: String; var version: String? }
-        struct Apps: Codable { var source: String; var apps: [App] }
-        var apps: [App] = []
+    /// The bundle ID, name and version of each `.app` in `folders`.
+    static func installedApplications(_ folders: [URL]) -> [InstalledMacApp] {
+        var apps: [InstalledMacApp] = []
         for folder in folders {
             let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
             for name in names.sorted() where name.hasSuffix(".app") {
@@ -598,12 +596,25 @@ public struct BoxExporter {
                       let info = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
                       let bundleId = info["CFBundleIdentifier"] as? String else { continue }
                 let display = info["CFBundleDisplayName"] as? String ?? info["CFBundleName"] as? String
-                apps.append(App(bundleId: bundleId, name: display ?? String(name.dropLast(4)),
-                                version: info["CFBundleShortVersionString"] as? String))
+                apps.append(InstalledMacApp(bundleId: bundleId, name: display ?? String(name.dropLast(4)),
+                                            version: info["CFBundleShortVersionString"] as? String))
             }
         }
+        return apps
+    }
+
+    /// `macos/apps.json`: the installed apps.
+    static func applicationsJSON(_ folders: [URL]) -> Data {
+        struct Apps: Codable { var source: String; var apps: [InstalledMacApp] }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return (try? encoder.encode(Apps(source: "macos", apps: apps))) ?? Data()
+        return (try? encoder.encode(Apps(source: "macos", apps: installedApplications(folders)))) ?? Data()
     }
+}
+
+/// One `.app` on this Mac. The keys are those of `macos/apps.json`.
+public struct InstalledMacApp: Codable, Equatable {
+    public var bundleId: String
+    public var name: String
+    public var version: String?
 }
