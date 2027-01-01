@@ -1490,6 +1490,20 @@ def test_failed_go_back_says_what_to_do(host, run_until, monkeypatch, env, notic
     assert notice in notices and not flow.busy
 
 
+@pytest.mark.parametrize("undo", ["entry-missing", "files-missing"])
+def test_go_back_with_a_missing_boot_entry_is_told_plainly(host, run_until, monkeypatch, undo):
+    monkeypatch.setenv("FAKE_HOST_WAY_BACK", "named")
+    flow, ctl = probed(host, run_until)
+    monkeypatch.setenv("FAKE_HOST_UNDO", undo)
+    notices = []
+    flow.connect(lambda f: notices.append(f.take_notice()))
+    ctl.go_back()
+    run_until(lambda: not flow.going_back)
+    assert strings.MIGRATE_GO_BACK_ENTRY_MISSING in notices
+    assert strings.MIGRATE_GO_BACK_FAILED not in notices
+    assert not flow.busy and not flow.unfinished
+
+
 def test_package_host_has_no_way_back_to_offer():
     flow = MigrateFlow()
     flow.probed(None, [], package_host=True, way_back=WayBack("Ubuntu"))

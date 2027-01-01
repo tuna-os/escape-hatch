@@ -8,6 +8,10 @@ Go-Back Instructions…" in the Linux app).
 
 - Do not remove the old system.
 - Do not erase, format or repartition the drive.
+- If "Go Back" in the app says that the start entry for the old system is
+  missing or incomplete, nothing was changed and the computer did not restart.
+  The app has not checked whether the files of the old system are complete.
+  Stop, and ask for help with "Get Help" on that page.
 - If the instructions do not work, stop. Leave the drive unchanged and ask for
   help from a phone or another computer.
 
