@@ -4,6 +4,7 @@ USB installer) or MigrateFlow (move this computer to a new system)."""
 
 from __future__ import annotations
 
+from datetime import date
 from typing import ClassVar
 
 import gi
@@ -13,7 +14,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
-from . import APP_ID, diagnostics, listing as systems, logos, protocol, strings
+from . import APP_ID, diagnostics, go_back_sheet, listing as systems, logos, protocol, strings
 from .catalog import Target, host_platform
 from .controller import Controller, DriveChoice
 from .custom_image import default_signer
@@ -1575,6 +1576,13 @@ class MigratePages:
         self.confirm_entry.connect("entry-activated", lambda *_: self.start())
         group.add(self.confirm_entry)
         box.append(group)
+        # Offered, not required: the way back, on paper or on another device.
+        sheet = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        sheet.append(_label(strings.SHEET_HINT, "caption", "dim-label"))
+        self.sheet_button = _pill(strings.SHEET_SAVE)
+        self.sheet_button.connect("clicked", lambda *_: self.save_sheet())
+        sheet.append(self.sheet_button)
+        box.append(sheet)
         self.start_button = _pill("", "destructive-action")
         self.start_button.connect("clicked", lambda *_: self.start())
         box.append(self.start_button)
@@ -1891,6 +1899,32 @@ class MigratePages:
             self.controller.back()
 
     # -- actions -----------------------------------------------------
+    def save_sheet(self) -> None:
+        """Ask where to save the go-back sheet (the portal's file chooser)."""
+        dialog = Gtk.FileDialog(title=strings.SHEET_SAVE_DIALOG, modal=True, initial_name=strings.SHEET_FILE_NAME)
+
+        def saved(dlg, res):
+            try:
+                gfile = dlg.save_finish(res)
+            except GLib.Error as error:
+                if not error.matches(Gtk.DialogError.quark(), Gtk.DialogError.DISMISSED):
+                    self.window.toasts.add_toast(Adw.Toast(title=strings.SHEET_SAVE_FAILED))
+                return
+            self.write_sheet(gfile)
+
+        dialog.save(self.window, None, saved)
+
+    def write_sheet(self, gfile: Gio.File) -> None:
+        flow = self.flow
+        current = go_back_sheet.current_system(flow.booted or strings.SHEET_CURRENT_UNKNOWN)
+        text = go_back_sheet.sheet_text(flow.route, current, flow.selected.title, date.today())
+        try:
+            gfile.replace_contents(text.encode(), None, False, Gio.FileCreateFlags.NONE, None)
+            message = strings.SHEET_SAVED
+        except GLib.Error:
+            message = strings.SHEET_SAVE_FAILED
+        self.window.toasts.add_toast(Adw.Toast(title=message))
+
     def confirm_go_back(self) -> None:
         """Ask before going back: it restarts the computer."""
         if self.flow.way_back_to is None or self.flow.busy:
@@ -1937,8 +1971,9 @@ class MigratePages:
 def about(window: Gtk.Window, version: str) -> None:
     dialog = Adw.AboutDialog(
         application_name=strings.APP_NAME, application_icon=APP_ID, version=version,
-        website="https://tunaos.org", issue_url="https://github.com/tuna-os/media-writer/issues",
+        website="https://tunaos.org", issue_url="https://github.com/tuna-os/escape-hatch/issues",
         license_type=Gtk.License.APACHE_2_0,
     )
+    dialog.add_link(strings.SUPPORT_LINK, strings.SUPPORT_URL)
     dialog.present(window)
 

@@ -55,6 +55,15 @@ class HostKind(enum.Enum):
     PACKAGE = "package"  # a package-managed host: direct install beside it
 
 
+class Route(enum.Enum):
+    """The kind of move, as far as the way back differs."""
+
+    PACKAGE = "package"  # a package host: "Previous system" in the boot menu
+    COMPOSEFS = "composefs"  # ostree to composefs: the firmware starts the old one
+    OSTREE = "ostree"  # composefs to ostree: BootNext, or the menu with an encrypted /boot
+    OTHER = "other"  # the previous entry of the boot menu
+
+
 class Unavailable(enum.Enum):
     NOT_BOOTC = "not-bootc"
     PERMISSION = "permission"
@@ -798,12 +807,21 @@ class MigrateFlow:
         return strings.MIGRATE_SUMMARY
 
     @property
-    def way_back(self) -> str:
+    def route(self) -> Route:
         if self.host_kind is HostKind.PACKAGE:
-            return strings.MIGRATE_WAY_BACK_PACKAGE
+            return Route.PACKAGE
         if self.plan is not None and self.plan.route == ("ostree", "composefs"):
-            return strings.MIGRATE_WAY_BACK_COMPOSEFS
-        return strings.MIGRATE_WAY_BACK
+            return Route.COMPOSEFS
+        if self.plan is not None and self.plan.route == ("composefs", "ostree"):
+            return Route.OSTREE
+        return Route.OTHER
+
+    @property
+    def way_back(self) -> str:
+        return {Route.PACKAGE: strings.MIGRATE_WAY_BACK_PACKAGE,
+                Route.COMPOSEFS: strings.MIGRATE_WAY_BACK_COMPOSEFS,
+                Route.OSTREE: strings.MIGRATE_WAY_BACK_OSTREE,
+                Route.OTHER: strings.MIGRATE_WAY_BACK}[self.route]
 
     @property
     def go_back_title(self) -> str:

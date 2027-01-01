@@ -395,7 +395,100 @@ MIGRATE_DONE_BODY = _("{name} starts the next time this computer restarts.")
 MIGRATE_WAY_BACK = _("Your current system stays in the boot menu as the previous entry. Pick it there to go back.")
 # From ostree to composefs, the old system starts through the firmware.
 MIGRATE_WAY_BACK_COMPOSEFS = _("Your current system stays on this computer. To go back, open this app in the new system and choose “Go Back”.")
+# From composefs to ostree, the new system starts once (BootNext) until the move is
+# committed. With /boot on an encrypted root it is instead the default in the menu
+# of "Linux Boot Manager", so the user must pick the old system there.
+MENU_STEP = _("If a menu lists several systems, pick the one that you had before the move.")
+MIGRATE_WAY_BACK_OSTREE = _("Your current system stays on this computer. To go back after the new system has started, "
+                            "restart the computer and watch the screen. If your current system does not start, "
+                            "restart again and pick “Linux Boot Manager” in the firmware boot menu. "
+                            "{menu} This applies after both restarts.").format(menu=MENU_STEP)
 MIGRATE_WAY_BACK_PACKAGE = _("Your current system stays in the boot menu as “Previous system”. Pick it there to go back.")
+# The go-back sheet (go_back_sheet.py): read without this app, often on paper.
+SUPPORT_URL = "https://github.com/tuna-os/escape-hatch/blob/main/docs/support.md"
+SUPPORT_LINK = _("How to Get Help")
+SHEET_HINT = _("Save the instructions for going back. Then print them, or copy them to a phone or another drive. "
+               "A file that is only on this computer cannot help if it does not start.")
+SHEET_SAVE = _("Save Go-Back Instructions…")
+SHEET_SAVE_DIALOG = _("Save the go-back instructions")
+SHEET_FILE_NAME = "go-back-instructions.txt"
+SHEET_SAVED = _("Saved. Now print it, or copy it to a phone or another drive.")
+SHEET_SAVE_FAILED = _("Could not save the file. Try another folder or drive.")
+SHEET_CURRENT_UNKNOWN = _("your current system")
+SHEET_TITLE = _("How to go back to your old system")
+SHEET_FACTS = _("Made on: {date}\nOld system: {current}\nNew system: {target}")
+SHEET_UNPROVEN = _("Keep this away from this computer: print it, or copy it to a phone or another drive. "
+                   "These steps are not proven on a real computer or with a real user.")
+SHEET_HEADINGS = (
+    _("If the new system starts"),
+    _("If the new system does not start"),
+    _("What you may not see after going back"),
+    _("To keep the way back, never do this"),
+    _("Your files"),
+    _("Help"),
+)
+SHEET_ASK = _("Ask for help, and keep the drive of this computer unchanged.")
+SHEET_FIRMWARE_KEY = _("Turn the computer on and press the key for the firmware boot menu again and again. "
+                       "The key differs between computers. It is often F12, F8 or Esc. "
+                       "The manual of the computer names it.")
+# The two first sections of each route (migrate.Route).
+SHEET_STARTS_PACKAGE = (
+    _("Open Escape Hatch in the new system. Install it again if it is not there."),
+    _("Choose “Go Back” above the list of systems, and confirm. The computer restarts."),
+    _("If there is no “Go Back”, restart and pick “Previous system” in the boot menu."),
+)
+SHEET_FAILS_PACKAGE = (
+    _("Restart the computer. In the boot menu, pick “Previous system”."),
+    _("If you see no boot menu, or no “Previous system” in it, stop. {ask}"),
+)
+SHEET_STARTS_COMPOSEFS = (
+    _("Open Escape Hatch in the new system. Install it again if it is not there."),
+    _("Choose “Go Back” above the list of systems, and confirm. The computer restarts."),
+    _("The old system is not in the new boot menu. If there is no “Go Back”, follow the next section."),
+)
+SHEET_FAILS_COMPOSEFS = (
+    SHEET_FIRMWARE_KEY,
+    _("Pick the entry of your old system. It is often named “Fedora”."),
+    _("A second menu can show your old system. Start it."),
+    _("If you find no such entry, or it does not start, stop. {ask}"),
+)
+SHEET_STARTS_OSTREE = (
+    _("The app has no “Go Back” button for this kind of move."),
+    _("To go back, follow the next section."),
+)
+SHEET_FAILS_OSTREE = (
+    _("Turn the computer off and on again, and watch the screen. {menu} "
+      "If there is no menu, your old system should start, as long as the move is not committed."),
+    _("If the new system starts again, or nothing starts, turn the computer off again."),
+    SHEET_FIRMWARE_KEY,
+    _("Pick “Linux Boot Manager”. {menu}"),
+    _("If you find no such entry, or your old system does not start, stop. {ask}"),
+)
+SHEET_STARTS_OTHER = (
+    _("The app has no “Go Back” button for this kind of move."),
+    _("Restart the computer. In the boot menu, pick the previous entry, which is your old system."),
+    _("If you see no boot menu, or no previous entry, follow the next section."),
+)
+SHEET_FAILS_OTHER = (
+    _("Restart the computer. In the boot menu, pick the previous entry, which is your old system."),
+    _("If you see no boot menu, try the firmware boot menu. The key differs between computers; "
+      "the manual of the computer names it."),
+    _("If you find no previous entry, or it does not start, stop. {ask}"),
+)
+SHEET_CHANGES = _("Files and settings that you make or change in the new system may not be there after you go back.")
+SHEET_CHANGES_PACKAGE = _("Files in your home folder stay, because both systems use the same one. "
+                          "Other things that you change in the new system may not be there after you go back.")
+SHEET_NEVER = (
+    _("Do not remove the old system, in this app or with another tool."),
+    _("Do not erase, format or repartition the drive, and do not install another system on it."),
+)
+SHEET_NEVER_OSTREE = _("Do not run a “commit” or cleanup step in the new system before you decide to stay.")
+# The boot menu keeps one previous system.
+SHEET_NEVER_OTHER = _("Do not update the new system or move again before you decide to stay. "
+                      "That can replace the previous entry.")
+SHEET_COPY = _("Nothing replaces a copy of your important files on another drive.")
+SHEET_HELP = _("Read this page, on a phone too:")
+
 MIGRATE_REBOOT = _("Restart Now")
 MIGRATE_RESTART_LATER = _("Restart Later")
 MIGRATE_REBOOT_FAILED = _("Could not restart. Restart from the system menu.")

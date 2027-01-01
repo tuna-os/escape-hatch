@@ -622,6 +622,7 @@ def scenario(app: Application, out: str):
     yield lambda: migrate.flow.step is MigrateStep.CHOOSE
     yield from to_confirm()
     shot("7-migrate-confirm")
+    assert migrate.sheet_button.get_mapped() and migrate.sheet_button.get_sensitive()
 
     # A failure before anything is installed: the old system still starts. It
     # comes first: the app remembers a later one.
