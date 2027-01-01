@@ -41,8 +41,8 @@ It changes no ESP and no firmware entry.
   runtime check (`%SystemDrive%/…/cversions.2.db` was in the runtime folder).
   Run `53101491067` passed that check and stopped in the helper: the image has
   no `ntfs3` module and no `ntfs-3g`. The helper now adds its own `ntfs-3g`;
-  unproven until a run. Step A needed a `passed` export, which run `53171617429` gave. Run
-  `53198823022` then passed Step A (below).
+  unproven until a run. Step A needed a `passed` export, which run `53171617429` gave. Runs
+  `53198823022` and `53206875183` then passed Step A (below).
 - Nothing puts `native-entry.conf`, the kernel or the native initramfs on the ESP.
 - No decision for the Secure Boot chain of the installed kernel on this path.
 - No preflight of the ESP space, BitLocker, Fast Startup or the volume state for
@@ -169,5 +169,26 @@ than the limits of run `53198823022`, which were not measured either. Step A
 took 145 s in that run and the boot window allows up to 8 minutes
 (`vmNativeDiskBootWindow`); the export is the only unmeasured part. The new
 limits are unproven until a run.
+
+Run `53206875183` (head `1c0f0c0d7`, with the `loop=` path of the copy, the
+short-read check and these limits; `windows-prepare` green) ran under them:
+
+| Field | Value |
+|---|---|
+| `outcome` (preparation) | `passed`, 525 seconds |
+| `marker_first_boot`, `marker_second_boot` | `written`, `present` (clean shutdowns) |
+| `window_outcome`, `window_detail` | `opened`, `gdkWindowToplevel, 1296x839` |
+| `export_outcome`, `export_detail` | `passed`, empty |
+| `native_disk_outcome`, `native_disk_detail` | `passed`, empty |
+| `marker_native_disk` | `present` |
+| `native_disk_elapsed_seconds`, `native_disk_shutdown` | 147, `clean` |
+
+The serial log shows `ntfs3` unknown, the NTFS mounted via `fuse-ntfs-3g`,
+`root.disk` attached as `/dev/loop0`, `WOOTC_MARKER=present` and a clean
+power off. The native-boot pictures again show only the SeaBIOS line; the window
+picture shows the GNOME overview. So the `loop=` path and the short-read check
+worked in a passing run, and the job fit the 130m/155m limits. The job's
+wall-clock time is not in the artifact, so it is not recorded. No code change
+followed. Step A is still not a direct start, which is **not run**.
 
 Neither part changes the ESP, the firmware or a screen.
