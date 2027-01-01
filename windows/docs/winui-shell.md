@@ -411,6 +411,8 @@ that must have signed it. They work as in the Linux app
 selected, and `build --image REF --signed-by SIGNER` must report the same signer
 and digest, or nothing is written. No link can fill in either field. A stick
 made this way on a PC is **unproven**: the tests use a fake helper.
+A brand with `hideCustomImage` hides the button. The released Escape Hatch
+brand (`tunaos`) has it.
 
 Testable logic lives in `Wootc.Shell.Core/MediaWriter`, with tests in
 `Wootc.Shell.Tests` (`MediaHelperClientTests`, `MediaWriterFlowTests`,
@@ -614,10 +616,9 @@ The screens are `startup` (the mode page), `system`, `apps`, `account`, `review`
 `done-restart-failed` (the gallery refuses the restart),
 `install-failed` (the install stopped with an error, with ✖ at the failed step and Back in place of Cancel),
 `writer` and `writer-untested` (the USB installer, with a tested and an untested
-image), `usb-start`, `usb-choose`, `usb-this-computer`, `usb-systems` (the top of
+image), `writer-own-image` (the fields for an image that you name), `usb-start`, `usb-choose`, `usb-this-computer`, `usb-systems` (the top of
 the Bootables list), `usb-systems-rows` (its project groups, with a preview),
-`usb-system` (the page of one system), `usb-own-image` (the fields for an image
-that you name), `usb-confirm`, `usb-building`,
+`usb-system` (the page of one system), `usb-confirm`, `usb-building`,
 `usb-writing` and `usb-done` (a whole USB write), `interrupted` (with Details open),
 `manage`, `manage-uninstall-confirm`, `linux-window` (the manage page with
 `WOOTC_EXPERIMENTAL_VM=1`), `recovery` and
