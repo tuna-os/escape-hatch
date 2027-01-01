@@ -872,7 +872,7 @@ the CLI source of truth before it touches anything:
 | **package** | `PackageInstall` (the shared alongside-install engine binds `/` at `/target`, carries root kernel arguments, and snapshots the old `/boot` — #373) | Two steps: package → ostree, then ostree → composefs |
 
 A **package** source is a system that is not a bootc deployment: a regular
-Fedora, Ubuntu or Arch installation. `rebase` finds one by its rpm, dpkg or
+Fedora, Ubuntu, Debian or Arch installation. `rebase` finds one by its rpm, dpkg or
 pacman database when `bootc status` names no deployment and the root has no
 ostree or composefs state. On such a system, `--target-backend auto` (the
 default) selects ostree.
@@ -902,7 +902,7 @@ each refusal:
 
 - legacy BIOS boot (UEFI only for now);
 - a root filesystem other than btrfs, xfs or ext4;
-- a root, `/home` or `/boot` on LUKS or LVM;
+- a root on LVM, a LUKS root without a separate unencrypted `/boot`, or `/home` or `/boot` on LUKS or LVM;
 - a btrfs root that is not a subvolume;
 - too little free space for the image and the new deployment;
 - a read-only root, or an active package manager.

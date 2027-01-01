@@ -100,8 +100,8 @@ A green UEFI/ext4 row does not promote btrfs, XFS, or BIOS.
 | Arch Linux | pacman | ext4 | UEFI | plain | **UNPROVEN** | Arch cross-family cell green on `main` |
 | postmarketOS / Alpine | apk | ext4 | UEFI | LUKS root with unencrypted ESP at /boot | **UNPROVEN** | arm64 VM cell with pmOS layout green on `main` (#461) |
 | Fedora, Ubuntu, Debian or Arch | matching database above | btrfs, XFS or ext4 | BIOS/CSM | plain | **UNPROVEN; preflight refuses** | per-distribution BIOS cell plus implementation that passes preflight |
-| Fedora, Ubuntu, Debian or Arch | matching database above | btrfs, XFS or ext4 | UEFI | LUKS root with a plaintext `/boot` | **UNPROVEN; preflight accepts** | per-layout cell; preflight reports a warning, not a refusal |
-| Fedora, Ubuntu, Debian or Arch | matching database above | btrfs, XFS or ext4 | UEFI | LVM, LVM on LUKS, or LUKS with an encrypted or unreadable `/boot` | **UNPROVEN; preflight refuses** | per-layout cell plus implementation that passes preflight |
+| Fedora, Ubuntu, Debian or Arch | matching database above | btrfs, XFS or ext4 | UEFI | LUKS root with a plaintext `/boot` | **UNPROVEN; preflight accepts** | per-layout cell; `package_host::assess` returns Ready for the root and `/boot`, and the only warning in the `package_hosts` fixture is the free-space check, which every layout gets |
+| Fedora, Ubuntu, Debian or Arch | matching database above | btrfs, XFS or ext4 | UEFI | LVM, LVM on LUKS, a LUKS root with `/boot` on the encrypted root, or `/boot` or `/home` on LUKS or LVM | **UNPROVEN; preflight refuses** | per-layout cell plus implementation that passes preflight |
 
 A **PROVEN** row here covers the move, the boot of the target, and a one-shot
 boot of `Previous system` in a VM. It does not cover `bootc-rebase undo` or
@@ -110,7 +110,8 @@ ran them from the Linux app, on Fedora Cloud to Bonito. Fedora Cloud on ext4 has
 **UNPROVEN**.
 
 Package-host readiness allows only UEFI and btrfs/XFS/ext4. It refuses LVM roots, and
-it accepts a LUKS root only when `/boot` is readable and not on LUKS or LVM.
+it accepts a LUKS root only when `/boot` is a separate mount that is not on LUKS or LVM. It also refuses `/home` on LUKS or LVM.
+A `/boot` whose disk layers cannot be read is not refused; `bootc-rebase preflight` reports a warning (`Disk layers`).
 That gate does not claim support.
 PackageInstall alone cannot make a row PROVEN.
 The software report (#377), rollback entry (#374), guided commit (#378), and
