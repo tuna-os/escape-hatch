@@ -517,7 +517,9 @@ case "$FIRMWARE_DB" in
 esac
 if [ "${SMALL_ESP_REFUSAL:-false}" = true ]; then RESULT_SCENARIO=small-esp-refusal; fi
 if [ -n "${WOOTC_E2E_SNAPSHOT_OUT:-}" ]; then RESULT_SCENARIO="snapshot-prime"; fi
-bitlocker_stale_key_scenario_valid "$RESULT_SCENARIO" || exit 2
+if [ "${BITLOCKER_STALE_KEY:-false}" = true ]; then
+    bitlocker_stale_key_scenario_valid "$RESULT_SCENARIO" || exit 2
+fi
 RESULT_REQUIRED=""
 if [ "$GUI_INSTALL" = true ] && [ "$RECOVERY_CHECK" = false ] && [ "$RESULT_SCENARIO" != snapshot-prime ] && [ "$RESULT_SCENARIO" != secure-boot-refusal ] && [ "$RESULT_SCENARIO" != small-esp-refusal ]; then
     RESULT_REQUIRED=gui-install
