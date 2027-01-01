@@ -393,14 +393,47 @@ func TestInstallPolicyChecksTheRoomOnlyForReplaceWindows(t *testing.T) {
 	}
 }
 
-// "Replace Windows" is offered on every channel now that the full cell
-// passed (#35), but not for the cases no E2E has carried through.
+// offeredReplacePolicy is a real user's policy with the choice turned on, so
+// the per-case refusals stay tested while the choice is hidden (#949).
+func offeredReplacePolicy(channel string) SupportPolicy {
+	pol := supportPolicyFor(channel, Branding{}, false)
+	pol.ReplaceWindowsOffered = true
+	return pol
+}
+
+// "Replace Windows" deletes Windows for good, and its cancelled and power-loss
+// removal proofs have not run (#949): only the E2E cell gets the choice.
+func TestReplaceWindowsIsHiddenOutsideDriveMode(t *testing.T) {
+	for _, channel := range []string{"alpha", "beta", "stable"} {
+		for _, drive := range []bool{false, true} {
+			if got := supportPolicyFor(channel, Branding{}, drive).ReplaceWindowsOffered; got != drive {
+				t.Errorf("%s (drive mode %v): Replace Windows offered = %v", channel, drive, got)
+			}
+		}
+		refusing := installPolicy{
+			images:        listedTestImages,
+			policyCatalog: listedTestImages,
+			support:       supportPolicyFor(channel, Branding{}, false),
+			systemInfo:    func() SystemInfo { return SystemInfo{} },
+			checkPlatform: func(InstallConfig) error { return nil },
+			checkSpace:    func(context.Context, InstallConfig) error { return nil },
+			checkRoom: func(context.Context, InstallConfig) error {
+				t.Error("a hidden choice reached the room check")
+				return nil
+			},
+			profiles: func(string, []ProfileAccount) ([]ProfileAccount, error) { return nil, nil },
+		}
+		if _, err := refusing.validate(context.Background(), InstallConfig{ImageRef: testImage, Username: "alice", ReplaceWindows: true}); err == nil {
+			t.Errorf("%s: a replaceWindows request was accepted outside drive mode", channel)
+		}
+	}
+}
+
+// Where the choice is offered, it still refuses the cases no E2E has carried
+// through.
 func TestReplaceWindowsIsOfferedOnlyForTheProvenCase(t *testing.T) {
 	for _, channel := range []string{"alpha", "beta", "stable"} {
 		for _, drive := range []bool{false, true} {
-			if !supportPolicyFor(channel, Branding{}, drive).ReplaceWindowsOffered {
-				t.Fatalf("%s (drive mode %v) does not offer Replace Windows", channel, drive)
-			}
 			// The shell hides the choice for a composefs image by this field.
 			wire, err := json.Marshal(supportPolicyFor(channel, Branding{}, drive))
 			if err != nil {
@@ -415,7 +448,7 @@ func TestReplaceWindowsIsOfferedOnlyForTheProvenCase(t *testing.T) {
 	si := SystemInfo{}
 	policy := installPolicy{
 		policyCatalog: listedTestImages,
-		support:       supportPolicyFor("stable", Branding{}, false),
+		support:       offeredReplacePolicy("stable"),
 		systemInfo:    func() SystemInfo { return si },
 		checkPlatform: func(InstallConfig) error { return nil },
 		checkSpace:    func(context.Context, InstallConfig) error { return nil },
@@ -500,8 +533,10 @@ func TestReplaceWindowsReadsTheBootStackOfTheCatalogueImage(t *testing.T) {
 		return func() ([]Image, error) { return images, nil }
 	}
 	newPolicy := func(driveMode bool) installPolicy {
+		support := supportPolicyFor("stable", Branding{}, driveMode)
+		support.ReplaceWindowsOffered = true
 		return installPolicy{
-			support: supportPolicyFor("stable", Branding{}, driveMode),
+			support: support,
 			images:  list(), optInImages: list(), policyCatalog: list(),
 			systemInfo:    func() SystemInfo { return SystemInfo{} },
 			checkPlatform: func(InstallConfig) error { return nil },

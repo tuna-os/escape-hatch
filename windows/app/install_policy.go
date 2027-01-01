@@ -83,11 +83,6 @@ func supportPolicyFor(channel string, brand Branding, driveMode bool) SupportPol
 	// default instead (run 32581422435: "bazzite" installed bluefin-lts —
 	// the drive loop now also refuses on mismatch, this is the enabling
 	// half). Real users never run with this environment variable set.
-	// "Replace Windows" (#35): every stage, from making room to removing
-	// Windows, passed end to end in E2E nightly 49196929194, so it is
-	// offered (the owner's stage 4 decision 5). replaceWindowsRefusal keeps
-	// the cases no E2E has proven out.
-	pol.ReplaceWindowsOffered = true
 	// A PC whose only drive is a BitLocker C: gets a new, unencrypted volume
 	// for Linux from free space on C:, as setup-wootc.ps1 makes one. E2E
 	// nightly 49452507059 installed through it from the GUI: C: stayed
@@ -96,6 +91,13 @@ func supportPolicyFor(channel string, brand Branding, driveMode bool) SupportPol
 	pol.bitLockerNewVolume = pol.BitLockerSupported
 	if driveMode {
 		pol.ExperimentalImages = true
+		// "Replace Windows" (#35) deletes Windows for good. Every stage
+		// passed in E2E nightly 49196929194, but a cancelled removal
+		// (interrupt_removal=cancel) and a power loss during it
+		// (interrupt_removal=power-loss) are not run (#949). Only the E2E
+		// cell gets the choice until both pass. The Linux "Remove Windows"
+		// offer stays, so an install that set space aside can finish.
+		pol.ReplaceWindowsOffered = true
 		// The BitLocker case of "Replace Windows" (#232) is built, but no
 		// E2E run has carried it through yet (nightly 49257556657 stopped
 		// at the shell's storage observation, before the install). Only

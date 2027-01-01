@@ -249,6 +249,8 @@ It works without the internet, keeps its result on your PC and sends nothing.
 - **Updates fail:** connect to the internet, leave the PC on for a while, restart and check again.
 
 After **Remove Windows**, the steps that start Windows no longer apply. **Check Your New System** leaves them out.
+The app does not offer **Replace Windows** now. Its removal is not yet tested
+for a cancel or a power loss.
 **Remove Windows** copies only the folders that are connected at that time.
 A folder that was turned off or not connected then is not copied.
 

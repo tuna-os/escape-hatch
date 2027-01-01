@@ -590,8 +590,13 @@ goes for good.
   ntfs-3g cannot run there. The debug shell also records which ntfs-3g and
   libraries the initramfs has. No run has tried these changes. The cancelled
   removal and the power loss remain unproven.
-- The app offers "Replace Windows" on every channel since that run. Before
-  it takes space, it refuses the cases that no E2E has run:
+- The app hides "Replace Windows" from real users (#949). Only E2E drive mode
+  offers it, and the engine refuses the request outside that mode. The choice
+  stays hidden until the cancelled removal (`interrupt_removal=cancel`) and
+  power loss (`interrupt_removal=power-loss`) runs pass. An install that
+  already set space aside can still finish, and Linux still offers
+  **Remove Windows…**. Where the choice is offered, it refuses the cases that
+  no E2E has run, before it takes space:
   - BitLocker on C: (only the E2E cell can run it, see below);
   - root.disk on a drive other than C:, if C: does not use BitLocker;
   - an encrypted Linux root;

@@ -222,7 +222,9 @@ recorded in `/var/lib/wootc/remove-windows.json`.
 
 `Replace Windows` stage 4 (`wootc-graduate remove-windows` and the Linux
 dialog) is merged and proven on one cell: `yellowfin:gnome`, with C: not
-encrypted. BitLocker and other images remain unproven; see the
+encrypted. The app hides the "Replace Windows" choice until the cancelled
+removal and power loss runs pass (#949); both are not run.
+BitLocker and other images remain unproven; see the
 [stage 4 status](status.md#replace-windows-stage-4-remove-windows-proven-on-one-cell-2026-12-14)
 for scope and limits.
 This mock screenshot is not evidence of a qualifying run or support beyond
