@@ -12,6 +12,12 @@ use crate::side_by_side::{
     check_room, shrink_plan,
 };
 
+/// How far under the asked size a successful `resize2fs` may leave the
+/// filesystem. It drops a last block group that is too short for the metadata
+/// of the group: with 4 KiB blocks about 6 MiB with the defaults, and under
+/// 16 MiB with four times as many inodes.
+const RESIZE_SHORT_MIB: u64 = 16;
+
 /// A GPT partition, as the disk has it. Sizes are in 512-byte sectors.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Partition {
@@ -242,6 +248,7 @@ fn decide(plan: &SavedPlan, seen: &Observed) -> Result<Option<Action>, String> {
         return Err("the old root partition is not the one in the plan".into());
     }
     let planned_fs = plan.shrink.fs_mib * MIB;
+    let fs_shrunk = (planned_fs - RESIZE_SHORT_MIB * MIB..=planned_fs).contains(&fs_bytes);
     let shrunk = root.sectors != plan.root.sectors;
     // What a mapping covers when it is opened and fills the partition. The
     // header is as long as before the move.
@@ -259,7 +266,8 @@ fn decide(plan: &SavedPlan, seen: &Observed) -> Result<Option<Action>, String> {
     if shrunk && root.sectors != plan.shrink.partition_sectors {
         return Err("the old root partition has a size that is not in the plan".into());
     }
-    if fs_bytes != plan.original_fs_bytes && fs_bytes != planned_fs {
+    // The partition shrinks last, so the filesystem has shrunk by then.
+    if !fs_shrunk && (shrunk || fs_bytes != plan.original_fs_bytes) {
         return Err("the old filesystem has a size that is not in the plan".into());
     }
     if !holds_fs(mapping) {
@@ -273,7 +281,7 @@ fn decide(plan: &SavedPlan, seen: &Observed) -> Result<Option<Action>, String> {
         if esp.is_some() || new_root.is_some() || installed {
             return Err("the move went past the shrink, but the old root is not shrunk".into());
         }
-        return Ok(Some(if fs_bytes != planned_fs {
+        return Ok(Some(if !fs_shrunk {
             Action::ShrinkFilesystem {
                 fs_mib: plan.shrink.fs_mib,
             }
@@ -572,6 +580,63 @@ mod tests {
         let freed = old.sectors - plan().shrink.partition_sectors;
         assert!(with_root(freed - 512 * SECTORS_PER_MIB).is_err());
         assert!(with_root(8192 * SECTORS_PER_MIB + 1).is_err());
+    }
+
+    #[test]
+    fn a_filesystem_that_resize2fs_left_a_little_short_is_accepted() {
+        let planned = plan().shrink.fs_mib * MIB;
+        // `resize2fs` can drop a short last block group and still succeed.
+        for short in [
+            4096,
+            MIB,
+            2 * MIB,
+            3 * MIB,
+            4 * MIB,
+            5 * MIB,
+            6 * MIB,
+            16 * MIB,
+        ] {
+            for done in 1..=6 {
+                let mut seen = after(done);
+                seen.fs_bytes = Some(planned - short);
+                assert_eq!(
+                    next_step(&plan(), &seen),
+                    next_step(&plan(), &after(done)),
+                    "{short} bytes short after {done}"
+                );
+            }
+        }
+        for done in 1..=6 {
+            for size in [planned - 16 * MIB - 4096, planned / 2, planned + 4096] {
+                let mut seen = after(done);
+                seen.fs_bytes = Some(size);
+                assert_refused(&plan(), &seen, &format!("{size} after {done}"));
+            }
+        }
+    }
+
+    /// With a short LUKS header, the shrunk partition has room to spare, so a
+    /// filesystem that is only a little too large still fits in it.
+    #[test]
+    fn a_partition_that_shrank_before_its_filesystem_is_refused() {
+        let mapping = 100 * GIB_SECTORS - 4 * SECTORS_PER_MIB;
+        for over in [1, 4, 12] {
+            let original_fs = (plan().shrink.fs_mib + over) * MIB;
+            let close = SavedPlan::new(
+                plan().min_fs_bytes,
+                original_fs,
+                mapping,
+                plan().root,
+                new_partition("esp", 512),
+                new_partition("new", 8192),
+            )
+            .unwrap();
+            let mut seen = untouched();
+            partition_shrunk(&mut seen);
+            seen.fs_bytes = Some(original_fs);
+            seen.mapping_sectors = Some(close.shrink.partition_sectors - 4 * SECTORS_PER_MIB);
+            assert_refused(&close, &seen, &format!("{over} MiB over"));
+        }
     }
 
     fn other(slot: &mut Option<Option<Partition>>) -> &mut Partition {

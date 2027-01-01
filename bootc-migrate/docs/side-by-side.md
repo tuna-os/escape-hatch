@@ -56,8 +56,10 @@ two new partitions.
 The saved plan holds the size of the LUKS mapping before the move, and so the
 length of the LUKS header, which must be 16 MiB at most. At every stop the open
 mapping must hold the filesystem, and either have the planned size or fill its
-partition after that header. The plan also says where the two new partitions
-start, on 1 MiB boundaries.
+partition after that header. `resize2fs` can leave the filesystem a little
+smaller than asked, so up to 16 MiB under the planned size counts as shrunk.
+The plan
+also says where the two new partitions start, on 1 MiB boundaries.
 
 It is unit-tested on made-up states. It covers a stop **between** actions only.
 A power loss inside `resize2fs` or a partition table write is **unproven**. The
