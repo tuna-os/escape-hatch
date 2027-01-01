@@ -177,9 +177,10 @@ jobs:
     runs-on: windows-latest
     # p95 is not known: the job is new. The test stops the helper after 60
     # minutes and watches three boots for up to 24, then copies the disk
-    # to a temporary VHD and boots that copy for up to 10 (report only). The rest
-    # covers the download, the install and the build.
-    timeout-minutes: 165
+    # to a temporary VHD and boots that copy for up to 8 (report only). The VHD
+    # copy and the export are about 20 more. The rest covers the download, the
+    # install and the build.
+    timeout-minutes: 155
     permissions:
       contents: read
     steps:
@@ -217,7 +218,7 @@ jobs:
         run: |
           $env:WOOTC_TEST_PREPARE_DRIVE = $env:VM_DRIVE
           $env:WOOTC_TEST_ARTIFACT_PUBLIC_KEY = (Get-Content -Raw "$env:RUNNER_TEMP/bundle/public.hex").Trim()
-          go test . -run '^TestVMPrepareRealHelperWHPX$' -count=1 -v -timeout 140m | Tee-Object "$env:RUNNER_TEMP/prepare.log"
+          go test . -run '^TestVMPrepareRealHelperWHPX$' -count=1 -v -timeout 130m | Tee-Object "$env:RUNNER_TEMP/prepare.log"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Select-String -Quiet -SimpleMatch '--- PASS: TestVMPrepareRealHelperWHPX ' "$env:RUNNER_TEMP/prepare.log")) { throw 'the helper preparation did not run' }
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '### VM helper preparation and boot under WHPX', '```json', (Get-Content -Raw $env:WOOTC_TEST_PREPARE_RECEIPT), '```'

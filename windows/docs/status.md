@@ -422,8 +422,9 @@ file of the first VM boot is there. **Step A is not a direct start.** No ESP,
 firmware entry, Secure Boot or BCD was involved. A direct start of that disk is
 not run and the second done-when item of #953 stays open.
 
-The job's wall-clock duration against its 165-minute limit is **not recorded**:
-the artifact holds no job timing. The receipt's own timers add up to 1,771
+Run `53198823022` was green under its 165-minute limit, so the job fit in it;
+the duration is **not recorded**: the artifact holds no job timing. The limits
+are now 155 minutes for the job and 130 for `go test`, unproven until a run. The receipt's own timers add up to 1,771
 seconds (546 + 600 + 300 + 180 + 145), about 30 minutes, without the export and
 the VHD copy. Read the real duration on the run page before judging the limit.
 

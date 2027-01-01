@@ -159,10 +159,14 @@ ESP work) is **not run**.
 
 The job's wall-clock time is not in the artifact, so it is not recorded. The
 receipt's timers add up to about 30 minutes (546 + 600 + 300 + 180 + 145 s),
-without the export and the VHD copy; the limit is 165 minutes. Unproven: that
-the whole job stays inside it.
+without the export and the VHD copy. Run `53198823022` was green under the
+165-minute limit of that time, so the job fit in it; the duration is not
+recorded.
 
-The job's `go test` limit is 140m and its `timeout-minutes` is 165, for the 20
-minutes of the export and up to 20 more for Step A.
+The limits now are 130m for `go test` and 155m for the job: 10 minutes less
+than the limits of run `53198823022`, which were not measured either. Step A
+adds the boot window of 8 minutes (`vmNativeDiskBootWindow`) and the VHD copy,
+which is not timed; together about 20 minutes of the increase over the earlier
+boots. The new limits are unproven until a run.
 
 Neither part changes the ESP, the firmware or a screen.

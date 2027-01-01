@@ -84,11 +84,11 @@ func bootNativeDiskCopy(t *testing.T, cap VMCapability, state VMState, logs stri
 	if err != nil {
 		return result, err
 	}
-	options, err := vmNativeDiskOptions(string(entry), hostUUID)
+	options, loop, err := vmNativeDiskOptions(string(entry), hostUUID)
 	if err != nil {
 		return result, err
 	}
-	target := filepath.Join(letter+":\\", "wootc", "disks", "root.disk")
+	target := filepath.Join(letter+":\\", filepath.FromSlash(loop))
 	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
 		return result, err
 	}
