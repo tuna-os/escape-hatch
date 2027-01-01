@@ -20,24 +20,38 @@ FEDORA_CLOUD_NAME="Fedora-Cloud-Base-Generic-43-1.6.x86_64.qcow2"
 UBUNTU_CLOUD_URL="https://cloud-images.ubuntu.com/releases/noble/release-20261017/ubuntu-24.04-server-cloudimg-amd64.img"
 UBUNTU_CLOUD_SHA256="04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94"
 UBUNTU_CLOUD_NAME="ubuntu-24.04-server-cloudimg-amd64.img"
+DEBIAN_CLOUD_URL="https://cloud.debian.org/images/cloud/trixie/20261231-2709/debian-13-generic-amd64-20261231-2709.qcow2"
+# Debian publishes SHA512SUMS only.
+DEBIAN_CLOUD_SHA512="4fdebd4ab7a53cbda68137f4831551c8d64b0560ec406506bce3d4ecd515b75353ded910e9eb051144d2ef2b4e74d05221c2e6eb5c5b29dcdc9e30ffb88d9ab4"
+DEBIAN_CLOUD_NAME="debian-13-generic-amd64-20261231-2709.qcow2"
 
 case "$PACKAGE_BASE" in
     fedora-cloud|fedora-workstation)
         NETWORK_MANAGER_PACKAGE=NetworkManager
+        CHECKSUM_TOOL=sha256sum
         SOURCE_URL="${E2E_PACKAGE_BASE_URL:-$FEDORA_CLOUD_URL}"
-        SOURCE_SHA256="${E2E_PACKAGE_BASE_SHA256:-$FEDORA_CLOUD_SHA256}"
+        SOURCE_CHECKSUM="${E2E_PACKAGE_BASE_SHA256:-$FEDORA_CLOUD_SHA256}"
         SOURCE_NAME="${SOURCE_URL##*/}"
         [ -n "$SOURCE_NAME" ] || SOURCE_NAME="$FEDORA_CLOUD_NAME"
         ;;
     ubuntu-cloud)
         NETWORK_MANAGER_PACKAGE=network-manager
+        CHECKSUM_TOOL=sha256sum
         SOURCE_URL="${E2E_PACKAGE_BASE_URL:-$UBUNTU_CLOUD_URL}"
-        SOURCE_SHA256="${E2E_PACKAGE_BASE_SHA256:-$UBUNTU_CLOUD_SHA256}"
+        SOURCE_CHECKSUM="${E2E_PACKAGE_BASE_SHA256:-$UBUNTU_CLOUD_SHA256}"
         SOURCE_NAME="${SOURCE_URL##*/}"
         [ -n "$SOURCE_NAME" ] || SOURCE_NAME="$UBUNTU_CLOUD_NAME"
         ;;
+    debian-cloud)
+        NETWORK_MANAGER_PACKAGE=network-manager
+        CHECKSUM_TOOL=sha512sum
+        SOURCE_URL="${E2E_PACKAGE_BASE_URL:-$DEBIAN_CLOUD_URL}"
+        SOURCE_CHECKSUM="${E2E_PACKAGE_BASE_SHA512:-$DEBIAN_CLOUD_SHA512}"
+        SOURCE_NAME="${SOURCE_URL##*/}"
+        [ -n "$SOURCE_NAME" ] || SOURCE_NAME="$DEBIAN_CLOUD_NAME"
+        ;;
     *)
-        echo "ERROR: unknown E2E_PACKAGE_BASE '$PACKAGE_BASE' (fedora-cloud, fedora-workstation, ubuntu-cloud)" >&2
+        echo "ERROR: unknown E2E_PACKAGE_BASE '$PACKAGE_BASE' (fedora-cloud, fedora-workstation, ubuntu-cloud, debian-cloud)" >&2
         exit 2
         ;;
 esac
@@ -50,7 +64,7 @@ if [ ! -s "$SOURCE_PATH" ]; then
     curl --fail --location --retry 5 --retry-delay 2 --output "$SOURCE_PATH.part" "$SOURCE_URL"
     mv "$SOURCE_PATH.part" "$SOURCE_PATH"
 fi
-printf '%s  %s\n' "$SOURCE_SHA256" "$SOURCE_PATH" | sha256sum -c -
+printf '%s  %s\n' "$SOURCE_CHECKSUM" "$SOURCE_PATH" | "$CHECKSUM_TOOL" -c -
 
 if ! command -v qemu-img >/dev/null 2>&1; then
     echo "ERROR: qemu-img is required for package-based E2E images" >&2
@@ -111,7 +125,7 @@ write_files:
       [Service]
       ExecStart=-/usr/sbin/sshd -i
       StandardInput=socket
-      # Ubuntu's sshd needs /run/sshd, which only its own ssh units create.
+      # Ubuntu's and Debian's sshd need /run/sshd, which only their own ssh units create.
       RuntimeDirectory=sshd
       RuntimeDirectoryPreserve=yes
 packages:
@@ -120,7 +134,7 @@ packages:
   - $NETWORK_MANAGER_PACKAGE
 runcmd:
   - [bash, -c, 'systemctl disable --now sshd.service || systemctl disable --now ssh.service || true']
-  # Ubuntu's ssh.socket also listens on port 22; whichever unit wins the
+  # Ubuntu's and Debian's ssh.socket also listens on port 22; whichever unit wins the
   # race at boot decides which sshd answers (run 47152888596).
   - [bash, -c, 'systemctl disable --now ssh.socket 2>/dev/null || true']
   - [bash, -c, 'systemctl enable --now e2e-sshd.socket']

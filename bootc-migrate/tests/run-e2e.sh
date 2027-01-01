@@ -59,8 +59,8 @@ IS_PACKAGE_INSTALL=false
 if [ "$E2E_MODE" = "package-install" ]; then
     IS_PACKAGE_INSTALL=true
     case "$E2E_PACKAGE_BASE" in
-        fedora-cloud|fedora-workstation|ubuntu-cloud) ;;
-        *) echo "ERROR: E2E_PACKAGE_BASE must be fedora-cloud, fedora-workstation, or ubuntu-cloud"; exit 1 ;;
+        fedora-cloud|fedora-workstation|ubuntu-cloud|debian-cloud) ;;
+        *) echo "ERROR: E2E_PACKAGE_BASE must be fedora-cloud, fedora-workstation, ubuntu-cloud, or debian-cloud"; exit 1 ;;
     esac
 fi
 # Scenario capability flags derived from FILESYSTEM. The encrypted scenarios
@@ -868,6 +868,8 @@ assert_package_install() {
     case "$E2E_PACKAGE_BASE" in
         ubuntu-cloud) [ "$SOURCE_ID" = ubuntu ] || {
             soft_fail "Previous system ID is '$SOURCE_ID', expected ubuntu"; } ;;
+        debian-cloud) [ "$SOURCE_ID" = debian ] || {
+            soft_fail "Previous system ID is '$SOURCE_ID', expected debian"; } ;;
         *) [ "$SOURCE_ID" = fedora ] || {
             soft_fail "Previous system ID is '$SOURCE_ID', expected fedora"; } ;;
     esac
