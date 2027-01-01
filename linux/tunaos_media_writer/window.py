@@ -1554,6 +1554,18 @@ class MigratePages:
             self.summary_group.add(row)
             self.summary_rows.append(row)
         box.append(self.summary_group)
+        # What the move keeps; see _render_keep().
+        self.keep_group = Adw.PreferencesGroup(title=strings.MIGRATE_KEEP_TITLE)
+        self.keep_rows: dict[str, Adw.ActionRow] = {}
+        for status, title, icon in (
+                ("carried", strings.MIGRATE_KEEP_CARRIED, "object-select-symbolic"),
+                ("not-carried", strings.MIGRATE_KEEP_NOT_CARRIED, "window-close-symbolic"),
+                ("unproven", strings.MIGRATE_KEEP_UNPROVEN, "dialog-warning-symbolic")):
+            row = Adw.ActionRow(title=title)
+            row.add_prefix(Gtk.Image(icon_name=icon))
+            self.keep_group.add(row)
+            self.keep_rows[status] = row
+        box.append(self.keep_group)
         # What is different on this computer, and what the user decides.
         self.differences_group = Adw.PreferencesGroup(title=strings.MIGRATE_DIFFERENCES_TITLE)
         self.desktop_row = Adw.ActionRow(subtitle=strings.MIGRATE_DESKTOP_CHANGE_BODY)
@@ -1923,6 +1935,7 @@ class MigratePages:
             row.set_title(GLib.markup_escape_text(text.format(name=name)))
         can_move = scan.compatible is True and plan.ok and not flow.refused
         self.summary_group.set_visible(can_move)
+        self._render_keep(can_move)
         self._render_differences(can_move)
         self.plan_error.set_label(plan.error if scan.compatible is True else "")
         self.plan_error.set_visible(bool(self.plan_error.get_label()))
@@ -1962,6 +1975,23 @@ class MigratePages:
         )
         for row, value in zip(self.computer_rows, values):
             row.set_subtitle(GLib.markup_escape_text(value))
+
+    def _render_keep(self, visible: bool) -> None:
+        flow = self.flow
+        self.keep_group.set_visible(visible)
+        self.keep_group.set_description(
+            strings.MIGRATE_KEEP_TESTED if flow.keep_proven else strings.MIGRATE_KEEP_UNTESTED)
+        lines: dict[str, list[str]] = {status: [] for status in self.keep_rows}
+        for kind, status in flow.keep_statuses.items():
+            text = strings.MIGRATE_KEEP_CLASSES[kind]
+            if status == "carried" and kind in strings.MIGRATE_KEEP_LIMITS:
+                text = f"{text} ({strings.MIGRATE_KEEP_LIMITS[kind]})"
+            lines[status].append(text)
+        # No class of the contract: the move never carries these.
+        lines["not-carried"].append(flow.lost_programs)
+        for status, row in self.keep_rows.items():
+            row.set_subtitle(GLib.markup_escape_text("\n".join(lines[status])))
+            row.set_visible(bool(lines[status]))
 
     def _render_differences(self, visible: bool) -> None:
         flow = self.flow

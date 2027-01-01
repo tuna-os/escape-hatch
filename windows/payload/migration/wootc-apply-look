@@ -114,7 +114,7 @@ PYEOF
 
 # map_candidates <exe> <name> — echo space-separated candidate .desktop ids
 # (without the .desktop suffix), most-preferred first. Matches on the Windows
-# target exe, falling back to keywords in the shortcut's friendly name so UWP
+# target exe, falling back to whole words in the shortcut's friendly name so UWP
 # pins (which have no TargetPath) still resolve.
 map_candidates() {
     local exe="$1" name="${2,,}" c=""
@@ -145,20 +145,21 @@ map_candidates() {
         explorer.exe|"")          : ;;  # generic shell target — resolve by name below
     esac
     if [[ -z "$c" ]]; then
-        case "$name" in
-            *firefox*)   c="org.mozilla.firefox firefox" ;;
-            *chrome*)    c="com.google.Chrome google-chrome" ;;
-            *edge*)      c="com.microsoft.Edge microsoft-edge" ;;
-            *whatsapp*)  c="com.rtosta.zapzap io.github.mimbrero.WhatsAppDesktop" ;;
-            *telegram*)  c="org.telegram.desktop telegram-desktop" ;;
-            *spotify*)   c="com.spotify.Client spotify" ;;
-            *discord*)   c="com.discordapp.Discord discord" ;;
-            *outlook*|*mail*) c="org.mozilla.Thunderbird thunderbird" ;;
-            *word*)      c="org.libreoffice.LibreOffice-writer libreoffice-writer" ;;
-            *excel*)     c="org.libreoffice.LibreOffice-calc libreoffice-calc" ;;
-            *powerpoint*) c="org.libreoffice.LibreOffice-impress libreoffice-impress" ;;
-            *steam*)     c="com.valvesoftware.Steam steam" ;;
-            *file?explorer*|*explorer*) c="org.gnome.Nautilus org.kde.dolphin nautilus" ;;
+        # Whole words only: "1password" must not match word.
+        case " $name " in
+            *[!a-z0-9]firefox[!a-z0-9]*)   c="org.mozilla.firefox firefox" ;;
+            *[!a-z0-9]chrome[!a-z0-9]*)    c="com.google.Chrome google-chrome" ;;
+            *[!a-z0-9]edge[!a-z0-9]*)      c="com.microsoft.Edge microsoft-edge" ;;
+            *[!a-z0-9]whatsapp[!a-z0-9]*)  c="com.rtosta.zapzap io.github.mimbrero.WhatsAppDesktop" ;;
+            *[!a-z0-9]telegram[!a-z0-9]*)  c="org.telegram.desktop telegram-desktop" ;;
+            *[!a-z0-9]spotify[!a-z0-9]*)   c="com.spotify.Client spotify" ;;
+            *[!a-z0-9]discord[!a-z0-9]*)   c="com.discordapp.Discord discord" ;;
+            *[!a-z0-9]outlook[!a-z0-9]*|*[!a-z0-9]mail[!a-z0-9]*) c="org.mozilla.Thunderbird thunderbird" ;;
+            *[!a-z0-9]word[!a-z0-9]*)      c="org.libreoffice.LibreOffice-writer libreoffice-writer" ;;
+            *[!a-z0-9]excel[!a-z0-9]*)     c="org.libreoffice.LibreOffice-calc libreoffice-calc" ;;
+            *[!a-z0-9]powerpoint[!a-z0-9]*) c="org.libreoffice.LibreOffice-impress libreoffice-impress" ;;
+            *[!a-z0-9]steam[!a-z0-9]*)     c="com.valvesoftware.Steam steam" ;;
+            *[!a-z0-9]file?explorer[!a-z0-9]*|*[!a-z0-9]explorer[!a-z0-9]*) c="org.gnome.Nautilus org.kde.dolphin nautilus" ;;
         esac
     fi
     echo "$c"
