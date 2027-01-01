@@ -198,7 +198,9 @@ On the KVM E2E rig, tests passed for some native cycles. See [current status](st
 
 Print this part, or keep it on your phone.
 On the first login, **Check Your New System** opens. You can open it again from your apps.
-It checks the internet, your Windows folders, the Windows boot entry and updates.
+It says what it found that came across, and it shows only what needs a look.
+It checks the internet, your Windows folders, the apps that you chose, sound, the Windows boot
+entry and updates. **Go Back** on that page shows the steps to go back to Windows.
 It works without the internet, keeps its result on your PC and sends nothing.
 
 - **Linux does not start:** hold the power button until the PC is off, then turn it on.
@@ -225,6 +227,11 @@ It works without the internet, keeps its result on your PC and sends nothing.
   Then open the file manager, choose **Windows drive** and look in **Users**.
   If you do not see **Windows drive** or **Users**, for example with BitLocker, start Windows to see your files.
   A folder that you turned off in **Bring Over From Windows** is not connected, and that is expected.
+- **An app is missing:** connect to the internet, open **Software** or **Discover**,
+  search for the app and install it.
+- **No sound:** check that the speakers or headphones are plugged in and turned on.
+  Open **Settings**, then **Sound**, and look at the output devices. Restart once.
+  If there is still no output, try USB headphones or speakers, and ask for help.
 - **Password refused:** check Caps Lock and the keyboard language on the sign-in screen.
   Your Windows files are not affected, and you can go back to Windows.
 - **Windows is not on the startup list:** do not erase any drive.

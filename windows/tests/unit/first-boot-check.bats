@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# The first-boot check page (#1133): network, files, the Windows boot entry
-# and updates, each ok, problem or unknown, with a recovery step chosen by id.
+# The first-boot arrival page (#1133): network, files, apps, sound, the Windows
+# boot entry and updates, each ok, problem, unknown or (updates) pending, with a recovery step chosen by id.
 # A probe that cannot be read must never report ok.
 
 CHECK="$BATS_TEST_DIRNAME/../../payload/migration/wootc-first-boot-check"
@@ -27,7 +27,15 @@ setup() {
     export WOOTC_SYSTEMCTL_BIN="$T/bin/systemctl" WOOTC_MOUNTINFO="$T/mountinfo"
     export WOOTC_BUSCTL_BIN="$T/bin/busctl" WOOTC_HOST="$T/host"
     export WOOTC_SELECTION="$T/selection.json" WOOTC_RW_OFFER="$T/offer.json"
+    export WOOTC_WPCTL_BIN="$T/bin/wpctl" WOOTC_FLATPAK_BIN="$T/bin/flatpak"
+    export WOOTC_FLATPAK_RECEIPT="$T/flatpak-install.json"
     mkdir -p "$WOOTC_HOST/Users"
+    fake wpctl 'printf "id 50, type PipeWire:Interface:Node\n  * node.name = \"alsa_output.pci\"\n"'
+    # Only org.gimp.GIMP is installed.
+    fake flatpak 'case "$1" in
+list) echo org.gimp.GIMP ;;
+info) [ "${!#}" = org.gimp.GIMP ] ;;
+esac'
     fake busctl 'printf "b true\nb true\n"'
     fake nmcli 'case "$*" in
 *connectivity*) echo full ;;
@@ -58,11 +66,92 @@ run_check() {
     [ "$status" -eq 0 ]
 }
 
+receipt() { # receipt <requested JSON list>
+    printf '{"schemaVersion":1,"requested":%s,"installed":[],"failed":[]}' "$1" > "$WOOTC_FLATPAK_RECEIPT"
+}
+
+# ids <python expression over report> — sorted ids, space separated
+ids() {
+    python3 -c 'import json,sys
+report = json.loads(sys.argv[1])
+print(" ".join(sorted(eval(sys.argv[2]))))' "$output" "$1"
+}
+
+arrival() { ids '[c["id"] for c in report["arrival"]]'; }
+
 @test "all good: every check is ok and needs no recovery step" {
+    receipt '["org.gimp.GIMP"]'
     run_check
-    for id in network files windows-entry updates; do
+    for id in network files apps sound windows-entry updates; do
         [ "$(result $id)" = "ok -" ]
     done
+    [ "$(arrival)" = "apps files windows" ]
+}
+
+@test "only the dummy sound output is a problem; a failed probe is unknown" {
+    fake wpctl 'printf "  * node.name = \"auto_null\"\n"'
+    run_check
+    [ "$(result sound)" = "problem sound-none" ]
+    [ -n "$(ids 'report["recovery"]["sound-none"]["steps"]')" ]
+    for body in 'exit 1' 'echo nothing'; do
+        fake wpctl "$body"
+        run_check
+        [ "$(result sound)" = "unknown sound-unknown" ]
+        [ -n "$(ids 'report["recovery"]["sound-unknown"]["steps"]')" ]
+    done
+}
+
+@test "a requested app that is not installed is a problem and is not claimed" {
+    receipt '["org.gimp.GIMP","org.audacityteam.Audacity"]'
+    run_check
+    [ "$(result apps)" = "problem apps-missing" ]
+    [[ "$(detail apps)" == *Audacity* ]]
+    [[ "$(detail apps)" != *GIMP* ]]
+    [ "$(arrival)" = "files windows" ]
+}
+
+@test "an unreadable app receipt or no usable flatpak is unknown" {
+    for body in 'not json' '[]' '{"requested":"org.gimp.GIMP"}' '{"requested":[1]}'; do
+        printf '%s' "$body" > "$WOOTC_FLATPAK_RECEIPT"
+        run_check
+        [ "$(result apps)" = "unknown apps-unknown" ]
+    done
+    receipt '["org.gimp.GIMP"]'
+    fake flatpak 'exit 1'
+    run_check
+    [ "$(result apps)" = "unknown apps-unknown" ]
+    [ "$(arrival)" = "files windows" ]
+}
+
+@test "no receipt or an empty request means no apps check and no apps claim" {
+    for make in true "receipt []"; do
+        $make
+        run_check
+        [ "$(ids '[c["id"] for c in report["checks"] if c["id"] == "apps"]')" = "" ]
+        [ "$(arrival)" = "files windows" ]
+    done
+}
+
+@test "the arrival claims only what a check found" {
+    mounted
+    no_windows_entry
+    run_check
+    [ "$(arrival)" = "" ]
+    choose '{"on": false}'
+    run_check
+    [ "$(result files)" = "ok -" ]
+    [ "$(arrival)" = "" ]
+}
+
+@test "an updater that has not run yet since boot is pending" {
+    fake systemctl 'case "${!#}" in
+uupd.timer) echo ActiveState=active ;;
+uupd.service) printf "LoadState=loaded\nActiveState=inactive\nResult=success\nExecMainStartTimestamp=\n" ;;
+*.timer) echo ActiveState=inactive ;;
+*) echo LoadState=not-found ;;
+esac'
+    run_check
+    [ "$(result updates)" = "pending -" ]
 }
 
 @test "every recovery id that a result names has steps, and going back is always there" {
@@ -128,7 +217,7 @@ esac'
     python3 -c 'import json,sys
 recovery = json.loads(sys.argv[1])["recovery"]
 ids = ("files-missing", "files-partial", "updates-failed", "updates-unknown",
-       "windows-entry-unknown")
+       "windows-entry-unknown", "sound-none", "sound-unknown")
 shared = set.intersection(*(set(recovery[key]["steps"]) for key in ids))
 assert shared, "no common way back"' "$output"
 }
@@ -169,7 +258,7 @@ print(sum(any("Users" in step for step in recovery[key]["steps"])
     [ "$(result files)" = "unknown files-unknown" ]
 }
 
-@test "a failed update run is a problem; a timer that never ran is unknown" {
+@test "a failed update run is a problem; a stopped update timer is unknown" {
     fake systemctl 'case "${!#}" in
 uupd.timer) echo ActiveState=active ;;
 uupd.service) printf "LoadState=loaded\nActiveState=failed\nResult=exit-code\nExecMainStartTimestamp=x\n" ;;
@@ -179,7 +268,6 @@ esac'
     run_check
     [ "$(result updates)" = "problem updates-failed" ]
     fake systemctl 'case "${!#}" in
-uupd.timer) echo ActiveState=active ;;
 uupd.service) printf "LoadState=loaded\nActiveState=inactive\nResult=success\nExecMainStartTimestamp=\n" ;;
 *.timer) echo ActiveState=inactive ;;
 *) echo LoadState=not-found ;;
@@ -192,12 +280,15 @@ esac'
     fake nmcli 'exit 1'
     fake efibootmgr 'exit 1'
     fake systemctl 'exit 1'
+    fake wpctl 'exit 1'
     export WOOTC_MOUNTINFO="$T/no-such-file"
     run_check
     [ "$(result network)" = "unknown network-unknown" ]
     [ "$(result files)" = "unknown files-unknown" ]
     [ "$(result windows-entry)" = "unknown windows-entry-unknown" ]
     [ "$(result updates)" = "unknown updates-unknown" ]
+    [ "$(result sound)" = "unknown sound-unknown" ]
+    [ "$(arrival)" = "" ]
 }
 
 @test "the result is saved on this computer" {
@@ -251,7 +342,7 @@ guide() { # guide <bullet title> — one bullet of the printable part of the use
 @test "every way back to Linux reads the installation details before Restart into" {
     run_check
     for id in files-missing files-partial windows-entry-missing windows-entry-unknown \
-              updates-failed updates-unknown; do
+              updates-failed updates-unknown sound-none sound-unknown; do
         names "$(steps $id)" "$(label ReadDetails)" "Restart into" "$(label Continue)"
     done
     names "$(guide 'Come back to Linux')" "$(label ReadDetails)" "Restart into" "$(label Continue)"
@@ -345,6 +436,7 @@ report = json.loads(sys.argv[1])
 assert "windows-entry" not in [c["id"] for c in report["checks"]]
 assert not {"go-back", "windows-entry-missing", "windows-entry-unknown"} & set(report["recovery"])
 assert "go-back" not in report["always"]
+assert "windows" not in [c["id"] for c in report["arrival"]]
 for key, entry in report["recovery"].items():
     for step in entry["steps"]:
         for gone in ("Windows Boot Manager", "Restart into", "start Windows", "In Windows"):
