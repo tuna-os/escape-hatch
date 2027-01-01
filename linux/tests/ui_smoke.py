@@ -335,10 +335,13 @@ def scenario(app: Application, out: str):
     win.system_continue.emit("clicked")
     assert flow.checking_listing and not win.system_continue.get_visible()
     yield lambda: flow.step is Step.DESTINATION and flow.source.bootables
+    # The helper adds the installer for Intel and AMD; an ARM stick is to try only.
+    arm = win.platform == "linux/arm64"
+    medium = strings.TRY_TEXT if arm else strings.INSTALLER_TEXT
     assert flow.source.bootables == "fake/known-os" and flow.destination is None, flow.source
     about = win.drives_group.get_description()
-    assert strings.BOOTABLES_IMAGE.format(signer="fake/known-os") in about and strings.TRY_ONLY in about, about
-    assert win.save_row.get_title() == strings.TRY_TEXT.save
+    assert strings.BOOTABLES_IMAGE.format(signer="fake/known-os") in about and (strings.TRY_ONLY in about) is arm, about
+    assert win.save_row.get_title() == medium.save
     shot("6-bootables-link")
     # A listing that the helper refuses: a visible notice, nothing selected.
     third = launch_again("tunaos-media-writer://build?bootables=fake%2Funknown-os")
@@ -383,13 +386,13 @@ def scenario(app: Application, out: str):
     yield lambda: flow.step is Step.DESTINATION and win._drive_rows
     assert win.image_dialog is None and flow.source.image == "ghcr.io/fake/own-os:latest", flow.source
     about = win.drives_group.get_description()
-    assert strings.BOOTABLES_IMAGE.format(signer="fake/own-os") in about and strings.TRY_ONLY in about, about
-    assert win.save_row.get_title() == strings.TRY_TEXT.save
+    assert strings.BOOTABLES_IMAGE.format(signer="fake/own-os") in about and (strings.TRY_ONLY in about) is arm, about
+    assert win.save_row.get_title() == medium.save
     yield None
     shot("6-own-image-destination")
     win.confirm_erase(win.controller.drives[0])
     assert strings.ERASE_BOOTABLES.format(signer="fake/own-os") in win.confirm_dialog.get_body()
-    assert strings.TRY_ONLY in win.confirm_dialog.get_body()
+    assert (strings.TRY_ONLY in win.confirm_dialog.get_body()) is arm
     yield None
     shot("6-own-image-erase")
     win.confirm_dialog.force_close()
@@ -402,7 +405,7 @@ def scenario(app: Application, out: str):
     assert win.choose_another_button.get_visible() and not win.retry_button.get_visible()
     shot("6-own-image-changed")
     win.choose_another_button.emit("clicked")
-    # The same image to a file: no page of the job calls it an installer.
+    # The same image to a file: every page of the job names the same medium.
     yield lambda: flow.step is Step.CHOOSE
     win.show_own_image()
     win.image_row.set_text("ghcr.io/fake/own-os")
@@ -410,10 +413,10 @@ def scenario(app: Application, out: str):
     yield lambda: flow.step is Step.DESTINATION
     win.save_to(iso + ".own")
     yield lambda: flow.stage is Stage.BUILDING
-    assert win.stage_label.get_label() == strings.TRY_TEXT.building
+    assert win.stage_label.get_label() == medium.building
     yield lambda: flow.step is Step.DONE
-    assert win.done_status.get_title() == strings.TRY_TEXT.done_file
-    assert strings.TRY_ONLY in win.done_status.get_description() and not win.docs_link.get_visible()
+    assert win.done_status.get_title() == medium.done_file
+    assert (strings.TRY_ONLY in win.done_status.get_description()) is arm and not win.docs_link.get_visible()
     shot("6-own-image-done")
     flow.start_over()
 
