@@ -209,16 +209,17 @@ composefs and every other case are refused before the target disk is written.
   `--source-imgref` (from `bootsahi-agent-bootc.sh`, run 52881728922), and
   `useradd --root` with the initramfs tools. The image's `/usr` is asked of
   `podman run` for the time zone and the console keymap.
-- **UNPROVEN**: a disk passphrase on ostree with grub2, until the cell
-  `el10-gnome-win11pro-luks-bootc-backend` (`yellowfin:gnome`) passes. It passes
-  the passphrase on the deployer's command line, as only a test does. It does
-  not count as evidence for the default path.
+- Passed: run 53106557689, cell `el10-gnome-win11pro-luks-bootc-backend`
+  (`yellowfin:gnome`, ostree, grub2, a disk passphrase). It ran on the head of
+  PR #1190 (636a2cce), not on main. It passes the passphrase on the deployer's
+  command line, as only a test does. It does not count as evidence for the
+  default path.
 
 Still missing:
 
 - TPM2, and LUKS with composefs.
 - Composefs from an offline bundle.
-- Graduate.
+- Graduate with composefs, and a passed run of Graduate (see below).
 
 The path leaves out the other steps that fisherman runs, such as the Wi-Fi
 profile copy and the Plymouth kernel args. It adds no SELinux relabel for the
@@ -228,6 +229,37 @@ installed system is unproven.
 `windows/fisherman` and `macos/bootstrap-image/fisherman.rev` stay unchanged,
 and the deployer still copies fisherman into the installed system. Both
 bootstraps and the Windows build use them until the new paths are proven.
+
+The Graduate path is behind `WOOTC_GN_BACKEND=bootc` in `wootc-go-native`. The
+default is `fisherman`, and nothing sets the switch. The path is **UNPROVEN**:
+only unit tests with stubbed disk and container tools have run it. It writes no
+recipe. It takes an ostree image with grub2 from bootupd, on xfs, ext4 or
+btrfs, and uses the disk and container steps of `deploy-bootc.sh`, which
+`deploy.sh` installs next to `wootc-go-native`.
+
+- Before the pull it refuses composefs, a system that is not an ostree boot,
+  another bootloader, an image without bootupd's grub, a sealed image on xfs, a
+  `localhost/`, `containers-storage:`, `oci:` or digest reference, an account
+  without a readable password hash, a missing tool, and a target that is not a
+  whole disk, is the Windows disk, is under 50 GiB or is in use. It asks the
+  pulled image for its backend again before it writes the disk.
+- It never passes `--generic-image`, which makes bootc skip the firmware
+  changes. An image without bootupd is refused for this reason.
+- The install container gets `efivars`, so bootupd can create the UEFI entry.
+  Whether it does is unproven. If no entry names the new ESP, the path creates
+  one with `efibootmgr -C`, outside BootOrder.
+
+It leaves these out:
+
+- Composefs, and images without bootupd.
+- The other steps that fisherman runs (see the table above for the Mac). Which
+  of them fisherman runs for Graduate is unproven.
+- Extra kernel arguments, and disk encryption (as with fisherman).
+- A check that the installed system starts. Labels, the account, the carried
+  settings, the network profiles and the Flatpaks are unproven on a real system.
+
+Before it can be the default: an end-to-end `phase3` run, a way for that test
+to turn the switch on, and composefs.
 
 ## Proof for each move
 

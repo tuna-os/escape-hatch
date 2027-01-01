@@ -702,6 +702,18 @@
   disk_size: 40G
   expect_os_id: fedora
   allow_failure: true
+- name: Debian Cloud -> fedora-bootc (cross-family package install)
+  # The same route as the Ubuntu cell, from Debian 13's official ext4/dpkg
+  # cloud image, which has no separate /boot. No recorded run yet.
+  base: package/debian-cloud
+  package_base: debian-cloud
+  package_cross_family: true
+  target: quay.io/fedora/fedora-bootc:43
+  mode: package-install
+  filesystem: ext4
+  disk_size: 40G
+  expect_os_id: fedora
+  allow_failure: true
 # fedora-bootc self-migration is the simpler sanity case; revisit once
 # the bluefin scenario is green end-to-end.
 # - name: fedora-bootc self-migration

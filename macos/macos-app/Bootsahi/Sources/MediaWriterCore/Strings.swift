@@ -37,14 +37,17 @@ public enum Strings {
     public static let movePageTitle = String(localized: "Move to a New System")
     public static let moveUnavailableTitle = String(localized: "This computer cannot move to a new system from here")
     public static let movePlanTitle = String(localized: "What Will Happen")
+    /// The way back, the same text before the move and after it.
+    public static let goBackToMacOS = String(localized: "Go back to macOS: shut down the Mac, press and hold the power button until the startup options appear, then choose your macOS disk (usually \u{201C}Macintosh HD\u{201D}). You need no network and no Terminal. macOS and its files stay. Files and apps in the new system stay there, and you can go back to them the same way.")
     public static let movePlan = [
-        String(localized: "macOS and your files stay. You pick a system each time the Mac starts."),
+        String(localized: "macOS and your files stay. The Mac starts its default system by itself. You pick the other one from the startup options."),
         String(localized: "The new system shares this disk with macOS. You choose how much space it gets."),
         String(localized: "A small starter system goes on the disk now. The system you pick downloads the first time it starts, so have your Wi-Fi password ready."),
         String(localized: "The last step happens in macOS Recovery. This app shows you each step."),
+        goBackToMacOS,
     ]
     public static let moveChooseTitle = String(localized: "Choose a system")
-    public static let moveChooseDescription = String(localized: "It goes beside macOS. You pick which one to start each time the Mac starts.")
+    public static let moveChooseDescription = String(localized: "It goes beside macOS. The Mac starts its default system by itself. You pick the other one from the startup options.")
     public static let moveLinkedGroup = String(localized: "The System You Picked")
     public static let moveOthersGroup = String(localized: "Other Systems")
     public static let moveNoOffers = String(localized: "No Systems Available")
@@ -58,6 +61,7 @@ public enum Strings {
     public static let moveDoneTitle = String(localized: "Shut down to finish")
     public static func moveDoneBody(name: String) -> String {
         String(localized: "Choose Apple menu > Shut Down and wait 25 seconds. Then press and hold the power button until you see \u{201C}Loading startup options\u{2026}\u{201D}, and choose TunaOS in the list. The first start downloads \(name).")
+            + "\n\n" + goBackToMacOS
     }
     public static func moveFailedTitle(name: String) -> String { String(localized: "Moving to \(name) failed") }
     public static let moveFailedBody = String(localized: "The move stopped before it finished. If you ask for help, copy the text in the details.")
@@ -151,6 +155,23 @@ public enum Strings {
     public static func bootablesSignerChanged(signer: String) -> String {
         String(localized: "The system changed after the app checked it. \(signer) no longer signs it. Nothing was written. Open the link again.")
     }
+
+    // An image of the person's own, in the Linux app's words
+    // (linux/tunaos_media_writer/strings.py).
+    public static let imageTitle = String(localized: "Use Your Own Image")
+    public static let imageSubtitle = String(localized: "Put an image that you name on a USB stick")
+    public static let imageIntro = String(localized: "Write the image as ghcr.io/owner/name:tag or quay.io/owner/name:tag. Then write the GitHub repository that must have signed it, as owner/name or owner/name@branch.")
+    public static let imageWarning = String(localized: "The signature shows only who built the image, not that it is safe or that it starts.")
+    public static let imageField = String(localized: "Image")
+    public static let imageSignerField = String(localized: "Signed by GitHub repository")
+    public static let imageCheck = String(localized: "Check the Image")
+    public static let imageChecking = String(localized: "Checking who signed the image…")
+    public static let imageForm = String(localized: "Write the image as ghcr.io/owner/name:tag or quay.io/owner/name:tag, in lowercase and without a digest.")
+    public static let imageSignerForm = String(localized: "Write the GitHub repository that must have signed the image as owner/name or owner/name@branch.")
+    public static func imageCheckFailed(signer: String) -> String {
+        String(localized: "The app could not confirm that \(signer) signed this image.")
+    }
+    public static let imageChanged = String(localized: "The image changed after the app checked it. Nothing was written. Check the image again.")
 
     // Systems that are not bootc images (Vanilla OS, …build?system=ID)
     public static let otherSystemsLabel = String(localized: "Other Image-Based Systems")

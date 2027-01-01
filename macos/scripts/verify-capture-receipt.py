@@ -15,6 +15,7 @@ import argparse, hashlib, json, os, struct, sys
 
 SCHEMA = "bootsahi.capture-receipt/1"
 FIXTURES = ["01-welcome", "02-choose-image", "03-settings",
+            "03b-backup", "03c-backup-copy",
             "04-disk-space", "05-installing", "06-recoveryos"]
 NOT_RUN = ["interaction", "backend_intent", "real_installation"]
 IDENTITY = ["source_sha", "run_id", "run_attempt", "binary_sha256",

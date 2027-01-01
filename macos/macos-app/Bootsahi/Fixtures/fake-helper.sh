@@ -28,7 +28,9 @@
 #   FAKE_HELPER_SYSTEM_BYTES=N  size of the installer `system`/`systems` report
 #   FAKE_HELPER_SYSTEM_VERIFIED=false   `system --out` ends unchecked
 #   FAKE_HELPER_FAIL=system     refuse the system with a `usage` error
-#   FAKE_HELPER_FAIL=check-image  refuse the listing with a `usage` error
+#   FAKE_HELPER_FAIL=check-image  refuse the listing with a `usage` error,
+#                               or the typed image with a `signature` error
+#   FAKE_HELPER_BUILD_DIGEST=D  platformDigest that `build --image` reports
 #   FAKE_HELPER_ARGS_LOG=PATH   append "<subcommand> <args…>" per invocation
 set -u
 
@@ -36,7 +38,7 @@ cmd="${1:-}"
 [ $# -gt 0 ] && shift
 [ -n "${FAKE_HELPER_ARGS_LOG:-}" ] && echo "$cmd $*" >>"$FAKE_HELPER_ARGS_LOG"
 
-events="" cancel="" out="" iso="" device="" target="" request="" cell="" bootables="" id="" platform=""
+events="" cancel="" out="" iso="" device="" target="" request="" cell="" bootables="" id="" platform="" image="" signer=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --events) events="$2"; shift 2 ;;
@@ -49,6 +51,8 @@ while [ $# -gt 0 ]; do
     --cell) cell="$2"; shift 2 ;;
     --bootables) bootables="$2"; shift 2 ;;
     --id) id="$2"; shift 2 ;;
+    --image) image="$2"; shift 2 ;;
+    --signed-by) signer="${2%%@*}"; shift 2 ;;
     --platform) platform="$2"; shift 2 ;;
     --exclude | --base-url | --workdir | --flatpaks | --fd | --layout-name) shift 2 ;;
     --no-verify | --resume | --all-platforms) shift ;;
@@ -99,6 +103,13 @@ phase() {
   done
 }
 
+# The `signature` event of a typed image: own_signature SIGNED_BY DIGEST
+own_signature() {
+  ref="$image"
+  case "${ref##*/}" in *:*) ;; *) ref="$ref:latest" ;; esac
+  emit "{\"event\":\"signature\",\"image\":\"$ref\",\"signedBy\":\"$1\",\"method\":\"keyless\",\"platformDigest\":\"$2\",\"installer\":false}"
+}
+
 case "$cmd" in
   version)
     emit "{\"event\":\"version\",\"helper\":\"0.0.0-fake\",\"engine\":\"fake\",\"protocol\":${FAKE_HELPER_PROTOCOL:-1}}"
@@ -123,6 +134,14 @@ case "$cmd" in
     fi
     ;;
   check-image)
+    if [ -n "$image" ]; then
+      if [ "$fail" = check-image ]; then
+        emit '{"event":"error","kind":"signature","message":"The image has no signature of that repository."}'
+        exit 1
+      fi
+      own_signature "${FAKE_HELPER_SIGNED_BY:-$signer}" sha256:own
+      exit 0
+    fi
     if [ -z "$bootables" ]; then
       emit '{"event":"error","kind":"usage","message":"check-image needs --bootables."}'
       exit 2
@@ -135,12 +154,12 @@ case "$cmd" in
     emit "{\"event\":\"signature\",\"image\":\"ghcr.io/ublue-os/bazzite:stable\",\"signedBy\":\"${FAKE_HELPER_SIGNED_BY:-ublue-os/bazzite}\",\"method\":\"keyless\"}"
     ;;
   build)
-    if [ -z "$out" ] || { [ -z "$target" ] && [ -z "$request" ] && [ -z "$bootables" ]; }; then
+    if [ -z "$out" ] || { [ -z "$target" ] && [ -z "$request" ] && [ -z "$bootables" ] && [ -z "$image" ]; }; then
       echo "fake-helper: build needs --out and --target or --request" >&2
       emit '{"event":"error","kind":"usage","message":"Missing arguments."}'
       exit 2
     fi
-    echo "fake-helper: building ${target:-${request:-$bootables}} ${platform} into $out" >&2
+    echo "fake-helper: building ${target:-${request:-${bootables:-$image}}} ${platform} into $out" >&2
     phase download 8 bytes 1625549436
     if [ "$fail" = build ]; then
       echo "fake-helper: pretend the network dropped" >&2
@@ -151,7 +170,10 @@ case "$cmd" in
     if [ -n "$bootables" ]; then
       emit "{\"event\":\"signature\",\"image\":\"ghcr.io/ublue-os/bazzite:stable\",\"signedBy\":\"${FAKE_HELPER_BUILD_SIGNED_BY:-${FAKE_HELPER_SIGNED_BY:-ublue-os/bazzite}}\",\"method\":\"keyless\"}"
     fi
-    printf 'FAKE-ISO %s\n' "${target:-${request:-$bootables}}" >"$out"
+    if [ -n "$image" ]; then
+      own_signature "${FAKE_HELPER_BUILD_SIGNED_BY:-$signer}" "${FAKE_HELPER_BUILD_DIGEST:-sha256:own}"
+    fi
+    printf 'FAKE-ISO %s\n' "${target:-${request:-${bootables:-$image}}}" >"$out"
     done_event "{\"event\":\"done\",\"path\":\"$out\",\"bytes\":24,\"sha256\":\"0000\"}"
     ;;
   listings)

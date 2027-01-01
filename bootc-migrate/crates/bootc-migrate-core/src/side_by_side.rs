@@ -8,18 +8,18 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::package_host;
 
 // The same sizes as tests/side-by-side-proto.sh.
-const LUKS_HEADER_MIB: u64 = 16;
-const HEADROOM_MIB: u64 = 2048;
-const NEW_ESP_MIB: u64 = 512;
-const NEW_ROOT_MIN_MIB: u64 = 8192;
+pub(crate) const LUKS_HEADER_MIB: u64 = 16;
+pub(crate) const HEADROOM_MIB: u64 = 2048;
+pub(crate) const NEW_ESP_MIB: u64 = 512;
+pub(crate) const NEW_ROOT_MIN_MIB: u64 = 8192;
 
-const MIB: u64 = 1024 * 1024;
-const SECTORS_PER_MIB: u64 = MIB / 512;
+pub(crate) const MIB: u64 = 1024 * 1024;
+pub(crate) const SECTORS_PER_MIB: u64 = MIB / 512;
 
 /// A move takes long enough that a low battery can stop it half way.
 const MIN_BATTERY_PERCENT: u8 = 50;
@@ -82,7 +82,7 @@ pub struct Facts {
 }
 
 /// The sizes the old root shrinks to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShrinkPlan {
     pub fs_mib: u64,
     /// In 512-byte sectors, like `partition_sectors`.
@@ -109,7 +109,7 @@ pub struct Report {
 /// `sbs_shrink_plan`: the filesystem keeps 10% over its minimum plus the
 /// headroom, the mapping is as big as the filesystem, and the partition adds
 /// the LUKS header. `None` for a size of zero or one that overflows.
-fn shrink_plan(min_bytes: u64, headroom_mib: u64) -> Option<ShrinkPlan> {
+pub(crate) fn shrink_plan(min_bytes: u64, headroom_mib: u64) -> Option<ShrinkPlan> {
     if min_bytes == 0 {
         return None;
     }
@@ -126,7 +126,7 @@ fn shrink_plan(min_bytes: u64, headroom_mib: u64) -> Option<ShrinkPlan> {
 }
 
 /// `sbs_check_room`: shrinking frees room for the new ESP and new root.
-fn check_room(current_sectors: u64, new_sectors: u64) -> bool {
+pub(crate) fn check_room(current_sectors: u64, new_sectors: u64) -> bool {
     let need = (NEW_ESP_MIB + NEW_ROOT_MIN_MIB) * SECTORS_PER_MIB;
     current_sectors
         .checked_sub(new_sectors)

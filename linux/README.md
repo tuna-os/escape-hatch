@@ -75,9 +75,12 @@ refuses a listing after the check when its image is withheld, or is in the
 helper's catalog with no target (`withheld` and `unoffered` of the `catalog`
 event).
 
-The list has only the systems with a build for this computer's architecture.
-On an ARM computer the app passes `--platform linux/arm64` to `check-image`
-and `build`.
+The list has every system, on every computer: the stick is for a different one.
+The page of a system asks which kind of computer that is when the system has an
+Intel or AMD build and an ARM build. The default is Intel or AMD when the
+system has it. The choice goes as `--platform` to `check-image` and `build`. A
+link to a system that the list does not have opens no page. An ARM computer
+then checks the ARM build, and any other computer the helper's default.
 
 Step 1 shows the TunaOS desktop cards and base row instead of the list when
 `listings` fails or is empty (no network, an older helper), and when

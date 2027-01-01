@@ -1,42 +1,41 @@
 [
   {
-    "target": "skipjack:gnome:linux/amd64",
-    "desktop": "gnome",
+    "target": "albacore:cosmic-nvidia:linux/amd64",
+    "desktop": "cosmic",
     "request": {
       "schemaVersion": 1,
       "kind": "build-request",
       "customImage": false,
-      "image": "ghcr.io/tuna-os/skipjack:gnome",
+      "image": "ghcr.io/tuna-os/albacore:cosmic-nvidia",
       "registry": "https://relay.tunaos.org",
       "target": {
-        "variant": "skipjack",
-        "flavor": "gnome",
+        "variant": "albacore",
+        "flavor": "cosmic-nvidia",
         "platform": "linux/amd64",
-        "cpuBaseline": "x86-64-v3",
+        "cpuBaseline": "x86-64",
         "hardwareScope": "generic"
       },
       "resolvedInputs": {
-        "platformManifestDigest": "sha256:5edcb582bc2a86d932aab2b8ca3c6d27ecb88608573cda3883fcbfc15922177c",
-        "indexDigest": "",
-        "configDigest": "sha256:0ba29e87e0401d4c181a8d843f78f973ed8f210778f9ea6f9bab417a80f06f4b",
-        "liveOverlayDigest": "sha256:7c8908dbb6aa9adc291b6b7732bf338ad64ba40141d12db26b1f1a9deb581b8c",
-        "liveOverlayBaseDigest": "sha256:5edcb582bc2a86d932aab2b8ca3c6d27ecb88608573cda3883fcbfc15922177c",
-        "installerRevision": "sha256:ff28c254d0f0c3fc303cdcd2d7cae1632a55e6f92f1f887c4c6f00559d82417b",
-        "engineRevision": "sha256:5f2b637d06bf2d954e71bff4f362586e880ffa183c7e841789334ccf09786d17"
+        "platformManifestDigest": "sha256:158dcf280dfb9420d51930147d2b25d4a75ae0d5ad3bdef61f58b8eec346fbe6",
+        "indexDigest": "sha256:5a2bca8a8efeb36881f5b8958135a8f3fbfd92f54a44fbd9ea3f3fe63f888a8e",
+        "configDigest": "sha256:ef1000360e9fa64b9aac9f028883ab55a02b06182919a1e040683825641a280e",
+        "liveOverlayDigest": "sha256:59330489b5ef427452021a31de1a3569e7ae3f50b02306b0ea86136aec8b6861",
+        "liveOverlayBaseDigest": "sha256:158dcf280dfb9420d51930147d2b25d4a75ae0d5ad3bdef61f58b8eec346fbe6",
+        "installerRevision": "sha256:2657f7ba97947edc1cbeeebb240a37c35e0bfc1a3b5945a31676954c0abed4ab",
+        "engineRevision": "sha256:53f9d21b2cbc2d87cfb012ce613f6e9b7e94374c80ca20ead678d2ecadedc550"
       },
       "options": {
         "label": "TUNAOS",
         "packages": [],
         "flatpaks": [
           "io.github.kolunmi.Bazaar",
-          "org.mozilla.firefox",
-          "com.mattjakeman.ExtensionManager"
+          "org.mozilla.firefox"
         ],
         "extraRun": [],
-        "outputFilename": "tunaos-skipjack-gnome-amd64.iso"
+        "outputFilename": "tunaos-albacore-cosmic-nvidia-amd64.iso"
       },
-      "catalogVersion": "sha256:f88769b599fb07b72f17198a82e73e0ba938af59e1a76c659ddff6c8a9fa6503",
-      "qualificationId": "sha256:5017c5b42e6a3749919c5fdc384992876e9ed274fbdf13240454df7f9a2dab72"
+      "catalogVersion": "sha256:4d2a261780161c0706012e4d4764450d30674422db78fd7243998b54ae232e27",
+      "qualificationId": "sha256:563ed0f865c2fae50390c24cd398c540610496a2dc558460c4b1ab335353dd25"
     }
   },
   {
@@ -74,7 +73,7 @@
         "extraRun": [],
         "outputFilename": "tunaos-albacore-cosmic-hwe-amd64.iso"
       },
-      "catalogVersion": "sha256:f88769b599fb07b72f17198a82e73e0ba938af59e1a76c659ddff6c8a9fa6503"
+      "catalogVersion": "sha256:4d2a261780161c0706012e4d4764450d30674422db78fd7243998b54ae232e27"
     }
   },
   {
@@ -113,7 +112,7 @@
         "extraRun": [],
         "outputFilename": "tunaos-albacore-gnome-hwe-amd64-v2.iso"
       },
-      "catalogVersion": "sha256:f88769b599fb07b72f17198a82e73e0ba938af59e1a76c659ddff6c8a9fa6503"
+      "catalogVersion": "sha256:4d2a261780161c0706012e4d4764450d30674422db78fd7243998b54ae232e27"
     }
   },
   {
@@ -151,7 +150,7 @@
         "extraRun": [],
         "outputFilename": "tunaos-albacore-kde-arm64.iso"
       },
-      "catalogVersion": "sha256:f88769b599fb07b72f17198a82e73e0ba938af59e1a76c659ddff6c8a9fa6503"
+      "catalogVersion": "sha256:4d2a261780161c0706012e4d4764450d30674422db78fd7243998b54ae232e27"
     }
   }
 ]

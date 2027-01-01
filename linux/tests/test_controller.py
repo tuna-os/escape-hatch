@@ -395,7 +395,7 @@ def test_bootables_link_checks_then_waits_on_step_two(fake_env, run_until):
     assert Notice.LINK_CHECKING in seen and flow.step is Step.CHOOSE
     run_until(lambda: flow.step is Step.DESTINATION)
     assert flow.source.bootables == "fake/known-os" and flow.source.signed_by == "fake/known-os"
-    assert flow.source.label == "Fake OS" and flow.destination is None
+    assert flow.source.label.startswith("Fake OS") and flow.destination is None
     assert any("check-image --bootables fake/known-os" in line for line in ctl.details)
     # The build names the listing only; the helper checks it again.
     out = fake_env / "Downloads" / "known.iso"

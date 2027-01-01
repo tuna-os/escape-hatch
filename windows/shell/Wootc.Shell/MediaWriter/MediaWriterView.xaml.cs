@@ -21,6 +21,8 @@ public sealed partial class MediaWriterView : UserControl
     private IReadOnlyList<Listing>? shownDesktops;
     private Listing? shownListing;
     private bool pageOpen;
+    // What the app itself put in the signer field.
+    private string filledSigner = "";
     private readonly bool highContrast = new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast;
 
     public MediaWriterView()
@@ -28,7 +30,6 @@ public sealed partial class MediaWriterView : UserControl
         InitializeComponent();
         WriterHeading.Text = MediaWriterText.WriteMode;
         WriterOtherComputerHeading.Text = MediaWriterText.ForOtherComputer;
-        WriterRunsOn.Text = MediaWriterText.StickRunsOn(MediaWriterFlow.HostPlatform());
         WriterThisComputerHeading.Text = MediaWriterText.ForThisComputer;
         WriterMoveButton.Content = MediaWriterText.MoveInstead;
         WriterPickTitle.Text = MediaWriterText.PickTitle;
@@ -40,6 +41,16 @@ public sealed partial class MediaWriterView : UserControl
         WriterNoMatch.Text = MediaWriterText.PickNoMatch;
         WriterPickSource.Content = MediaWriterText.PickSource;
         WriterVersionLabel.Text = MediaWriterText.VersionLabel;
+        WriterOwnImageButton.Content = MediaWriterText.OwnImage;
+        WriterOwnImageIntro.Text = MediaWriterText.OwnImageIntro;
+        WriterOwnImageField.Header = MediaWriterText.OwnImageField;
+        AutomationProperties.SetName(WriterOwnImageField, MediaWriterText.OwnImageField);
+        WriterOwnImageSigner.Header = MediaWriterText.OwnImageSigner;
+        AutomationProperties.SetName(WriterOwnImageSigner, MediaWriterText.OwnImageSigner);
+        WriterOwnImageWarning.Text = MediaWriterText.OwnImageWarning;
+        WriterOwnImageCheck.Content = MediaWriterText.OwnImageCheck;
+        WriterComputerLabel.Text = MediaWriterText.ComputerTypeLabel;
+        AutomationProperties.SetName(WriterComputerChoice, MediaWriterText.ComputerTypeLabel);
         WriterSystemComputer.Text = MediaWriterText.ForOtherComputer;
         FollowLetter(WriterSystemTile, WriterSystemLetter);
         AutomationProperties.SetName(WriterVersionChoice, MediaWriterText.VersionLabel);
@@ -92,6 +103,7 @@ public sealed partial class MediaWriterView : UserControl
 
             if (!ReferenceEquals(shownImages, model.Images)) { shownImages = model.Images; WriterImageChoice.ItemsSource = model.Images; }
             WriterImageChoice.SelectedItem = model.SelectedImage;
+            WriterRunsOn.Text = MediaWriterText.StickRunsOn(model.StickPlatform, MediaWriterFlow.HostPlatform());
             // Plain words on screen. The image names and the checksum stay
             // in the tooltip and the help text for those who look for them.
             WriterSourceText.Text = model.SelectedImage is null ? "Choose an installer image." : model.SourceCell.Length != 0
@@ -150,6 +162,10 @@ public sealed partial class MediaWriterView : UserControl
             WriterDetails.Text = string.Join(Environment.NewLine, model.Details);
             WriterDetails.Visibility = model.Details.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
 
+            WriterOwnImageArea.Visibility = model.OffersOwnImage ? Visibility.Visible : Visibility.Collapsed;
+            WriterOwnImageField.IsEnabled = WriterOwnImageSigner.IsEnabled = WriterOwnImageCheck.IsEnabled = !model.CheckingOwnImage;
+            WriterOwnImageStatus.Text = model.CheckingOwnImage ? MediaWriterText.OwnImageChecking : model.OwnImageProblem;
+
             RenderSystems(model);
 
             // Keyboard focus follows the step, starting on its safe control.
@@ -205,6 +221,8 @@ public sealed partial class MediaWriterView : UserControl
         RenderList(model.Listings);
         if (picked is not null && picked != shownListing) RenderPage(model.Listings, picked);
         shownListing = picked;
+        if (picked is not null)
+            WriterComputerChoice.SelectedItem = (WriterComputerChoice.ItemsSource as CatalogLabel[])?.FirstOrDefault(kind => kind.Id == model.PlatformOf(picked));
         WriterSystemContinueButton.IsEnabled = !model.CheckingListing;
         WriterSystemStatus.Text = model.CheckingListing ? MediaWriterText.CheckingSignature : model.ListingProblem;
     }
@@ -299,6 +317,8 @@ public sealed partial class MediaWriterView : UserControl
         WriterVersionChoice.ItemsSource = versions;
         WriterVersionChoice.SelectedItem = versions.FirstOrDefault(version => version.Id == listing.Id);
         WriterVersionRow.Visibility = versions.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
+        WriterComputerChoice.ItemsSource = listing.Platforms.Select(platform => new CatalogLabel(platform, MediaWriterText.PlatformLabel(platform))).ToArray();
+        WriterComputerRow.Visibility = listing.Platforms.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         WriterSystemFacts.Children.Clear();
         foreach (var (label, value) in MediaWriterText.PageFacts(listing)) WriterSystemFacts.Children.Add(Fact(label, value));
         WriterSystemNote.Text = listing.VariantNote;
@@ -386,6 +406,11 @@ public sealed partial class MediaWriterView : UserControl
         if (!rendering && WriterVersionChoice.SelectedItem is CatalogLabel version) flow?.SelectListing(version.Id);
     }
 
+    private void ComputerChoice_SelectionChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (!rendering && WriterComputerChoice.SelectedItem is CatalogLabel kind) flow?.SelectPlatform(kind.Id);
+    }
+
     private void SystemBack_Click(object sender, RoutedEventArgs args)
     {
         if (flow?.PickedListing is not { } left) return;
@@ -415,6 +440,28 @@ public sealed partial class MediaWriterView : UserControl
     private void ImageChoice_SelectionChanged(object sender, SelectionChangedEventArgs args)
     {
         if (!rendering) flow?.SelectImage((WriterImageChoice.SelectedItem as WriterImage)?.TargetId);
+    }
+
+    private void OwnImage_Click(object sender, RoutedEventArgs args)
+    {
+        bool open = WriterOwnImagePanel.Visibility == Visibility.Collapsed;
+        WriterOwnImagePanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        if (!open) { flow?.CloseOwnImage(); return; }
+        WriterOwnImagePanel.UpdateLayout();
+        WriterOwnImageField.Focus(FocusState.Programmatic);
+    }
+
+    // ghcr.io/OWNER/NAME names its repository, until the person says otherwise.
+    private void OwnImageField_TextChanged(object sender, TextChangedEventArgs args)
+    {
+        if (WriterOwnImageSigner.Text != filledSigner) return;
+        filledSigner = CustomImage.DefaultSigner(WriterOwnImageField.Text.Trim());
+        WriterOwnImageSigner.Text = filledSigner;
+    }
+
+    private async void OwnImageCheck_Click(object sender, RoutedEventArgs args)
+    {
+        if (flow is not null) await flow.CheckOwnImageAsync(WriterOwnImageField.Text, WriterOwnImageSigner.Text);
     }
 
     private void DriveChoice_SelectionChanged(object sender, SelectionChangedEventArgs args)

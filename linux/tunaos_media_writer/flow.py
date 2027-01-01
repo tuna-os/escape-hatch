@@ -89,6 +89,17 @@ class InvalidTransition(RuntimeError):
     pass
 
 
+PC, ARM = "linux/amd64", "linux/arm64"
+
+
+def computer_label(platform: str) -> str:
+    """The kind of computer that a stick is for, where the pages must say it:
+    always for ARM, and for Intel or AMD when this computer is an ARM one."""
+    if platform == ARM or (platform == PC and host_platform() != PC):
+        return strings.PLATFORM_LABELS[platform]
+    return ""
+
+
 @dataclass(frozen=True)
 class Source:
     """What to fetch or build: a catalog target, a build-request.json file,
@@ -121,7 +132,7 @@ class Source:
     @property
     def key(self) -> str:
         if self.bootables:
-            return f"bootables:{self.bootables}"
+            return f"bootables:{self.bootables}|{self.platform}"
         if self.image:
             return f"image:{self.image}|{self.signer}|{self.platform_digest}"
         if self.system is not None:
@@ -184,6 +195,8 @@ class Source:
             base=base.label if base else target.base,
         )
         variant = variant_label(target, host_platform())
+        if not variant and target.platform != host_platform():
+            variant = computer_label(target.platform)  # the helper leaves a 64-bit PC unnamed
         if variant:
             label = strings.SOURCE_VARIANT.format(source=label, variant=variant)
         untested = target.note or strings.NOT_TESTED if target.untested else ""
@@ -209,7 +222,12 @@ class Source:
                        platform: str = "") -> "Source":
         """A Bootables listing after `check-image --bootables` passed."""
         name = listing.listing.rsplit("/", 1)[-1]
-        return cls(label=listing.display_name or listing.listing, save_name=f"{name}.iso",
+        label = listing.display_name or listing.listing
+        computer = computer_label(platform)
+        if computer:
+            label = strings.SOURCE_VARIANT.format(source=label, variant=computer)
+        arm = "-arm64" if platform == ARM else ""
+        return cls(label=label, save_name=f"{name}{arm}.iso",
                    bootables=listing.listing, signed_by=signature.signed_by, ref=listing.image,
                    installer=listing.installer, platform=platform)
 
@@ -360,6 +378,7 @@ class Flow:
         # failed (step 1 then shows the desktop cards).
         self.listings: tuple[protocol.Listing, ...] | None = None
         self.selected_listing = ""  # the system whose page is open
+        self.picked_platform = ""  # the kind of computer picked on that page; "" = not picked
         self.checking_listing = False  # that page's Continue waits for the helper
         # A Bootables link that waits for the lists: (listing, what to do when
         # the list does not have it).
@@ -461,20 +480,28 @@ class Flow:
 
     # -- the systems of Bootables -------------------------------------
     @property
-    def platform_listings(self) -> tuple[protocol.Listing, ...]:
-        """Those with a build for this computer's architecture."""
-        return tuple(item for item in self.listings or () if self.rules.platform in item.platforms)
-
-    @property
     def offered_listings(self) -> tuple[protocol.Listing, ...]:
         """The list of step 1. A listing names no image before its check, so
         with a limit on images none can be listed as allowed."""
-        return () if self.rules.limited else self.platform_listings
+        return () if self.rules.limited else self.listings or ()
 
     @property
     def listed(self) -> protocol.Listing | None:
         """The system whose page is open."""
-        return next((i for i in self.platform_listings if i.listing == self.selected_listing), None)
+        return next((i for i in self.listings or () if i.listing == self.selected_listing), None)
+
+    def platform_of(self, item: protocol.Listing) -> str:
+        """The kind of computer that a stick of this system is for: the one
+        picked on its page, else Intel or AMD when the system has it. This
+        computer's own processor says nothing about the other one."""
+        return self.picked_platform if self.picked_platform in item.platforms else item.platforms[0]
+
+    def select_platform(self, platform: str) -> None:
+        """Pick the kind of computer on the open system's page."""
+        self._require(Step.CHOOSE)
+        if self.listed is not None and platform in self.listed.platforms:
+            self.picked_platform = platform
+            self._changed()
 
     def listings_loaded(self, listings: tuple[protocol.Listing, ...]) -> None:
         self.listings = listings
@@ -487,7 +514,10 @@ class Flow:
         """Open the page of a system of the list, or ("") close it. Nothing
         is checked, built or written."""
         self._require(Step.CHOOSE)
-        self.selected_listing = listing if any(i.listing == listing for i in self.platform_listings) else ""
+        self.selected_listing = listing if any(i.listing == listing for i in self.listings or ()) else ""
+        # Another version keeps the choice only when it has that build.
+        if self.listed is None or self.picked_platform not in self.listed.platforms:
+            self.picked_platform = ""
         self.checking_listing = False
         self.pending_listing = None  # the last request wins
         self._changed()
@@ -508,9 +538,10 @@ class Flow:
         (listing, unlisted), self.pending_listing = self.pending_listing, None
         if self.step is Step.PROGRESS:
             self._notify(Notice.LINK_BUSY)
-        elif not any(i.listing == listing for i in self.platform_listings):
+        elif not any(i.listing == listing for i in self.listings):
             unlisted(listing)
         else:
+            self.picked_platform = ""  # a link names no kind of computer
             self.source = self.destination = self.error = self.result = None
             self.step = Step.CHOOSE
             self.select_listing(listing)
@@ -655,10 +686,9 @@ class Flow:
         return (self.offered.target_for_image(image, platform)
                 or self.catalog.target_for_image(image, platform))
 
-    def _not_offered(self, image: str) -> str | None:
+    def _not_offered(self, image: str, platform: str) -> str | None:
         """Why the helper cannot build a listing of this image, which no
         target installs; None when it can."""
-        platform = self.rules.platform
         for target_id, note in self.catalog.withheld.items():
             if target_id.endswith(f":{platform}") and catalog_reference(target_id) == image:
                 return " ".join(filter(None, (strings.LISTING_NOT_OFFERED, note)))
@@ -717,11 +747,12 @@ class Flow:
             self.pending_target = self.pending_image = self.pending_listing = None  # the last link wins
             return
         if source.bootables:
-            target = self._target_of(source.ref, self.rules.platform)
+            platform = source.platform or PC  # the helper's default
+            target = self._target_of(source.ref, platform)
             if target is not None:
                 self.open_target(target.id, page=source.bootables)
                 return
-            why = self._not_offered(source.ref)
+            why = self._not_offered(source.ref, platform)
             if why is not None:
                 self.bootables_refused(why)
                 return

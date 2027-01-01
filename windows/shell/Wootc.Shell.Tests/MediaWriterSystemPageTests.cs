@@ -61,5 +61,10 @@ public sealed class MediaWriterSystemPageTests
         var facts = MediaWriterText.PageFacts(listing);
         Assert.Equal([MediaWriterText.ComputerTypeLabel, MediaWriterText.DesktopLabel, MediaWriterText.BaseLabel], facts.Select(fact => fact.Label));
         Assert.Equal([MediaWriterText.IntelOrAmdComputer, listing.DesktopName, listing.Base], facts.Select(fact => fact.Value));
+        var arm = MediaWriterText.PageFacts(listing with { Architectures = ["arm64"] });
+        Assert.Equal(MediaWriterText.ArmComputer, arm[0].Value);
+        // With both builds the page has a choice in place of this fact.
+        var both = MediaWriterText.PageFacts(listing with { Architectures = ["arm64", "amd64"] });
+        Assert.Equal([MediaWriterText.DesktopLabel, MediaWriterText.BaseLabel], both.Select(fact => fact.Label));
     }
 }

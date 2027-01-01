@@ -137,7 +137,9 @@ either.
 
 ## Limits
 
-- The app window has no field for a custom image yet. Use the command line.
+- The app window has fields for a custom image only for a USB stick ("Use your
+  own image" above the list of systems). To move a Windows computer to a custom
+  image, use the command line.
 - The engine checks the signature once, at install time.
 - Later updates of the installed system (`bootc upgrade`) get the tag from
   the registry. The move off `root.disk` also gets the tag. The app does not
