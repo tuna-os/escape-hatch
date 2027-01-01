@@ -148,9 +148,13 @@ The code is in [`macos-app/MacMove`](macos-app/MacMove), and the
 later ([#1160](https://github.com/tuna-os/escape-hatch/issues/1160)). The
 "Can this Mac try?" check and its fallback offers are in `MacMoveCore`
 (`TryVMEligibility`), tested with fixtures only. The policy for shared folders
-(`TryVMSharedFolders.swift`) is there too, tested with temporary folders. No app
-screen and no VM uses either one. No VM is built, and nothing has run on a real
-Mac. It does not change the Alpha gates above.
+(`TryVMSharedFolders.swift`) is there too, tested with temporary folders. The
+proposal of Linux apps for the Mac's apps, and the person's choice
+(`TryVMApps.swift`), are there too. The app catalog has no data for each
+architecture, so the caller must say which Flatpaks have no build for the guest.
+That data is still missing. No app screen and no VM uses any of the three. No VM
+is built, and nothing has run on a real Mac. It does not change the Alpha gates
+above.
 
 ## Catalog currency contract
 
