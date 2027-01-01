@@ -47,7 +47,7 @@ func TestBootstrapRefusals(t *testing.T) {
 		"two documents":     {base + base, "config-not-json"},
 		"key in other case": {with(`"mode"`, `"Mode"`), "config-unknown-key"},
 		"duplicate key":     {with(`"mode":"try"`, `"mode":"try","mode":"switch-replace"`), "config-duplicate-key"},
-		"new schema":        {with(`"schemaVersion":1`, `"schemaVersion":2,"new":1`), "config-schema-unsupported"},
+		"new schema":        {with(`"schemaVersion":1`, `"schemaVersion":3,"new":1`), "config-schema-unsupported"},
 		"no schema version": {with(`"schemaVersion":1,`, ``), "config-schema-unsupported"},
 	} {
 		_, code, err := parseBootstrapConfig([]byte(tc.config))
@@ -279,6 +279,113 @@ func TestAssessEmptyConfigPath(t *testing.T) {
 		if code := runAssess(tc.args, bootstrapDeps(ManagedPolicy{}), &stdout, &stderr); code != tc.code {
 			t.Errorf("%s: code %d, want %d: %s", name, code, tc.code, stdout.String())
 		}
+	}
+}
+
+func TestAssessConfigMatch(t *testing.T) {
+	// The computer of every case; edit changes what can be read.
+	computer := func() computerIdentity {
+		return computerIdentity{SerialNumber: "Serial-Secret-1", AssetTag: "Tag-Secret-1", Hostname: "LAB-07",
+			MACAddresses: []string{"02:00:5E:00:00:01", "02:00:5E:00:00:02"}}
+	}
+	const mismatch, unreadable = "config-match-mismatch", "config-match-unreadable"
+	for name, tc := range map[string]struct {
+		match, reasons, outcomes string
+		edit                     func(*computerIdentity)
+	}{
+		"serial":                  {match: `{"serialNumbers":["other","serial-secret-1"]}`, outcomes: "serialNumbers=match"},
+		"asset tag":               {match: `{"assetTags":["TAG-SECRET-1"]}`, outcomes: "assetTags=match"},
+		"hostname pattern":        {match: `{"hostnames":["lab-*"]}`, outcomes: "hostnames=match"},
+		"only * is a wildcard":    {match: `{"hostnames":["lab-0?","lab.07","lab"]}`, reasons: mismatch, outcomes: "hostnames=mismatch"},
+		"mac with - separators":   {match: `{"macAddresses":["02-00-5e-00-00-02"]}`, outcomes: "macAddresses=match"},
+		"mismatch":                {match: `{"serialNumbers":["other"]}`, reasons: mismatch, outcomes: "serialNumbers=mismatch"},
+		"every kind must match":   {match: `{"serialNumbers":["serial-secret-1"],"hostnames":["office-*"]}`, reasons: mismatch, outcomes: "serialNumbers=match,hostnames=mismatch"},
+		"several kinds":           {match: `{"serialNumbers":["serial-secret-1"],"assetTags":["tag-secret-1"],"hostnames":["lab-07"],"macAddresses":["02:00:5e:00:00:01"]}`, outcomes: "serialNumbers=match,assetTags=match,hostnames=match,macAddresses=match"},
+		"mismatch and unreadable": {match: `{"serialNumbers":["other"],"assetTags":["x"]}`, reasons: mismatch + "," + unreadable, outcomes: "serialNumbers=mismatch,assetTags=unreadable", edit: func(c *computerIdentity) { c.AssetTag = "" }},
+		"unreadable": {match: `{"serialNumbers":["x"],"assetTags":["x"],"hostnames":["*"],"macAddresses":["x"]}`, reasons: unreadable,
+			outcomes: "serialNumbers=unreadable,assetTags=unreadable,hostnames=unreadable,macAddresses=unreadable",
+			edit:     func(c *computerIdentity) { *c = computerIdentity{} }},
+		"placeholder":          {match: `{"serialNumbers":["To be filled by O.E.M."]}`, reasons: unreadable, outcomes: "serialNumbers=unreadable", edit: func(c *computerIdentity) { c.SerialNumber = "To Be Filled By O.E.M. " }},
+		"default string":       {match: `{"assetTags":["Default string"]}`, reasons: unreadable, outcomes: "assetTags=unreadable", edit: func(c *computerIdentity) { c.AssetTag = "Default string" }},
+		"system serial number": {match: `{"serialNumbers":["x"]}`, reasons: unreadable, outcomes: "serialNumbers=unreadable", edit: func(c *computerIdentity) { c.SerialNumber = "System Serial Number" }},
+		"zeros":                {match: `{"serialNumbers":["0000-0000"]}`, reasons: unreadable, outcomes: "serialNumbers=unreadable", edit: func(c *computerIdentity) { c.SerialNumber = "0000-0000" }},
+		"zero mac":             {match: `{"macAddresses":["00:00:00:00:00:00"]}`, reasons: unreadable, outcomes: "macAddresses=unreadable", edit: func(c *computerIdentity) { c.MACAddresses = []string{"00:00:00:00:00:00"} }},
+	} {
+		d := bootstrapDeps(ManagedPolicy{})
+		d.identity = func(context.Context) computerIdentity {
+			c := computer()
+			if tc.edit != nil {
+				tc.edit(&c)
+			}
+			return c
+		}
+		config := strings.Replace(bootstrapTry, `"schemaVersion":1`, `"schemaVersion":2,"match":`+tc.match, 1)
+		r, code := assessConfigWith(t, d, config)
+		want := exitManagedOK
+		if tc.reasons != "" {
+			want = exitManagedNotEligible
+		}
+		if got := strings.Join(reasonCodes(r), ","); code != want || got != tc.reasons || r.Plan == nil {
+			t.Errorf("%s: code %d, reasons %q, want %d %q", name, code, got, want, tc.reasons)
+			continue
+		}
+		var outcomes []string
+		for _, m := range r.Plan.Match {
+			outcomes = append(outcomes, m.Kind+"="+m.Outcome)
+		}
+		if got := strings.Join(outcomes, ","); got != tc.outcomes {
+			t.Errorf("%s: outcomes %q, want %q", name, got, tc.outcomes)
+		}
+		// The report never names what identifies the computer.
+		report, _ := json.Marshal([]any{r.Reasons, r.Plan.Match})
+		for _, secret := range []string{"serial-secret", "tag-secret", "00:5e"} {
+			if strings.Contains(strings.ToLower(string(report)), secret) {
+				t.Errorf("%s: the report names %q: %s", name, secret, report)
+			}
+		}
+	}
+}
+
+func TestAssessConfigMatchRequiredWhenUnattended(t *testing.T) {
+	for name, tc := range map[string]struct{ match, code string }{
+		"no match":      {``, "config-match-required"},
+		"hostname only": {`"match":{"hostnames":["*"]},`, "config-match-required"},
+		"serial":        {`"match":{"serialNumbers":["sn1"]},`, ""},
+		"asset tag":     {`"match":{"assetTags":["at1"]},`, ""},
+	} {
+		d := bootstrapDeps(ManagedPolicy{})
+		d.identity = func(context.Context) computerIdentity {
+			return computerIdentity{SerialNumber: "sn1", AssetTag: "at1", Hostname: "pc"}
+		}
+		config := strings.Replace(bootstrapTry, `"schemaVersion":1,`, `"schemaVersion":2,"interaction":"unattended",`+tc.match, 1)
+		r, _ := assessConfigWith(t, d, config)
+		if got := strings.Join(reasonCodes(r), ","); got != tc.code || r.Plan == nil {
+			t.Errorf("%s: reasons %q, want %q", name, got, tc.code)
+		}
+	}
+}
+
+// bootstrapDeps has no identity observation, so a call panics.
+func TestAssessConfigReadsNoIdentityWithoutMatch(t *testing.T) {
+	for _, config := range []string{bootstrapTry, strings.Replace(bootstrapTry, `"schemaVersion":1`, `"schemaVersion":2`, 1)} {
+		if r, code := assessConfig(t, ManagedPolicy{}, config); code != exitManagedOK {
+			t.Errorf("code %d, report %+v", code, r)
+		}
+	}
+}
+
+func TestBootstrapVersion2Example(t *testing.T) {
+	data, err := os.ReadFile(bootstrapExamples + "-v2/fleet-match.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := bootstrapDeps(ManagedPolicy{})
+	d.catalog = func() ([]Image, error) { return catalogForBrand(brandFS, "tunaos") }
+	d.identity = func(context.Context) computerIdentity {
+		return computerIdentity{SerialNumber: "EXAMPLE-SN-0002", Hostname: "LAB-12", MACAddresses: []string{"02:00:5E:00:00:02"}}
+	}
+	if r, code := assessConfigWith(t, d, string(data)); code != exitManagedOK {
+		t.Fatalf("code %d, reasons %q", code, reasonCodes(r))
 	}
 }
 
