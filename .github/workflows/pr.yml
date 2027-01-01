@@ -207,6 +207,10 @@ jobs:
           # scripts/sync-catalog.py projects catalog/catalog.json into the app's catalog.
           - 'catalog/**'
           - 'brand/brand.json'
+        sibling-pins:
+          - '.github/scripts/sibling_pins.py'
+          - '.github/workflows/sibling-pins.yml'
+          - 'helper/internal/engine/signers.go'
         scripts:
           - 'scripts/**'
           # scripts/data-contract.test.mjs: the contract and the fixtures it cites.
@@ -543,6 +547,14 @@ jobs:
       (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"scripts"'))
     uses: $/.github/workflows/scripts.yml
 
+  sibling-pins:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"sibling-pins"'))
+    uses: $/.github/workflows/sibling-pins.yml
+
   windows-bitlocker-fixture-controls:
     needs: changes
     if: >-
@@ -703,6 +715,7 @@ jobs:
       - macos-move
       - macos-selftest
       - scripts
+      - sibling-pins
       - windows-bitlocker-fixture-controls
       - windows-ci
       - windows-linux-package-execute
