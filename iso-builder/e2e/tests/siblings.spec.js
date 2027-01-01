@@ -1,6 +1,10 @@
 // Ohio is built in its own repository and offered from its pinned installer
 // image (app/public/siblings.js). The engine is stubbed: nothing is fetched.
 const { test, expect } = require("@playwright/test");
+const { withSnapshot } = require("../../app/public/siblings.js");
+
+// sibling-pins.yml moves the pin, so read it instead of repeating it.
+const PIN = withSnapshot({ targets: [] }).targets[0].installer.ref.slice(0, -52);
 
 async function open(page, url, { quota = 100e9, app = true } = {}) {
   await page.route("**/wasm_exec.js", (route) => route.fulfill({ contentType: "text/javascript", body: "" }));
@@ -19,7 +23,7 @@ for (const image of ["tuna-os/ohio:stable", "tuna-os/ohio:tuna"]) {
   test(`a link to ${image} offers the Ohio installer image`, async ({ page }) => {
     await open(page, `/?image=${image}`);
     await expect(page.locator("#quick-download")).toHaveText("Download the installer image");
-    await expect(page.locator("#quick-pin")).toContainText("ghcr.io/tuna-os/ohio-installer@sha256:6bf13ca6d8fa");
+    await expect(page.locator("#quick-pin")).toContainText(PIN);
     await expect(page.locator("#quick-base")).toHaveValue("ohio");
   });
 }
@@ -29,7 +33,7 @@ test("the full builder shows the Ohio installer card, without the held-default b
   await expect(page.locator("#guided-picker")).toContainText("Advanced image mode is active");
   await expect(page.locator("#guided-unavailable")).toHaveCount(0);
   await page.locator("#introspect").click();
-  await expect(page.locator("#medium-pin")).toContainText("ghcr.io/tuna-os/ohio-installer@sha256:6bf13ca6d8fa");
+  await expect(page.locator("#medium-pin")).toContainText(PIN);
 });
 
 test("Tuna Desktop offers only its bases with an installer image", async ({ page }) => {
