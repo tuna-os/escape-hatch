@@ -44,6 +44,9 @@ class QgaTests(unittest.TestCase):
                         if self.stall:self.release.wait(1);return
                         response={'return':{'exited':True,'exitcode':self.status,
                                             'out-data':base64.b64encode(self.output).decode()}}
+                        # The real agent forgets a process once it is read.
+                        if sum(value['execute']==name for value in self.requests)>1:
+                            response={'error':{'class':'GenericError','desc':'PID 7 does not exist'}}
                         stream.write(json.dumps(response).encode()+b'\n')
                     else:raise AssertionError('unexpected QGA request')
                     stream.flush()

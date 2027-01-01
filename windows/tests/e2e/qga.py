@@ -28,6 +28,10 @@ DEADLINE_EXIT = 124
 SOCKET = "/run/shm/qga.sock"
 
 
+class GuestError(RuntimeError):
+    """The agent answered the request with an error."""
+
+
 class GuestAgent:
     def __init__(self, path=SOCKET, timeout=60.0, drain_grace=0.0):
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -162,7 +166,7 @@ class GuestAgent:
                 return response["return"]
             if "error" in response:
                 error = response["error"]
-                raise RuntimeError(
+                raise GuestError(
                     f"{error.get('class', 'QGA error')}: {error.get('desc', error)}"
                 )
 
@@ -179,17 +183,28 @@ class GuestAgent:
         )
         pid = result["pid"]
         deadline = time.monotonic() + exec_timeout
+        # The agent keeps a finished process until its status is read, and
+        # reads the oldest one of a PID. Windows reuses PIDs, so a result can
+        # belong to a command that an earlier client gave up on. The read
+        # removed it: while the PID still answers, ours is a later one.
+        done = None
         while True:
             if time.monotonic() >= deadline:
                 raise RuntimeError(
                     "guest-exec timed out after %.0fs (pid=%d): process has not exited"
                     % (exec_timeout, pid)
                 )
-            status = self.request("guest-exec-status", {"pid": pid})
+            try:
+                status = self.request("guest-exec-status", {"pid": pid})
+            except GuestError:
+                if done is None:
+                    raise
+                stdout = base64.b64decode(done.get("out-data", ""))
+                stderr = base64.b64decode(done.get("err-data", ""))
+                return done.get("exitcode", 1), stdout, stderr
             if status.get("exited"):
-                stdout = base64.b64decode(status.get("out-data", ""))
-                stderr = base64.b64decode(status.get("err-data", ""))
-                return status.get("exitcode", 1), stdout, stderr
+                done = status
+                continue
             time.sleep(0.25)
 
     def read_file(self, path):
