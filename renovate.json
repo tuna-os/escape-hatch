@@ -43,6 +43,19 @@
       "enabled": false
     },
     {
+      "description": "helper.yml boots sticks in emulated VMs on ubuntu-24.04 on purpose: the ARM stick stops in the UEFI firmware of ubuntu-26.04 (run 53067572454). Bump by hand, with an arm_listing_smoke and install_proof run.",
+      "matchDatasources": [
+        "github-runners"
+      ],
+      "matchPackageNames": [
+        "ubuntu"
+      ],
+      "matchFileNames": [
+        ".github/workflows/helper.yml"
+      ],
+      "enabled": false
+    },
+    {
       "description": "composefs, composefs-boot and composefs-oci are released in lockstep; a bump of one does not compile without the others. Carried over from bootc-migrate/renovate.json.",
       "matchManagers": [
         "cargo"

@@ -25,7 +25,8 @@ import (
 var (
 	logPrefixRE = regexp.MustCompile(`^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} `)
 	layerRE     = regexp.MustCompile(`^\s*layer (\d+)/(\d+)$`)
-	overlayRE   = regexp.MustCompile(`^\s*overlay layer (\d+)/(\d+)$`)
+	overlayRE   = regexp.MustCompile(`^\s*(?:overlay|installer) layer (\d+)/(\d+)$`)
+	payloadRE   = regexp.MustCompile(`^\s*payload layer (\d+)/(\d+)$`)
 )
 
 const (
@@ -192,6 +193,16 @@ func (t *tracker) line(raw string) {
 			t.overlayFirst = i
 		}
 		t.progress(protocol.PhaseOverlay, protocol.UnitLayers, i-t.overlayFirst+1, n-t.overlayFirst+1, "Adding the live session settings")
+		return
+	}
+	// The system of a custom image's stick is fetched after the live image:
+	// it stays in the overlay phase, so the phases keep their order.
+	if m := payloadRE.FindStringSubmatch(msg); m != nil {
+		t.endUnpack()
+		t.stage = stageOverlay
+		i, _ := strconv.ParseInt(m[1], 10, 64)
+		n, _ := strconv.ParseInt(m[2], 10, 64)
+		t.progress(protocol.PhaseOverlay, protocol.UnitLayers, i, n, "Downloading the system to install")
 		return
 	}
 	if strings.HasPrefix(msg, "tbox: layer") {
