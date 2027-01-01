@@ -84,7 +84,7 @@ portal grants. The disk that `create_disk` makes is empty, with no GPT.
 ### The boot check in CI
 
 The `try-vm-boot` job of `linux.yml` runs `linux/tests/try_vm_boot_e2e.py` on a
-hosted x86_64 runner, in a Fedora 44 container with `/dev/kvm`. It uses
+hosted x86_64 runner, in a Fedora 44 container with `/dev/kvm` and `CAP_DAC_READ_SEARCH`. It uses
 `create_disk`, `add_share` and `launch_plan`. It writes a Fedora Cloud image to
 the disk, as a test guest only. It replaces `-display gtk` with `-display none`,
 and adds a cloud-init seed and a serial console. It checks that:

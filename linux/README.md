@@ -473,7 +473,9 @@ python3 tests/try_vm_boot_e2e.py       # needs KVM: boot the "Try first" plan, c
 
 `try_vm_boot_e2e.py` downloads a Fedora Cloud image as a test guest and uses
 temporary `HOME` and data folders. It needs `/dev/kvm`, QEMU, `qemu-img`,
-`virtiofsd`, OVMF and `genisoimage`, and fails when one is missing. The
+`virtiofsd`, OVMF and `genisoimage`, and fails when one is missing. It can run
+as an ordinary user with access to `/dev/kvm`. As root in a container it also
+needs `--cap-add=DAC_READ_SEARCH`, or `virtiofsd` does not start. The
 `try-vm-boot` CI job runs it with system programs and no window. It does not
 check QEMU or `virtiofsd` inside the Flatpak, portal folders, the GTK window, a
 person's own host or the direct start

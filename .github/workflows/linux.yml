@@ -197,7 +197,9 @@ jobs:
       contents: read
     container:
       image: registry.fedoraproject.org/fedora:44
-      options: --device=/dev/kvm
+      # The job runs as root, and virtiofsd as root asks for DAC_READ_SEARCH,
+      # which Docker does not grant by default. Without it, it does not start.
+      options: --device=/dev/kvm --cap-add=DAC_READ_SEARCH
     steps:
       - uses: actions/checkout@v7.0.1
         with:

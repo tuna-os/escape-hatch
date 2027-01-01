@@ -7,13 +7,15 @@ product will use. The guest reports on the serial console and powers off.
 
 Needs /dev/kvm, qemu-system-x86_64, qemu-img, virtiofsd, OVMF and genisoimage.
 Nothing is skipped: a missing part fails the run. HOME and XDG_DATA_HOME are
-temporary folders.
+temporary folders. virtiofsd run as root also needs CAP_DAC_READ_SEARCH, which a
+container does not have by default.
 
     python3 tests/try_vm_boot_e2e.py [--image FILE]
 """
 
 import argparse
 import hashlib
+import http.client
 import os
 import re
 import secrets
@@ -36,7 +38,12 @@ IMAGE_URL = ("https://dl.fedoraproject.org/pub/fedora/linux/releases/44/Cloud/x8
 IMAGE_SHA256 = "28680fe5b371a5a82ebf43a31926e086a168e59949d03969c5093e7071f90b7f"
 DISK_BYTES = 8 << 30
 DOWNLOAD_SECONDS = 600
-SOCKET_SECONDS = 30
+DOWNLOAD_ATTEMPTS = 3
+RETRY_SECONDS = 10
+READY_SECONDS = 30
+# virtiofsd logs this after it has dropped its capabilities and opened the
+# folder. Its socket exists before that.
+READY_LINE = "Waiting for vhost-user socket connection"
 GUEST_SECONDS = 600
 
 CHECKS = ("mount", "read-host-file", "write-file", "read-only-read", "read-only-write",
@@ -76,12 +83,24 @@ poweroff
 
 def fetch_image(path: str) -> None:
     deadline = time.monotonic() + DOWNLOAD_SECONDS
-    print(f"+ download {IMAGE_URL}", flush=True)
-    with urllib.request.urlopen(IMAGE_URL, timeout=60) as response, open(path, "wb") as out:
-        while chunk := response.read(1 << 20):
-            if time.monotonic() > deadline:
-                raise TimeoutError("the guest image download took too long")
-            out.write(chunk)
+    for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
+        print(f"+ download {IMAGE_URL} (attempt {attempt})", flush=True)
+        try:
+            with urllib.request.urlopen(IMAGE_URL, timeout=60) as response, open(path, "wb") as out:
+                while chunk := response.read(1 << 20):
+                    if time.monotonic() > deadline:
+                        raise TimeoutError("the guest image download took too long")
+                    out.write(chunk)
+                # read() ends without an error when the connection drops.
+                expected = int(response.headers["Content-Length"])
+                if out.tell() != expected:
+                    raise ConnectionError(f"got {out.tell()} of {expected} bytes")
+            return
+        except (OSError, http.client.HTTPException) as error:
+            if attempt == DOWNLOAD_ATTEMPTS or time.monotonic() + RETRY_SECONDS >= deadline:
+                raise
+            print(f"download failed: {error}", flush=True)
+            time.sleep(RETRY_SECONDS)
 
 
 def sha256(path: str) -> str:
@@ -115,12 +134,21 @@ def start(argv: list[str], log: str, children: list[subprocess.Popen]) -> subpro
     return child
 
 
-def wait_for_socket(path: str, daemon: subprocess.Popen) -> None:
-    deadline = time.monotonic() + SOCKET_SECONDS
-    while not os.path.exists(path):
-        assert daemon.poll() is None, f"virtiofsd exited with {daemon.returncode}"
-        assert time.monotonic() < deadline, f"no virtiofsd socket at {path}"
+def check_running(daemon: subprocess.Popen) -> None:
+    assert daemon.poll() is None, f"virtiofsd exited with {daemon.returncode}"
+
+
+def wait_until_ready(socket: str, log: str, daemon: subprocess.Popen) -> None:
+    """Does not connect to the socket: virtiofsd serves one connection only."""
+    deadline = time.monotonic() + READY_SECONDS
+    while True:
+        check_running(daemon)
+        with open(log, encoding="utf-8", errors="replace") as fh:
+            if READY_LINE in fh.read() and os.path.exists(socket):
+                break
+        assert time.monotonic() < deadline, f"virtiofsd is not ready at {socket}"
         time.sleep(0.1)
+    check_running(daemon)
 
 
 def boot(work: str, options: argparse.Namespace, children: list[subprocess.Popen]) -> None:
@@ -163,14 +191,17 @@ def boot(work: str, options: argparse.Namespace, children: list[subprocess.Popen
     run("genisoimage", "-quiet", "-output", seed, "-volid", "cidata", "-joliet", "-rock", folders["seed"])
 
     for share, daemon in zip((writable, read_only), plan.virtiofsd, strict=True):
-        child = start(daemon, os.path.join(work, f"{share.tag}.log"), children)
-        wait_for_socket(os.path.join(folders["run"], f"{share.tag}.sock"), child)
+        log = os.path.join(work, f"{share.tag}.log")
+        child = start(daemon, log, children)
+        wait_until_ready(os.path.join(folders["run"], f"{share.tag}.sock"), log, child)
 
     argv = list(plan.qemu)
     argv[argv.index("-display") + 1] = "none"  # a runner has no display server
     serial = os.path.join(work, "serial.log")
     argv += ["-drive", f"file={seed},format=raw,if=virtio,readonly=on",
              "-serial", f"file:{serial}", "-monitor", "none", "-no-reboot"]
+    for child in children:  # the first may have exited while the second started
+        check_running(child)
     qemu = start(argv, os.path.join(work, "qemu.log"), children)
     code = qemu.wait(timeout=GUEST_SECONDS)
     assert code == 0, f"QEMU exited with {code}"
