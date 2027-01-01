@@ -10,6 +10,9 @@ finish-args:
   - --socket=wayland
   - --socket=fallback-x11
   - --device=dri
+  # /dev/kvm, for the "Try first" VM and its preflight (kvm.py,
+  # docs/adr/0004-linux-try-vm.md).
+  - --device=kvm
   # Downloading the system image to build the ISO.
   - --share=network
   # Listing USB sticks, unmounting them and opening them for writing
