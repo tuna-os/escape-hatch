@@ -162,14 +162,17 @@ only); this bears on the open question about a second ESP in
 `docs/side-by-side.md`. After every step it opens the old root read only and
 checks `e2fsck` and a marker file. The new system is started by setting the GPT
 attribute NoBlockIOProtocol on the old ESP, and the attribute is cleared after. Production routes are not
-touched. Status: **unproven**. In run 52684005435 the move finished and the old
-system booted before and after it. The new system reached a login prompt and
-never answered SSH; the cause is not known. A failed boot check prints the SSH
-answer, the last `ssh` error and the end of the serial log. The test images now
-make their SSH host keys at build time and send the journal to the serial
-console; neither change has run in a VM. A power loss inside a step, the setup environment
-and a devicetree machine are not covered; `docs/side-by-side.md` lists them as
-open questions.
+touched. A failed boot check prints the SSH answer, the last `ssh` error and the
+end of the serial log.
+
+Status: **proven** in a VM by run
+[53097717996](https://github.com/tuna-os/escape-hatch/actions/runs/53097717996),
+for `ghcr.io/ublue-os/bluefin:stable` -> `ghcr.io/projectbluefin/dakota:stable`
+on a LUKS2 ext4 root. The old system booted before and after the move, and the
+new system booted on btrfs. The run does not cover a power loss inside a step,
+the setup environment, a devicetree machine or the start-once boot entry. QEMU
+on x86_64 proves nothing on a ThinkPad X13s. The engine route and the app are
+not built.
 
 ### Desktop migration (`E2E_DE_MIGRATE=1`)
 
