@@ -617,6 +617,7 @@ The screens are `startup` (the mode page), `system`, `apps`, `account`, `review`
 `install-confirm`, `progress`, `done-mok-guide`, `done`,
 `done-restart-failed` (the gallery refuses the restart),
 `install-failed` (the install stopped with an error, with ✖ at the failed step and Back in place of Cancel),
+`install-failed-help` (its Get Help dialog: the draft, Open on GitHub and Save Draft),
 `writer` and `writer-untested` (the USB installer, with a tested and an untested
 image), `usb-start`, `usb-choose`, `usb-own-image` (the fields for an image that you name), `usb-this-computer`, `usb-systems` (the top of
 the Bootables list), `usb-systems-rows` (its project groups, with a preview),

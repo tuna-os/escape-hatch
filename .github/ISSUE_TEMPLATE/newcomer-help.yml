@@ -1,5 +1,6 @@
-# The "Get Help" button of the Linux app fills these fields in through the
-# link, by id (linux/tunaos_media_writer/help_request.py). Change both together.
+# The "Get Help" buttons fill these fields in through the link, by id: the
+# Linux app (linux/tunaos_media_writer/help_request.py) and the Windows app
+# (windows/shell/Wootc.Shell.Core/HelpRequest.cs). Change all together.
 name: Get help
 description: Something went wrong when you moved to a new system.
 labels: ["support", "newcomer"]
