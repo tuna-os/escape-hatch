@@ -6,6 +6,7 @@ itself sees (finish-arg --device=kvm)."""
 from __future__ import annotations
 
 import enum
+import errno
 import fcntl
 import os
 from dataclasses import dataclass
@@ -22,7 +23,7 @@ FALLBACK_CHOICES = ("keep", "replace", "usb")
 
 
 class Problem(enum.Enum):
-    MISSING = "missing"  # no device: virtualization is off or absent
+    MISSING = "missing"  # no node, or no driver behind it: virtualization is off or absent
     DENIED = "denied"  # this user may not open it
     BROKEN = "broken"  # it opens, but does not answer as KVM
 
@@ -52,8 +53,10 @@ def preflight(device: str = DEVICE, ioctl: Callable[[int, int], int] = fcntl.ioc
         return Preflight(Problem.MISSING)
     except PermissionError:
         return Preflight(Problem.DENIED)
-    except OSError:
-        return Preflight(Problem.BROKEN)
+    except OSError as error:
+        # systemd's static /dev/kvm node exists even when no KVM driver does.
+        absent = error.errno in (errno.ENODEV, errno.ENXIO)
+        return Preflight(Problem.MISSING if absent else Problem.BROKEN)
     try:
         version = ioctl(fd, KVM_GET_API_VERSION)
     except OSError:

@@ -54,6 +54,26 @@ def test_a_device_the_person_may_not_open_falls_back(device, monkeypatch):
     assert_falls_back(kvm.preflight(device, answers(12)), kvm.Problem.DENIED)
 
 
+def open_fails(monkeypatch, code):
+    def fail(path, flags):
+        raise OSError(code, "fake", path)
+
+    monkeypatch.setattr(kvm.os, "open", fail)
+
+
+# systemd makes /dev/kvm before any driver: with virtualization off in the
+# firmware the node is there and opening it finds no device.
+@pytest.mark.parametrize("code", [errno.ENODEV, errno.ENXIO])
+def test_a_device_file_with_no_driver_behind_it_is_missing(device, monkeypatch, code):
+    open_fails(monkeypatch, code)
+    assert_falls_back(kvm.preflight(device, answers(12)), kvm.Problem.MISSING)
+
+
+def test_any_other_open_error_is_broken(device, monkeypatch):
+    open_fails(monkeypatch, errno.EIO)
+    assert_falls_back(kvm.preflight(device, answers(12)), kvm.Problem.BROKEN)
+
+
 @pytest.mark.parametrize("ioctl", [answers(11), fails(errno.ENOTTY)])
 def test_a_device_that_is_not_working_kvm_falls_back(device, ioctl):
     assert_falls_back(kvm.preflight(device, ioctl), kvm.Problem.BROKEN)

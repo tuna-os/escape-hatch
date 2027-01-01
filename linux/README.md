@@ -81,7 +81,7 @@ Step 1 shows the TunaOS desktop cards and base row instead of the list when
 `AllowedImages` sets a limit: a listing names no image before its check, so
 the app cannot tell which listings the limit allows.
 
-## How writing works (no `/dev` access in the sandbox)
+## How writing works (no access to disk devices in the sandbox)
 
 1. The ISO is built first (`helper build … --out ~/.var/app/org.tunaos.MediaWriter/cache/tunaos-media-writer/<name>.iso`); no prompt.
 2. Only then, for the write step: every mounted filesystem on the chosen disk

@@ -17,7 +17,7 @@ finish-args:
   - --share=network
   # Listing USB sticks, unmounting them and opening them for writing
   # (Block.OpenDevice behind a polkit prompt). No --device=all: the app
-  # never opens /dev itself.
+  # never opens a disk in /dev itself.
   - --system-talk-name=org.freedesktop.UDisks2
   # Read-only: the stick list and the erase prompt name the top-level files
   # and folders on a mounted stick ("KINGSTON — contains Photos 2019"), so
