@@ -209,11 +209,16 @@ public struct MoveEligibility: Codable, Equatable {
         return MoveEligibility(macClass: macClass, refusals: refusals, notes: notes)
     }
 
+    /// "13.5.1" gives [13, 5, 1]. nil when the version does not parse.
+    static func versionNumbers(_ version: String) -> [Int]? {
+        let parts = version.split(separator: ".").map { Int($0) }
+        guard !parts.isEmpty, !parts.contains(where: { $0 == nil }) else { return nil }
+        return parts.compactMap { $0 }
+    }
+
     /// "13.5.1" against [13, 5]. A version that does not parse is too old.
     static func versionAtLeast(_ version: String, _ minimum: [Int]) -> Bool {
-        let parts = version.split(separator: ".").map { Int($0) }
-        guard !parts.isEmpty, !parts.contains(where: { $0 == nil }) else { return false }
-        let numbers = parts.compactMap { $0 }
+        guard let numbers = versionNumbers(version) else { return false }
         for (index, want) in minimum.enumerated() {
             let have = index < numbers.count ? numbers[index] : 0
             if have != want { return have > want }
