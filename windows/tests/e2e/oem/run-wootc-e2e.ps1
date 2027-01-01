@@ -67,6 +67,7 @@ try {
     # keeps setup-wootc.ps1's default (the deployer decides).
     if ($cfg.ContainsKey("Filesystem") -and $cfg.Filesystem -and $cfg.Filesystem -ne "auto") { $setupArgs.Filesystem = $cfg.Filesystem }
     if ($cfg.ContainsKey("Backend") -and $cfg.Backend -eq "bootc") { $setupArgs.Backend = $cfg.Backend }
+    if ($cfg.ContainsKey("LuksPassphrase") -and $cfg.LuksPassphrase) { $setupArgs.LuksPassphrase = $cfg.LuksPassphrase }
     # MOK axis (#248): run-e2e.sh writes MokEnroll=1 from the catalog's
     # mokEnroll field, the same field the app reads for wootc.mok=enroll.
     if ($cfg.ContainsKey("MokEnroll") -and $cfg.MokEnroll -eq "1") { $setupArgs.MokEnroll = $true }
