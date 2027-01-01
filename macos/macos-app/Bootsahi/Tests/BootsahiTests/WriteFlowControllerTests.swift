@@ -253,6 +253,7 @@ final class WriteFlowControllerTests: XCTestCase {
         await openCellLink(controller, digest: "sha256:" + String(repeating: "b", count: 64))
         await waitUntil("done") { controller.state.step == .done }
         XCTAssertEqual(controller.state.outcome, .failed(message: Strings.cellDigestChanged))
+        XCTAssertEqual(controller.state.failureCode, .digestChanged)
         XCTAssertFalse(invocations().contains { $0.hasPrefix("write") })
         XCTAssertFalse(FileManager.default.fileExists(
             atPath: directory.appendingPathComponent("staging/staged.img").path))

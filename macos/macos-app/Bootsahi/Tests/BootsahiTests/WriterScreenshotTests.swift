@@ -74,6 +74,18 @@ final class WriterScreenshotTests: XCTestCase {
         job.reduce(.finished(.wroteDrive(try XCTUnwrap(drives.first))))
         try await capture(job, "writer-8-done", to: out)
 
+        // The failure screens, and the report that they make.
+        var failed = destination
+        failed.reduce(.selectDrive(drives.first?.id))
+        failed.reduce(.requestErase)
+        failed.reduce(.confirmErase)
+        failed.reduce(.failed(.helperStopped, message: Strings.helperStoppedUnexpectedly))
+        try await capture(failed, "writer-report-1-write-failed", to: out)
+        try await capture(failed, "writer-report-2-install-failed", to: out, installFailed: true)
+        let hardware = HardwareGate.Status.supported(try XCTUnwrap(SupportedModels.bundled()?.models.first))
+        try await capture(failed, "writer-report-3-preview", to: out,
+                          report: .write(failed, check: nil, hardware: hardware))
+
         // The builder, with a system that no test has installed.
         var untested = FlowState()
         untested.reduce(.catalogLoaded(try Fixture.catalog))
@@ -129,13 +141,15 @@ final class WriterScreenshotTests: XCTestCase {
     }
 
     private func capture(_ state: FlowState, _ name: String, to out: URL, eraseDrive: Drive? = nil,
-                         builder: Bool = false) async throws {
+                         builder: Bool = false, installFailed: Bool = false,
+                         report: DiagnosticReport? = nil) async throws {
         let writer = FlowController(client: Fixture.client(), writeMode: .eventsFile,
                                     stagingDirectory: try Fixture.temporaryDirectory(), state: state)
         writer.offersOtherSystems = !builder
-        let host = NSHostingView(rootView: AppRootView()
-            .environmentObject(InstallFlowViewModel.fixture(step: .welcome))
-            .environmentObject(AppModeModel(screen: .write))
+        let root = report.map { AnyView(ReportSheet(report: $0)) } ?? AnyView(AppRootView())
+        let host = NSHostingView(rootView: root
+            .environmentObject(InstallFlowViewModel.fixture(step: installFailed ? .failed("") : .welcome))
+            .environmentObject(AppModeModel(screen: installFailed ? .install : .write))
             .environmentObject(writer)
             // A listed Mac, not the build machine: the list shows both groups.
             .environment(\.hardware, .supported(try XCTUnwrap(SupportedModels.bundled()?.models.first))))

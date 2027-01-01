@@ -53,6 +53,8 @@ public struct HelperResult: Equatable, Sendable {
 public struct HelperFailure: Error, Equatable, LocalizedError {
     public var message: String
     public var details: String
+    /// Set where the failure is more exact than the read that failed.
+    public var code: WriteFailureCode? = nil
     public var errorDescription: String? { message }
 }
 

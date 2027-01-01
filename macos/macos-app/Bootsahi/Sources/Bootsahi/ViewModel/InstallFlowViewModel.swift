@@ -31,6 +31,10 @@ final class InstallFlowViewModel: ObservableObject {
         // Names that waited for a review or an install to end.
         didSet { applyMoves() }
     }
+    /// The code of the failure and the step it came in, for the diagnostic
+    /// report: `.failed` holds only a sentence.
+    private(set) var failureCode: InstallFailureCode?
+    private(set) var failureStep: Step?
     @Published private(set) var log: [BackendMessage] = []
     @Published private(set) var pendingAsk: BackendAsk?
     /// The backend's terminal result, if it sent one. nil after a run means the
@@ -347,11 +351,11 @@ final class InstallFlowViewModel: ObservableObject {
     func startBundledBackend() {
         let environment = ProcessInfo.processInfo.environment
         guard let backend = InstallBackend.locate(environment: environment) else {
-            step = .failed("The asahi-installer backend is not bundled. Set BOOTSAHI_BACKEND_MAIN for a development run.")
+            fail(.backendMissing, "The asahi-installer backend is not bundled. Set BOOTSAHI_BACKEND_MAIN for a development run.")
             return
         }
         guard backend.canStart() else {
-            step = .failed("The installer needs administrator rights, and this version of the app cannot ask for them. Nothing was changed.")
+            fail(.noAdministrator, "The installer needs administrator rights, and this version of the app cannot ask for them. Nothing was changed.")
             return
         }
         do {
@@ -360,7 +364,7 @@ final class InstallFlowViewModel: ObservableObject {
                          pythonArguments: backend.pythonArguments,
                          environment: backend.processEnvironment(from: environment))
         } catch {
-            step = .failed("could not prepare a directory for the installer backend: \(error)")
+            fail(.workingDirectory, "could not prepare a directory for the installer backend: \(error)")
         }
     }
 
@@ -390,7 +394,7 @@ final class InstallFlowViewModel: ObservableObject {
         do {
             try proc.start()
         } catch {
-            step = .failed("failed to launch installer backend: \(error)")
+            fail(.backendLaunch, "failed to launch installer backend: \(error)")
         }
     }
 
@@ -398,31 +402,53 @@ final class InstallFlowViewModel: ObservableObject {
     /// a mounted fixture instead of invoking diskutil on a real Mac.
     func finishBackendForTesting(exitCode: Int32, writeConfig: (InstallConfig, String) throws -> Void) {
         let terminal = Self.terminalStep(exitCode: exitCode, result: backendResult)
-        guard case .recoveryWalkthrough = terminal else { step = terminal; return }
+        guard case .recoveryWalkthrough = terminal else { end(terminal, exitCode: exitCode); return }
         guard let uuid = backendResult?.efiPartUuid else {
-            step = .failed("installer reported success without an EFI partition UUID")
+            fail(.noEFIUUID, "installer reported success without an EFI partition UUID")
             return
         }
         do {
             try writeConfig(config, uuid)
             step = .recoveryWalkthrough
         } catch {
-            step = .failed("installer completed, but the install configuration could not be written: \(error)")
+            fail(.configWrite, "installer completed, but the install configuration could not be written: \(error)")
         }
     }
 
     private func finishBackend(exitCode: Int32) {
         let terminal = Self.terminalStep(exitCode: exitCode, result: backendResult)
-        guard case .recoveryWalkthrough = terminal else { step = terminal; return }
+        guard case .recoveryWalkthrough = terminal else { end(terminal, exitCode: exitCode); return }
         guard let uuid = backendResult?.efiPartUuid else {
-            step = .failed("installer reported success without an EFI partition UUID")
+            fail(.noEFIUUID, "installer reported success without an EFI partition UUID")
             return
         }
         do {
             try InstallConfigWriter.write(config, efiPartUUID: uuid)
             step = .recoveryWalkthrough
         } catch {
-            step = .failed("installer completed, but the install configuration could not be written: \(error)")
+            fail(.configWrite, "installer completed, but the install configuration could not be written: \(error)")
+        }
+    }
+
+    private func fail(_ code: InstallFailureCode, _ reason: String) {
+        failureCode = code
+        failureStep = step
+        step = .failed(reason)
+    }
+
+    /// Ends a run that does not go on to recoveryOS.
+    private func end(_ terminal: Step, exitCode: Int32) {
+        guard case .failed(let reason) = terminal else { step = terminal; return }
+        fail(Self.terminalCode(exitCode: exitCode, result: backendResult), reason)
+    }
+
+    /// The code that goes with `terminalStep`'s failure.
+    nonisolated static func terminalCode(exitCode: Int32, result: BackendResult?) -> InstallFailureCode {
+        switch result?.status {
+        case .success: return .exitAfterSuccess
+        case .failure: return .backendFailure
+        case .aborted: return .backendAborted
+        case nil: return .noResult
         }
     }
 
