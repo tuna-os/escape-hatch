@@ -137,7 +137,7 @@ struct InstallCheckView: View {
     }
 
     /// One for each line of `Strings.movePlan`.
-    private static let planSymbols = ["folder", "internaldrive", "arrow.down.circle", "power"]
+    private static let planSymbols = ["folder", "internaldrive", "arrow.down.circle", "power", "arrow.uturn.backward"]
 
     private func proceed() {
         guard app.chooseInstall(gate: hardware, acknowledged: cautionAcknowledged) else { return }
