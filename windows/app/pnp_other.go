@@ -2,6 +2,10 @@
 
 package main
 
+import "context"
+
+func readHostHardwareContext(context.Context) HostHardware { return readHostHardware() }
+
 func readHostHardware() HostHardware {
 	return HostHardware{
 		Modules:       make(map[string]HostModule),

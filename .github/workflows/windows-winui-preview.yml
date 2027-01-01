@@ -84,9 +84,9 @@ jobs:
       # Only the pull request slice reads the repository (git diff below). A
       # hung fetch here cancelled a whole release (#367).
       - uses: actions/checkout@v7.0.1
-        if: inputs.brand == '' && github.event_name == 'pull_request'
+        if: inputs.brand == '' && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
         with:
-          # The PR merge commit and its base parent.
+          # The PR merge commit (or the queued squash commit) and its base parent.
           fetch-depth: 2
           persist-credentials: false
       - id: pick
@@ -105,7 +105,7 @@ jobs:
           if [ -n "$CALL_BRAND" ]; then
             for b in "${all[@]}"; do [ "$b" != "$CALL_BRAND" ] || want[$b]=1; done
             [ -n "${want[$CALL_BRAND]:-}" ] || { echo "::error::unknown brand '$CALL_BRAND'"; exit 1; }
-          elif [ "$EVENT" != pull_request ]; then
+          elif [ "$EVENT" != pull_request ] && [ "$EVENT" != merge_group ]; then
             for b in "${all[@]}"; do want[$b]=1; done
           else
             [[ "$PER_PR" =~ ^[0-9]+$ ]] && [ "$PER_PR" -ge 1 ] || { echo "::error::WINUI_PREVIEW_BRANDS_PER_PR must be a positive integer"; exit 1; }
@@ -189,7 +189,7 @@ jobs:
   # The Windows leg of the core contract runs inside native-build, which
   # already has .NET on a Windows runner: one runner instead of two.
   core:
-    if: ${{ !inputs.brand }}
+    if: ${{ !inputs.brand && github.event_name != 'merge_group' }}
     name: Core startup contract (${{ matrix.os }})
     strategy:
       matrix:
@@ -221,7 +221,7 @@ jobs:
   # observations, which used to take a Windows runner each for about a
   # minute of tests behind a minute of setup.
   native-build:
-    if: ${{ !inputs.brand }}
+    if: ${{ !inputs.brand && github.event_name != 'merge_group' }}
     name: Native preview XAML and packaging build
     runs-on: windows-latest
     # go test alone may run 10 minutes here before it reports a hang.
@@ -367,6 +367,9 @@ jobs:
   preview-packaging:
     name: Branded native package (${{ matrix.brand }})
     needs: [plan, release-context]
+    # Not on a pull request: the merge queue packages its brands
+    # (e2e-proof-gate.yml). native-build already compiles the same code there.
+    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 60
     env:

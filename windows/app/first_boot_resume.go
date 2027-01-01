@@ -8,13 +8,14 @@ import (
 )
 
 // ── Resume the first Linux boot (#270) ──────────────────────────────────────
-// After a verified deploy the deployer arms one more one-shot boot into the
-// installed system. Two ordinary events consume that one-shot without a
-// Linux boot: MokManager enrolling the distribution's key (its reset follows
-// the firmware default, which is Windows), and a firmware that does not keep
-// BootNext. Windows then starts with state.json still "deployed" and no
-// first-boot record. Nothing in that state is broken: the boot entry, the ESP
-// files and root.disk are all in place. What is missing is one more one-shot.
+// After a verified deploy on a real PC, the deployer arms one more one-shot
+// boot into the installed system, except when it queued a MOK enrollment
+// (deploy.sh rearm_bootnext): then Windows starts first. Windows can also
+// start because MokManager's reset follows the firmware default, or because
+// the firmware did not keep BootNext. In each case state.json is still
+// "deployed" with no first-boot record. Nothing in that state is broken: the
+// boot entry, the ESP files and root.disk are all in place. What is missing
+// is one more one-shot.
 //
 // The app offers it as "Continue" (and the Manage screen's "Restart into"),
 // through the same one-shot as BootIntoLinux: bootsequence only, so Windows
@@ -23,9 +24,17 @@ import (
 // Recovery choices (Uninstall, Reinstall) stay available.
 
 // maxFirstBootResumes bounds how often the app restarts into an installed
-// system that has never recorded a first boot. One resume is the MokManager
-// case; the rest allow for a power loss or a hand on the wrong key.
+// system that has never recorded a first boot. A normal install with a MOK
+// enrollment uses two: one to reach the blue screen and one after it. That
+// leaves one spare for a power loss or a dropped BootNext. A missed countdown
+// that Continue repairs counts toward maxMokRetries instead. The Continue
+// made while the request is pending still counts: a firmware that drops
+// BootNext leaves it pending, and must not be restarted without a limit.
 const maxFirstBootResumes = 3
+
+// mokGuideShortURL is where the blue screen steps and the password are, for
+// the phone. It is MokGuide.ShortUrl in the app.
+const mokGuideShortURL = "tuna-os.github.io/escape-hatch/mok"
 
 // FirstBootResumes is persisted at C:\wootc\install\first-boot-resume.json.
 type FirstBootResumes struct {
@@ -151,14 +160,21 @@ func continueFirstBoot(noReboot bool) error {
 	return bootIntoLinux(!noReboot)
 }
 
-// mokTimedOutVerdict adjusts the deployed verdict when the startup task saw
-// a missed MokManager countdown (#286). A first-boot limit already reached
-// stays as it is.
+// mokTimedOutVerdict adjusts the deployed verdict to what the startup task
+// saw of the key request: still waiting for the blue screen, so Continue
+// leads there next, or lost to a missed MokManager countdown (#286). A
+// first-boot limit already reached stays as it is.
 func mokTimedOutVerdict(v RecoveryVerdict, o MokObservation) RecoveryVerdict {
 	if !v.CanContinue {
 		return v
 	}
 	name := installedSystemName()
+	if o.RequestPending {
+		v.Message = "Click Continue to finish installing " + name + ". Your PC then restarts and shows a blue screen. Stay at your PC and press any key within about 10 seconds. The steps and the password are at " + mokGuideShortURL + "."
+		v.Details = "Windows stays the default system. If Windows starts again after the blue screen, click Continue once more to start " + name + "."
+		v.keyRequestPending = true
+		return v
+	}
 	switch o.Action {
 	case mokActionRecreate:
 		v.Message = "The blue screen timed out, which is fine. Press Continue to try again."

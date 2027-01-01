@@ -156,6 +156,20 @@ func nvidiaWarning(subject, detail string) []HardwareFinding {
 	return []HardwareFinding{{Severity: HardwareWarning, Subject: subject, Detail: detail}}
 }
 
+// hasGPURule reports whether the image can get a GPU warning. Only such an
+// image is worth a device read.
+func hasGPURule(ref string) bool {
+	if isBazziteRef(ref) || imageRepo(ref) == ohioRepo || isComposefsNvidiaImage(ref) {
+		return true
+	}
+	for base, nvidia := range nvidiaVariants {
+		if ref == base || ref == nvidia {
+			return true
+		}
+	}
+	return false
+}
+
 // variantSteeringFindings warns when a Bluefin, Aurora or Ohio image does not
 // match the NVIDIA GPUs. The base images have no NVIDIA driver; their NVIDIA
 // images need Turing or newer, so an older GPU gets no suggestion. The
@@ -202,7 +216,7 @@ func gpuSteeringFindings(host HostHardware, imageRef string, ownKernel bool) []H
 // gpuSteeringFindingsFor names another image only when selectable lists it.
 func gpuSteeringFindingsFor(host HostHardware, imageRef string, selectable []Image, ownKernel bool) []HardwareFinding {
 	ids := nvidiaGPUs(host)
-	if len(ids) == 0 {
+	if len(ids) == 0 || !hasGPURule(imageRef) {
 		return nil
 	}
 	if !isBazziteRef(imageRef) {

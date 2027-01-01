@@ -5,7 +5,9 @@ namespace Wootc.Shell.Core;
 public enum StartupRoute { Assessment, Progress, Manage, Recovery, Interrupted }
 public enum ConnectionState { Offline, RequestingPermission, Ready, PermissionDeclined, Unavailable, DisconnectPending }
 public enum ConnectionOutcome { Connected, PermissionDeclined, Incompatible, Unavailable }
-public sealed record StartupSnapshot(InstallStatus Status, RecoveryVerdict? Recovery, LifecycleState? LastRun = null, InstallRecoverySummary? InstallRecovery = null);
+// KeyRequestPending comes only from logon-status.json (LogonStatusRoute). An
+// engine says the same in the words of its verdict.
+public sealed record StartupSnapshot(InstallStatus Status, RecoveryVerdict? Recovery, LifecycleState? LastRun = null, InstallRecoverySummary? InstallRecovery = null, bool KeyRequestPending = false);
 // Install selects a separate install-purpose engine session. The assessment
 // connection never becomes one; a new session is always required.
 // FromAssessment lets the connector ask the elevated engine process of the

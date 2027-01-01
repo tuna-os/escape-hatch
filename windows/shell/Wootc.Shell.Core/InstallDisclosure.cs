@@ -40,6 +40,7 @@ public sealed record InstallDisclosure(string Heading, IReadOnlyList<string> Lin
     {
         var lines = new List<string> { DataSafety(brand) };
         if (grant.SecureBootChainWarning.Length != 0) lines.Add(SecureBootChainPrefix + grant.SecureBootChainWarning);
+        lines.AddRange(grant.GraphicsWarnings);
         bool keyWarning = grant.BitLockerOn && grant.BitLockerRecoveryKeyWarning;
         if (keyWarning) lines.Add(BitLockerRecoveryKey);
         // A standard-account install on a BitLocker C: gives Linux no key;

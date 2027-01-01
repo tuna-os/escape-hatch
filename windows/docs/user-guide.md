@@ -184,6 +184,7 @@ A failed install can need recovery or cleanup. A one-time entry does not guarant
 The deployer installs the chosen image into the disk file.
 Windows normally returns after that one-time boot.
 Before the first Linux boot, the app opens when you sign in to Windows. The Manage screen shows **Continue**. Click it to start Linux one time.
+For an image that needs the [blue screen](#7-encryption--bitlocker), the first **Continue** shows that screen.
 After the first Linux boot, choose **Read installation details** on the Manage screen. It then shows **Restart into &lt;distro&gt; →** for the same thing.
 
 Linux then boots directly from the disk file on the Windows drive.

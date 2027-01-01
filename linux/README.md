@@ -247,7 +247,15 @@ host's polkit agent asks for the administrator password.
    its REFUSED or WARNING lines give the reasons, and its `[BLOCKING]` lines
    give the hardware. The "What Will Happen" list then adds that programs
    from the package manager do not move over.
-4. **Confirm**: the user types the system's name or `migrate`.
+4. **Confirm**: the user types the system's name or `migrate`, and answers the
+   backup question. A backup is highly recommended and never required. The page
+   warns what can be lost and gives a short checklist. Then the user picks
+   "I have a copy" (with where the copy is, and that a file from it opened) or
+   "Continue without a backup". Neither is picked at first. The move does not
+   start without an answer, and a newly picked system asks again. The page also
+   says that a power loss during the move is not proven safe
+   ([`docs/interruption-matrix.md`](../docs/interruption-matrix.md)). This step
+   is unproven with a real user and on real hardware.
    Before the move, the confirm page offers **Save Go-Back Instructions…**. It
    writes a plain-text sheet through the file chooser portal, to print or to copy
    to another device; saving is not required. `go_back_sheet.py` makes the text

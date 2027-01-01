@@ -59,8 +59,11 @@ defaults:
   run:
     working-directory: macos/macos-app/MacMove
 
+# A pull request runs core, profile and ui. The merge queue runs rehearsal and
+# import (e2e-proof-gate.yml). Every other event runs all of them.
 jobs:
   core:
+    if: github.event_name != 'merge_group'
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
@@ -73,6 +76,7 @@ jobs:
         run: swift test
 
   profile:
+    if: github.event_name != 'merge_group'
     strategy:
       fail-fast: false
       matrix:
@@ -139,6 +143,7 @@ jobs:
           if-no-files-found: warn
 
   rehearsal:
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -243,6 +248,7 @@ jobs:
           if-no-files-found: warn
 
   ui:
+    if: github.event_name != 'merge_group'
     runs-on: macos-15
     timeout-minutes: 30
     env:
