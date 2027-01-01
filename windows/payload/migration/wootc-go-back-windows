@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # /var/usrlocal/bin/wootc-go-back-windows — "Go Back to Windows" (#1164).
 # Tells the Windows boot entry to start once (firmware BootNext) and restarts.
-# BootOrder is not changed. It works offline. When BootNext cannot be set and
-# read back, nothing restarts and the person reads why and what to do.
+# BootOrder is not changed. It works offline. When there is no Windows drive or
+# no working entry, or BootNext cannot be set and read back, nothing restarts
+# and the person reads why and what to do.
 #
 #   wootc-go-back-windows        the window
 #   wootc-go-back-windows --go   as root (pkexec): set, read back, restart
@@ -18,6 +19,8 @@ _ = gettext.translation("wootc", fallback=True).gettext
 # From "windows-deleted" on there is no Windows (payload/graduate/removewin.go).
 REMOVED_STAGES = ("windows-deleted", "var-armed", "var-moved", "root-grown", "done")
 WINDOWS_LOADER = "\\efi\\microsoft\\boot\\bootmgfw.efi"
+# pkexec: the person closed the password dialog, or was not authorized.
+PKEXEC_CANCELLED = (126, 127)
 
 
 def run(variable, name, *arguments):
@@ -43,12 +46,16 @@ def removed():
     return False
 
 
-def windows_drive():
-    """"found", "none" or "unknown": is there still a drive in a Windows format?"""
-    listing = run("WOOTC_LSBLK_BIN", "lsblk", "-rno", "FSTYPE")
+def disks():
+    """(drive, partitions). drive is "found", "none" or "unknown": is there still
+    a drive in a Windows format? partitions holds the GPT GUIDs that are present."""
+    listing = run("WOOTC_LSBLK_BIN", "lsblk", "-rno", "FSTYPE,PARTUUID")
     if listing is None:
-        return "unknown"
-    return "found" if {"ntfs", "BitLocker"} & set(listing.split()) else "none"
+        return "unknown", set()
+    # Raw output: one space between the columns, and a column can be empty.
+    rows = [line.split(" ") for line in listing.splitlines()]
+    drive = "found" if any(row[0] in ("ntfs", "BitLocker") for row in rows) else "none"
+    return drive, {row[1].lower() for row in rows if len(row) > 1 and row[1]}
 
 
 def explain(state, drive="unknown"):
@@ -63,40 +70,86 @@ def explain(state, drive="unknown"):
                  "work and restart it yourself.")
     reason = {
         "entry-missing": _("Windows is not on this computer's startup list."),
+        "entry-broken": _("The startup entry for Windows does not work. It is turned off, or it "
+                          "points to a drive that is not here."),
+        "drive-missing": _("Windows cannot be started, because its drive is not here. If it is "
+                           "on a drive that you unplugged, connect it and try again."),
+        "disks-unreadable": _("The drives of this computer could not be read."),
         "list-unreadable": _("The startup list of this computer could not be read."),
-    }.get(state, _("This computer did not accept the request to start Windows."))
+        "write-failed": _("This computer did not accept the request to start Windows."),
+        "next-unknown": _("The request to start Windows could not be checked or undone."),
+        "no-answer": _("Going back stopped without an answer."),
+    }[state]
     found = {
         "found": _("A drive in the Windows format is still on this computer."),
         "none": _("No drive in the Windows format was found on this computer."),
     }.get(drive, _("It could not be checked whether the Windows drive is still here."))
-    return "\n\n".join((reason, found, _(
-        "The computer did not restart. Do not erase any drive. To try Windows yourself, save "
-        "your work, restart, press your computer's boot menu key while it starts (often F12, "
-        "F11, F9 or Esc) and choose “Windows Boot Manager”. If it is not there, ask for help "
-        "before you change anything.")))
+    if state in ("next-unknown", "no-answer"):
+        outcome = _("The next start may go to Windows, or the computer may be restarting now. "
+                    "Save your work now.")
+    else:
+        outcome = _("The computer did not restart.")
+    return "\n\n".join((reason, found, outcome + " " + _(
+        "Do not erase any drive. To try Windows yourself, save your work, restart, press your "
+        "computer's boot menu key while it starts (often F12, F11, F9 or Esc) and choose "
+        "“Windows Boot Manager”. If it is not there, ask for help before you change anything.")))
+
+
+def windows_entries(listing):
+    """[(number, usable mark, partition GUID)] of the entries that load Windows."""
+    found = []
+    for number, active, rest in re.findall(r"^Boot([0-9A-Fa-f]{4})(\*?) (.*)$", listing, re.M):
+        if WINDOWS_LOADER in rest.lower():
+            partition = re.search(r"HD\(\d+,GPT,([0-9A-Fa-f-]+)", rest)
+            # "*" marks an entry that the firmware may start.
+            found.append((number, active == "*", partition.group(1).lower() if partition else None))
+    return found
+
+
+def request(number):
+    """Set BootNext and read it back: "set", "write-failed" (it is not set) or
+    "next-unknown" (it may be set)."""
+    if run("EFIBOOTMGR", "efibootmgr", "--bootnext", number) is not None:
+        written = run("EFIBOOTMGR", "efibootmgr")
+        if written is not None and f"BootNext: {number}" in written.splitlines():
+            return "set"
+    # A failed or unread write can still be stored: clear it.
+    if run("EFIBOOTMGR", "efibootmgr", "--delete-bootnext") is not None:
+        return "write-failed"
+    listing = run("EFIBOOTMGR", "efibootmgr")
+    if listing is not None and not re.search(r"^BootNext:", listing, re.M):
+        return "write-failed"
+    return "next-unknown"
 
 
 def go():
-    """The state after trying: "restarting", or why there was no restart."""
+    """(state, drive) after trying: "restarting", or why there was no restart.
+    The drives are read first: after the restart request, nothing else may run."""
     if removed():
-        return "removed"
-    listing = run("EFIBOOTMGR", "efibootmgr", "-v")
-    entries = re.findall(r"^Boot([0-9A-Fa-f]{4})(\*?) (.*)$", listing or "", re.M)
+        return "removed", "none"
+    drive, partitions = disks()
+    listing = run("EFIBOOTMGR", "efibootmgr", "-v") or ""
+    if not re.search(r"^Boot[0-9A-Fa-f]{4}", listing, re.M):
+        return "list-unreadable", drive
+    entries = windows_entries(listing)
     if not entries:
-        return "list-unreadable"
-    # "*" marks an entry that the firmware may start.
-    number = next((number for number, active, rest in entries
-                   if active and WINDOWS_LOADER in rest.lower()), None)
-    if number is None:
-        return "entry-missing"
-    if run("EFIBOOTMGR", "efibootmgr", "--bootnext", number) is None:
-        return "write-failed"
-    written = run("EFIBOOTMGR", "efibootmgr") or ""
-    if f"BootNext: {number}" not in written.splitlines():
-        return "write-failed"
+        return "entry-missing", drive
+    # Firmware entries outlive the system that they point to.
+    if drive != "found":
+        return "drive-missing" if drive == "none" else "disks-unreadable", drive
+    usable = [number for number, active, partition in entries
+              if active and partition in partitions]
+    if not usable:
+        return "entry-broken", drive
+    order = re.search(r"^BootOrder: (.*)$", listing, re.M)
+    order = order.group(1).strip().split(",") if order else []
+    number = min(usable, key=lambda n: order.index(n) if n in order else len(order))
+    state = request(number)
+    if state != "set":
+        return state, drive
     if run("WOOTC_SYSTEMCTL_BIN", "systemctl", "reboot") is None:
-        return "restart-failed"
-    return "restarting"
+        return "restart-failed", drive
+    return "restarting", drive
 
 
 def ask_root():
@@ -104,11 +157,15 @@ def ask_root():
     try:
         done = subprocess.run(["pkexec", os.path.realpath(__file__), "--go"],
                               capture_output=True, encoding="utf-8", errors="replace")
+    except OSError:
+        return "no-answer", explain("no-answer")
+    try:
         answer = json.loads(done.stdout)
         return answer["state"], answer["message"]
-    except (OSError, ValueError, KeyError, TypeError):
-        # pkexec printed no answer: the password was not given.
-        return "permission", explain("permission")
+    except (ValueError, KeyError, TypeError):
+        # The root half can die, or the shutdown can end it, after BootNext is set.
+        state = "permission" if done.returncode in PKEXEC_CANCELLED else "no-answer"
+        return state, explain(state)
 
 
 def build_gui():
@@ -174,8 +231,7 @@ def build_gui():
 
 def main(argv):
     if "--go" in argv:
-        state = go()
-        drive = "none" if state == "removed" else windows_drive()
+        state, drive = go()
         json.dump({"state": state, "drive": drive, "message": explain(state, drive)},
                   sys.stdout, ensure_ascii=False)
         print()
