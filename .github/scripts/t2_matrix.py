@@ -2,12 +2,15 @@
 """Write the T2 migration jobs from the Bootables catalog (#1163). A prototype.
 
 It gates nothing: no recommendation reads its output. It covers one entry and
-one path of ADR 0003. A job exists only when the catalog has a gating record for
-it. The record fields are `gating` in schema/image.schema.json of
-tuna-os/bootables. Usage: t2_matrix.py CATALOG.json [RESULTS.json]
+one path of ADR 0003. The job exists when the catalog has the entry. The
+`gating` records of tuna-os/bootables are claims from real hardware, so they do
+not choose what a VM runs.
+
+Usage: t2_matrix.py CATALOG.json [RESULTS.json]
+       t2_matrix.py record JOB_DIGEST DIGEST_BEFORE DIGEST_AFTER true|false
 
 A result is {listing, startingOS, path, digest, passed, finishedAt}, from a VM.
-It is not evidence from real hardware.
+It is not evidence from real hardware. `record` prints a list of one result.
 """
 
 import json
@@ -58,10 +61,7 @@ def matrix(catalog, results, now):
     jobs = []
     for entry in catalog["entries"]:
         listing = f"{entry['owner']}/{entry['id']}"
-        # The VMs are amd64. Records that differ only by hardware share a job.
-        wanted = any((r["startingOS"], r["path"], r["architecture"]) == (STARTING_OS, PATH, "amd64")
-                     for r in entry.get("gating") or [])
-        if listing != LISTING or not wanted:
+        if listing != LISTING:
             continue
         job = {"listing": listing, "startingOS": STARTING_OS, "path": PATH,
                "digest": confirmed_digest(entry.get("check"), now)}
@@ -69,6 +69,24 @@ def matrix(catalog, results, now):
     return {"gating": False, "jobs": jobs}
 
 
+def record(digest, before, after, passed, now):
+    """The result list of one run, if the image was the job digest throughout.
+
+    The VM pulls the image by its tag, so the tag must not move during the run.
+    """
+    if not digest:
+        raise ValueError("the job has no digest")
+    if before != digest or after != digest:
+        raise ValueError(f"the image is not the job digest {digest}: before {before!r}, after {after!r}")
+    return [{"listing": LISTING, "startingOS": STARTING_OS, "path": PATH,
+             "digest": digest, "passed": passed, "finishedAt": now.isoformat()}]
+
+
 if __name__ == "__main__":
+    if sys.argv[1] == "record":
+        digest, before, after, passed = sys.argv[2:]
+        outcome = {"true": True, "false": False}[passed]
+        print(json.dumps(record(digest, before, after, outcome, datetime.now(timezone.utc)), indent=2))
+        sys.exit()
     catalog, *results = [json.loads(Path(p).read_text(encoding="utf-8")) for p in sys.argv[1:]]
     print(json.dumps(matrix(catalog, results[0] if results else [], datetime.now(timezone.utc)), indent=2))

@@ -2,6 +2,8 @@
 
 import copy
 import json
+import subprocess
+import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -38,8 +40,15 @@ class Matrix(unittest.TestCase):
                            "digest": DIGEST, "evidence": "missing"}], jobs())
         self.assertFalse(m.matrix(CATALOG, [], NOW)["gating"])
 
-    def test_no_gating_record_gives_no_job(self):
-        self.assertEqual([], jobs(catalog=with_entry(gating=[])))
+    def test_the_job_does_not_depend_on_gating_records(self):
+        # gating[] holds real-hardware claims. It does not choose what a VM runs.
+        without = copy.deepcopy(CATALOG)
+        del without["entries"][0]["gating"]
+        for catalog in (with_entry(gating=[]), with_entry(gating=None), without):
+            self.assertEqual(jobs(), jobs(catalog=catalog))
+
+    def test_no_golden_path_entry_gives_no_job(self):
+        self.assertEqual([], jobs(catalog=with_entry(owner="other")))
 
     def test_current(self):
         self.assertEqual("current", self.evidence(result()))
@@ -74,11 +83,43 @@ class Matrix(unittest.TestCase):
         for checked_at in ("2027-01-07T23:59:59Z", None, "yesterday"):
             self.assertEqual("digest-unknown", evidence(checked_at), checked_at)
 
-    def test_missing_or_null_gating_gives_no_job(self):
-        self.assertEqual([], jobs(catalog=with_entry(gating=None)))
-        catalog = copy.deepcopy(CATALOG)
-        del catalog["entries"][0]["gating"]
-        self.assertEqual([], jobs(catalog=catalog))
+
+class Record(unittest.TestCase):
+    def round_trip(self, passed):
+        records = m.record(DIGEST, DIGEST, DIGEST, passed, NOW - timedelta(hours=1))
+        return jobs(*json.loads(json.dumps(records)))[0]["evidence"]
+
+    def test_round_trip(self):
+        self.assertEqual("current", self.round_trip(True))
+        self.assertEqual("failed", self.round_trip(False))
+
+    def test_the_record_names_the_cell(self):
+        self.assertEqual([result(age=timedelta())], m.record(DIGEST, DIGEST, DIGEST, True, NOW))
+
+    def test_refuses_an_empty_job_digest(self):
+        for digest in ("", None):
+            with self.assertRaises(ValueError):
+                m.record(digest, digest, digest, True, NOW)
+
+    def test_refuses_an_image_that_is_not_the_job_digest(self):
+        other = "sha256:" + "2" * 64
+        for before, after in ((other, DIGEST), (DIGEST, other), ("", DIGEST), (DIGEST, "")):
+            for passed in (True, False):
+                with self.assertRaises(ValueError):
+                    m.record(DIGEST, before, after, passed, NOW)
+
+    def test_command_line(self):
+        def run(*args):
+            return subprocess.run([sys.executable, m.__file__, "record", *args], capture_output=True, text=True)
+
+        for word, passed in (("true", True), ("false", False)):
+            done = run(DIGEST, DIGEST, DIGEST, word)
+            self.assertEqual(0, done.returncode, done.stderr)
+            self.assertIs(passed, json.loads(done.stdout)[0]["passed"])
+        for args in ((DIGEST, DIGEST, "sha256:" + "2" * 64, "true"), (DIGEST, DIGEST, DIGEST, "cancelled")):
+            done = run(*args)
+            self.assertNotEqual(0, done.returncode, args)
+            self.assertEqual("", done.stdout)
 
 
 if __name__ == "__main__":
