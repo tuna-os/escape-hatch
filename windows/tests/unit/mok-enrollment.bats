@@ -218,3 +218,48 @@ sys.exit(0 if got == want else "mokEnroll set on %s, want %s" % (sorted(got), so
     run mok_catalog_enroll "$BATS_TEST_TMPDIR/broken.json" ghcr.io/projectbluefin/bluefin:stable
     [ "$status" -eq 0 ] && [ -z "$output" ]
 }
+
+# The MOK guides promise Windows first, then Continue, then the blue screen.
+# rearm_bootnext <observed> <mok queued>: run the deployer's own function
+# against a stub efibootmgr that records every call.
+rearm_bootnext_run() {
+    cat > "$BATS_TEST_TMPDIR/efibootmgr" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >> "$CALLS"
+[ $# -ne 0 ] || echo 'Boot0003* wootc'
+STUB
+    chmod +x "$BATS_TEST_TMPDIR/efibootmgr"
+    : > "$BATS_TEST_TMPDIR/calls"
+    CALLS="$BATS_TEST_TMPDIR/calls" PATH="$BATS_TEST_TMPDIR:$PATH" \
+        WOOTC_OBSERVED="$1" MOK_QUEUED="$2" bash -euc '
+        log() { :; }; err() { :; }
+        WOOTC_REARMED=""
+        eval "$(sed -n "/^rearm_bootnext() {/,/^}/p" "$0")"
+        rearm_bootnext
+        echo "rearmed=${WOOTC_REARMED}"
+    ' "$DEPLOY"
+}
+
+@test "a real install with a queued MOK enrollment does not arm a Linux boot" {
+    run rearm_bootnext_run "" 1
+    [ "$status" -eq 0 ]
+    [ "$output" = "rearmed=" ]
+    ! grep -q -- '--bootnext' "$BATS_TEST_TMPDIR/calls"
+}
+
+@test "a real install with no queued MOK enrollment still arms one Linux boot" {
+    run rearm_bootnext_run "" 0
+    [ "$status" -eq 0 ]
+    [ "$output" = "rearmed=1" ]
+    grep -qx -- '--bootnext 0003' "$BATS_TEST_TMPDIR/calls"
+}
+
+@test "an observed run never touches the boot order, MOK queued or not" {
+    local queued
+    for queued in 0 1; do
+        run rearm_bootnext_run 1 "$queued"
+        [ "$status" -eq 0 ]
+        [ "$output" = "rearmed=" ]
+        [ ! -s "$BATS_TEST_TMPDIR/calls" ]
+    done
+}
