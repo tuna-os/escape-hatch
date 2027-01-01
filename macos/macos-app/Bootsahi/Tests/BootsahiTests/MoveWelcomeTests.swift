@@ -159,7 +159,8 @@ final class MoveWelcomeTests: XCTestCase {
     func testEachCompatibilityCodeHasWords() {
         let verdicts: [MacCompatibility.Verdict] = [.go, .noGo, .notTested]
         var reasons: [MacCompatibility.Reason] = [.noUSBBoot, .noIntelInstaller, .modelNotListed,
-                                                  .appCannotInstall, .installTurnedOff, .writeTurnedOff]
+                                                  .appCannotInstall, .installTurnedOff, .writeTurnedOff,
+                                                  .modelUnknown]
         reasons += MoveRefusal.allCases.map { MacCompatibility.Reason.move($0) }
         let steps: [MacCompatibility.Step] = [.fileVaultOn, .fileVaultUnknown, .startupSecurityNone,
                                               .allowExternalBoot, .optionKeyBoot, .recoveryApproval]
@@ -191,6 +192,16 @@ final class MoveWelcomeTests: XCTestCase {
         }
     }
 
+    /// The gate of a fixture Mac, as `HardwareGate.current()` derives it.
+    static func gate(_ profile: MacProfile) -> HardwareGate.Status {
+        HardwareGate.status(arch: profile.hardware.arch, model: profile.hardware.model,
+                            in: SupportedModels.bundled())
+    }
+
+    func testAnIntelMacWithAnUnreadBridgeChipKeepsTheIntelReason() {
+        XCTAssertTrue(Self.gate(Self.probeFailed).isIntel)
+    }
+
     func testTheInstallWaitsForTheCheck() async {
         let m1 = Self.generations[2].profile
         let app = AppModeModel(screen: .installCheck, collectProfile: { m1 })
@@ -218,8 +229,7 @@ final class MoveWelcomeTests: XCTestCase {
         let pages = Self.checkPages.map { (name: $0.name, profile: $0.profile, backend: true) }
             + [(name: "check-apple-m1-no-backend", profile: Self.generations[2].profile, backend: false)]
         for (name, profile, backend) in pages {
-            let hardware = HardwareGate.classify(model: profile.hardware.model, in: SupportedModels.bundled())
-            let view = InstallCheckView(hardware: hardware)
+            let view = InstallCheckView(hardware: Self.gate(profile))
                 .environmentObject(AppModeModel(screen: .installCheck, hasInstallBackend: backend,
                                                 macProfile: profile))
                 .environmentObject(InstallFlowViewModel())

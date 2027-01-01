@@ -20,6 +20,8 @@ public struct MacCompatibility: Equatable {
         case noIntelInstaller
         /// The app's list of supported models does not have this Mac.
         case modelNotListed
+        /// The model could not be read, so the list cannot answer.
+        case modelUnknown
         /// This copy of the app has no install backend.
         case appCannotInstall
         /// The organization's policy turns off the install.
@@ -114,7 +116,7 @@ public struct MacCompatibility: Equatable {
             besideReasons.append(.noIntelInstaller)
         } else if [.m1, .m2].contains(move.macClass.chip), move.macClass.virtual != true, !modelListed {
             // Said next to every other refusal: fixing that one is no help here.
-            besideReasons.append(.modelNotListed)
+            besideReasons.append(profile.hardware.model.isEmpty ? .modelUnknown : .modelNotListed)
         }
         if let installBlock { besideReasons.insert(installBlock, at: 0) }
         let beside = besideReasons.isEmpty

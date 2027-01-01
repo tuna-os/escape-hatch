@@ -11,10 +11,11 @@ name: media-writer-auto-release
 # plan: .github/scripts/auto-release-plan.sh. A user-facing change without a
 #       skip marker since the last media-writer-v* tag, or no release.
 # gate: the commit is still the head of main, every push workflow run on it
-#       is complete and green, no commit status is red or pending, and the
-#       last tag has its GitHub Release. Anything else stops the run; a
-#       pending check only waits for the next trigger. When the release of
-#       the last tag failed once, the gate starts release.yml again.
+#       is complete and green (the MSIX VM E2E does not count), no commit
+#       status is red or pending, and the last tag has its GitHub Release.
+#       Anything else stops the run; a pending check only waits for the next
+#       trigger. When the release of the last tag failed once, the gate
+#       starts release.yml again.
 # tag:  GITHUB_TOKEN tag pushes start no workflows, so this run creates the
 #       tag through the API and then starts release.yml with
 #       workflow_dispatch on the tag ref (dispatch is allowed with
@@ -169,9 +170,13 @@ jobs:
             wait_for "the release of $LAST_TAG started again: $url"
           fi
 
-          # Every workflow run that the push to main started on this commit.
+          # Every workflow run that the push to main started on this commit,
+          # but not the MSIX VM E2E: it only collects evidence for the Store
+          # checklist (windows/docs/msix.md). A run can have "@ref" on its path.
           runs="$(gh api --paginate "repos/$GH_REPO/actions/runs?head_sha=$SHA&event=push&per_page=100" \
-            --jq '.workflow_runs[] | [.name, .status, (.conclusion // ""), .html_url] | @tsv')"
+            --jq '.workflow_runs[]
+              | select((.path | split("@")[0]) != ".github/workflows/windows-e2e-msix.yml")
+              | [.name, .status, (.conclusion // ""), .html_url] | @tsv')"
           [ -n "$runs" ] || wait_for "no push workflow run on $SHA yet"
           {
             echo "| Workflow | Status | Conclusion |"; echo "|---|---|---|"
