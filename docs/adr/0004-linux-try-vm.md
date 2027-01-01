@@ -70,6 +70,22 @@ now, keep the old system", "Switch now, replace the old system" and a USB
 installer. The Linux app does not offer "replace" before a move yet
 ([`migrators.md`](../migrators.md)).
 
+## What exists (2027-01-01)
+
+`linux/tunaos_media_writer/try_vm.py` makes the empty sparse disk, keeps the
+list of shared folders and builds the `virtiofsd` and QEMU command lines. A
+read-only folder gets `virtiofsd --readonly` (read in the 1.15.0 source; the
+bundled `virtiofsd` must have it).
+
+Nothing starts these commands and nothing has booted: unproven. QEMU and
+`virtiofsd` are not in the Flatpak, and there are no screens, no guest image and
+no removal of portal grants. The disk is empty, with no GPT.
+
+The folder rules compare the paths that the sandbox sees. A document portal
+folder (`/run/user/…/doc/…`) hides its host path, so they cannot tell that it
+is the home folder. The code that adds the folder chooser must check the host
+path.
+
 ## Not covered
 
 App mapping is [#1162](https://github.com/tuna-os/escape-hatch/issues/1162).

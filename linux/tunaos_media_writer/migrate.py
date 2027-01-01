@@ -37,6 +37,22 @@ from .rules import CATALOG_PATH, Rules
 
 CONFIRM_WORD = "migrate"
 
+# The "linux-keep" column of docs/data-contract.json (tests/test_migrate.py
+# fails when they differ). Its evidence covers one case only: see keep_proven.
+LINUX_KEEP = {
+    "files": "carried",
+    "account": "carried",
+    "password": "carried",
+    "wifi": "carried",
+    "wallpaper": "unproven",
+    "browser": "unproven",
+    "apps": "unproven",
+    "dotfiles": "carried",
+    "ssh": "unproven",
+}
+# PRETTY_NAME of Bluefin, "Bluefin (Version: …)". Not "Bluefin LTS".
+_BLUEFIN = re.compile(r"Bluefin( \(.*)?")
+
 
 class MigrateStep(enum.Enum):
     PROBING = "probing"
@@ -864,6 +880,27 @@ class MigrateFlow:
         return strings.MIGRATE_SUMMARY
 
     @property
+    def keep_proven(self) -> bool:
+        """This move is the one that the contract's evidence covers: Bluefin
+        to Dakota, starting from ostree, btrfs on LUKS."""
+        report = self.preflight
+        return (report is not None and self.selected is not None and self.selected.id == "dakota"
+                and report.host == "ostree" and _BLUEFIN.fullmatch(report.distro) is not None
+                and report.root_fs == "btrfs" and report.luks is True)
+
+    @property
+    def keep_statuses(self) -> dict[str, str]:
+        """The status of each class of data for this move."""
+        return dict(LINUX_KEEP) if self.keep_proven else dict.fromkeys(LINUX_KEEP, "unproven")
+
+    @property
+    def lost_programs(self) -> str:
+        """The programs of this computer that no move carries."""
+        if self.host_kind is HostKind.PACKAGE:
+            return strings.MIGRATE_KEEP_PACKAGES
+        return strings.MIGRATE_KEEP_LAYERED
+
+    @property
     def route(self) -> Route:
         if self.host_kind is HostKind.PACKAGE:
             return Route.PACKAGE
@@ -902,15 +939,21 @@ class MigrateFlow:
     def failure_text(self) -> tuple[str, str]:
         """(title, body) of the failed page in plain words: what happened,
         what to do next, and whether the old system still starts."""
-        title, body = self._failure_reason_text()
-        safety = strings.MIGRATE_OLD_SYSTEM_STARTS
-        if self.unfinished:
-            safety = strings.MIGRATE_OLD_SYSTEM_UNSURE
-            if self.error:  # else the page has no Technical details
-                safety = f"{safety} {strings.MIGRATE_PHOTO_DETAILS}"
+        title, body = self.failure_summary
+        safety = self.failure_safety
+        if self.unfinished and self.error:  # else the page has no Technical details
+            safety = f"{safety} {strings.MIGRATE_PHOTO_DETAILS}"
         return title, f"{body}\n\n{safety}"
 
-    def _failure_reason_text(self) -> tuple[str, str]:
+    @property
+    def failure_safety(self) -> str:
+        """Whether the old system still starts, as far as the app knows."""
+        return strings.MIGRATE_OLD_SYSTEM_UNSURE if self.unfinished else strings.MIGRATE_OLD_SYSTEM_STARTS
+
+    @property
+    def failure_summary(self) -> tuple[str, str]:
+        """(title, body): what happened and what to do next. The app's own
+        words and the picked system's name, nothing that a tool printed."""
         name = self.selected.title if self.selected else ""
         title = strings.MIGRATE_FAILED_TITLE.format(name=name)
         if self.failure is Failure.NO_SPACE:

@@ -2,6 +2,9 @@
 
 import copy
 import json
+import subprocess
+import sys
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -38,8 +41,15 @@ class Matrix(unittest.TestCase):
                            "digest": DIGEST, "evidence": "missing"}], jobs())
         self.assertFalse(m.matrix(CATALOG, [], NOW)["gating"])
 
-    def test_no_gating_record_gives_no_job(self):
-        self.assertEqual([], jobs(catalog=with_entry(gating=[])))
+    def test_the_job_does_not_depend_on_gating_records(self):
+        # gating[] holds real-hardware claims. It does not choose what a VM runs.
+        without = copy.deepcopy(CATALOG)
+        del without["entries"][0]["gating"]
+        for catalog in (with_entry(gating=[]), with_entry(gating=None), without):
+            self.assertEqual(jobs(), jobs(catalog=catalog))
+
+    def test_no_golden_path_entry_gives_no_job(self):
+        self.assertEqual([], jobs(catalog=with_entry(owner="other")))
 
     def test_current(self):
         self.assertEqual("current", self.evidence(result()))
@@ -74,11 +84,132 @@ class Matrix(unittest.TestCase):
         for checked_at in ("2027-01-07T23:59:59Z", None, "yesterday"):
             self.assertEqual("digest-unknown", evidence(checked_at), checked_at)
 
-    def test_missing_or_null_gating_gives_no_job(self):
-        self.assertEqual([], jobs(catalog=with_entry(gating=None)))
-        catalog = copy.deepcopy(CATALOG)
-        del catalog["entries"][0]["gating"]
-        self.assertEqual([], jobs(catalog=catalog))
+
+class Record(unittest.TestCase):
+    def round_trip(self, passed):
+        records = m.record(DIGEST, DIGEST, DIGEST, passed, NOW - timedelta(hours=1))
+        return jobs(*json.loads(json.dumps(records)))[0]["evidence"]
+
+    def test_round_trip(self):
+        self.assertEqual("current", self.round_trip(True))
+        self.assertEqual("failed", self.round_trip(False))
+
+    def test_the_record_names_the_cell(self):
+        self.assertEqual([result(age=timedelta())], m.record(DIGEST, DIGEST, DIGEST, True, NOW))
+
+    def test_refuses_an_empty_job_digest(self):
+        for digest in ("", None):
+            with self.assertRaises(ValueError):
+                m.record(digest, digest, digest, True, NOW)
+
+    def test_refuses_an_image_that_is_not_the_job_digest(self):
+        other = "sha256:" + "2" * 64
+        for before, after in ((other, DIGEST), (DIGEST, other), ("", DIGEST), (DIGEST, "")):
+            for passed in (True, False):
+                with self.assertRaises(ValueError):
+                    m.record(DIGEST, before, after, passed, NOW)
+
+    def test_command_line(self):
+        def run(e2e, step, *domains, after=DIGEST, flake=""):
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "jobs.json").write_text(json.dumps(api_jobs(step)))
+                (root / "run-e2e.current").write_text("run_id=r1\nstatus=exited\n")
+                (root / "r1").mkdir()
+                (root / "r1" / "results.jsonl").write_text("".join(json.dumps(r) + "\n" for r in ledger(*domains)))
+                return subprocess.run([sys.executable, m.__file__, "record", DIGEST, DIGEST, after, e2e, flake,
+                                       str(root / "jobs.json"), directory],
+                                      capture_output=True, text=True, check=False)
+
+        for done, passed in ((run("success", "success"), True), (run("failure", "failure", "product"), False)):
+            self.assertEqual(0, done.returncode, done.stderr)
+            self.assertIs(passed, json.loads(done.stdout)[0]["passed"])
+        for done in (run("failure", "failure", "product", flake="qga-channel-lost"), run("failure", "skipped")):
+            self.assertEqual((0, ""), (done.returncode, done.stdout), done.stderr)
+        done = run("success", "success", after="sha256:" + "2" * 64)
+        self.assertNotEqual(0, done.returncode)
+        self.assertEqual("", done.stdout)
+
+
+def api_jobs(conclusion):
+    """The jobs of a run, as the GitHub API lists them."""
+    steps = [] if conclusion is None else [{"name": m.HARNESS_STEP + " (full install)", "conclusion": conclusion}]
+    return {"jobs": [{"name": "plan", "steps": []}, {"name": "e2e / e2e", "steps": steps}]}
+
+
+def assertion(name, domain):
+    return {"kind": "assertion", "domain": domain, "assertionId": name, "status": "passed"}
+
+
+# Windows staged the handoff: the run reached the point where the image is used.
+HANDOFF = assertion("layer-windows-oem", "product")
+RESET = assertion("layer-fixture-reset", "infrastructure")
+
+
+def failure(domain, message="Phase 2 Linux system did not boot"):
+    return {"kind": "failure", "domain": domain, "message": message}
+
+
+def ledger(*failures, reached=(RESET, HANDOFF)):
+    rows = [failure(f) if f in ("product", "runner", "infrastructure") else f for f in failures]
+    return [{"kind": "started"}, *reached, *rows, {"kind": "terminal"}]
+
+
+class Verdict(unittest.TestCase):
+    def verdict(self, e2e, step, *failures, flake="", **run):
+        return m.verdict(e2e, api_jobs(step), flake, ledger(*failures, **run))
+
+    def test_pass(self):
+        self.assertIs(True, self.verdict("success", "success"))
+
+    def test_a_product_failure_counts_against_the_image(self):
+        for domains in (("product",), ("runner", "product"), ("infrastructure", "product")):
+            self.assertIs(False, self.verdict("failure", "failure", *domains), domains)
+
+    def test_an_untyped_failure_says_nothing(self):
+        # "runner" is the domain of an untyped fail. Its cause is not known.
+        for reached in ((), (RESET,), (RESET, HANDOFF)):
+            self.assertIsNone(self.verdict("failure", "failure", "runner", reached=reached), reached)
+
+    def test_a_registry_outage_says_nothing(self):
+        rows = (failure("runner", "Deployer error: [ 41.2] [wootc] [FAIL] deployer failed with status 1; "
+                                  "rebooting to Windows in 30s"),
+                failure("runner", "Deployment FAILED after 2m"))
+        self.assertIsNone(self.verdict("failure", "failure", *rows))
+
+    def test_a_flake_says_nothing(self):
+        for flake in ("qga-channel-lost", "serial-feed-lost"):
+            self.assertIsNone(self.verdict("failure", "failure", "product", flake=flake))
+
+    def test_a_run_that_stopped_outside_the_harness_says_nothing(self):
+        # A native build, KVM, apt or an upload failed.
+        for step in (None, "skipped", "cancelled", "success"):
+            self.assertIsNone(self.verdict("failure", step, "product"), step)
+        for e2e, step in (("cancelled", "failure"), ("skipped", "skipped"), ("success", "skipped")):
+            self.assertIsNone(self.verdict(e2e, step, "product"), (e2e, step))
+
+    def test_an_infrastructure_failure_of_the_harness_says_nothing(self):
+        self.assertIsNone(self.verdict("failure", "failure", "infrastructure"))
+        self.assertIsNone(self.verdict("failure", "failure", "runner", "infrastructure"))
+
+    def test_no_classified_failure_says_nothing(self):
+        self.assertIsNone(self.verdict("failure", "failure"))
+        self.assertIsNone(m.verdict("failure", api_jobs("failure"), "", []))
+
+
+class Wiring(unittest.TestCase):
+    """The names that the workflows and the script must share."""
+
+    def read(self, name):
+        return (Path(__file__).parents[1] / "workflows" / name).read_text(encoding="utf-8")
+
+    def test_the_harness_step_exists(self):
+        self.assertEqual(1, self.read("windows-e2e-hosted.yml").count("- name: " + m.HARNESS_STEP))
+
+    def test_the_record_job_reads_the_flake_verdict(self):
+        source = self.read("t2-golden-path.yml")
+        self.assertIn("FLAKE: ${{ needs.e2e.outputs.flake_verdict }}", source)
+        self.assertIn('"$FLAKE"', source)
 
 
 if __name__ == "__main__":

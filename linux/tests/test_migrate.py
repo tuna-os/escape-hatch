@@ -1676,3 +1676,78 @@ def test_a_successful_go_back_is_recorded_until_the_restart(host, run_until, mon
     run_until(lambda: flow.step is not MigrateStep.PROBING)
     ctl.go_back()
     run_until(lambda: state.read_text() == "boot-1")
+
+
+# -- what the review says is kept (docs/data-contract.json) ---------------
+CONTRACT = json.loads((Path(__file__).parents[2] / "docs" / "data-contract.json").read_text(encoding="utf-8"))
+# The one case that the "linux-keep" evidence covers.
+PROVEN = {"host": "ostree", "distro": "Bluefin (Version: 42.20261201)", "root_fs": "btrfs", "luks": True,
+          "decision": "ready"}
+
+
+def kept_review(report=PROVEN, target=1):
+    flow = MigrateFlow()
+    flow.probed(BLUEFIN if target else DAKOTA, OFFERS)
+    flow.select(OFFERS[target])
+    flow.preflight_started()
+    flow.scanned(ScanResult(True))
+    flow.planned(PlanResult("", True))
+    flow.preflighted(None if report is None else parse_host_report(json.dumps(report)))
+    return flow
+
+
+def all_unproven(flow):
+    assert flow.keep_statuses == {item["id"]: "unproven" for item in CONTRACT["classes"]}
+    assert not flow.keep_proven and flow.can_continue
+
+
+def test_the_kept_statuses_are_those_of_the_contract():
+    cells = CONTRACT["cells"]["linux-keep"]
+    expected = {item["id"]: cells[item["id"]]["status"] for item in CONTRACT["classes"]}
+    assert migrate.LINUX_KEEP == expected
+    assert set(strings.MIGRATE_KEEP_CLASSES) == set(expected)
+
+
+def test_bluefin_to_dakota_on_btrfs_on_luks_shows_the_contract():
+    flow = kept_review()
+    assert flow.keep_proven and flow.keep_statuses == migrate.LINUX_KEEP
+
+
+@pytest.mark.parametrize("change", [
+    {"host": "composefs"}, {"host": "unknown"}, {"distro": "Bluefin LTS (Version: 10)"}, {"distro": "Aurora"},
+    {"distro": "unknown"}, {"root_fs": "ext4"}, {"root_fs": "unknown"}, {"luks": False}, {"luks": None},
+])
+def test_another_computer_shows_nothing_as_kept(change):
+    all_unproven(kept_review({**PROVEN, **change}))
+
+
+def test_another_bootc_route_shows_nothing_as_kept():
+    all_unproven(kept_review({**PROVEN, "host": "composefs", "distro": "Dakota"}, target=0))
+    flow = MigrateFlow()
+    other = Offer("aurora", "Aurora", "", "ghcr.io/ublue-os/aurora:stable")
+    flow.probed(BLUEFIN, [other])
+    flow.select(other)
+    flow.preflighted(parse_host_report(json.dumps(PROVEN)))
+    flow.scanned(ScanResult(True))
+    flow.planned(PlanResult("", True))
+    all_unproven(flow)
+
+
+def test_a_package_host_shows_nothing_as_kept():
+    flow = MigrateFlow()
+    flow.probed(None, OFFERS, package_host=True)
+    flow.select(OFFERS[1])
+    flow.scanned(ScanResult(True))
+    flow.planned(PlanResult("", True))
+    all_unproven(flow)
+
+
+def test_the_not_kept_programs_are_those_of_the_kind_of_host():
+    assert kept_review().lost_programs == strings.MIGRATE_KEEP_LAYERED
+    flow = MigrateFlow()
+    flow.probed(None, OFFERS, package_host=True)
+    assert flow.lost_programs == strings.MIGRATE_KEEP_PACKAGES
+
+
+def test_an_unreadable_computer_check_shows_nothing_as_kept():
+    all_unproven(kept_review(None))

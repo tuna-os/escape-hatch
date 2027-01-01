@@ -224,7 +224,12 @@ def cmd_listings(_args):
     emit("listings", listings=FAKE_CATALOG)
 
 
-def bootables(listing, signer=""):
+def adds_installer(platform):
+    """The helper adds the TunaOS installer for Intel and AMD, not for ARM."""
+    return platform != "linux/arm64"
+
+
+def bootables(listing, signer="", platform=None):
     """The `bootables` and `signature` events of `--bootables`, or the
     refusal of an unknown listing."""
     if listing not in FAKE_LISTINGS:
@@ -233,11 +238,11 @@ def bootables(listing, signer=""):
     image = listing_image(listing)
     digest = "sha256:" + hashlib.sha256(listing.encode()).hexdigest()
     emit("bootables", listing=listing, name=FAKE_LISTINGS[listing], variant="", displayName=FAKE_LISTINGS[listing],
-         image=image, digest=digest)
+         image=image, digest=digest, installer=adds_installer(platform))
     maybe_fail("check-image", True)
     signer = signer or listing
     emit("signature", image=image, signedBy=signer, signedByUrl=f"https://github.com/{signer}", branch="main",
-         method="keyless", signedDigest=digest, platformDigest=digest)
+         method="keyless", signedDigest=digest, platformDigest=digest, installer=adds_installer(platform))
 
 
 # Custom images and the repository that signed each one (None: unsigned).
@@ -245,7 +250,7 @@ FAKE_IMAGES = {"ghcr.io/fake/own-os": "fake/own-os", "quay.io/fake/own-os": "fak
                "ghcr.io/fake/images/own-os": "fake/own-os", "ghcr.io/fake/unsigned-os": None}
 
 
-def custom_image(image, spec, signer=""):
+def custom_image(image, spec, signer="", platform=None):
     """The `signature` event of `--image --signed-by`, or the refusal of an
     image that the named repository did not sign."""
     name, _, tag = image.partition(":")
@@ -263,7 +268,8 @@ def custom_image(image, spec, signer=""):
         return
     digest = os.environ.get("FAKE_HELPER_DIGEST") or "sha256:" + hashlib.sha256(name.encode()).hexdigest()
     fields["signedBy"] = signer or named
-    emit("signature", image=f"{name}:{tag or 'latest'}", signedDigest=digest, platformDigest=digest, **fields)
+    emit("signature", image=f"{name}:{tag or 'latest'}", signedDigest=digest, platformDigest=digest,
+         installer=adds_installer(platform), **fields)
 
 
 FAKE_SYSTEMS = [
@@ -309,9 +315,9 @@ def cmd_check_image(args):
     log(f"checking {args.bootables or args.image}")
     delay()
     if args.image:
-        custom_image(args.image, args.signed_by)
+        custom_image(args.image, args.signed_by, platform=args.platform)
     else:
-        bootables(args.bootables)
+        bootables(args.bootables, platform=args.platform)
 
 
 def cmd_build(args):
@@ -320,9 +326,9 @@ def cmd_build(args):
     if bool(args.image) != bool(args.signed_by):
         fail("usage", "--image and --signed-by go together", 2)
     if args.image:
-        custom_image(args.image, args.signed_by, os.environ.get("FAKE_HELPER_BUILD_SIGNER", ""))
+        custom_image(args.image, args.signed_by, os.environ.get("FAKE_HELPER_BUILD_SIGNER", ""), args.platform)
     if args.bootables:
-        bootables(args.bootables, os.environ.get("FAKE_HELPER_BUILD_SIGNER", ""))
+        bootables(args.bootables, os.environ.get("FAKE_HELPER_BUILD_SIGNER", ""), args.platform)
         if listing_image(args.bootables) in tunaos_images():
             fail("usage", f"{listing_image(args.bootables)} is a TunaOS image. Choose it from the list of images instead.", 2)
     size = int(os.environ.get("FAKE_HELPER_ISO_BYTES", str(2 * 1024 * 1024)))
