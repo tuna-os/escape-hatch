@@ -563,11 +563,14 @@ func writeRepairBundle(root string, obs BootObservation, report BootRepairReport
 	}
 	files["index.txt"] = strings.Join(index, "\n") + "\n"
 
-	// The vault and the recovery key are read to learn what they hold. They
-	// are never copied.
+	// The vault, the app selection and the recovery key are read to learn
+	// what they hold. They are never copied.
 	sources := maps.Clone(files)
 	if data, err := readRegularFile(filepath.Join(root, "install", "vault.json")); err == nil {
 		sources["vault.json"] = plainText(data)
+	}
+	if data, err := readRegularFile(filepath.Join(root, "install", "apps.json")); err == nil {
+		sources["apps.json"] = plainText(data)
 	}
 	var recoveryKey string
 	if data, err := readRegularFile(filepath.Join(root, "install", "bitlocker-key.txt")); err == nil {
