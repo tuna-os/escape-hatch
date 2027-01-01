@@ -191,6 +191,17 @@ final class MoveWelcomeTests: XCTestCase {
         }
     }
 
+    func testAnUnreadMacIsNotCalledUnsupported() {
+        let gate = HardwareGate.Status.unsupported(model: "", reason: "not listed")
+        func subtitle(_ profile: MacProfile) -> String? {
+            let app = AppModeModel(screen: .installCheck, macProfile: profile)
+            return InstallCheckView.subtitle(gateReason: "not listed",
+                                             check: app.compatibility(hardware: gate))
+        }
+        XCTAssertNil(subtitle(Self.probeFailed))
+        XCTAssertNotNil(subtitle(Self.generations[3].profile))
+    }
+
     func testTheInstallWaitsForTheCheck() async {
         let m1 = Self.generations[2].profile
         let app = AppModeModel(screen: .installCheck, collectProfile: { m1 })
