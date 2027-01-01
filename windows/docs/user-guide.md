@@ -503,6 +503,13 @@ If the sealed copy fails, for example after a TPM clear, Linux writes a message 
 Your Windows folders stay on the Windows drive.
 To show them again, save your recovery key as `/etc/wootc/bitlocker-key`, readable only by root, and restart.
 
+The saved key can also stop opening the Windows drive, for example if the key changes after the installation.
+Linux then starts without the linked Windows folders, and the system log says that the unlock failed.
+A failed unlock does not prove that the key is wrong.
+Your files stay on the Windows drive, and Windows still starts.
+To reach them from Linux, get the current 48-digit recovery key in Windows.
+Save it as `/etc/wootc/bitlocker-key`, readable only by root, and restart.
+
 Linux disk encryption is a separate choice:
 
 - **TPM auto-unlock:** a planned LUKS/TPM path; current install admission refuses

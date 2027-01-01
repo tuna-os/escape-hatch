@@ -20,6 +20,7 @@ run_password_stanza() {
 set -euo pipefail
 key_file="$KEY"
 bl_vol=/dev/sda3
+WOOTC_ETC=/etc/wootc
 log() { printf "%s\n" "$*"; }
 warn() { printf "%s\n" "$*" >&2; }
 mkdir() { command mkdir -p "$WORK/mnt"; }

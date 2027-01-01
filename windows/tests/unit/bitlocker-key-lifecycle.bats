@@ -512,6 +512,58 @@ STUB
     [[ "$output" == *"retried on the next boot"* ]]
 }
 
+# ── a key that no longer opens the drive (#1129) ────────────────────────────
+# The real find_bitlocker_profiles under the script's own shell options. Only
+# the device scan and the mount point are moved into the test directory, and
+# every tool that would touch a disk is a stub.
+
+@test "a failed unlock keeps the boot and the saved key, mounts nothing and says where a new key goes" {
+    mkdir -p "$T/etc/wootc" "$T/host" "$T/dev"
+    : > "$T/dev/sda3"
+    printf '%s\n' "$canonical" > "$T/etc/wootc/bitlocker-key.cred"
+
+    printf '#!/bin/sh\necho BitLocker\n' > "$STUBDIR/blkid"
+    printf '#!/bin/sh\necho "$*" >> "%s"\n' "$T/mounts" > "$STUBDIR/mount"
+    # The stub repeats its input on stderr, as a careless tool could.
+    cat > "$STUBDIR/cryptsetup" <<STUB
+#!/bin/sh
+[ "\$1" = --help ] && { echo bitlkOpen; exit 0; }
+cat >&2
+: > "$T/unlock-tried"
+exit 2
+STUB
+    # The sealed key, as on an installed system: "decrypt" prints the file.
+    printf '#!/bin/sh\n[ "$1" = decrypt ] && cat "$3"\n' > "$STUBDIR/systemd-creds"
+    chmod +x "$STUBDIR/blkid" "$STUBDIR/mount" "$STUBDIR/cryptsetup" "$STUBDIR/systemd-creds"
+
+    {
+        echo 'set -Eeuo pipefail; BITLOCKER_PROFILES=""'
+        printf 'T=%q; WOOTC_ETC=%q; HOST=%q\n' "$T" "$T/etc/wootc" "$T/host"
+        grep -E '^(log|warn)\(\)' "$MOUNT"
+        for f in bitlocker_key_file seal_bitlocker_key bitlocker_key_material \
+                 bitlocker_recovery_password find_bitlocker_profiles; do
+            sed -n "/^$f() {/,/^}/p" "$MOUNT"
+        done
+        echo 'find_bitlocker_profiles'
+        echo 'echo "BOOT CONTINUES profiles=[$BITLOCKER_PROFILES]"'
+    } | sed -e 's#for dev in /dev/.*; do#for dev in "$T"/dev/sda3; do#' \
+            -e 's#\[\[ -b "$dev" \]\]#[[ -e "$dev" ]]#' \
+            -e 's#/run/wootc/bitlk-tmp#'"$T"'/bitlk-tmp#' > "$T/unlock.sh"
+
+    PATH="$STUBDIR:$PATH" run bash "$T/unlock.sh"
+    [ "$status" -eq 0 ]
+    [ -e "$T/unlock-tried" ]
+    [[ "$output" == *"BOOT CONTINUES profiles=[]"* ]]
+    [ "$(cat "$T/etc/wootc/bitlocker-key.cred")" = "$canonical" ]
+    [ ! -e "$T/mounts" ]
+    [ ! -e "$T/bitlk-tmp" ]
+    local group
+    for group in ${canonical//-/ }; do
+        [[ "$output" != *"$group"* ]]
+    done
+    grep 'WARNING:' <<< "$output" | grep -qF "$T/etc/wootc/bitlocker-key "
+}
+
 # ── convert: source of a bridged folder whose Windows name differs (#73) ─────
 
 @test "convert finds the Windows source of a bind mount from findmnt's device[path] form" {
