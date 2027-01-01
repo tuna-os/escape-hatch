@@ -225,9 +225,20 @@ host's polkit agent asks for the administrator password.
      has no driver in the new system. Continue stays off until the user turns
      on "Move Anyway" (`--accept-hardware-gaps`).
 
+   On a bootc host, the app also runs `bootc-rebase preflight --json`, without
+   root, and the page waits for it. "This Computer" shows the distribution, the
+   bootc type, the root filesystem, LUKS, LVM, the EFI system partition and
+   every warning. A value that could not be read shows as "Unknown". A
+   `refused` decision shows the reasons and keeps Continue off; `warning` does
+   not block. If the command fails or prints no report, the page says so, the
+   error is under "Technical Details", and only the checks above decide; the
+   engine still runs its own checks at move time. This part of the screen is
+   **unproven** in a VM and on real hardware. A package host keeps its
+   readiness report instead.
+
    The scan reasons and the plan text are under "Technical Details".
-   Continue is disabled unless `compatible` is true and the plan's `Route:`
-   is implemented. On a package host, the dry run `rebase --target-image
+   Continue is disabled unless `compatible` is true, the plan's `Route:`
+   is implemented and the computer check did not refuse. On a package host, the dry run `rebase --target-image
    IMAGE --target-backend ostree --dry-run --accept-cross-base` takes the
    place of the scan. Its `Package host decision:` line gives the verdict,
    its REFUSED or WARNING lines give the reasons, and its `[BLOCKING]` lines
@@ -359,7 +370,7 @@ not that it is safe or that it starts.
 
 The helper says in its check whether it adds an installer to such an image or
 to a Bootables listing (`installer`, [`helper/PROTOCOL.md`](../helper/PROTOCOL.md)).
-It adds none now. Then, for these two, the app says from the USB-stick step to the last page that the stick
+It adds one for Intel and AMD PCs, and none for ARM. When it adds none, the app says from the USB-stick step to the last page that the stick
 or file starts the system to try it and may have no installer
 (`Source.may_lack_installer`, `strings.TRY_TEXT`).
 

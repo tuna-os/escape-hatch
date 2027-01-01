@@ -42,6 +42,29 @@ type Request struct {
 	// when the target carries a pinned installer image (FromTarget); a
 	// request file sets it when it carries a cell field.
 	Cell string `json:"cell,omitempty"`
+	// Payload is the system the stick's installer puts on the computer, when
+	// it is not Image (tuna-os/escape-hatch#1000). The engine embeds it in
+	// place of Image and points Image's installer at it.
+	Payload *Payload `json:"payload,omitempty"`
+	// InstallerKit adds TunaOS's installer to the live desktop of a custom
+	// Image, so the stick starts that system and installs it.
+	InstallerKit *InstallerKit `json:"installerKit,omitempty"`
+}
+
+// InstallerKit names the live overlay the installer comes from.
+type InstallerKit struct {
+	Name          string `json:"name,omitempty"`
+	Source        string `json:"source"`
+	OverlayDigest string `json:"overlayDigest"`
+	BaseDigest    string `json:"baseDigest"`
+}
+
+// Payload is a signature-checked image for the installer of another image.
+type Payload struct {
+	Image                  string `json:"image"`
+	Name                   string `json:"name,omitempty"`
+	PlatformManifestDigest string `json:"platformManifestDigest"`
+	IndexDigest            string `json:"indexDigest,omitempty"`
 }
 
 type Target struct {

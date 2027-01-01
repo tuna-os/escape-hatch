@@ -40,6 +40,7 @@ from tunaos_media_writer.migrate import (
     resolve_linked_image,
     run_stage,
     scan_progress,
+    parse_host_report,
 )
 from tunaos_media_writer.migrate_controller import MigrateController
 from tunaos_media_writer.policy import Policy
@@ -959,7 +960,7 @@ def host(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{tmp_path / 'host' / 'bin'}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("FAKE_HOST_LOG", str(tmp_path / "host.log"))
     for name in ("BOOTC", "BOOTED", "PKEXEC", "SCAN", "REBASE", "REBOOT", "DELAY", "ROOT", "WAY_BACK", "UNDO", "COMMIT",
-                 "CHANGES", "SOURCE", "READY", "STATUS"):
+                 "CHANGES", "SOURCE", "READY", "STATUS", "PREFLIGHT"):
         monkeypatch.delenv(f"FAKE_HOST_{name}", raising=False)
     pci = tmp_path / "pci"
     pci.mkdir()
@@ -1189,6 +1190,7 @@ def test_going_back_while_checking_drops_the_results(host, run_until, monkeypatc
     monkeypatch.setenv("FAKE_HOST_DELAY", "0.3")
     ctl.select(flow.visible_offers[0])
     procs = list(ctl._checks)
+    assert any(proc.argv[-2:] == ["preflight", "--json"] for proc in procs)
     ctl.back()
     assert flow.step is MigrateStep.CHOOSE
     run_until(lambda: all(p.exit_code is not None for p in procs), timeout=10)
@@ -1196,6 +1198,86 @@ def test_going_back_while_checking_drops_the_results(host, run_until, monkeypatc
     GLib.timeout_add(200, lambda: settled.append(True))
     run_until(lambda: settled)
     assert flow.step is MigrateStep.CHOOSE and flow.scan is None and flow.plan is None
+    assert flow.preflight is None and not flow.preflight_error
+
+
+# -- the computer check (`preflight --json`) -----------------------------
+REPORT = {"host": "composefs", "distro": "Dakota", "root_fs": "ext4", "luks": True, "lvm": None,
+          "esp": "/efi", "decision": "warning", "refusals": [], "warnings": ["a", "b"]}
+
+
+def test_parse_host_report():
+    report = parse_host_report(json.dumps(REPORT))
+    assert (report.host, report.distro, report.root_fs, report.esp) == ("composefs", "Dakota", "ext4", "/efi")
+    assert (report.luks, report.lvm, report.decision) == (True, None, "warning")
+    assert (report.refusals, report.warnings) == ((), ("a", "b"))
+
+
+def test_a_value_the_report_does_not_have_is_unknown_not_no():
+    report = parse_host_report(json.dumps({"decision": "ready", "luks": "no", "distro": ""}))
+    assert (report.luks, report.lvm) == (None, None)
+    assert {report.host, report.distro, report.root_fs, report.esp} == {"unknown"}
+
+
+@pytest.mark.parametrize("output", ["", "not a report", "[]", "{}", '{"decision": "maybe"}', '{"decision": []}'])
+def test_an_unreadable_host_report(output):
+    assert parse_host_report(output) is None
+
+
+def preflight_call(host):
+    return ["flatpak-spawn", "--host", host.rebase_binary(), "preflight", "--json"]
+
+
+@pytest.mark.parametrize("mode", ["ready", "warning"])
+def test_the_computer_check_does_not_block(host, run_until, monkeypatch, mode):
+    monkeypatch.setenv("FAKE_HOST_PREFLIGHT", mode)
+    flow, _ctl = reviewed(host, run_until)
+    assert preflight_call(host) in host.calls()  # unprivileged: no pkexec
+    assert flow.preflight.decision == mode and not flow.preflight_error
+    assert bool(flow.preflight.warnings) is (mode == "warning")
+    assert flow.can_continue
+
+
+def test_a_refused_computer_cannot_continue(host, run_until, monkeypatch):
+    monkeypatch.setenv("FAKE_HOST_PREFLIGHT", "refused")
+    flow, _ctl = reviewed(host, run_until)
+    assert flow.scan.compatible is True and flow.plan.ok
+    assert flow.preflight.refusals and not flow.can_continue
+    with pytest.raises(InvalidTransition):
+        flow.proceed()
+
+
+@pytest.mark.parametrize("mode", ["failed", "garbage"])
+def test_a_computer_check_that_cannot_be_read_does_not_block(host, run_until, monkeypatch, mode):
+    monkeypatch.setenv("FAKE_HOST_PREFLIGHT", mode)
+    flow, _ctl = reviewed(host, run_until)
+    assert flow.preflight is None and flow.preflight_error
+    assert flow.can_continue
+
+
+def test_a_package_host_keeps_its_readiness_report(host, run_until, monkeypatch):
+    monkeypatch.setenv("FAKE_HOST_BOOTC", "missing")
+    monkeypatch.setenv("FAKE_HOST_SOURCE", "package")
+    flow, ctl = probed(host, run_until)
+    ctl.select(flow.visible_offers[0])
+    run_until(lambda: flow.step is not MigrateStep.CHECKING)
+    assert flow.can_continue and flow.preflight is None and not flow.preflight_error
+    assert not any("preflight" in call for call in host.calls())
+
+
+def test_the_review_waits_for_the_computer_check():
+    flow = MigrateFlow()
+    flow.probed(BLUEFIN, OFFERS)
+    flow.select(OFFERS[0])
+    flow.preflight_started()
+    flow.scanned(ScanResult(True))
+    flow.planned(PlanResult("", True))
+    assert flow.step is MigrateStep.CHECKING and not flow.can_continue
+    flow.preflighted(parse_host_report(json.dumps(REPORT)))
+    assert flow.step is MigrateStep.REVIEW and flow.can_continue
+    flow.back()
+    flow.select(OFFERS[0])
+    assert flow.preflight is None
 
 
 def start_migration(host, run_until):
