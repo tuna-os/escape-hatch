@@ -313,7 +313,8 @@ the same. The `source` key in the manifest tells the truth.
 
 **Decide (D10): the box on a FileVault Mac.** The box has no encryption. A
 person with FileVault expects encryption. Recommendation: say so in plain
-words before the export, and offer LUKS for the Linux root. After the import,
+words before the export, and offer LUKS for the Linux root. LUKS is planned and
+not built: today the installer can't encrypt the new system. After the import,
 Linux deletes the box and discards its blocks (`blkdiscard`). Option C would
 remove this gap.
 
