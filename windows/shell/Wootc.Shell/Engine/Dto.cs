@@ -381,7 +381,8 @@ public class SupportPolicy
 
     /// <summary>
     /// SwitchKeepOffered offers "switch and keep" in the app (#948). Only E2E
-    /// drive mode sets it until a run through the app passes.
+    /// drive mode sets it. Run 53074825523 passed it, but other texts still
+    /// say that Windows stays the default, so the offer stays closed.
     /// </summary>
     [JsonPropertyName("switchKeepOffered")]
     public bool SwitchKeepOffered { get; set; }
@@ -895,7 +896,9 @@ public class InstallConfig
     /// good boot, the installed Linux puts its firmware entry first in
     /// BootOrder. Windows stays in the list. Default false: Windows stays the
     /// default. The app offers it only in E2E drive mode (SwitchKeepOffered),
-    /// and no run through the app has proven it.
+    /// and run 53074825523 proved it through the app in E2E drive mode. It
+    /// stays closed for people because other texts still say that Windows
+    /// stays the default.
     /// </summary>
     [JsonPropertyName("switchKeep")]
     public bool SwitchKeep { get; set; }
