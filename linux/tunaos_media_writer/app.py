@@ -9,7 +9,7 @@ from collections.abc import Callable
 
 from gi.repository import Gio, GLib
 
-from . import APP_ID, VERSION, launch, strings
+from . import APP_ID, VERSION, funnel, launch, strings
 from .controller import Controller
 from .flow import Flow
 from .helper import HelperMissing, find_helper
@@ -31,8 +31,9 @@ def work_dir() -> str:
 
 
 class Application(Adw.Application):
-    def __init__(self, load_policy: Callable[[], Policy] = load) -> None:
-        """load_policy: tests pass their own, to never read the host's /etc."""
+    def __init__(self, load_policy: Callable[[], Policy] = load, counts: funnel.Funnel | None = None) -> None:
+        """load_policy: tests pass their own, to never read the host's /etc.
+        counts: tests pass their own, with a local endpoint."""
         # Unique (the GApplication default): launching again while the app
         # runs, e.g. a second link from the browser, forwards that command
         # line to the running instance's do_command_line.
@@ -62,6 +63,7 @@ class Application(Adw.Application):
                 f"{launch.SCHEME}://{launch.MIGRATE_ACTION}?image=ID]",
         )
         self._load_policy = load_policy
+        self.counts = counts
         self.router: Router | None = None
         self.fake_helper: str | None = None
         self.base_url: str | None = None
@@ -126,9 +128,19 @@ class Application(Adw.Application):
         self.migrate_flow = MigrateFlow(rules=rules, state_path=os.path.join(
             GLib.get_user_state_dir(), "tunaos-media-writer", "move-unfinished"))
         self.migrate_controller = MigrateController(self.migrate_flow, Host(), helper_argv=argv)
-        self.window = MainWindow(self, flow, self.controller, self.modes, self.migrate_flow, self.migrate_controller)
+        if self.counts is None:
+            # Test mode never counts.
+            self.counts = funnel.Funnel(
+                os.path.join(GLib.get_user_config_dir(), "tunaos-media-writer", "funnel"),
+                "" if self.fake_helper else funnel.ENDPOINT)
+        funnel.watch(self.counts, flow, self.migrate_flow)
+        self.window = MainWindow(self, flow, self.controller, self.modes, self.migrate_flow, self.migrate_controller,
+                                 self.counts)
         self.router = Router(rules, flow, self.controller, self.modes, self.migrate_flow, self.migrate_controller)
         self.window.present()
+        self.counts.send("app_open")
+        if self.counts.should_ask:
+            self.window.ask_to_count()
         threading.Thread(target=self._read_policy, args=(rules,), daemon=True).start()
 
     def _read_policy(self, rules: Rules) -> None:
