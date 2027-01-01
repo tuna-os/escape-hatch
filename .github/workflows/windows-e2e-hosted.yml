@@ -1095,19 +1095,23 @@ jobs:
         if: always() && inputs.own_kernel && steps.safe_logs.outcome == 'success'
         run: |
           run_id=$(sed -n 's/^run_id=//p' /tmp/evidence/run-e2e.current 2>/dev/null | head -1 || true)
-          record="/tmp/evidence/$run_id/own-kernel-boot.txt"
-          [ -s "$record" ] || exit 0
-          rc=0
-          problems=$(python3 tests/e2e/own-kernel-check.py boot "$record" 2>&1) || rc=$?
-          [ "$rc" -eq 3 ] || exit 0
-          text=$(grep -E '^(cmdline|release)=' "$record" || true)$'\n'$problems
-          { echo '### Own-kernel boot check failed'; echo; printf '%s\n' "$text" | sed 's/^/    /'; } >> "$GITHUB_STEP_SUMMARY"
-          # Cut before escaping, so that no escape is split.
-          text=${text:0:3000}
-          text=${text//'%'/%25}
-          text=${text//$'\r'/%0D}
-          text=${text//$'\n'/%0A}
-          printf '::error title=Own-kernel boot check failed::%s\n' "$text"
+          # With replace_windows, the native system's boot has a record too.
+          for boot in "own-kernel-boot.txt:Own-kernel" "own-kernel-native-boot.txt:Native own-kernel"; do
+            record="/tmp/evidence/$run_id/${boot%%:*}"
+            title="${boot#*:} boot check failed"
+            [ -s "$record" ] || continue
+            rc=0
+            problems=$(python3 tests/e2e/own-kernel-check.py boot "$record" 2>&1) || rc=$?
+            [ "$rc" -eq 3 ] || continue
+            text=$(grep -E '^(cmdline|release)=' "$record" || true)$'\n'$problems
+            { echo "### $title"; echo; printf '%s\n' "$text" | sed 's/^/    /'; } >> "$GITHUB_STEP_SUMMARY"
+            # Cut before escaping, so that no escape is split.
+            text=${text:0:3000}
+            text=${text//'%'/%25}
+            text=${text//$'\r'/%0D}
+            text=${text//$'\n'/%0A}
+            printf '::error title=%s::%s\n' "$title" "$text"
+          done
 
       - uses: actions/upload-artifact@v7.0.2
         if: always() && steps.safe_logs.outcome == 'success'

@@ -7,6 +7,9 @@ usage: own-kernel-check.py split <observation> <directory> <label>
        own-kernel-check.py cleared <facts> <sync journal> <observation>
        own-kernel-check.py default <grub.cfg>...
        own-kernel-check.py boot <facts>
+       own-kernel-check.py spare <grub.cfg>...
+       own-kernel-check.py select <in> <out>
+       own-kernel-check.py drop <in> <out>
 
 "split": writes each wootc menu of an ESP observation (lines "CFG <path>
 <base64>") to <directory>, and prints "<path on the ESP><TAB><file>". A menu
@@ -25,6 +28,11 @@ grubenv of the observation (line "ENV <base64>") has no try on record.
 the image's own kernel, its module tree and a module that loaded. For another
 kernel, the first problem says by that argument whether GRUB read the edited
 menu.
+"spare", "select", "drop": the native system after "Replace Windows". "spare":
+each menu has the one own-kernel entry, and the default is the native entry,
+not it. "select": makes it the default for the next boot, and adds the probe
+lines. "drop": the menu without the entry and the
+probe lines, the native entry the default.
 Exit 0 passes; exit 3 prints each violated claim; exit 4 ("boot") means that
 only the module claim could not be tested; exit 2 is a usage error.
 """
@@ -45,6 +53,8 @@ PROBE = (b'echo "wootc-e2e-grub: config=${config_file}"\n'
          b'echo "wootc-e2e-grub: default=${default}"\n')
 # Column 0 only: the hooks of the menu have indented ones of their own.
 DEFAULT = re.compile(rb'^set default=(.*)$', re.M)
+# The entry with the empty line before it, as wootc-cfs-boot appends it.
+OWN_BLOCK = re.compile(rb"\nmenuentry '[^'\n]* \(own kernel, experimental\)'[^\n]*\{\n.*?^\}\n", re.M | re.S)
 
 
 def split(observation, directory, label):
@@ -87,6 +97,25 @@ def entry_problems(name, data):
     if not OWN_DEFAULT.search(data):
         problems.append(f'{name}: the own-kernel entry is not the default')
     return problems
+
+
+def spare_problems(name, data):
+    problems = own_entry_problems(name, data)
+    if DEFAULT.findall(data) != [b'wootc-native'] or OWN_DEFAULT.search(data):
+        problems.append(f'{name}: the native entry is not the only default')
+    return problems
+
+
+def select(source, target):
+    data = Path(source).read_bytes().replace(PROBE, b'')
+    Path(target).write_bytes(DEFAULT.sub(b'set default=' + ENTRY_ID, data) + PROBE)
+    return []
+
+
+def drop(source, target):
+    data = OWN_BLOCK.sub(b'', Path(source).read_bytes().replace(PROBE, b''))
+    Path(target).write_bytes(DEFAULT.sub(b'set default=wootc-native', data))
+    return []
 
 
 def probe(source, target):
@@ -149,11 +178,11 @@ def main(argv):
     untested = False
     if operation == 'split' and len(args) == 3:
         problems = split(*args)
-    elif operation in ('entry', 'default') and args:
-        check = entry_problems if operation == 'entry' else default_problems
+    elif operation in ('entry', 'default', 'spare') and args:
+        check = {'entry': entry_problems, 'default': default_problems, 'spare': spare_problems}[operation]
         problems = [p for name in args for p in check(name, Path(name).read_bytes())]
-    elif operation == 'probe' and len(args) == 2:
-        problems = probe(*args)
+    elif operation in ('probe', 'select', 'drop') and len(args) == 2:
+        problems = {'probe': probe, 'select': select, 'drop': drop}[operation](*args)
     elif operation == 'cleared' and len(args) == 3:
         problems = cleared(*args)
     elif operation == 'boot' and len(args) == 1:

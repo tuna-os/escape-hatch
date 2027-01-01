@@ -654,9 +654,9 @@ refuses it for real users. The design is in
   Boot off, the next native sync then adds an entry that can be selected and is
   not the default. It has no fallback and gets no pending `/var` move. It has
   unit tests only, and no VM run has booted it. A VM run is necessary before it
-  can be on by default. The own-kernel E2E knob does not work with
-  `--replace-windows`. A weekly VM test
-  run exists (`windows-e2e-own-kernel.yml`), and it can also be dispatched. Its
+  can be on by default. The own-kernel E2E knob now works with
+  `--replace-windows`, and then it also tests this entry (not run). A weekly VM
+  test run exists (`windows-e2e-own-kernel.yml`), and it can also be dispatched. Its
   runs up to 51674103839 tested a
   selected entry that was not the default. Its run 51558714042 proved the
   firmware seeding with the real VM image, and Secure Boot was off in Windows.
