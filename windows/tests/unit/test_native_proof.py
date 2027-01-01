@@ -550,10 +550,17 @@ public static class NativeProofDesktop {
     public static int Front = 2;
     public static string Class = "";
     public static string Title = "";
+    public static string[] Children = new string[0];
+    // Child i has the handle 100 + i and the fields of Children[i].
+    static string Field(IntPtr w, int i, string own) { return (int)w >= 100 ? Children[(int)w - 100].Split(':')[i] : own; }
+    public static IntPtr FindWindowEx(IntPtr parent, IntPtr after, IntPtr c, IntPtr t) {
+        int next = after == IntPtr.Zero ? 0 : (int)after - 99;
+        return next < Children.Length ? (IntPtr)(100 + next) : IntPtr.Zero;
+    }
     public static IntPtr GetForegroundWindow() { return (IntPtr)Front; }
-    public static uint GetWindowThreadProcessId(IntPtr w, out uint p) { p = (uint)((int)w * 11); return 1; }
-    public static int GetClassName(IntPtr w, StringBuilder t, int size) { t.Append(Class); return t.Length; }
-    public static int GetWindowText(IntPtr w, StringBuilder t, int size) { t.Append(Title); return t.Length; }
+    public static uint GetWindowThreadProcessId(IntPtr w, out uint p) { p = (int)w >= 100 ? UInt32.Parse(Field(w, 0, "")) : (uint)((int)w * 11); return 1; }
+    public static int GetClassName(IntPtr w, StringBuilder t, int size) { t.Append(Field(w, 1, Class)); return t.Length; }
+    public static int GetWindowText(IntPtr w, StringBuilder t, int size) { t.Append(Field(w, 2, Title)); return t.Length; }
     public static bool SetForegroundWindow(IntPtr w) { Log.Add("front " + w); return false; }
     public static bool ShowWindow(IntPtr w, int c) { Log.Add("show " + w + " " + c); return true; }
     public static bool ShowWindowAsync(IntPtr w, int c) { Log.Add("async " + w + " " + c); return true; }
@@ -575,14 +582,15 @@ $config = [pscustomobject]@{packagePath='shell.exe'; identity=[pscustomobject]@{
 function Get-FileHash($LiteralPath, $Algorithm) { [pscustomobject]@{Hash='AA'} }
 function Get-Process($Name, $Id, $ErrorAction) {
     if ($Name) { return [pscustomobject]@{Id=11; MainWindowHandle=[IntPtr]1; MainModule=[pscustomobject]@{FileName='shell.exe'}} }
-    [pscustomobject]@{ProcessName=$blocker}
+    $child = [NativeProofDesktop]::Children | Where-Object { ($_ -split ':')[0] -eq "$Id" -and $Id -ne 22 } | Select-Object -First 1
+    [pscustomobject]@{ProcessName=$(if ($child) { ($child -split ':')[3] } else { $blocker })}
 }
 $script:behindTry = 0
 $script:behindStep = 'ask'
 function Look($Front) {
     [NativeProofDesktop]::Front = $Front
     [NativeProofDesktop]::Log.Clear()
-    $seen = Observe 'windows-return' @('WindowsReturnStatus')
+    $seen = Observe $journey @('WindowsReturnStatus')
     "$seen|$([NativeProofDesktop]::Log -join ',')|$script:why"
 }
 """
@@ -591,17 +599,20 @@ function Look($Front) {
     MINIMISE = 'show 1 3,async 2 6,key 18 0,key 18 2,front 1'
     CLOSE = 'show 1 3,post 2 16,key 18 0,key 18 2,front 1'
 
-    def looks(self, mode, fronts, blocker='explorer', window_class='ApplicationFrameWindow', title=''):
+    def looks(self, mode, fronts, blocker='explorer', window_class='ApplicationFrameWindow', title='', hosted=(), journey='windows-return'):
         """(calls, reason) of each look; `fronts` is the window in front at each."""
         source = (ROOT / 'tests/e2e/native-proof-observer.ps1').read_text()
         functions = [re.search(rf'^function {name}\b.*?^}}', source, re.M | re.S)[0]
-                     for name in ('Get-ForegroundText', 'Get-BehindStep')]
+                     for name in ('Get-ForegroundText', 'Get-BehindStep', 'Get-HostedText')
+                     if re.search(rf'^function {name}\b', source, re.M)]
         observe = re.search(r'^function Observe\b.*?(?=^    \$controls = )', source, re.M | re.S)
         self.assertIsNotNone(observe, 'Observe does not start with the look for the window in front')
         script = '\n'.join([self.DESKTOP, *functions, observe[0] + "$script:why = 'reads controls'; return $false }",
-                            f"$Mode = '{mode}'; $blocker = '{blocker}'",
+                            f"$Mode = '{mode}'; $blocker = '{blocker}'; $journey = '{journey}'",
                             f"[NativeProofDesktop]::Class = '{window_class}'",
                             f"[NativeProofDesktop]::Title = '{title}'",
+                            # Child windows of the frame, as 'pid:class:title:process'.
+                            f"[NativeProofDesktop]::Children = [string[]]@({','.join(repr(child) for child in hosted)})",
                             f"{','.join(map(str, fronts))} | ForEach-Object {{ Look $_ }}", 'exit 0'])
         output = subprocess.check_output([PWSH, '-NoProfile', '-Command', script], text=True).splitlines()
         self.assertEqual(len(output), len(fronts), output)
@@ -632,6 +643,34 @@ function Look($Front) {
     def test_a_uac_prompt_is_never_minimised_or_closed(self):
         looks = self.looks('return', [2] * 200, 'consent', 'Credential Dialog Xaml Host')
         self.assertEqual([calls for calls, _ in looks if 'async' in calls or 'post' in calls], [])
+
+    def test_a_frame_window_says_what_it_hosts(self):
+        # #1234: an untitled explorer frame alone does not name the window.
+        hosted = ('22:ApplicationFrameInputSinkWindow::explorer', '15:Windows.UI.Core.CoreWindow:Sign in:SystemSettings')
+        for process in ('explorer', 'ApplicationFrameHost'):
+            with self.subTest(process=process):
+                looks = self.looks('return', [2] * 200, process, hosted=hosted)
+                self.assertIn("hosts 'SystemSettings', class 'Windows.UI.Core.CoreWindow', title 'Sign in'", looks[0][1])
+                # The report adds no step and no window to act on.
+                self.assertEqual([calls for calls, _ in looks], [calls for calls, _ in self.looks('return', [2] * 200, process)])
+
+    def test_a_frame_without_another_apps_window_says_so(self):
+        why = self.looks('return', [2], hosted=('22:ApplicationFrameTitleBarWindow::explorer',))[0][1]
+        self.assertIn("hosts no other app's window", why)
+
+    def test_other_windows_are_not_said_to_host_anything(self):
+        why = self.looks('return', [2], 'notepad', 'Notepad', hosted=('15:Windows.UI.Core.CoreWindow:x:y',))[0][1]
+        self.assertNotIn('hosts', why)
+
+    def test_the_hosted_window_keeps_the_state_under_the_harness_cut(self):
+        hosted = (f"15:{'c' * 200}:{'t' * 200}:{'p' * 200}",)
+        for title in ('', 'f' * 200):
+            with self.subTest(title=title[:1]):
+                why = self.looks('return', [2] * 200, 'ApplicationFrameHost', title=title, hosted=hosted,
+                                 journey='installed-boot-summary')[-1][1]
+                self.assertLess(len('installed-boot-summary: ' + why), 300)
+                self.assertIn("hosts 'ppp", why)
+                self.assertIn('try 200, last step', why)
 
     def test_install_only_asks(self):
         for calls, why in self.looks('install', [2] * 40):

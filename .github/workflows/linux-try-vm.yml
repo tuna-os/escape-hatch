@@ -1,0 +1,145 @@
+name: linux-try-vm
+
+# Does the "Try first" VM run inside the Flatpak sandbox (docs/adr/0004-linux-try-vm.md)?
+# Builds linux/org.tunaos.MediaWriter.TryVMTest.yml (QEMU and virtiofsd from
+# linux/try-vm-modules.yml next to the app's Python code), installs it on a
+# hosted runner and runs linux/tests/try_vm_boot_e2e.py with the QEMU and the
+# virtiofsd of the bundle. The product manifest does not include these modules.
+# Not called by release.yml, and not part of the merge gate. x86_64 only: the
+# arm64 runners have no /dev/kvm.
+
+on:
+  pull_request:
+    paths:
+      - linux/try-vm-modules.yml
+      - linux/org.tunaos.MediaWriter.TryVMTest.yml
+      - linux/tunaos_media_writer/try_vm.py
+      - linux/tunaos_media_writer/kvm.py
+      - linux/tests/try_vm_boot_e2e.py
+      - .github/workflows/linux-try-vm.yml
+  push:
+    branches: [main]
+    paths:
+      - linux/try-vm-modules.yml
+      - linux/org.tunaos.MediaWriter.TryVMTest.yml
+      - linux/tunaos_media_writer/try_vm.py
+      - linux/tunaos_media_writer/kvm.py
+      - linux/tests/try_vm_boot_e2e.py
+      - .github/workflows/linux-try-vm.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-try-vm-${{ github.event_name }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  BUNDLE: TunaOS-Try-VM-Test-x86_64.flatpak
+  APP: org.tunaos.MediaWriter.TryVMTest
+
+jobs:
+  bundle:
+    name: Build the test bundle (x86_64)
+    runs-on: ubuntu-24.04
+    # p95 is unknown: no run has finished yet. A cold build compiles QEMU and
+    # virtiofsd (Rust) from source, so the cap stays high until a run gives data.
+    timeout-minutes: 90
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # As in linux.yml: ostree cannot rename directories in the image's lower
+      # overlay layer, so copy each installation into the writable layer once.
+      - name: Move the preinstalled Flatpak installations into the writable layer
+        working-directory: /
+        run: |
+          for dir in $(flatpak --installations) "$HOME/.local/share/flatpak"; do
+            [ -d "$dir" ] || continue
+            cp -a "$dir" "$dir.upper"
+            rm -rf "$dir"
+            mv "$dir.upper" "$dir"
+            echo "moved $dir"
+          done
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6
+        with:
+          manifest-path: linux/org.tunaos.MediaWriter.TryVMTest.yml
+          bundle: ${{ env.BUNDLE }}
+          arch: x86_64
+          cache-key: linux-try-vm-x86_64-${{ hashFiles('linux/try-vm-modules.yml') }}
+          upload-artifact: false
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.BUNDLE }}
+          path: ${{ env.BUNDLE }}
+          if-no-files-found: error
+
+  boot:
+    name: Boot the plan inside the sandbox (x86_64)
+    needs: bundle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ env.BUNDLE }}
+      - name: Install the bundle (pulls the GNOME runtime from Flathub)
+        run: |
+          retry() {
+            for attempt in 1 2 3; do
+              "$@" && return 0
+              echo "attempt $attempt failed: $*" >&2
+              sleep $((attempt * 10))
+            done
+            return 1
+          }
+          sudo find /etc/apt/sources.list.d -type f -exec grep -qF packages.microsoft.com {} \; -delete
+          retry sudo apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -q
+          retry sudo apt-get -o Acquire::Retries=3 install -y -q flatpak xvfb dbus-x11 genisoimage
+          retry flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          retry flatpak install --user -y --noninteractive "$BUNDLE"
+          flatpak info --user "$APP"
+      - name: Give the runner user access to /dev/kvm
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+      - name: What the modules add
+        run: |
+          {
+            echo "### Try first VM inside the sandbox"
+            echo
+            echo "- bundle: $(du -h "$BUNDLE" | cut -f1)"
+            flatpak run --command=sh "$APP" -c '
+              for path in /app/bin/qemu-system-x86_64 /app/bin/qemu-img /app/libexec/virtiofsd /app/share/qemu /app; do
+                echo "- \`$path\`: $(du -sh "$path" | cut -f1)"
+              done'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      # The firmware is the one of the try-vm-boot job of linux.yml (Fedora's
+      # stateless OVMF), so that the only change is where QEMU runs.
+      - name: Get the firmware
+        run: |
+          mkdir -p "$RUNNER_TEMP/firmware" "$RUNNER_TEMP/try"
+          docker run --rm -v "$RUNNER_TEMP/firmware:/out" registry.fedoraproject.org/fedora:44 \
+            sh -c 'dnf install -y --setopt=retries=5 edk2-ovmf && cp /usr/share/edk2/ovmf/OVMF.stateless.fd /out/ && chmod a+r /out/OVMF.stateless.fd'
+          ls -l "$RUNNER_TEMP/firmware"
+      # The shared folders and the temporary files are reached with
+      # --filesystem for this test only. That is not the document portal path
+      # that the app will use.
+      - name: Boot the launch plan with the QEMU and virtiofsd of the bundle
+        run: |
+          # xvfb-run outermost so that the session bus sees DISPLAY.
+          xvfb-run -a -s '-screen 0 1280x1024x24' dbus-run-session -- \
+            flatpak run --filesystem="$GITHUB_WORKSPACE:ro" --filesystem="$RUNNER_TEMP" \
+            --command=python3 "$APP" linux/tests/try_vm_boot_e2e.py \
+            --qemu /app/bin/qemu-system-x86_64 --virtiofsd /app/libexec/virtiofsd \
+            --firmware "$RUNNER_TEMP/firmware/OVMF.stateless.fd" --display gtk \
+            --genisoimage "flatpak-spawn --host genisoimage" --work-dir "$RUNNER_TEMP/try"

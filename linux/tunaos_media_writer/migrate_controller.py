@@ -74,6 +74,11 @@ from .migrate import (
 )
 
 
+# `bootc-rebase undo` refuses with these before it changes anything; the texts
+# come from `run_undo` in bootc-migrate-core/src/package_rollback.rs.
+UNDO_ENTRY_REFUSALS = ("package rollback entry is missing", "the previous system cannot start")
+
+
 def _denied(code: int, stderr: list[str]) -> bool:
     """pkexec refused: the password dialog was dismissed, or the user may
     not authenticate (127 is also pkexec's "program not found")."""
@@ -415,6 +420,8 @@ class MigrateController:
                 return
             if _denied(code, err):
                 self.flow.go_back_failed(strings.MIGRATE_GO_BACK_PERMISSION, changed=False)
+            elif way_back.command == "undo" and any(text in line for line in err for text in UNDO_ENTRY_REFUSALS):
+                self.flow.go_back_failed(strings.MIGRATE_GO_BACK_ENTRY_MISSING, changed=False)
             else:
                 self.flow.go_back_failed(failed)
 

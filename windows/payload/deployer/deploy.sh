@@ -1627,12 +1627,44 @@ target_python_imports() {  # <module>...
     fi
 }
 
-# inject_deployer_ntfs3g — copy the deployer's own ntfs-3g and the libraries
-# the deployment lacks into $DEPLOY_ROOT, as /usr/local/sbin/ntfs-3g.
+# inject_ntfs3g_closure <ntfs-3g> — stage the deployer's ntfs-3g with its own
+# loader and every library in /usr/local/lib/wootc-ntfs3g, behind a wrapper at
+# /usr/local/sbin/ntfs-3g. The deployer's libraries may need a newer glibc than
+# the deployment has, so none of them may load against the deployment's libc.
+# Fails, leaving nothing behind, when no loader is in the closure.
+inject_ntfs3g_closure() {
+    local src="$1" pdir="usr/local/lib/wootc-ntfs3g" lib ldso=""
+    rm -rf "${DEPLOY_ROOT:?}/$pdir"
+    install -D -m0755 "$src" "$DEPLOY_ROOT/$pdir/ntfs-3g.real" || return 1
+    while IFS= read -r lib; do
+        [[ -f "$lib" ]] || continue
+        install -D -m0755 "$lib" "$DEPLOY_ROOT/$pdir/${lib##*/}" || continue
+        case "$lib" in
+            */ld-linux*|*/ld64.so*|*/ld.so*) ldso="${lib##*/}" ;;
+        esac
+    done < <(dso_closure "$src" || true)
+    if [[ -z "$ldso" ]]; then
+        rm -rf "${DEPLOY_ROOT:?}/$pdir"
+        return 1
+    fi
+    install -d -m0755 "$DEPLOY_ROOT/usr/local/sbin"
+    rm -f "$DEPLOY_ROOT/usr/local/sbin/ntfs-3g"
+    cat > "$DEPLOY_ROOT/usr/local/sbin/ntfs-3g" <<NTFSWRAP
+#!/bin/sh
+exec /$pdir/$ldso --library-path /$pdir /$pdir/ntfs-3g.real "\$@"
+NTFSWRAP
+    chmod 0755 "$DEPLOY_ROOT/usr/local/sbin/ntfs-3g"
+    log "  Injected the deployer's own ntfs-3g into the deployment as a private closure (loader=$ldso)"
+}
+
+# inject_deployer_ntfs3g — give $DEPLOY_ROOT the deployer's own ntfs-3g as
+# /usr/local/sbin/ntfs-3g: a private closure with its own loader, else (no
+# loader found) a copy with the libraries the deployment lacks.
 inject_deployer_ntfs3g() {
     local _ntfs_src _lib
     _ntfs_src="$(command -v ntfs-3g 2>/dev/null || true)"
     [[ -n "$_ntfs_src" && -x "$_ntfs_src" ]] || return 1
+    inject_ntfs3g_closure "$_ntfs_src" && return 0
     mkdir -p "$DEPLOY_ROOT/usr/local/sbin"
     cp -L --preserve=mode --remove-destination \
         "$_ntfs_src" "$DEPLOY_ROOT/usr/local/sbin/ntfs-3g" 2>/dev/null || return 1
