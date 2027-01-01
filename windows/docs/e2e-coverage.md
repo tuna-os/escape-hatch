@@ -126,5 +126,13 @@ guest call or bad JSON is written to `first-boot-check-report.txt` as "not run"
 with the reason. After "Remove Windows" the tool reports no `windows-entry`
 check and no `go-back`, and the helper does not count that as a mismatch. The
 helper and the function are covered by `tests/unit/test_first_boot_check_report.py`
-and `tests/unit/test_first_boot_check_observe.py`. Unproven until a VM run id is
-cited here.
+and `tests/unit/test_first_boot_check_observe.py`. The hosted workflow appends
+the report to the step summary and uploads the three files as the small artifact
+`first-boot-check-<case>-<run id>-<attempt>`.
+
+Proven: `windows-e2e-matrix.yml` run 53200651503 (PR branch `hive-lite/1133`)
+passed all 8 PR smoke cells with `first_boot_check_observe` enabled, so the hook
+does not break the harness. Unproven: the actual guest output
+(`first-boot-check.json`, `first-boot-check-report.txt` and the Dakota
+no-`runuser` fallback) until the small `first-boot-check-*` artifact from a VM
+run is inspected and cited here.
