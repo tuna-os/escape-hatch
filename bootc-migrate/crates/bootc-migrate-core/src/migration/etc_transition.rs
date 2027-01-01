@@ -55,6 +55,9 @@ impl<'a> EtcTransition<'a> {
     /// the run continues, matching the long-standing behavior of the inline
     /// pipeline this replaces. fstab sanitization runs either way.
     ///
+    /// A target `/etc` that could not be fetched fails the migration, so a
+    /// later run does the merge.
+    ///
     /// Except across families: a flat copy of the source's `/etc` is the
     /// exact outcome the cross-family policy exists to prevent, so there a
     /// failed merge fails the migration.
@@ -79,6 +82,7 @@ impl<'a> EtcTransition<'a> {
                      acceptable for a cross-family re-base (bootc-migrate#256)",
                 );
             }
+            Err(e) if !flat_copy_may_replace(&e) => return Err(e),
             Err(e) => {
                 eprintln!("3-way /etc merge failed ({e}), falling back to flat /etc copy.");
                 xattr::copy_dir_all_with_xattrs("/etc", self.etc_dir)
@@ -183,6 +187,30 @@ impl std::fmt::Display for CrossFamilyMergeError {
 
 impl std::error::Error for CrossFamilyMergeError {}
 
+/// The target's `/etc` could not be fetched, so there is nothing to merge.
+#[derive(Debug)]
+struct TargetEtcFetchError(anyhow::Error);
+
+impl std::fmt::Display for TargetEtcFetchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:#}", self.0)
+    }
+}
+
+impl std::error::Error for TargetEtcFetchError {}
+
+/// Fetch the target's `/etc` from its registry into `dst`.
+fn fetch_target_etc(target_image: &str, dst: &Path) -> Result<()> {
+    extract_subtree_via_registry(target_image, "etc/", dst)
+        .context("registry /etc extraction failed")
+        .map_err(|e| TargetEtcFetchError(e).into())
+}
+
+/// Whether a failed merge may go on with a flat copy of the source's `/etc`.
+fn flat_copy_may_replace(error: &anyhow::Error) -> bool {
+    !error.is::<CrossFamilyMergeError>() && !error.is::<TargetEtcFetchError>()
+}
+
 /// Perform 3-way /etc merge: old OSTree default, current live /etc, new ComposeFS default.
 ///
 /// Returns the cross-family outcome when the mounted target turns out to
@@ -243,8 +271,7 @@ fn perform_etc_merge(
         mount_etc
     } else {
         println!("[phase4] /etc absent from mount; streaming target /etc from registry...");
-        extract_subtree_via_registry(target_image, "etc/", &registry_etc)
-            .context("registry /etc extraction failed")?;
+        fetch_target_etc(target_image, &registry_etc)?;
         registry_etc
     };
 
@@ -668,6 +695,18 @@ fn find_ostree_etc_default() -> Result<PathBuf> {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    /// The network drops while Phase 4 fetches the target's /etc. A flat copy
+    /// of the source's /etc must not stand in for it: Phase 4 would record the
+    /// deployment as staged, and the next run would skip the merge.
+    #[test]
+    fn a_target_etc_fetch_without_a_network_stops_phase4() {
+        let dst = tempfile::tempdir().unwrap();
+        // Nothing listens on port 1.
+        let error = fetch_target_etc("127.0.0.1:1/org/image:latest", dst.path()).unwrap_err();
+        assert!(!flat_copy_may_replace(&error), "{error:#}");
+        assert_eq!(fs::read_dir(dst.path()).unwrap().count(), 0);
+    }
 
     #[test]
     fn fstab_sanitizer_drops_only_composefs_owned_mounts() {

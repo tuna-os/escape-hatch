@@ -310,6 +310,39 @@ func TestValidateInstallConfigRefusesWhenScratchDoesNotFit(t *testing.T) {
 	}
 }
 
+// A network drop while the new volume for Linux is sized: the step assumes
+// the large default, and the check after the volume is made passes on it,
+// with the network still down.
+func TestNewVolumeSizeSurvivesANetworkDrop(t *testing.T) {
+	t.Setenv("WOOTC_PRELOAD", "0")
+	oldFree, oldLookup, oldPause := storageFreeBytesFn, imageSizeLookup, imageSizeRetryPause
+	defer func() { storageFreeBytesFn, imageSizeLookup, imageSizeRetryPause = oldFree, oldLookup, oldPause }()
+	imageSizeRetryPause = time.Millisecond
+	imageSizeLookup = func(context.Context, string) (int64, error) {
+		return 0, errors.New("connection reset")
+	}
+	const ref = "ghcr.io/x/dropped-while-sizing:1"
+	forget := func() {
+		imageSizeCache.Lock()
+		defer imageSizeCache.Unlock()
+		delete(imageSizeCache.failed, ref)
+	}
+	forget()
+	defer forget()
+
+	space := installSpaceAt(context.Background(), t.TempDir(), ref)
+	if space.SizeSource != "default" {
+		t.Fatalf("space = %+v, want the default size", space)
+	}
+	volume := newVolumeSizeGiB(40, space.ReserveGiB)
+	storageFreeBytesFn = func(string) (uint64, bool) { return uint64(volume) * uint64(gibBytes), true }
+	forget() // the remembered failure can expire while the volume is made
+	cfg := InstallConfig{ImageRef: ref, DiskSizeGB: 40, StorageDrive: "e"}
+	if err := checkInstallSpace(context.Background(), cfg); err != nil {
+		t.Errorf("the new volume of %d GB does not pass its own check: %v", volume, err)
+	}
+}
+
 // The smallest image's reserve is the engine's minimum until GetInstallSpace
 // answers; the native form pins the same constant (next test).
 func TestSmallestImageReserveIsMinimum(t *testing.T) {
