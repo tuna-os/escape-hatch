@@ -36,11 +36,15 @@ pub struct SavedPlan {
     pub min_fs_bytes: u64,
     /// The size of the ext4 filesystem before the move.
     pub original_fs_bytes: u64,
+    /// The size of the LUKS mapping before the move. The rest of the partition
+    /// is what lies before the data: the LUKS header.
+    pub original_mapping_sectors: u64,
     pub shrink: ShrinkPlan,
     /// The old root partition before the move.
     pub root: Partition,
-    pub new_esp: NewPartition,
-    pub new_root: NewPartition,
+    /// Where the new partitions go.
+    pub new_esp: Partition,
+    pub new_root: Partition,
 }
 
 /// What is on the computer now. `None` is a fact that could not be read.
@@ -51,7 +55,8 @@ pub struct Observed {
     /// A forced, read-only `e2fsck` found nothing.
     pub fs_clean: Option<bool>,
     /// The size of the LUKS mapping that is open now. It is not kept on the
-    /// disk: a mapping that is opened again fills its partition.
+    /// disk: a mapping that is opened again fills its partition, less the
+    /// header.
     pub mapping_sectors: Option<u64>,
     /// `Some(None)`: there is no such partition.
     pub new_esp: Option<Option<Partition>>,
@@ -75,8 +80,8 @@ pub enum Action {
         id: String,
         sectors: u64,
     },
-    AddEsp(NewPartition),
-    AddRoot(NewPartition),
+    AddEsp(Partition),
+    AddRoot(Partition),
     /// Format the two new partitions, then install on them. The old root is
     /// not formatted.
     Install {
@@ -98,19 +103,35 @@ impl SavedPlan {
     pub fn new(
         min_fs_bytes: u64,
         original_fs_bytes: u64,
+        original_mapping_sectors: u64,
         root: Partition,
         new_esp: NewPartition,
         new_root: NewPartition,
     ) -> Result<Self, String> {
         let shrink = shrink_plan(min_fs_bytes, HEADROOM_MIB)
             .ok_or("the smallest filesystem size is not usable")?;
+        // From the first 1 MiB boundary after the shrunk root.
+        let esp_start = root
+            .start
+            .checked_add(shrink.partition_sectors)
+            .and_then(|end| end.checked_next_multiple_of(SECTORS_PER_MIB));
+        let root_start = esp_start.and_then(|start| start.checked_add(new_esp.sectors));
+        let (Some(esp_start), Some(root_start)) = (esp_start, root_start) else {
+            return Err("the new partitions do not fit on a disk".into());
+        };
+        let place = |new: NewPartition, start| Partition {
+            id: new.id,
+            start,
+            sectors: new.sectors,
+        };
         let plan = Self {
             min_fs_bytes,
             original_fs_bytes,
+            original_mapping_sectors,
             shrink,
             root,
-            new_esp,
-            new_root,
+            new_esp: place(new_esp, esp_start),
+            new_root: place(new_root, root_start),
         };
         plan.check()?;
         Ok(plan)
@@ -123,28 +144,48 @@ impl SavedPlan {
             shrink_plan(self.min_fs_bytes, HEADROOM_MIB) == Some(self.shrink),
             "the saved sizes do not follow from the smallest filesystem size",
         )?;
-        // `shrink_plan` checked these products for overflow, or they are smaller.
         refuse(
             self.shrink.fs_mib.checked_mul(MIB).is_some_and(|planned| {
                 planned < self.original_fs_bytes
-                    && self.original_fs_bytes / 512 <= self.root.sectors
+                    && self
+                        .original_mapping_sectors
+                        .checked_mul(512)
+                        .is_some_and(|mapping| self.original_fs_bytes <= mapping)
             }),
             "the filesystem cannot shrink to the planned size",
         )?;
+        // A longer header would be cut short by the planned partition.
         refuse(
-            self.root.start.checked_add(self.root.sectors).is_some()
-                && check_room(self.root.sectors, self.shrink.partition_sectors),
+            self.root
+                .sectors
+                .checked_sub(self.original_mapping_sectors)
+                .is_some_and(|header| header <= LUKS_HEADER_MIB * SECTORS_PER_MIB),
+            "the unlocked root does not fit its partition with a LUKS header",
+        )?;
+        let Some(end) = self.root.start.checked_add(self.root.sectors) else {
+            return Err("the old root partition does not fit on a disk".into());
+        };
+        refuse(
+            check_room(self.root.sectors, self.shrink.partition_sectors),
             "shrinking the root does not free enough room",
         )?;
-        let freed = self.root.sectors - self.shrink.partition_sectors;
+        // No overflow: the shrunk root is smaller than the original one.
+        let freed = self.root.start + self.shrink.partition_sectors;
+        let fits = |new: &Partition, min_mib: u64| {
+            new.sectors >= min_mib * SECTORS_PER_MIB
+                && new.sectors.is_multiple_of(SECTORS_PER_MIB)
+                && new.start.is_multiple_of(SECTORS_PER_MIB)
+                && new.start >= freed
+                && new
+                    .start
+                    .checked_add(new.sectors)
+                    .is_some_and(|new_end| new_end <= end)
+        };
+        let (a, b) = (&self.new_esp, &self.new_root);
         refuse(
-            self.new_esp.sectors >= NEW_ESP_MIB * SECTORS_PER_MIB
-                && self.new_root.sectors >= NEW_ROOT_MIN_MIB * SECTORS_PER_MIB
-                && self
-                    .new_esp
-                    .sectors
-                    .checked_add(self.new_root.sectors)
-                    .is_some_and(|both| both <= freed),
+            fits(a, NEW_ESP_MIB)
+                && fits(b, NEW_ROOT_MIN_MIB)
+                && (a.start + a.sectors <= b.start || b.start + b.sectors <= a.start),
             "the new partitions are too small or do not fit in the freed space",
         )?;
         let [old, esp, new] = [&self.root.id, &self.new_esp.id, &self.new_root.id];
@@ -202,9 +243,17 @@ fn decide(plan: &SavedPlan, seen: &Observed) -> Result<Option<Action>, String> {
     }
     let planned_fs = plan.shrink.fs_mib * MIB;
     let shrunk = root.sectors != plan.root.sectors;
-    // The original partition can have a LUKS header under 16 MiB.
-    let needed = fs_bytes.checked_add(LUKS_HEADER_MIB * MIB);
-    if shrunk && needed.is_none_or(|needed| root.sectors < needed.div_ceil(512)) {
+    // What a mapping covers when it is opened and fills the partition. The
+    // header is as long as before the move.
+    let filled = root
+        .sectors
+        .checked_sub(plan.root.sectors - plan.original_mapping_sectors);
+    let holds_fs = |sectors: u64| {
+        sectors
+            .checked_mul(512)
+            .is_some_and(|bytes| bytes >= fs_bytes)
+    };
+    if shrunk && !filled.is_some_and(holds_fs) {
         return Err("the old root partition is too small for its filesystem".into());
     }
     if shrunk && root.sectors != plan.shrink.partition_sectors {
@@ -212,6 +261,12 @@ fn decide(plan: &SavedPlan, seen: &Observed) -> Result<Option<Action>, String> {
     }
     if fs_bytes != plan.original_fs_bytes && fs_bytes != planned_fs {
         return Err("the old filesystem has a size that is not in the plan".into());
+    }
+    if !holds_fs(mapping) {
+        return Err("the unlocked root is smaller than its filesystem".into());
+    }
+    if mapping != plan.shrink.mapping_sectors && Some(mapping) != filled {
+        return Err("the unlocked root has a size that is not in the plan".into());
     }
 
     if !shrunk {
@@ -234,29 +289,10 @@ fn decide(plan: &SavedPlan, seen: &Observed) -> Result<Option<Action>, String> {
         }));
     }
 
-    // A new partition lies wholly in the space that the shrink freed.
-    let freed = root.start + root.sectors..plan.root.start + plan.root.sectors;
-    let as_planned = |seen: &Partition, new: &NewPartition| {
-        seen.id == new.id
-            && seen.sectors == new.sectors
-            && seen.start >= freed.start
-            && seen
-                .start
-                .checked_add(seen.sectors)
-                .is_some_and(|end| end <= freed.end)
-    };
-    if !esp.as_ref().is_none_or(|p| as_planned(p, &plan.new_esp))
-        || !new_root
-            .as_ref()
-            .is_none_or(|p| as_planned(p, &plan.new_root))
+    if esp.as_ref().is_some_and(|p| p != &plan.new_esp)
+        || new_root.as_ref().is_some_and(|p| p != &plan.new_root)
     {
         return Err("a new partition is not the one in the plan".into());
-    }
-    if let (Some(a), Some(b)) = (esp, new_root)
-        && a.start < b.start + b.sectors
-        && b.start < a.start + a.sectors
-    {
-        return Err("the new partitions overlap".into());
     }
     match (esp, new_root) {
         (Some(_), Some(_)) if installed => Ok(None),
@@ -289,6 +325,7 @@ mod tests {
         SavedPlan::new(
             10 * 1024 * MIB,
             (100 * 1024 - 16) * MIB,
+            100 * GIB_SECTORS - 16 * SECTORS_PER_MIB,
             Partition {
                 id: "old".into(),
                 start: START,
@@ -329,20 +366,12 @@ mod tests {
         o.root.as_mut().unwrap().sectors = plan().shrink.partition_sectors;
     }
 
-    fn added(new: NewPartition, after_mib: u64) -> Option<Option<Partition>> {
-        Some(Some(Partition {
-            id: new.id,
-            start: START + plan().shrink.partition_sectors + after_mib * SECTORS_PER_MIB,
-            sectors: new.sectors,
-        }))
-    }
-
     fn esp_added(o: &mut Observed) {
-        o.new_esp = added(plan().new_esp, 0);
+        o.new_esp = Some(Some(plan().new_esp));
     }
 
     fn root_added(o: &mut Observed) {
-        o.new_root = added(plan().new_root, 512);
+        o.new_root = Some(Some(plan().new_root));
     }
 
     fn installed(o: &mut Observed) {
@@ -471,6 +500,80 @@ mod tests {
         }
     }
 
+    /// The mapping must hold the filesystem and be a size that the order
+    /// leaves: the planned one, or one that fills its partition.
+    #[test]
+    fn a_wrong_mapping_size_is_refused_at_every_boundary() {
+        type Size = fn(u64) -> u64;
+        let cases: [(&str, Size); 4] = [
+            // What a data offset of 32 MiB leaves after the shrink.
+            ("under the filesystem", |_| {
+                plan().shrink.mapping_sectors - 16 * SECTORS_PER_MIB
+            }),
+            ("over the partition", |partition| partition + 1),
+            ("fills the partition but for one sector", |partition| {
+                partition - 16 * SECTORS_PER_MIB - 1
+            }),
+            ("another data offset", |partition| {
+                partition - 8 * SECTORS_PER_MIB
+            }),
+        ];
+        for done in 0..=6 {
+            for (name, size) in cases {
+                let mut seen = after(done);
+                let partition = seen.root.as_ref().unwrap().sectors;
+                seen.mapping_sectors = Some(size(partition));
+                assert_refused(&plan(), &seen, &format!("{name} after {done}"));
+            }
+        }
+        // The mapping does not shrink before the filesystem.
+        let mut seen = untouched();
+        mapping_shrunk(&mut seen);
+        assert_refused(&plan(), &seen, "mapping before filesystem");
+    }
+
+    #[test]
+    fn a_mapping_that_is_open_over_the_partition_shrink_is_accepted() {
+        for done in 3..=6 {
+            let mut reopened = after(done);
+            reopened.mapping_sectors = Some(plan().shrink.partition_sectors - 16 * SECTORS_PER_MIB);
+            assert_eq!(
+                next_step(&plan(), &reopened),
+                next_step(&plan(), &after(done)),
+                "after {done}"
+            );
+        }
+    }
+
+    /// A partition tool starts a partition on a 1 MiB boundary.
+    #[test]
+    fn new_partitions_are_placed_on_mib_boundaries() {
+        let old = Partition {
+            start: START + 1,
+            ..plan().root
+        };
+        let with_root = |sectors: u64| {
+            SavedPlan::new(
+                plan().min_fs_bytes,
+                plan().original_fs_bytes,
+                plan().original_mapping_sectors,
+                old.clone(),
+                new_partition("esp", 512),
+                NewPartition {
+                    id: "new".into(),
+                    sectors,
+                },
+            )
+        };
+        let made = with_root(8192 * SECTORS_PER_MIB).unwrap();
+        assert_eq!(made.new_esp.start % SECTORS_PER_MIB, 0);
+        assert_eq!(made.new_root.start % SECTORS_PER_MIB, 0);
+        // All of the freed space: the ESP starts later, so this cannot fit.
+        let freed = old.sectors - plan().shrink.partition_sectors;
+        assert!(with_root(freed - 512 * SECTORS_PER_MIB).is_err());
+        assert!(with_root(8192 * SECTORS_PER_MIB + 1).is_err());
+    }
+
     fn other(slot: &mut Option<Option<Partition>>) -> &mut Partition {
         slot.as_mut().unwrap().as_mut().unwrap()
     }
@@ -478,15 +581,35 @@ mod tests {
     #[test]
     fn a_plan_that_was_changed_or_cannot_work_is_refused() {
         type Edit = fn(&mut SavedPlan);
-        let cases: [(&str, Edit); 10] = [
+        let cases: [(&str, Edit); 19] = [
+            ("header over 16 MiB", |p| {
+                p.original_mapping_sectors -= 1;
+                p.original_fs_bytes -= 512;
+            }),
+            ("mapping over partition", |p| {
+                p.original_mapping_sectors = p.root.sectors + 1
+            }),
+            ("fs over mapping", |p| p.original_fs_bytes += 512),
+            ("root off boundary", |p| p.new_root.start += 1),
+            ("esp on old root", |p| p.new_esp.start -= SECTORS_PER_MIB),
+            ("root on esp", |p| p.new_root.start -= SECTORS_PER_MIB),
+            ("root past the end", |p| {
+                p.new_root.start = (p.root.start + p.root.sectors).next_multiple_of(SECTORS_PER_MIB)
+            }),
+            ("part of a MiB", |p| p.new_root.sectors += 1),
+            ("start overflows", |p| p.new_root.start = u64::MAX - 2047),
             ("smaller fs", |p| p.shrink.fs_mib -= 1),
             ("smaller mapping", |p| p.shrink.mapping_sectors -= 1),
             ("smaller partition", |p| p.shrink.partition_sectors -= 1),
             ("no minimum", |p| p.min_fs_bytes = 0),
             ("fs would grow", |p| p.original_fs_bytes = 1024 * MIB),
-            ("no room", |p| p.root.sectors = 20 * GIB_SECTORS),
-            ("small esp", |p| p.new_esp.sectors -= 1),
-            ("small root", |p| p.new_root.sectors -= 1),
+            ("no room", |p| {
+                p.root.sectors = 20 * GIB_SECTORS;
+                p.original_mapping_sectors = p.root.sectors - 16 * SECTORS_PER_MIB;
+                p.original_fs_bytes = p.original_mapping_sectors * 512;
+            }),
+            ("small esp", |p| p.new_esp.sectors -= SECTORS_PER_MIB),
+            ("small root", |p| p.new_root.sectors -= SECTORS_PER_MIB),
             ("too big", |p| p.new_root.sectors = 90 * GIB_SECTORS),
             ("same id", |p| p.new_root.id = "old".into()),
         ];
