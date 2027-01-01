@@ -5,6 +5,7 @@ programs are fake."""
 
 import json
 import os
+from pathlib import Path
 
 import pytest
 from gi.repository import GLib
@@ -393,6 +394,7 @@ def running_flow(flow=None, package_host=False):
     flow.scanned(ScanResult(True))
     flow.planned(PlanResult("", True))
     flow.proceed()
+    flow.set_backup(migrate.BackupState.WAIVED)
     flow.start(migrate.CONFIRM_WORD)
     return flow
 
@@ -696,6 +698,7 @@ def test_a_failed_change_of_the_previous_system_promises_nothing(action, changed
     flow.scanned(ScanResult(True))
     flow.planned(PlanResult("", True))
     flow.proceed()
+    flow.set_backup(migrate.BackupState.WAIVED)
     flow.start(migrate.CONFIRM_WORD)
     flow.finished(False, "Error: x")
     (assert_unsure if changed else assert_starts)(flow)
@@ -753,6 +756,89 @@ def test_flow_confirmation_must_match():
     with pytest.raises(InvalidTransition):
         flow.start("yes")
     assert flow.step is MigrateStep.CONFIRM
+
+
+# -- the backup answer -------------------------------------------------------
+BACKUP_SCHEMA = json.loads((Path(__file__).parents[2] / "catalog" / "schema" / "preflight.v1.schema.json")
+                           .read_text(encoding="utf-8"))["properties"]["backup"]
+
+
+def confirm_flow(flow=None):
+    flow = flow or MigrateFlow()
+    if flow.step is MigrateStep.PROBING:
+        flow.probed(BLUEFIN, OFFERS)
+    flow.select(OFFERS[1])
+    flow.scanned(migrate.ScanResult(True))
+    flow.planned(migrate.PlanResult("Route: x (implemented)", True))
+    flow.proceed()
+    return flow
+
+
+def assert_backup_schema(backup, state):
+    """The parts of the schema's backup definition, without jsonschema."""
+    assert backup["state"] == state and state in BACKUP_SCHEMA["properties"]["state"]["enum"]
+    assert set(backup) <= set(BACKUP_SCHEMA["properties"])
+    required = set(BACKUP_SCHEMA["required"])
+    for rule in BACKUP_SCHEMA["allOf"]:
+        if state in rule["if"]["properties"]["state"]["enum"]:
+            required |= set(rule["then"]["required"])
+    assert required <= set(backup)
+    for key, value in backup.items():
+        values = value if isinstance(value, list) else [value]
+        assert values and all(isinstance(item, str) and item.strip() for item in values), key
+
+
+def assert_refused(flow):
+    assert not flow.backup_answered
+    with pytest.raises(InvalidTransition):
+        flow.start(migrate.CONFIRM_WORD)
+    assert flow.step is MigrateStep.CONFIRM
+
+
+def test_the_move_does_not_start_before_the_backup_answer():
+    flow = confirm_flow()
+    assert flow.backup_state is migrate.BackupState.NOT_ANSWERED
+    assert_backup_schema(flow.backup(), "not-answered")
+    assert_refused(flow)
+
+
+@pytest.mark.parametrize("where, opened", [("", False), ("", True), ("  ", True), ("USB drive", False)])
+def test_an_incomplete_copy_is_not_confirmed(where, opened):
+    flow = confirm_flow()
+    flow.set_backup(migrate.BackupState.CONFIRMED, where, opened)
+    assert_backup_schema(flow.backup(), "not-answered")
+    assert_refused(flow)
+
+
+def test_a_confirmed_copy_starts_the_move():
+    flow = confirm_flow()
+    flow.set_backup(migrate.BackupState.CONFIRMED, " USB drive ", True)
+    assert_backup_schema(flow.backup(), "confirmed")
+    assert flow.backup()["where"] == "USB drive"
+    assert flow.start(migrate.CONFIRM_WORD) and flow.step is MigrateStep.RUNNING
+
+
+def test_a_waived_backup_starts_the_move():
+    flow = confirm_flow()
+    flow.set_backup(migrate.BackupState.WAIVED)
+    assert_backup_schema(flow.backup(), "waived")
+    assert flow.start(migrate.CONFIRM_WORD) and flow.step is MigrateStep.RUNNING
+
+
+def test_the_backup_answer_lasts_for_one_system_and_one_move():
+    flow = confirm_flow()
+    flow.set_backup(migrate.BackupState.CONFIRMED, "USB drive", True)
+    flow.back()  # to the review of the same system
+    flow.proceed()
+    assert flow.backup_answered
+    flow.back()
+    flow.back()
+    assert_refused(confirm_flow(flow))  # selected again
+    flow.set_backup(migrate.BackupState.WAIVED)
+    flow.start(migrate.CONFIRM_WORD)
+    flow.finished(False, "Error: x")
+    flow.back()
+    assert_refused(confirm_flow(flow))
 
 
 # -- the migrate link ------------------------------------------------------
@@ -994,6 +1080,7 @@ def test_the_picked_system_decides_the_backend(host, run_until, offer_id, route)
     flow, ctl = reviewed(host, run_until, image=image)
     assert flow.plan.route == route
     flow.proceed()
+    flow.set_backup(migrate.BackupState.WAIVED)
     ctl.start("migrate")
     run_until(lambda: flow.step is not MigrateStep.RUNNING)
     assert flow.step is MigrateStep.DONE, ctl.details
@@ -1022,6 +1109,7 @@ def test_lost_hardware_stops_the_move_until_the_user_accepts(host, run_until, mo
     flow.set_accept_hardware(True)
     assert flow.can_continue
     flow.proceed()
+    flow.set_backup(migrate.BackupState.WAIVED)
     ctl.start("migrate")
     run_until(lambda: flow.step is not MigrateStep.RUNNING)
     assert flow.step is MigrateStep.DONE, flow.error
@@ -1040,6 +1128,7 @@ def test_the_user_decides_about_the_old_desktops_settings(host, run_until, monke
     assert flow.can_reset_desktop and not flow.reset_desktop
     flow.set_reset_desktop(reset)
     flow.proceed()
+    flow.set_backup(migrate.BackupState.WAIVED)
     ctl.start("migrate")
     run_until(lambda: flow.step is not MigrateStep.RUNNING)
     assert flow.step is MigrateStep.DONE, flow.error
@@ -1114,6 +1203,7 @@ def start_migration(host, run_until):
     flow.proceed()
     lines = []
     flow.connect_log(lines.append)
+    flow.set_backup(migrate.BackupState.WAIVED)
     ctl.start("migrate")
     assert flow.step is MigrateStep.RUNNING
     run_until(lambda: flow.step is not MigrateStep.RUNNING)
@@ -1167,6 +1257,7 @@ def test_dismissed_password_for_migration(host, run_until, monkeypatch):
     flow, ctl = reviewed(host, run_until)
     flow.proceed()
     monkeypatch.setenv("FAKE_HOST_PKEXEC", "dismiss")
+    flow.set_backup(migrate.BackupState.WAIVED)
     ctl.start("Bluefin")
     run_until(lambda: flow.step is not MigrateStep.RUNNING)
     assert (flow.step, flow.failure) == (MigrateStep.FAILED, Failure.PERMISSION)
@@ -1238,6 +1329,7 @@ def test_refused_package_host_cannot_continue(package_host, run_until, monkeypat
 def test_package_host_switches_directly_and_keeps_the_previous_system(package_host, run_until, tmp_path):
     flow, ctl = reviewed(package_host, run_until, image=BLUEFIN)
     flow.proceed()
+    flow.set_backup(migrate.BackupState.WAIVED)
     ctl.start("migrate")
     run_until(lambda: flow.step is not MigrateStep.RUNNING)
     assert flow.step is MigrateStep.DONE, ctl.details
@@ -1254,6 +1346,7 @@ def test_package_host_accepts_lost_hardware_too(package_host, run_until, monkeyp
     assert flow.scan.hardware and not flow.can_continue
     flow.set_accept_hardware(True)
     flow.proceed()
+    flow.set_backup(migrate.BackupState.WAIVED)
     ctl.start("migrate")
     run_until(lambda: flow.step is not MigrateStep.RUNNING)
     assert flow.step is MigrateStep.DONE, flow.error
@@ -1455,6 +1548,7 @@ def dismissed_move(host, run_until, monkeypatch, package):
     assert flow.way_back_to is None
     flow.proceed()
     monkeypatch.setenv("FAKE_HOST_PKEXEC", "dismiss")
+    flow.set_backup(migrate.BackupState.WAIVED)
     ctl.start(flow.selected.title)
     run_until(lambda: flow.step is not MigrateStep.RUNNING)
     assert (flow.step, flow.failure) == (MigrateStep.FAILED, Failure.PERMISSION)
