@@ -699,6 +699,13 @@ fn backup_source_boot(esp: &Path) -> Result<(PathBuf, Option<String>)> {
     fs::create_dir_all(&backup_dir)?;
     copy_tree_backup(Path::new("/boot"), &backup_dir.join("boot"), true)
         .context("backing up /boot before the composefs install")?;
+    for name in ["EFI", "loader"] {
+        let src = esp.join(name);
+        if src.exists() {
+            copy_tree_backup(&src, &backup_dir.join("esp").join(name), false)
+                .with_context(|| format!("backing up ESP {name} before the composefs install"))?;
+        }
+    }
     let stage2 = esp.join("m1n1/boot.bin");
     let hash = if stage2.is_file() {
         let digest = sha256_file(&stage2)?;
@@ -712,6 +719,92 @@ fn backup_source_boot(esp: &Path) -> Result<(PathBuf, Option<String>)> {
         None
     };
     Ok((backup_dir, hash))
+}
+
+/// Put the package host's pre-install boot chain back after a failed install.
+fn restore_source_boot(backup_dir: &Path, esp: &Path) -> Result<()> {
+    let boot = Path::new("/boot");
+    if boot.is_dir() {
+        for entry in fs::read_dir(boot)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if matches!(name.to_string_lossy().as_ref(), "efi" | "lost+found") {
+                continue;
+            }
+            let path = entry.path();
+            let meta = fs::symlink_metadata(&path)?;
+            if meta.is_dir() && !meta.file_type().is_symlink() {
+                fs::remove_dir_all(&path)?;
+            } else {
+                fs::remove_file(&path)?;
+            }
+        }
+        let saved_boot = backup_dir.join("boot");
+        if saved_boot.is_dir() {
+            copy_tree_backup(&saved_boot, boot, false)?;
+        }
+    }
+    for name in ["EFI", "loader"] {
+        let dst = esp.join(name);
+        if dst.exists() {
+            if dst.is_dir() {
+                fs::remove_dir_all(&dst)?;
+            } else {
+                fs::remove_file(&dst)?;
+            }
+        }
+        let saved = backup_dir.join("esp").join(name);
+        if saved.exists() {
+            copy_tree_backup(&saved, &dst, false)?;
+        }
+    }
+    let saved_stage2 = backup_dir.join("m1n1-boot.bin");
+    let stage2 = esp.join("m1n1/boot.bin");
+    if saved_stage2.is_file() {
+        if let Some(parent) = stage2.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::copy(&saved_stage2, &stage2)?;
+    }
+    println!(
+        "[restore] restored the pre-install /boot and ESP bootloader from {}",
+        backup_dir.display()
+    );
+    Ok(())
+}
+
+struct RestoreGuard {
+    backup_dir: PathBuf,
+    esp: PathBuf,
+    armed: bool,
+}
+
+impl RestoreGuard {
+    fn new(backup_dir: &Path, esp: PathBuf) -> Self {
+        Self {
+            backup_dir: backup_dir.to_path_buf(),
+            esp,
+            armed: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for RestoreGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        if let Err(e) = restore_source_boot(&self.backup_dir, &self.esp) {
+            eprintln!(
+                "Warning: could not restore the pre-install boot chain from {}: {e:#}",
+                self.backup_dir.display()
+            );
+        }
+    }
 }
 
 impl PackageComposefsConfig<'_> {
@@ -925,8 +1018,9 @@ impl PackageComposefsConfig<'_> {
 
         println!("{}", step(3, 8, "Back up the old boot chain"));
         let (backup_dir, stage2_before) = backup_source_boot(Path::new(&esp))?;
+        let mut restore_guard = RestoreGuard::new(&backup_dir, PathBuf::from(&esp));
         println!(
-            "[backup] old /boot and Stage 2 saved in {}",
+            "[backup] old /boot, ESP bootloader and Stage 2 saved in {}",
             backup_dir.display()
         );
 
@@ -976,10 +1070,7 @@ impl PackageComposefsConfig<'_> {
             .map(|n| n.to_os_string())
             .unwrap_or_else(|| "composefs-backup".into());
         let carried_backup = carried_state.join(backup_name);
-        if backup_dir.is_dir()
-            && !carried_backup.exists()
-            && fs::rename(&backup_dir, &carried_backup).is_err()
-        {
+        if backup_dir.is_dir() && !carried_backup.exists() {
             copy_tree_backup(&backup_dir, &carried_backup, false)
                 .context("copying the pre-install backup into the new /var")?;
         }
@@ -1109,6 +1200,7 @@ impl PackageComposefsConfig<'_> {
             .with_context(|| format!("writing {}", report_live.display()))?;
         fs::write(carried_state.join(REPORT_FILE), &rendered)?;
         println!("Report written to {}", report_live.display());
+        restore_guard.disarm();
         println!(
             "Composefs deployment {deployment} staged. Reboot to enter Ohio. The systemd-boot \
              entry is first in BootOrder; the old package system's files remain under /sysroot, \
