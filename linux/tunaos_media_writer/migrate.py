@@ -60,7 +60,7 @@ class Route(enum.Enum):
 
     PACKAGE = "package"  # a package host: "Previous system" in the boot menu
     COMPOSEFS = "composefs"  # ostree to composefs: the firmware starts the old one
-    OSTREE = "ostree"  # composefs to ostree: the new system starts once (BootNext)
+    OSTREE = "ostree"  # composefs to ostree: BootNext, or the menu with an encrypted /boot
     OTHER = "other"  # the previous entry of the boot menu
 
 

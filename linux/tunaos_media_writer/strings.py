@@ -388,10 +388,14 @@ MIGRATE_DONE_BODY = _("{name} starts the next time this computer restarts.")
 MIGRATE_WAY_BACK = _("Your current system stays in the boot menu as the previous entry. Pick it there to go back.")
 # From ostree to composefs, the old system starts through the firmware.
 MIGRATE_WAY_BACK_COMPOSEFS = _("Your current system stays on this computer. To go back, open this app in the new system and choose “Go Back”.")
-# From composefs to ostree, the new system starts once until the move is committed.
+# From composefs to ostree, the new system starts once (BootNext) until the move is
+# committed. With /boot on an encrypted root it is instead the default in the menu
+# of "Linux Boot Manager", so the user must pick the old system there.
+MENU_STEP = _("If a menu lists several systems, pick the one that you had before the move.")
 MIGRATE_WAY_BACK_OSTREE = _("Your current system stays on this computer. To go back after the new system has started, "
-                            "restart the computer. If your current system does not start, pick “Linux Boot Manager” "
-                            "in the firmware boot menu.")
+                            "restart the computer and watch the screen. If your current system does not start, "
+                            "restart again and pick “Linux Boot Manager” in the firmware boot menu. "
+                            "{menu} This applies after both restarts.").format(menu=MENU_STEP)
 MIGRATE_WAY_BACK_PACKAGE = _("Your current system stays in the boot menu as “Previous system”. Pick it there to go back.")
 # The go-back sheet (go_back_sheet.py): read without this app, often on paper.
 SUPPORT_URL = "https://github.com/tuna-os/escape-hatch/blob/main/docs/support.md"
@@ -446,11 +450,11 @@ SHEET_STARTS_OSTREE = (
     _("To go back, follow the next section."),
 )
 SHEET_FAILS_OSTREE = (
-    _("Turn the computer off and on again. Until the move is committed, your old system should start. "
-      "If a menu lists several systems, pick the old one."),
-    _("If your old system does not start, turn the computer off again."),
+    _("Turn the computer off and on again, and watch the screen. {menu} "
+      "If there is no menu, your old system should start, as long as the move is not committed."),
+    _("If the new system starts again, or nothing starts, turn the computer off again."),
     SHEET_FIRMWARE_KEY,
-    _("Pick “Linux Boot Manager”. If a menu then lists several systems, pick the old one."),
+    _("Pick “Linux Boot Manager”. {menu}"),
     _("If you find no such entry, or your old system does not start, stop. {ask}"),
 )
 SHEET_STARTS_OTHER = (

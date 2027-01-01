@@ -212,8 +212,11 @@ host's polkit agent asks for the administrator password.
    for the same four routes as the way back on the last page: a package host,
    ostree to composefs, composefs to ostree, and every other move. From
    composefs to ostree, the new system starts once (`BootNext`) and "Linux Boot
-   Manager" stays first until the move is committed, so the sheet says to turn
-   the computer off and on again. The sheet links
+   Manager" stays first until the move is committed, so the old system starts by
+   default. The exception is `/boot` on an encrypted root: both systems start
+   through "Linux Boot Manager", the new one is the default in its menu, and the
+   user must pick the old one there. So the sheet says to turn the computer off
+   and on again and to pick the old system if a menu shows. The sheet links
    [`docs/support.md`](../docs/support.md). It is unproven with a real user, and
    no run has followed its steps for a new system that does not start.
 5. **Migrate**: `pkexec bootc-rebase rebase --target-image IMAGE

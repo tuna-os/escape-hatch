@@ -62,6 +62,14 @@ def test_the_way_back_from_composefs_to_ostree_names_the_firmware_entry():
     assert "Linux Boot Manager" not in confirming(BLUEFIN, ("ostree", "ostree")).way_back
 
 
+def test_composefs_to_ostree_says_which_system_to_pick_in_a_menu():
+    # With /boot on an encrypted root the new system is the menu's default, so
+    # both a restart and "Linux Boot Manager" need the menu step.
+    way_back = confirming(BLUEFIN, ("composefs", "ostree")).way_back
+    assert strings.MENU_STEP in way_back
+    assert sheet(Route.OSTREE).count(strings.MENU_STEP) == 2
+
+
 def saving(path):
     pages = MagicMock()
     pages.flow = confirming()

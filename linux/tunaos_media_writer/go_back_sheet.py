@@ -39,7 +39,8 @@ def sheet_text(route: Route, current: str, target: str, day: date) -> str:
     }[route]
 
     def numbered(steps: tuple[str, ...]) -> str:
-        return "\n".join(f"{n}. {step.format(ask=strings.SHEET_ASK)}" for n, step in enumerate(steps, 1))
+        filled = (step.format(ask=strings.SHEET_ASK, menu=strings.MENU_STEP) for step in steps)
+        return "\n".join(f"{n}. {step}" for n, step in enumerate(filled, 1))
 
     never = strings.SHEET_NEVER
     if route is Route.OSTREE:
