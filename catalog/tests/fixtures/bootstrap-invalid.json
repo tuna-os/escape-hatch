@@ -58,5 +58,9 @@
   {"name": "empty match value", "code": "config-value-invalid", "config": {"schemaVersion": 2, "image": "dakota", "mode": "try", "account": {"username": "alice"}, "match": {"hostnames": [""]}}},
   {"name": "null match value", "code": "config-value-invalid", "config": {"schemaVersion": 2, "image": "dakota", "mode": "try", "account": {"username": "alice"}, "match": {"macAddresses": [null]}}},
   {"name": "match value type", "code": "config-value-invalid", "config": {"schemaVersion": 2, "image": "dakota", "mode": "try", "account": {"username": "alice"}, "match": {"serialNumbers": [7]}}},
-  {"name": "match kind type", "code": "config-value-invalid", "config": {"schemaVersion": 2, "image": "dakota", "mode": "try", "account": {"username": "alice"}, "match": {"serialNumbers": "x"}}}
+  {"name": "match kind type", "code": "config-value-invalid", "config": {"schemaVersion": 2, "image": "dakota", "mode": "try", "account": {"username": "alice"}, "match": {"serialNumbers": "x"}}},
+  {"name": "blank match value", "code": "config-value-invalid", "config": {"schemaVersion": 2, "image": "dakota", "mode": "try", "account": {"username": "alice"}, "match": {"hostnames": ["  "]}}},
+  {"name": "match value with a leading space", "code": "config-value-invalid", "config": {"schemaVersion": 2, "image": "dakota", "mode": "try", "account": {"username": "alice"}, "match": {"serialNumbers": [" SN-1"]}}},
+  {"name": "match value with a trailing space", "code": "config-value-invalid", "config": {"schemaVersion": 2, "image": "dakota", "mode": "try", "account": {"username": "alice"}, "match": {"assetTags": ["AT-1 "]}}},
+  {"name": "match value with a line end", "code": "config-value-invalid", "config": {"schemaVersion": 2, "image": "dakota", "mode": "try", "account": {"username": "alice"}, "match": {"macAddresses": ["02:00:5E:00:00:01\n"]}}}
 ]

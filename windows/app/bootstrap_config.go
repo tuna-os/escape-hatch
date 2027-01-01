@@ -172,10 +172,14 @@ func parseBootstrapConfig(data []byte) (BootstrapConfig, string, error) {
 			return fail(reasonConfigValueInvalid, "match is empty: give a value or remove the key")
 		}
 		for _, kind := range matchKinds {
-			// A null element is read as "".
+			// A null element is read as "". A value with a space at an end
+			// can never match, because the computer's values are trimmed.
 			values, ok := match[kind].([]any)
-			if ok && (len(values) == 0 || slices.Contains(values, any("")) || slices.Contains(values, nil)) {
-				return fail(reasonConfigValueInvalid, "match.%s must be a list of values that are not empty", kind)
+			if ok && (len(values) == 0 || slices.ContainsFunc(values, func(v any) bool {
+				s, _ := v.(string)
+				return s == "" || s != strings.TrimSpace(s)
+			})) {
+				return fail(reasonConfigValueInvalid, "match.%s must be a list of values that are not empty and have no space at an end", kind)
 			}
 		}
 	}

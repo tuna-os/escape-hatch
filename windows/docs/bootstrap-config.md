@@ -50,7 +50,6 @@ Group Policy limits win over the file.
 | `diskSizeGB` | 20 to 2048. Without it, the engine uses its default. |
 | `account.username` | Required. The Linux user name. |
 | `account.hostname` | The Linux host name: lowercase letters, digits and single `-`, at most 63. Empty means the brand default. |
-
 | `match` | Version 2 only. See [Match a computer](#match-a-computer). |
 
 A default applies only when the key is absent.
@@ -79,7 +78,8 @@ The modes:
 | `hostnames` | The current Windows computer name. `*` is the only wildcard. |
 | `macAddresses` | The MAC addresses of the physical network adapters, with `:` or `-`. |
 
-Each key is a list that is not empty. Every key that you give must match.
+Each key is a list that is not empty. A value must not be empty, and must not
+have a space or a line end at its start or end. Every key that you give must match.
 Inside one key, one value is enough. The case of letters does not matter.
 
 The plan has the outcome of each key: `match`, `mismatch` or `unreadable`.
