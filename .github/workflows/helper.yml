@@ -26,6 +26,10 @@ name: media-writer-helper
 # kvm_boot_smoke (dispatch only, kvm_boot_smoke=true) — the catalog
 #          bonito:gnome stick is built, written, verified and booted as a USB
 #          stick in an x86_64 KVM VM (escape-hatch#1061).
+# install-proof (dispatch only, install_proof=true) — a stick of a Bootables
+#          listing is booted in a VM with no network, its installer installs
+#          to an empty disk, and the disk boots the listed image
+#          (escape-hatch#1000).
 
 on:
   # Pull requests reach this workflow through pr.yml.
@@ -72,6 +76,10 @@ on:
         default: almalinux/atomic-desktop-gnome
       kvm_boot_smoke:
         description: "Also build, write and boot the catalog bonito:gnome stick in a KVM VM"
+        type: boolean
+        default: false
+      install_proof:
+        description: "Also build sticks of four Bootables listings and install each in a VM"
         type: boolean
         default: false
 
@@ -563,9 +571,9 @@ jobs:
           tail -n 1 "$EVIDENCE/build.jsonl" | tee "$EVIDENCE/done.json"
           jq -e '.event == "done" and .bytes > 100000000' "$EVIDENCE/done.json"
           # The request that the engine got, not the log line of the check.
-          sed -n '/^request:$/,/^}/p' "$EVIDENCE/build.log" | tail -n +2 > "$EVIDENCE/request.json"
+          sed -n '/^request:$/,/^}/p' "$EVIDENCE/build.log" | grep -v '^request:$' | jq -s last > "$EVIDENCE/request.json"
           jq -e --arg d "$(jq -r .platformDigest "$EVIDENCE/signature.json")" \
-            '.resolvedInputs.platformManifestDigest == $d' "$EVIDENCE/request.json"
+            '(.payload // .resolvedInputs).platformManifestDigest == $d' "$EVIDENCE/request.json"
 
       - name: delete the work folder
         run: |
@@ -607,12 +615,111 @@ jobs:
           path: ${{ runner.temp }}/evidence/
           if-no-files-found: ignore
 
+  # A stick of a listing installs that system (tuna-os/escape-hatch#1000):
+  # Fedora GNOME, Fedora KDE and an Enterprise Linux desktop, which the stick
+  # starts itself, and one server image, which the TunaOS installer carries.
+  install-proof:
+    name: install proof (${{ matrix.listing }})
+    if: github.event_name == 'workflow_dispatch' && inputs.install_proof
+    strategy:
+      fail-fast: false
+      matrix:
+        listing:
+          - ublue-os/silverblue-main
+          - ublue-os/kinoite-main
+          - almalinux/atomic-desktop-gnome
+          - bootcrew/debian-bootc
+          # The plain TunaOS stick, with no Bootables system on it.
+          - catalog:bonito:gnome
+    runs-on: ubuntu-24.04
+    # No p95 yet: no hosted run so far.
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      # One Go module download cache per OS and arch, shared by every workflow
+      # that builds helper, windows/app or iso-builder/native. Only main saves it.
+      - uses: actions/cache/restore@v6.1.0 # zizmor: ignore[cache-poisoning] Go module download cache only; Go verifies every module against go.sum
+        id: go-mod
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('helper/go.sum', 'windows/app/go.sum', 'iso-builder/native/go.sum') }}
+          restore-keys: go-mod-${{ runner.os }}-${{ runner.arch }}-
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: helper/go.mod
+          cache: false
+
+      - name: install the emulator and allow KVM and vsock
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf socat xorriso
+          sudo modprobe vhost_vsock
+          # udev can reset the mode after the install, so let it finish first.
+          sudo udevadm settle
+          sudo chmod 666 /dev/kvm /dev/vhost-vsock
+
+      - name: free disk and choose the folders
+        working-directory: .
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell /usr/local/share/boost
+          sudo docker system prune -af > /dev/null || true
+          df -h / /mnt || true
+          free() { df --output=avail -B1 "$1" | tail -n 1 | tr -d ' '; }
+          out="$RUNNER_TEMP/out"; work="$RUNNER_TEMP/work"
+          if mountpoint -q /mnt && [ "$(free /mnt)" -gt "$(free "$RUNNER_TEMP")" ]; then
+            work=/mnt/work
+            sudo install -d -o "$(id -u)" -g "$(id -g)" "$work"
+          fi
+          mkdir -p "$out" "$work" "$RUNNER_TEMP/evidence"
+          {
+            echo "OUT=$out"
+            echo "WORK=$work"
+            echo "EVIDENCE=$RUNNER_TEMP/evidence"
+          } >> "$GITHUB_ENV"
+
+      - name: build helper and engine
+        run: |
+          bin="$RUNNER_TEMP/bin"; mkdir -p "$bin"
+          go build -o "$bin/tunaos-media-helper" ./cmd/tunaos-media-helper
+          go run ./cmd/build-engine -o "$bin/tunaos-media-engine"
+          echo "HELPER=$bin/tunaos-media-helper" >> "$GITHUB_ENV"
+
+      - name: build the stick, install from it, boot what it installed
+        env:
+          LISTING: ${{ matrix.listing }}
+        run: |
+          ./e2e/install-proof.sh "$HELPER" "$LISTING" "$WORK" "$OUT" "$EVIDENCE"
+          {
+            echo "### install proof: $LISTING"
+            cat "$EVIDENCE/result.txt"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: name the artifact
+        if: always()
+        env:
+          LISTING: ${{ matrix.listing }}
+        run: |
+          echo "ARTIFACT=install-proof-${LISTING//[\/:]/-}" >> "$GITHUB_ENV"
+          rm -f "$EVIDENCE/key" "$EVIDENCE/key.pub" "$EVIDENCE/monitor.sock" "$EVIDENCE/vars.fd"
+
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: ${{ env.ARTIFACT }}
+          path: ${{ runner.temp }}/evidence/
+
   # An ARM stick from a non-TunaOS listing, booted (tuna-os/escape-hatch#946).
   # Hosted ARM runners have no /dev/kvm, so qemu emulates the CPU (TCG).
   arm-listing-smoke:
     name: ARM stick boot (Bootables listing)
     if: github.event_name == 'workflow_dispatch' && inputs.arm_listing_smoke
-    runs-on: ubuntu-26.04-arm
+    # Not 26.04: its QEMU 10.2.1 and UEFI 2025.11 stop after the firmware banner
+    # with this stick (run 53067572454). 24.04 boots it (run 52869109083).
+    runs-on: ubuntu-24.04-arm
     # No p95 yet: no hosted run so far.
     timeout-minutes: 180
     env:

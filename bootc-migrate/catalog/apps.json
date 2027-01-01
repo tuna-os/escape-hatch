@@ -11,7 +11,21 @@
         "rpm": ["firefox"],
         "deb": ["firefox"],
         "pacman": ["firefox"],
+        "apk": ["firefox", "firefox-esr"],
         "macosBundleId": ["org.mozilla.firefox"]
+      }
+    },
+    {
+      "id": "chromium",
+      "flatpak": "org.chromium.Chromium",
+      "portability": "signin",
+      "note": "Bookmarks and history can move; saved passwords do not move from the system keyring.",
+      "match": {
+        "windowsDisplayName": [],
+        "rpm": ["chromium"],
+        "deb": ["chromium"],
+        "pacman": ["chromium"],
+        "apk": ["chromium"]
       }
     },
     {
@@ -88,7 +102,8 @@
         "windowsDisplayName": ["gimp"],
         "rpm": ["gimp"],
         "deb": ["gimp"],
-        "pacman": ["gimp"]
+        "pacman": ["gimp"],
+        "apk": ["gimp"]
       }
     },
     {
@@ -101,6 +116,7 @@
         "rpm": ["krita"],
         "deb": ["krita"],
         "pacman": ["krita"],
+        "apk": ["krita"],
         "macosBundleId": ["org.krita"]
       }
     },
@@ -114,6 +130,7 @@
         "rpm": ["inkscape"],
         "deb": ["inkscape"],
         "pacman": ["inkscape"],
+        "apk": ["inkscape"],
         "macosBundleId": ["org.inkscape.Inkscape"]
       }
     },
@@ -127,6 +144,7 @@
         "rpm": ["blender"],
         "deb": ["blender"],
         "pacman": ["blender"],
+        "apk": ["blender"],
         "macosBundleId": ["org.blenderfoundation.blender"]
       }
     },
@@ -140,6 +158,7 @@
         "rpm": ["audacity"],
         "deb": ["audacity"],
         "pacman": ["audacity"],
+        "apk": ["audacity"],
         "macosBundleId": ["org.audacityteam.audacity"]
       }
     },
@@ -153,6 +172,7 @@
         "rpm": ["vlc"],
         "deb": ["vlc"],
         "pacman": ["vlc"],
+        "apk": ["vlc"],
         "macosBundleId": ["org.videolan.vlc"]
       }
     },
@@ -192,6 +212,7 @@
         "rpm": ["qbittorrent"],
         "deb": ["qbittorrent"],
         "pacman": ["qbittorrent"],
+        "apk": ["qbittorrent"],
         "macosBundleId": ["org.qbittorrent.qBittorrent"]
       }
     },
@@ -410,6 +431,7 @@
         "rpm": ["thunderbird"],
         "deb": ["thunderbird"],
         "pacman": ["thunderbird"],
+        "apk": ["thunderbird"],
         "macosBundleId": ["org.mozilla.thunderbird"]
       }
     },
@@ -423,6 +445,7 @@
         "rpm": ["libreoffice"],
         "deb": ["libreoffice"],
         "pacman": ["libreoffice-fresh", "libreoffice-still"],
+        "apk": ["libreoffice"],
         "macosBundleId": ["org.libreoffice.script"]
       }
     },
