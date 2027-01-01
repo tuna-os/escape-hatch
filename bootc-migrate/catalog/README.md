@@ -57,7 +57,21 @@ migration target.
 
 The schema is versioned. Consumers must reject versions they do not implement.
 The Rust reader in `bootc_migrate_core::app_mapping` validates the bundled file
-and provides deterministic lookup for all four source inventories.
+and provides deterministic lookup for all four source inventories. The package-host
+software report asks it first and falls back to its own table.
+
+Every record in `applications` has a required `relation`: `same` when the
+Flatpak is the same program as the host app, `replacement` when it is another
+program or an unofficial client. `applications` lists only apps with a Flatpak.
+
+The top-level `listedAnswers` list holds host apps with no Flatpak. Each item
+has a stable `id`, a `kind`, a `note` and the same `match` object as an
+application. `kind` is `web` with an https `url`, or `none` with no `url`.
+Ids and match aliases are unique across both lists. The reader's lookups by
+package name, Windows display name and macOS bundle ID return a Flatpak, a listed
+answer or not known. Not known is not the same as `none`: the catalog says `none`
+only for an app it lists. A Windows display name takes the longest alias across
+both lists.
 
 Source references:
 
