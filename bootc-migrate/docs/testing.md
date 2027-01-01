@@ -150,6 +150,30 @@ report. The normal gating cell no longer needs that flag. Its dry-run scan
 identifies a cross-base pair. The harness then runs all remap and policy
 checks for conflicts.
 
+### Side-by-side prototype (`E2E_MODE=side-by-side-prototype`, #889)
+
+Dispatch-only through `bootc-migrate-e2e-single.yml`. `tests/side-by-side-proto.sh`
+installs `base` on a LUKS2 ext4 root, shrinks it (filesystem, then LUKS mapping,
+then partition), adds a second ESP and a LUKS2 btrfs root, installs `target`
+there with `bootc install to-filesystem --composefs-backend`, then boots the old
+system and the new one. bootc installs to the first ESP on the disk, so a second
+ESP needs the old one hidden during the install (`partx -d`, the kernel's view
+only); this bears on the open question about a second ESP in
+`docs/side-by-side.md`. After every step it opens the old root read only and
+checks `e2fsck` and a marker file. The new system is started by setting the GPT
+attribute NoBlockIOProtocol on the old ESP, and the attribute is cleared after. Production routes are not
+touched. A failed boot check prints the SSH answer, the last `ssh` error and the
+end of the serial log.
+
+Status: **proven** in a VM by run
+[53097717996](https://github.com/tuna-os/escape-hatch/actions/runs/53097717996),
+for `ghcr.io/ublue-os/bluefin:stable` -> `ghcr.io/projectbluefin/dakota:stable`
+on a LUKS2 ext4 root. The old system booted before and after the move, and the
+new system booted on btrfs. The run does not cover a power loss inside a step,
+the setup environment, a devicetree machine or the start-once boot entry. QEMU
+on x86_64 proves nothing on a ThinkPad X13s. The engine route and the app are
+not built.
+
 ### Desktop migration (`E2E_DE_MIGRATE=1`)
 
 The `bluefin -> aurora` cell (GNOME → KDE) passes `--de-migrate`.
