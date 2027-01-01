@@ -119,6 +119,11 @@ jobs:
           - 'catalog/**'
           # catalog/tests/test_golden_path.py checks the matrix.
           - 'docs/support-matrix.md'
+          # and that these show the "not tested" notice.
+          - 'linux/tunaos_media_writer/window.py'
+          - 'macos/macos-app/Bootsahi/Sources/Bootsahi/Views/ModeChooserView.swift'
+          - 'windows/shell/Wootc.Shell/MainWindow.xaml.cs'
+          - 'iso-builder/app/public/index.html'
           - '.github/workflows/catalog.yml'
         govulncheck:
           - 'helper/**'
