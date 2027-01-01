@@ -855,6 +855,31 @@
       },
       "logo": "https://raw.githubusercontent.com/projectbluefin/common/cc74c4edd754ab269c6be49e6265a42f690e30e7/system_files/bluefin/usr/share/pixmaps/fedora-logo-icon.png",
       "color": "#3550ec"
+    },
+    {
+      "id": "kinoite-main",
+      "listing": "ublue-os/kinoite-main",
+      "name": "Kinoite Main",
+      "description": "Fedora Kinoite with codecs and common hardware support added. A base for your own image.",
+      "emoji": "🐧",
+      "base": "Fedora",
+      "desktop": "kde",
+      "desktopName": "KDE Plasma",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/kinoite-main:latest",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue",
+          "minDiskGiB": 30
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/kinoite-main:latest"
+        }
+      },
+      "logo": "https://raw.githubusercontent.com/ublue-os/website/00b768fa9eb9028fb2278178c2f74a8d9c08623b/docs/assets/logo.png"
     }
   ]
 }

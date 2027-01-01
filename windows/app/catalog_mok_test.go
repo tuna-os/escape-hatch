@@ -25,6 +25,7 @@ func TestCatalogMokEnrollment_FollowsTheImagesAkmodsKey(t *testing.T) {
 		"razorfin":            true,
 		"razorfin-dx":         true,
 		"bluefin-dx":          true,
+		"kinoite-main":        true,
 	}
 	// Every brand build resolves imageNeedsMok against its own catalog; none
 	// of them may disagree with the image about its key.
