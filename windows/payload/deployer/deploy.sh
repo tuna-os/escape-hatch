@@ -4302,8 +4302,9 @@ log "deployer requested reboot"
 # Close the loop the splash is about to promise: without a re-arm the
 # one-shot was consumed booting THIS deployer, and "Starting your new Linux
 # system..." would be followed by Windows — the journey's happy ending
-# looking exactly like its failure. Observed (E2E) runs skip this; the
-# harness re-arms from Windows between deploy and Phase 2.
+# looking exactly like its failure. Observed (E2E) runs skip this (the
+# harness re-arms from Windows between deploy and Phase 2), and so does an
+# install with a queued MOK enrollment (Windows starts first).
 rearm_bootnext
 # Let the final splash sit for a beat so the reboot doesn't yank a
 # mid-progress screen away from the user — and say only what is true: the

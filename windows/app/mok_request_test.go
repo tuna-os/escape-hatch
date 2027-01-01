@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -392,5 +393,37 @@ func TestEvaluateRecoveryReadsTheStartupObservation(t *testing.T) {
 	clearMokRetriesIn(root)
 	if _, ok := readMokObservationIn(root); ok {
 		t.Fatal("a fresh start kept the old observation")
+	}
+}
+
+// On a real PC the first Windows start comes before the blue screen
+// (rearm_bootnext arms nothing), so the Continue screen has to warn about it.
+func TestContinueWarnsWhileTheKeyRequestIsStillPending(t *testing.T) {
+	root := t.TempDir()
+	ref := "ghcr.io/ublue-os/bazzite:stable"
+	if !imageNeedsMok(ref) {
+		t.Skip("this brand's catalog has no image that needs the key")
+	}
+	if err := os.MkdirAll(filepath.Join(root, "install"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	evaluate := func(pending bool) RecoveryVerdict {
+		o := MokObservation{SchemaVersion: 1, FirmwareRead: true, RequestPending: pending, Action: mokActionNone}
+		if err := marshalJSONToFile(mokObservationPathIn(root), o); err != nil {
+			t.Fatal(err)
+		}
+		return EvaluateRecovery(ArmedState{ImageRef: ref}, true, LifecycleState{State: StateDeployed}, root)
+	}
+	enrolled, pending := evaluate(false), evaluate(true)
+	if !pending.CanContinue || !pending.CanTryAgain || pending.Message == enrolled.Message {
+		t.Fatalf("a pending key request: %+v", pending)
+	}
+	if !strings.Contains(pending.Message, mokGuideShortURL) {
+		t.Fatalf("the warning does not say where the steps are: %q", pending.Message)
+	}
+	// Past the resume limit there is no Continue and no blue screen to warn about.
+	stopped := firstBootPendingVerdict(true, maxFirstBootResumes, "", "")
+	if v := mokTimedOutVerdict(stopped, MokObservation{RequestPending: true, Action: mokActionNone}); v.CanContinue || v.Message != stopped.Message {
+		t.Fatalf("past the limit: %+v", v)
 	}
 }

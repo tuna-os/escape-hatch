@@ -473,9 +473,10 @@ func recoveryDecision(armed ArmedState, startedExists bool, ls LifecycleState, l
 	}
 
 	// Decision 4: deployer-started present, state=deployed -> Windows started
-	// before the installed system recorded its first boot (#270). The
-	// one-shot was used (MokManager's reset, or a firmware that dropped
-	// BootNext); the app offers Continue, at most maxFirstBootResumes times.
+	// before the installed system recorded its first boot (#270). No one-shot
+	// was armed (a queued MOK enrollment), or it was used (MokManager's
+	// reset, or a firmware that dropped BootNext); the app offers Continue,
+	// at most maxFirstBootResumes times.
 	if ls.State == StateDeployed {
 		v := firstBootPendingVerdict(imageNeedsMok(armed.ImageRef), readFirstBootResumesIn(logDir), phaseID, now)
 		if o, ok := readMokObservationIn(logDir); ok && imageNeedsMok(armed.ImageRef) {
