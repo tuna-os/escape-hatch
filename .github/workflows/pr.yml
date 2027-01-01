@@ -64,6 +64,7 @@ jobs:
           - 'bootc-migrate/.github/e2e-scenarios.yml'
           - 'bootc-migrate/crates/bootc-migrate-core/src/firmware_name.rs'
           - 'bootc-migrate/crates/bootc-migrate-core/src/migration/boot.rs'
+          - 'bootc-migrate/crates/bootc-migrate-core/src/migration/etc_transition.rs'
           - 'bootc-migrate/crates/bootc-migrate-core/src/migration/host_storage.rs'
           - 'bootc-migrate/crates/bootc-migrate-core/src/migration/pull.rs'
           - 'bootc-migrate/crates/bootc-migrate-core/src/ostree_install_commit.rs'

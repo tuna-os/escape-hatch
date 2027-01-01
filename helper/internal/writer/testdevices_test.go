@@ -62,6 +62,37 @@ func TestRunFileBackedDevice(t *testing.T) {
 	}
 }
 
+// A power cut during the write leaves the start of the image on the stick and
+// no `done` event. The next run writes the whole image again and reports it
+// only after the read-back.
+func TestRunWritesAHalfWrittenStickAgain(t *testing.T) {
+	d := fakeDevice(t, 16<<20)
+	iso, want := isoFile(t, 9<<20+2048)
+	half, err := os.ReadFile(d.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copy(half, want[:ChunkSize])
+	if err := os.WriteFile(d.Path, half, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	res, err := Run(context.Background(), Options{ISO: iso, Device: d, FD: -1, Verify: true, Emitter: protocol.NewEmitter(&out)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Verified {
+		t.Fatalf("result %+v", res)
+	}
+	got, err := os.ReadFile(d.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got[:len(want)], want) {
+		t.Fatal("device does not hold the ISO")
+	}
+}
+
 func TestRunDeviceTooSmall(t *testing.T) {
 	d := fakeDevice(t, 1<<20)
 	iso, _ := isoFile(t, 2<<20)

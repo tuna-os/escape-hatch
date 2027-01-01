@@ -1987,6 +1987,62 @@ mod tests {
         }
     }
 
+    /// The mount lacks the kernel, so Phase 5 fetches it from the registry,
+    /// and the network is down. No boot entry or loader changes, and the run
+    /// after the network is back finishes.
+    #[test]
+    fn phase5_without_a_network_changes_no_boot_files() {
+        for bootloader in ["systemd-boot", "grub2"] {
+            let (root, esp) = (tempdir().unwrap(), used_esp("0ld"));
+            let system = test_system(root.path());
+            let target = tempdir().unwrap();
+            fs::create_dir_all(target.path().join("usr/lib/modules/6.1.0")).unwrap();
+            let loader = target.path().join("usr/lib/systemd/boot/efi");
+            fs::create_dir_all(&loader).unwrap();
+            fs::write(loader.join("systemd-bootx64.efi"), "new loader").unwrap();
+            let before = snapshot(esp.path());
+
+            let error = phase5_setup_bootloader_with_mounts(
+                &preflight_report(None),
+                &VerityDigest::from_hex(&VERITY.repeat(64)),
+                // Nothing listens on port 1.
+                "127.0.0.1:1/org/image:latest",
+                "config",
+                false,
+                bootloader,
+                false,
+                |_| Ok(esp.path().to_string_lossy().into_owned()),
+                |_, _, _, _, _| {
+                    Ok(super::super::image_access::TargetMount::unmounted(
+                        target.path(),
+                    ))
+                },
+                |_| Ok(u64::MAX),
+                |_, _, _, _| panic!("rebuilt an initrd that was never fetched"),
+                &system,
+            )
+            .unwrap_err();
+            assert!(
+                format!("{error:#}").contains("could not reach registry"),
+                "{error:#}"
+            );
+            assert_eq!(snapshot(esp.path()), before, "{bootloader}");
+            assert!(!system.boot_root.join("loader/entries").exists());
+
+            if bootloader == "systemd-boot" {
+                run_phase5_on(
+                    &system,
+                    esp.path(),
+                    bootloader,
+                    false,
+                    u64::MAX,
+                    |_, _, _, _| Ok(()),
+                )
+                .unwrap();
+            }
+        }
+    }
+
     /// `--force` makes Phase 4 rewrite the origin with the placeholder digest.
     /// A run that then fails, in Phase 4 or before Phase 5 touches the mark,
     /// must not leave the earlier run's mark in force.
