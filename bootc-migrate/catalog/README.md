@@ -75,7 +75,7 @@ program or an unofficial client. `applications` lists only apps with a Flatpak.
 The top-level `listedAnswers` list holds host apps with no Flatpak. Each item
 has a stable `id`, a `kind`, a `note` and the same `match` object as an
 application. `kind` is `web` with an https `url`, or `none` with no `url`. The `url` has a
-DNS-style host (no IP literal, no user name) and, if present, a decimal port from 1 to 65535.
+DNS-style host of at least two labels whose last label starts with a letter (no IPv4 or IPv6 literal, no user name) and, if present, a decimal port from 1 to 65535.
 Ids and match aliases are unique across both lists. The reader's lookups by
 package name, Windows display name and macOS bundle ID return a Flatpak, a listed
 answer or not known. Not known is not the same as `none`: the catalog says `none`

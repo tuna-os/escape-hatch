@@ -328,7 +328,8 @@ fn validate_note(id: &str, note: &str) -> Result<(), String> {
 }
 
 /// An `https://` address with a DNS-style host, an optional decimal port and
-/// no userinfo, whitespace or control characters. IP literals are refused.
+/// no userinfo, whitespace or control characters. IP literals (IPv4 and IPv6)
+/// and single-label hosts are refused.
 fn valid_https_url(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://") else {
         return false;
@@ -351,9 +352,18 @@ fn valid_port(port: &str) -> bool {
         && port.parse::<u16>().is_ok_and(|n| n != 0)
 }
 
+/// A DNS name of at least two labels whose last label starts with a letter.
+/// The last-label rule refuses every form of IPv4 literal, including dotted
+/// quads, short forms such as `127.1`, and decimal or hex numbers, because
+/// browsers read those as addresses.
 fn valid_host(host: &str) -> bool {
+    let labels: Vec<&str> = host.split('.').collect();
     host.len() <= 253
-        && host.split('.').all(|label| {
+        && labels.len() >= 2
+        && labels
+            .last()
+            .is_some_and(|tld| tld.starts_with(|c: char| c.is_ascii_alphabetic()))
+        && labels.iter().all(|label| {
             (1..=63).contains(&label.len())
                 && !label.starts_with('-')
                 && !label.ends_with('-')
@@ -750,6 +760,16 @@ mod tests {
             "https://example.org:+443/",
             "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example/",
             "https://[::1]:443/",
+            "https://127.0.0.1/",
+            "https://127.0.0.1:8443/",
+            "https://0.0.0.0",
+            "https://255.255.255.255/",
+            "https://127.1/",
+            "https://2130706433/",
+            "https://0x7f.0.0.1/",
+            "https://0x7f000001/",
+            "https://example.123/",
+            "https://localhost/",
         ] {
             assert!(!valid_https_url(url), "{url} should be invalid");
         }
