@@ -22,7 +22,7 @@ type sibling struct {
 // signature and the receipt.
 var siblings = []sibling{
 	{
-		// ohio-installer:ohio-tuna-20261213, image-installer run 49049779386.
+		// ohio-installer:ohio-tuna-20270101, image-installer run 53121221907.
 		base: Base{ID: "ohio", Label: "GNOME OS (alpha)"},
 		target: Target{
 			ID:             "ohio:tuna:linux/amd64",
@@ -32,18 +32,18 @@ var siblings = []sibling{
 			Edition:        "standard",
 			Hardware:       "generic",
 			Image:          "ghcr.io/tuna-os/ohio:stable",
-			CompressedSize: 5658914817,
+			CompressedSize: 6191566214,
 			// The run that published the pinned image installed that image
 			// first; `medium` checks its receipt before the app writes it.
 			Tested:   passed,
-			TestNote: "This installer passed its installation test on 13 December 2026.",
+			TestNote: "This installer passed its installation test on 1 January 2027.",
 			Installer: &Installer{
-				Ref:            "ghcr.io/tuna-os/ohio-installer@sha256:a886d4719f2a6384989471762e52c4cebaa63d3c1d4ab47085bbebd99ec8a7ed",
-				ManifestDigest: "sha256:a886d4719f2a6384989471762e52c4cebaa63d3c1d4ab47085bbebd99ec8a7ed",
-				SHA256:         "sha256:327cabd40d2e7fac48affaad686b49639bcfbfb0547bbae4c1a573e070dc9921",
-				SizeBytes:      22579003904,
-				ReceiptDigest:  "sha256:111da880268b37131ffcff2c08de15b66c895ce835e00670c0b59b428ad964f6",
-				CosignIdentity: "https://github.com/tuna-os/tunaOS/.github/workflows/image-installer.yml@c8eb42170503ea21e9f3d93e373df78ec612906f",
+				Ref:            "ghcr.io/tuna-os/ohio-installer@sha256:6bf13ca6d8fa67c28746edac3820e482916d57221e7090a80e3ada1036cc205c",
+				ManifestDigest: "sha256:6bf13ca6d8fa67c28746edac3820e482916d57221e7090a80e3ada1036cc205c",
+				SHA256:         "sha256:3d0475f7251e9f42b5ba3d2c0afc84e7401a5b315d22260e7546dc0cd618cd1c",
+				SizeBytes:      26754435072,
+				ReceiptDigest:  "sha256:a0441fd18e7a178435b782eebfb7fc9f03538a1acde07975a1cea08ca96c84bc",
+				CosignIdentity: "https://github.com/tuna-os/tunaOS/.github/workflows/image-installer.yml@7427d75c9ecf5edb0fb10bfe11d237a070b166a8",
 			},
 		},
 	},
