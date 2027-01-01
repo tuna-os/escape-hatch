@@ -334,7 +334,7 @@ A fault-injection cell uploads the small artifact
 failure ledger, `recovery/`, `results.jsonl`, the container log, the QEMU status
 and the screenshots. It has no video frames and no disk images. When a restart
 in the recovery check sees no new boot, `recovery-stage2-no-boot.png` or
-`recovery-stage5-no-boot.png` shows the screen at the end of the wait.
+`recovery-stage5-no-boot.png` (`.ppm` without ffmpeg) shows the screen at the end of the wait.
 
 For a run that has only the full artifact `e2e-<case>-<run id>`, dispatch
 `windows-e2e-evidence-extract.yml` while that artifact still exists (14 days):

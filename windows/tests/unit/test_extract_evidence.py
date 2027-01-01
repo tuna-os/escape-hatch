@@ -64,6 +64,14 @@ class ExtractEvidence(unittest.TestCase):
         gaps = {b - a for a, b in zip(numbers, numbers[1:])}
         self.assertLessEqual(max(gaps) - min(gaps), 1)
 
+    def test_a_run_level_ppm_is_converted_and_does_not_replace_a_png(self):
+        write(self.source, 'r1/recovery-stage5-no-boot.ppm', 'ppm')
+        write(self.source, 'r1/both.ppm', 'ppm')
+        write(self.source, 'r1/both.png', 'png')
+        self.extract()
+        self.assertEqual(self.kept(), {'r1/recovery-stage5-no-boot.png', 'r1/both.png', 'index.txt'})
+        self.assertEqual((self.output / 'r1/both.png').read_text(), 'png')
+
     def test_a_symlink_is_not_followed(self):
         secret = write(self.root, 'outside/secret.log', 'secret')
         write(self.source, 'r1/results.jsonl')

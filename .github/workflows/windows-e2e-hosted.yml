@@ -1183,6 +1183,7 @@ jobs:
             /tmp/evidence/*/container.log
             /tmp/evidence/*/qemu-status.txt
             /tmp/evidence/*/*.png
+            /tmp/evidence/*/*.ppm
           retention-days: 14
           if-no-files-found: warn
 

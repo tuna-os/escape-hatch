@@ -77,6 +77,9 @@ def extract(source, output, convert=ffmpeg_convert):
         if frame:
             name = name.with_suffix('.png')
         destination = output / name
+        if destination.exists():
+            notes.append(f'duplicate: {path.relative_to(source).as_posix()}')
+            return
         # One file is left for the index.
         if len(kept) >= MAX_FILES - 1 or (not frame and total + path.stat().st_size > MAX_BYTES):
             notes.append(f'over the cap: {name.as_posix()}')
@@ -131,6 +134,9 @@ def extract(source, output, convert=ffmpeg_convert):
                 notes.append(f'missing: {run.name}/{pattern}')
             for path in matches:
                 keep(path)
+        # A picture left as .ppm by a host without ffmpeg; a .png of the same name wins.
+        for path in sorted(p for n, p in files.items() if n.endswith('.ppm') and p.is_file()):
+            keep(path, frame=True)
         recovery = list(tree(run / 'recovery'))
         if not recovery:
             notes.append(f'missing: {run.name}/recovery/')
