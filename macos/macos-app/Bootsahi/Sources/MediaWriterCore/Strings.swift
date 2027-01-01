@@ -287,6 +287,13 @@ public enum Strings {
     public static let copyButton = String(localized: "Copy")
     public static let closeButton = String(localized: "Close")
 
+    // The diagnostic report
+    public static let reportButton = String(localized: "Make a Report")
+    public static let reportNote = String(localized: "Nothing is sent. Read the report before you share it.")
+    public static let saveReportButton = String(localized: "Save…")
+    public static let openIssueButton = String(localized: "Open an Issue")
+    public static let reportSaveFailed = String(localized: "Could not save the report.")
+
     public static let cancelledNotice = String(localized: "Canceled. If writing had already started, write the USB stick again before using it.")
 
     // Errors synthesised by the app (the helper provides its own messages)

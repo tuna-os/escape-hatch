@@ -160,6 +160,20 @@ public enum ProgressStage: Equatable, Sendable {
     }
 }
 
+/// Why the writer failed, as a stable code for the diagnostic report.
+public enum WriteFailureCode: String, Sendable {
+    case catalog, listings
+    case helperTooOld = "helper-too-old"
+    case stagingDirectory = "staging-directory"
+    case helperNotStarted = "helper-not-started"
+    case permissionFailed = "permission-failed"
+    case helperError = "helper-error"
+    case helperStopped = "helper-stopped"
+    case signerChanged = "signer-changed"
+    case installerNotChecked = "installer-not-checked"
+    case digestChanged = "digest-changed"
+}
+
 public enum Outcome: Equatable, Sendable {
     case wroteDrive(Drive)
     case savedISO(URL)
@@ -212,6 +226,8 @@ public enum FlowAction: Equatable, Sendable {
     case appendLog(String)
     case awaitingPermission
     case finished(Outcome)
+    /// `.finished(.failed)` with the code of the failure.
+    case failed(WriteFailureCode, message: String)
     case cancelled
     case tryAgain
     case startOver
@@ -307,6 +323,8 @@ public struct FlowState: Equatable, Sendable {
     /// the failure page's title depends on both.
     public private(set) var failureKind: String?
     public private(set) var failureStage: ProgressStage = .preparing
+    /// Why the job failed; nil before it did.
+    public private(set) var failureCode: WriteFailureCode?
     /// Helper log for "Show Details" (stderr + `log` events of the last job).
     public var log = ""
 
@@ -500,6 +518,7 @@ public struct FlowState: Equatable, Sendable {
         outcome = nil
         notice = nil
         failureKind = nil
+        failureCode = nil
     }
 
     @discardableResult
@@ -741,6 +760,11 @@ public struct FlowState: Equatable, Sendable {
             guard step == .progress else { return nil }
             outcome = result
             step = .done
+
+        case .failed(let code, let message):
+            guard step == .progress else { return nil }
+            failureCode = code
+            return reduce(.finished(.failed(message: message)))
 
         case .cancelled:
             guard step == .progress else { return nil }
