@@ -7,10 +7,13 @@ one path of ADR 0003. The job exists when the catalog has the entry. The
 not choose what a VM runs.
 
 Usage: t2_matrix.py CATALOG.json [RESULTS.json]
-       t2_matrix.py record JOB_DIGEST DIGEST_BEFORE DIGEST_AFTER true|false
+       t2_matrix.py record JOB_DIGEST DIGEST_BEFORE DIGEST_AFTER E2E_RESULT FLAKE JOBS.json EVIDENCE_DIR
 
 A result is {listing, startingOS, path, digest, passed, finishedAt}, from a VM.
-It is not evidence from real hardware. `record` prints a list of one result.
+It is not evidence from real hardware. `record` prints a list of one result, or
+nothing when the run says nothing about the image (see `verdict`). JOBS.json is
+the job list of the run from the GitHub API. EVIDENCE_DIR is the evidence
+artifact of the E2E job.
 """
 
 import json
@@ -23,6 +26,8 @@ LISTING, STARTING_OS, PATH = "tuna-os/bonito-gnome", "windows", "keep"
 MAX_AGE = timedelta(days=7)
 # CHECK_MAX_AGE_DAYS in scripts/bootables.py of tuna-os/bootables.
 CHECK_MAX_AGE_DAYS = 2
+# The start of the name of the windows-e2e-hosted.yml step that runs the harness.
+HARNESS_STEP = "Run the E2E"
 
 
 def confirmed_digest(check, now):
@@ -69,6 +74,35 @@ def matrix(catalog, results, now):
     return {"gating": False, "jobs": jobs}
 
 
+def verdict(e2e_result, jobs, flake, ledger):
+    """True or False for the image, or None when the run says nothing about it.
+
+    A job also fails for a native build, a download, KVM or an upload, so a
+    failure counts only when the harness step failed. The harness step also
+    fails for its own infrastructure: a known flake, or only infrastructure
+    failures in its result ledger. An untyped failure has the domain "runner".
+    """
+    harness = [step["conclusion"] for job in jobs["jobs"] for step in job.get("steps") or []
+               if step["name"].startswith(HARNESS_STEP)]
+    if flake or harness != [e2e_result]:
+        return None
+    if e2e_result == "success":
+        return True
+    domains = {row["domain"] for row in ledger if row.get("kind") == "failure"}
+    return False if e2e_result == "failure" and ("product" in domains or domains == {"runner"}) else None
+
+
+def read_ledger(evidence_dir):
+    """The result rows of the run that the evidence names, or none."""
+    try:
+        current = (Path(evidence_dir) / "run-e2e.current").read_text(encoding="utf-8")
+        run_id = dict(line.split("=", 1) for line in current.splitlines() if "=" in line)["run_id"]
+        text = (Path(evidence_dir) / run_id / "results.jsonl").read_text(encoding="utf-8")
+        return [json.loads(line) for line in text.splitlines()]
+    except (OSError, KeyError, ValueError):
+        return []
+
+
 def record(digest, before, after, passed, now):
     """The result list of one run, if the image was the job digest throughout.
 
@@ -84,9 +118,13 @@ def record(digest, before, after, passed, now):
 
 if __name__ == "__main__":
     if sys.argv[1] == "record":
-        digest, before, after, passed = sys.argv[2:]
-        outcome = {"true": True, "false": False}[passed]
-        print(json.dumps(record(digest, before, after, outcome, datetime.now(timezone.utc)), indent=2))
+        digest, before, after, e2e_result, flake, jobs, evidence_dir = sys.argv[2:]
+        passed = verdict(e2e_result, json.loads(Path(jobs).read_text(encoding="utf-8")), flake,
+                         read_ledger(evidence_dir))
+        if passed is None:
+            print("The run says nothing about the image: no result.", file=sys.stderr)
+        else:
+            print(json.dumps(record(digest, before, after, passed, datetime.now(timezone.utc)), indent=2))
         sys.exit()
     catalog, *results = [json.loads(Path(p).read_text(encoding="utf-8")) for p in sys.argv[1:]]
     print(json.dumps(matrix(catalog, results[0] if results else [], datetime.now(timezone.utc)), indent=2))
