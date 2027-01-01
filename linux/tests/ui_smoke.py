@@ -517,6 +517,36 @@ def scenario(app: Application, out: str):
     assert migrate.go_back_row.get_title() == GLib.markup_escape_text(migrate.flow.go_back_title)
     assert migrate.remove_row.get_title() == GLib.markup_escape_text(migrate.flow.remove_title)
     shot("7-migrate-way-back")
+    # Remove reads the plan of the tool first; the button waits for two answers.
+    os.environ["FAKE_HOST_WAY_BACK"] = "named"
+    migrate.remove_dialog = None
+    migrate.remove_row.emit("activated")
+    assert migrate.remove_spinner.get_visible() and not migrate.go_back_row.get_sensitive()
+    yield lambda: migrate.remove_dialog is not None
+    dialog = migrate.remove_dialog
+    accept, have, skip = migrate.remove_checks
+    assert dialog.get_default_response() == dialog.get_close_response() == "cancel"
+    for check in (accept, have):
+        assert not dialog.get_response_enabled("remove")
+        check.set_active(True)
+    assert dialog.get_response_enabled("remove")
+    accept.set_active(False)
+    skip.set_active(True)
+    assert not dialog.get_response_enabled("remove")
+    skip.set_active(False)
+    yield None
+    shot("7-migrate-remove")
+    dialog.close()
+    os.environ["FAKE_HOST_PLAN"] = "refused"
+    migrate.remove_dialog = None
+    yield None
+    migrate.remove_row.emit("activated")
+    yield lambda: migrate.remove_dialog is not None
+    assert not migrate.remove_dialog.has_response("remove")
+    yield None
+    shot("7-migrate-remove-refused")
+    migrate.remove_dialog.close()
+    del os.environ["FAKE_HOST_PLAN"], os.environ["FAKE_HOST_WAY_BACK"]
     migrate.flow.way_back_to = None
     migrate.flow._changed()
     # An NVIDIA card (RTX 4090): Ohio, which has no driver for it, says so in

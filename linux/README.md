@@ -315,9 +315,16 @@ host's polkit agent asks for the administrator password.
    runs `pkexec bootc-rebase rollback --reboot`, which puts the old system
    first in the boot order of the firmware. The app does not offer to remove
    the old system there.
-   Under it, "Remove NAME" deletes the old system permanently. After a
-   confirmation dialog, the app runs `pkexec bootc-rebase commit --apply
-   --yes`. That command deletes the old system's own folders and its
+   Under it, "Remove NAME" deletes the old system permanently. The app first
+   runs `pkexec bootc-rebase commit --plan-json`, which changes nothing. A
+   dialog then shows the old system, each folder that is deleted and its size,
+   the space to be freed, the folders that stay and why, and the firmware boot
+   entries. It warns that the apps of the old system and its data outside
+   `/home` (such as `/srv`, `/root`, `/opt` and `/var`) are lost, and that
+   "Go back" ends. "Remove" stays off until the user accepts the loss and
+   either says that they have a backup or skips it. When the tool refuses, or
+   the app cannot read the plan, nothing is deleted. Then the app runs `pkexec
+   bootc-rebase commit --apply --yes`. That command deletes the old system's own folders and its
    "Previous system" boot entry. It keeps `/home` and every folder that the
    new system still uses. Then the two rows go away.
 

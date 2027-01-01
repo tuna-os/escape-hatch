@@ -1508,12 +1508,100 @@ def test_switched_system_offers_to_remove_the_previous_one(host, run_until, monk
     assert flow.remove_title == title
 
 
-def test_removing_the_previous_system_commits_and_drops_the_way_back(host, run_until, monkeypatch):
+def planned(ctl, run_until):
+    """Ask what Remove would delete; returns (plan, why not)."""
+    answers = []
+    ctl.plan_removal(lambda plan, problem: answers.append((plan, problem)))
+    assert ctl.flow.planning_removal
+    run_until(lambda: not ctl.flow.planning_removal)
+    return answers[0] if answers else (None, "")
+
+
+def applied(host):
+    return [call for call in host.calls() if "--apply" in call]
+
+
+def switched(host, run_until, monkeypatch):
     monkeypatch.setenv("FAKE_HOST_WAY_BACK", "named")
     flow, ctl = probed(host, run_until)
     notices = []
     flow.connect(lambda f: notices.append(f.take_notice()))
-    ctl.remove_previous()
+    return flow, ctl, notices
+
+
+def test_remove_shows_the_plan_of_the_tool(host, run_until, monkeypatch):
+    flow, ctl, _notices = switched(host, run_until, monkeypatch)
+    plan, problem = planned(ctl, run_until)
+    assert problem == ""
+    assert plan.old_system == "Ubuntu 24.04 LTS" and plan.refusal is None
+    assert plan.delete == (("/usr", 3_000_000_000), ("/srv", 100_000_000))
+    assert plan.keep == (("/var", "/var/home uses it"),)
+    assert plan.firmware == ("delete firmware entry Boot0003 'Ubuntu'",)
+    assert plan.total_bytes == 3_100_000_000
+    binary = ctl.host.rebase_binary()
+    assert ["flatpak-spawn", "--host", "pkexec", binary, "commit", "--plan-json"] in host.calls()
+    assert not applied(host) and flow.way_back_to is not None
+
+
+def test_a_plan_without_the_name_of_the_old_system(host, run_until, monkeypatch):
+    monkeypatch.setenv("FAKE_HOST_PLAN", "unnamed")
+    _flow, ctl, _notices = switched(host, run_until, monkeypatch)
+    plan, problem = planned(ctl, run_until)
+    assert problem == "" and plan.old_system is None
+
+
+def assert_nothing_removed(host, ctl, flow):
+    ctl.remove_previous(loss_accepted=True, backup_answered=True)
+    assert not flow.removing and not applied(host) and flow.way_back_to is not None
+
+
+def test_a_refused_plan_says_why_and_applies_nothing(host, run_until, monkeypatch):
+    monkeypatch.setenv("FAKE_HOST_PLAN", "refused")
+    flow, ctl, _notices = switched(host, run_until, monkeypatch)
+    plan, problem = planned(ctl, run_until)
+    assert plan is None and "/sysroot is not mounted" in problem
+    assert_nothing_removed(host, ctl, flow)
+
+
+@pytest.mark.parametrize("mode", ["old", "garbage", "partial", "mistyped", "failed"])
+def test_an_unreadable_plan_applies_nothing(host, run_until, monkeypatch, mode):
+    monkeypatch.setenv("FAKE_HOST_PLAN", mode)
+    flow, ctl, _notices = switched(host, run_until, monkeypatch)
+    assert planned(ctl, run_until) == (None, strings.MIGRATE_REMOVE_PLAN_UNREADABLE)
+    assert_nothing_removed(host, ctl, flow)
+
+
+def test_a_dismissed_prompt_for_the_plan_changes_nothing(host, run_until, monkeypatch):
+    flow, ctl, notices = switched(host, run_until, monkeypatch)
+    monkeypatch.setenv("FAKE_HOST_PKEXEC", "dismiss")
+    assert planned(ctl, run_until) == (None, "")  # no dialog, only the notice
+    assert strings.MIGRATE_REMOVE_PERMISSION in notices
+    assert_nothing_removed(host, ctl, flow)
+
+
+@pytest.mark.parametrize("loss_accepted, backup_answered", [(False, False), (True, False), (False, True)])
+def test_nothing_is_applied_without_both_acknowledgements(host, run_until, monkeypatch, loss_accepted,
+                                                          backup_answered):
+    flow, ctl, _notices = switched(host, run_until, monkeypatch)
+    planned(ctl, run_until)
+    ctl.remove_previous(loss_accepted=loss_accepted, backup_answered=backup_answered)
+    assert not flow.removing and not applied(host)
+
+
+def test_no_go_back_while_the_plan_is_read():
+    flow = MigrateFlow()
+    flow.probed(BLUEFIN, [], way_back=WayBack("Ubuntu"))
+    flow.removal_plan_started()
+    for start in (flow.go_back_started, flow.removal_plan_started):
+        with pytest.raises(InvalidTransition):
+            start()
+    assert not flow.busy  # nothing is being changed yet
+
+
+def test_removing_the_previous_system_commits_and_drops_the_way_back(host, run_until, monkeypatch):
+    flow, ctl, notices = switched(host, run_until, monkeypatch)
+    planned(ctl, run_until)
+    ctl.remove_previous(loss_accepted=True, backup_answered=True)
     assert flow.busy
     run_until(lambda: not flow.removing)
     binary = ctl.host.rebase_binary()
@@ -1529,13 +1617,11 @@ def test_removing_the_previous_system_commits_and_drops_the_way_back(host, run_u
     ({"FAKE_HOST_PKEXEC": "dismiss"}, strings.MIGRATE_REMOVE_PERMISSION),
 ])
 def test_failed_remove_keeps_the_way_back(host, run_until, monkeypatch, env, notice):
-    monkeypatch.setenv("FAKE_HOST_WAY_BACK", "named")
-    flow, ctl = probed(host, run_until)
+    flow, ctl, notices = switched(host, run_until, monkeypatch)
+    planned(ctl, run_until)
     for key, value in env.items():
         monkeypatch.setenv(key, value)
-    notices = []
-    flow.connect(lambda f: notices.append(f.take_notice()))
-    ctl.remove_previous()
+    ctl.remove_previous(loss_accepted=True, backup_answered=True)
     run_until(lambda: not flow.removing)
     assert notice in notices and flow.way_back_to is not None
 

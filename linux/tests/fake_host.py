@@ -32,6 +32,11 @@ The app runs the real command lines (flatpak-spawn --host pkexec
                        stderr) | boot-txn-settled (a complete one)
     FAKE_HOST_UNDO     ok (default) | fail
     FAKE_HOST_COMMIT   ok (default) | fail
+    FAKE_HOST_PLAN     what `bootc-rebase commit --plan-json` answers: ok
+                       (default) | unnamed (no old system name) | refused
+                       (exits 1) | old (a tool without the flag) | garbage |
+                       partial (a field is missing) | mistyped | failed
+                       (a full plan, but exit 1)
     FAKE_HOST_DELAY    seconds between output lines (default 0)
     FAKE_HOST_LOG      every invocation's argv is appended here as JSON
 """
@@ -146,6 +151,8 @@ def bootc_rebase(args):
             return 1
         _say(sys.stdout, "Commit complete: 4 old-system path(s) deleted, 3.1 GiB reclaimed.")
         return 0
+    if args == ["commit", "--plan-json"]:
+        return _commit_plan()
     if args == ["rollback", "--reboot"]:
         if not _root():
             _say(sys.stderr, "Error: This command must be run as root (e.g., using sudo).")
@@ -173,6 +180,36 @@ def bootc_rebase(args):
     if args[:2] == ["rebase", "--target-image"] and len(args) >= 3:
         return _bootc_rebase(args[2], args[3:])
     return 2
+
+
+def _commit_plan():
+    """`commit --plan-json`: one JSON object on stdout; a refusal exits 1."""
+    mode = os.environ.get("FAKE_HOST_PLAN", "ok")
+    if not _root():
+        _say(sys.stderr, "Error: This command must be run as root (e.g., using sudo).")
+        return 1
+    if mode == "old":
+        _say(sys.stderr, "error: unexpected argument '--plan-json' found")
+        return 2
+    _say(sys.stdout, "Warning: {this line} is not the plan")
+    if mode == "garbage":
+        _say(sys.stdout, "{not a plan")
+        return 0
+    plan = {"old_system": None if mode == "unnamed" else "Ubuntu 24.04 LTS", "refusal": None,
+            "delete": [{"path": "/usr", "bytes": 3_000_000_000}, {"path": "/srv", "bytes": 100_000_000}],
+            "keep": [{"path": "/var", "reason": "/var/home uses it"}],
+            "firmware": ["delete firmware entry Boot0003 'Ubuntu'"], "total_bytes": 3_100_000_000}
+    if mode == "refused":
+        plan.update(old_system=None, refusal="/sysroot is not mounted", delete=[], keep=[], total_bytes=0)
+    if mode == "partial":
+        del plan["keep"]
+    if mode == "mistyped":
+        plan["total_bytes"] = "3100000000"
+    _say(sys.stdout, json.dumps(plan))
+    if mode in ("refused", "failed"):
+        _say(sys.stderr, "Error: commit refused")
+        return 1
+    return 0
 
 
 def _preflight():
