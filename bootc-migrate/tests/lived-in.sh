@@ -77,6 +77,65 @@ assert_fingerprint() {
     fi
 }
 
+# A typed PAM login, as su_login in windows/tests/e2e/migration-check.py does
+# it: a pty answers su's prompt, and exit 0 means that su ran the command. The
+# C locale keeps the prompt in English after `seed` set a German system.
+SU_LOGIN='
+import os, pty, re, select, shutil, sys, time
+user, password = sys.argv[1:]
+su = shutil.which("su") or "/usr/bin/su"
+nonce = "LOGIN_%d" % os.getpid()
+env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C", "LC_ALL": "C"}
+pid, fd = pty.fork()
+if pid == 0:
+    try:
+        os.execve(su, [su, "-", user, "-c", "echo " + nonce], env)
+    finally:
+        os._exit(127)
+output, sent, deadline = b"", False, time.monotonic() + 60
+while time.monotonic() < deadline:
+    if not select.select([fd], [], [], 1)[0]:
+        continue
+    try:
+        chunk = os.read(fd, 4096)
+    except OSError:
+        break
+    if not chunk:
+        break
+    output += chunk
+    if not sent and re.search(rb"assword[^\n]*:\s*$", output):
+        os.write(fd, password.encode() + b"\n")
+        sent = True
+try:
+    os.kill(pid, 9)
+except ProcessLookupError:
+    pass
+os.waitpid(pid, 0)
+ok = sent and nonce.encode() in output
+if not ok:
+    print(output.decode(errors="replace")[-300:])
+sys.exit(0 if ok else 1)
+'
+
+# su runs from the account itself: Dakota's su refuses other callers. The
+# script arrives on stdin, so keep the login away from it.
+su_login() { as_admin python3 -I -c "$SU_LOGIN" "$ADMIN" "$1" </dev/null; }
+
+assert_password_login() {
+    if ! command -v python3 >/dev/null; then
+        fail "python3 is missing, so the password login was not checked"
+        return
+    fi
+    local transcript
+    if ! transcript=$(su_login "$ADMIN_PASSWORD" 2>&1); then
+        fail "$ADMIN cannot log in with the password: $transcript"
+    elif su_login "$ADMIN_PASSWORD-wrong" >/dev/null 2>&1; then
+        fail "su accepted a wrong password for $ADMIN"
+    else
+        ok "$ADMIN logs in with the password; a wrong password is refused"
+    fi
+}
+
 layer() {
     if rpm -q "$LAYERED_PACKAGE" >/dev/null 2>&1; then
         fail "the base image already ships $LAYERED_PACKAGE; pick another package"
@@ -282,6 +341,7 @@ assert_lived_in() {
         [ "$(getent group "$group" | cut -d: -f3)" = "$gid" ] || fail "$group gid changed from $gid"
     done
     ok "second administrator: uid, wheel, password, sudo, home owner and DX groups"
+    assert_password_login
 
     # D6
     systemctl start "user@$(expected admin_uid).service"

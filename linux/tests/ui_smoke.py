@@ -288,6 +288,10 @@ def scenario(app: Application, out: str):
     win.show_details()
     yield None
     shot("5-error-details")
+    win.show_report(win.controller.details)  # what "Make a Report" does
+    yield None
+    shot("5-error-report")
+    win.report_dialog.force_close()
     win.details_dialog.force_close()
 
     # "Try again" then save the ISO file only.
@@ -610,12 +614,32 @@ def scenario(app: Application, out: str):
     migrate.offer_rows[dakota].emit("activated")
     yield lambda: migrate.flow.step is MigrateStep.REVIEW
     assert not migrate.gpu_row.get_visible()
+    assert migrate.computer_group.get_visible() and not migrate.unread_row.get_visible()
+    assert not migrate.warning_row.get_visible() and not migrate.refusal_row.get_visible()
     shot("7-migrate-review")
     migrate.technical.set_expanded(True)
     yield None
     shot("7-migrate-review-details")
     migrate.nav.pop()
     yield lambda: migrate.flow.step is MigrateStep.CHOOSE
+    # The computer check: warnings and unread values do not block, a refusal
+    # does, and a check that cannot be read only says so.
+    for mode in ("warning", "refused", "failed"):
+        os.environ["FAKE_HOST_PREFLIGHT"] = mode
+        migrate.offer_rows[dakota].emit("activated")
+        yield lambda: migrate.flow.step is MigrateStep.REVIEW
+        assert migrate.review_continue.get_sensitive() is (mode != "refused")
+        assert migrate.warning_row.get_visible() is (mode == "warning")
+        assert migrate.refusal_row.get_visible() is (mode == "refused")
+        assert migrate.unread_row.get_visible() is (mode == "failed")
+        assert migrate.summary_group.get_visible() is (mode != "refused")
+        shot(f"7-migrate-computer-{mode}")
+        migrate.review_stack.get_visible_child().get_vadjustment().set_value(220)
+        yield None
+        shot(f"7-migrate-computer-{mode}-rows")
+        migrate.nav.pop()
+        yield lambda: migrate.flow.step is MigrateStep.CHOOSE
+    del os.environ["FAKE_HOST_PREFLIGHT"]
     yield from to_confirm()
     shot("7-migrate-confirm")
     assert migrate.sheet_button.get_mapped() and migrate.sheet_button.get_sensitive()
@@ -732,13 +756,14 @@ def main() -> int:
                 "6-bootables-page",
                 "2-destination-untested", "2-confirm-erase-untested", "2-destination", "2-confirm-erase", "3-progress-downloading",
                 "3-progress-building", "3-quit-confirm", "3-progress-writing",
-                "4-done-usb", "5-error-storage", "5-error-image-mismatch", "5-error", "5-error-details",
+                "4-done-usb", "5-error-storage", "5-error-image-mismatch", "5-error", "5-error-details", "5-error-report",
                 "4-done-file", "6-link-forwarded", "6-link-rejected",
                 "6-own-image", "6-own-image-refused", "6-own-image-destination", "6-own-image-erase",
                 "6-own-image-changed", "6-own-image-done",
                 "7-start", "7-migrate-unavailable", "7-migrate-choose", "7-migrate-choose-end",
                 "7-migrate-nvidia",
                 "7-migrate-incompatible",
+                "7-migrate-computer-warning", "7-migrate-computer-refused", "7-migrate-computer-failed",
                 "7-migrate-review", "7-migrate-review-details", "7-migrate-confirm", "7-migrate-failed",
                 "7-migrate-failed-unchanged",
                 "7-migrate-running", "7-migrate-running-details", "7-migrate-quit-confirm", "7-migrate-done",

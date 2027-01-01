@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -22,21 +21,13 @@ func armDigest(t *testing.T, reg *imagesigtest.Registry, index string) string {
 	return registry.PickPlatform(m.Manifests, "linux/arm64").Digest
 }
 
-// builtFor checks what the engine got: the manifest digest and --platform.
-func builtFor(t *testing.T, seen, digest, platform string) {
+// builtFor checks what the engine got: the digest, and the installer only
+// where TunaOS publishes one.
+func builtFor(t *testing.T, seen, digest string, installer bool) {
 	t.Helper()
-	var req struct {
-		ResolvedInputs struct {
-			PlatformManifestDigest string `json:"platformManifestDigest"`
-		} `json:"resolvedInputs"`
-	}
-	b, _ := os.ReadFile(seen)
-	if err := json.Unmarshal(b, &req); err != nil {
-		t.Fatal(err)
-	}
-	got, _ := os.ReadFile(seen + ".platform")
-	if req.ResolvedInputs.PlatformManifestDigest != digest || string(got) != platform {
-		t.Fatalf("engine got --platform %q, want %q; request %s", got, platform, b)
+	req := readRequest(t, seen)
+	if got := req.ResolvedInputs.PlatformManifestDigest; got != digest || (req.InstallerKit != nil) != installer {
+		t.Fatalf("engine got %s (installer %v), want %s (installer %v)", got, req.InstallerKit, digest, installer)
 	}
 }
 
@@ -56,7 +47,7 @@ func TestPlatformPicksThatBuild(t *testing.T) {
 				args = append([]string{"--platform", c.platform}, source...)
 			}
 			code, evs := call(t, append([]string{"check-image"}, args...)...)
-			if s := last(evs); code != 0 || s["platformDigest"] != c.digest || s["signedDigest"] != index {
+			if s := last(evs); code != 0 || s["platformDigest"] != c.digest || s["signedDigest"] != index || s["installer"] != (c.digest == amd64) {
 				t.Fatalf("check-image %v: %d %v", args, code, evs)
 			}
 			dir := t.TempDir()
@@ -64,7 +55,7 @@ func TestPlatformPicksThatBuild(t *testing.T) {
 			if code != 0 || last(evs)["event"] != "done" {
 				t.Fatalf("build %v: %d %v", args, code, evs)
 			}
-			builtFor(t, seen, c.digest, c.platform)
+			builtFor(t, seen, c.digest, c.digest == amd64)
 		}
 	}
 }
@@ -131,7 +122,7 @@ func TestPlatformOfAListingWithOneProcessorType(t *testing.T) {
 	if code != 0 || last(evs)["event"] != "done" {
 		t.Fatalf("ARM-only build: %d %v", code, evs)
 	}
-	builtFor(t, seen, arm, "linux/arm64")
+	builtFor(t, seen, arm, false)
 }
 
 func TestPlatformUsageErrors(t *testing.T) {

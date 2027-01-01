@@ -44,6 +44,7 @@ has the newest set from `main`.
 | `tunaos_media_writer/modes.py` | the start page's choice: write or migrate |
 | `tunaos_media_writer/migrate.py` | the migrate flow as a pure state machine, catalog offers, `bootc status`/`scan`/`--plan` parsers |
 | `tunaos_media_writer/host.py` | host command lines: `flatpak-spawn --host`, `pkexec`, the bundled `bootc-rebase` path |
+| `tunaos_media_writer/diagnostics.py` | the scrubbed diagnostic report that the person previews and saves |
 | `tunaos_media_writer/policy.py` | reads an organization's settings from the root-owned `/etc/tunaos-media-writer/policy.json` on the host ([`docs/managed-preferences.md`](docs/managed-preferences.md)) |
 | `tunaos_media_writer/rules.py` | what those settings mean for the app: which modes are off, which images are allowed, which one comes first |
 | `tunaos_media_writer/router.py` | sends links and command-line arguments on, after the policy has loaded |
@@ -135,6 +136,32 @@ System" is the main button.
 A built ISO is kept for the session so "Try Again" after a failed write does
 not rebuild; it is deleted on quit or when a different system is built.
 
+## Diagnostic report
+
+"Show Details" on a failure page has **Make a Report**. It shows one text, and
+**Save…** writes exactly that text to a file that you choose. The app sends
+nothing.
+
+The report holds the app version, the system name and version, the processor
+type, whether the app runs as a Flatpak, the mode, the step that was reached,
+the error, the results of the checks, and the Details log. The app removes
+passwords, keys, tokens, Wi-Fi names, email addresses, user and computer names,
+file names and drive labels, serial numbers, network addresses and disk ids.
+It also removes the build request that the helper prints, with its custom
+commands, and the folder of each file that you chose, unless that folder is a
+general one such as `/mnt` or `/tmp`.
+Where it cannot know where a file name ends, it removes the rest of the line.
+In the lists of files that the move tool compares, only the top folder stays.
+The same is true of other paths in `/var`.
+
+The scrubber can miss things. Read the whole report before you attach it to an
+issue at [tuna-os/escape-hatch](https://github.com/tuna-os/escape-hatch/issues).
+Beside the report, say:
+
+- what you wanted to do, and what happened instead;
+- the computer model, and for a USB stick its make and size;
+- whether the failure repeats.
+
 ## How moving this computer works
 
 Everything runs on the host: inside the Flatpak (`/.flatpak-info` exists)
@@ -198,9 +225,20 @@ host's polkit agent asks for the administrator password.
      has no driver in the new system. Continue stays off until the user turns
      on "Move Anyway" (`--accept-hardware-gaps`).
 
+   On a bootc host, the app also runs `bootc-rebase preflight --json`, without
+   root, and the page waits for it. "This Computer" shows the distribution, the
+   bootc type, the root filesystem, LUKS, LVM, the EFI system partition and
+   every warning. A value that could not be read shows as "Unknown". A
+   `refused` decision shows the reasons and keeps Continue off; `warning` does
+   not block. If the command fails or prints no report, the page says so, the
+   error is under "Technical Details", and only the checks above decide; the
+   engine still runs its own checks at move time. This part of the screen is
+   **unproven** in a VM and on real hardware. A package host keeps its
+   readiness report instead.
+
    The scan reasons and the plan text are under "Technical Details".
-   Continue is disabled unless `compatible` is true and the plan's `Route:`
-   is implemented. On a package host, the dry run `rebase --target-image
+   Continue is disabled unless `compatible` is true, the plan's `Route:`
+   is implemented and the computer check did not refuse. On a package host, the dry run `rebase --target-image
    IMAGE --target-backend ostree --dry-run --accept-cross-base` takes the
    place of the scan. Its `Package host decision:` line gives the verdict,
    its REFUSED or WARNING lines give the reasons, and its `[BLOCKING]` lines
@@ -324,7 +362,7 @@ not that it is safe or that it starts.
 
 The helper says in its check whether it adds an installer to such an image or
 to a Bootables listing (`installer`, [`helper/PROTOCOL.md`](../helper/PROTOCOL.md)).
-It adds none now. Then, for these two, the app says from the USB-stick step to the last page that the stick
+It adds one for Intel and AMD PCs, and none for ARM. When it adds none, the app says from the USB-stick step to the last page that the stick
 or file starts the system to try it and may have no installer
 (`Source.may_lack_installer`, `strings.TRY_TEXT`).
 
