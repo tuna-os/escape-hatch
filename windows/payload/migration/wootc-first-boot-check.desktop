@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
 Name=Check Your New System
-Comment=See that internet, files, updates and the way back to Windows work, and what to do if not
+Comment=See what came across from Windows, what needs a look, and how to go back
 Exec=/var/usrlocal/bin/wootc-first-boot-check
 Icon=emblem-default
 Terminal=false
 Categories=System;Utility;
-Keywords=windows;check;help;recovery;wifi;files;boot;
+Keywords=windows;check;help;recovery;wifi;files;boot;apps;sound;
 StartupNotify=true
