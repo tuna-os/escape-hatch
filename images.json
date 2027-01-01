@@ -149,7 +149,7 @@
       "name": "Zirconium",
       "image": "ghcr.io/zirconium-dev/zirconium:latest",
       "backend": "ostree",
-      "published": false
+      "published": true
     },
     {
       "name": "Yellowfin base",
