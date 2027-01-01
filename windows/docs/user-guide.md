@@ -162,6 +162,10 @@ The confirmation also asks about a backup. Choose **I have a copy** or **Continu
 A backup is highly recommended, but not required. For a copy, say where it is and check that a file from it opens.
 The install button stays unavailable until you answer.
 
+On the final screen, **Save these instructions** saves the recovery steps as a text file.
+Print it, or keep a photo or a copy on your phone, for the case that Linux does not start.
+It is optional.
+
 Before **Restart now**, the final screen tells you what to expect:
 
 - **At the restart:** the PC starts the installer by itself. Keep the PC plugged in and do not turn it off.
