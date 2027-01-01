@@ -5,6 +5,9 @@
 #   ssh root@guest bash -s -- seed   < tests/lived-in.sh
 #   ssh root@guest bash -s -- assert < tests/lived-in.sh   # after migration
 #
+# `login <user> <password>` runs only the typed password login, for the
+# package-install commit check.
+#
 # `layer` makes an rpm-ostree change, which needs a reboot to boot. `seed`
 # makes the state a Bluefin user has after some months and writes what it
 # expects to $EXPECT. The harness copies that file to the host before the
@@ -12,7 +15,7 @@
 # cannot change the expectations. Each check prints "OK:" or "FAIL:".
 set -euo pipefail
 
-MODE="${1:?usage: lived-in.sh layer|seed|assert}"
+MODE="${1:?usage: lived-in.sh layer|seed|assert|login}"
 EXPECT_DIR=/var/lib/e2e-lived-in
 EXPECT="$EXPECT_DIR/expect"
 # A small package that Bluefin does not ship (checked in `layer`).
@@ -432,5 +435,6 @@ case "$MODE" in
     layer) layer ;;
     seed) seed ;;
     assert) assert_lived_in ;;
-    *) echo "usage: lived-in.sh layer|seed|assert" >&2; exit 2 ;;
+    login) ADMIN="${2:?user}" ADMIN_PASSWORD="${3:?password}"; assert_password_login ;;
+    *) echo "usage: lived-in.sh layer|seed|assert|login" >&2; exit 2 ;;
 esac

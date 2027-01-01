@@ -762,6 +762,7 @@ assert_package_install() {
     if [ "${E2E_PACKAGE_COMMIT:-0}" = 1 ]; then
         # "Switch now, replace": delete the previous system for good.
         step "=== package-install: commit (remove the previous system) ==="
+        REALUSER_ID=$(ssh $SSH_OPTS root@localhost "id realuser" || true)
         if [ -n "${E2E_APP_FLATPAK:-}" ]; then
             APP_OUT=$(app_way_back remove)
             echo "$APP_OUT"
@@ -794,6 +795,19 @@ assert_package_install() {
             marker=$(ssh $SSH_OPTS root@localhost "cat /var/home/realuser/home-package-marker 2>/dev/null")
             [ "$marker" = "package-home-data" ] || {
                 soft_fail "$when: the user home fixture is gone"; }
+            local id_now
+            id_now=$(ssh $SSH_OPTS root@localhost "id realuser" || true)
+            [ -n "$REALUSER_ID" ] && [ "$id_now" = "$REALUSER_ID" ] || {
+                soft_fail "$when: realuser's uid or groups changed (before: $REALUSER_ID, now: $id_now)"; }
+            ssh $SSH_OPTS root@localhost "bash -s -- login realuser e2e-package-password" \
+                < "$SCRIPT_DIR/lived-in.sh" || {
+                soft_fail "$when: realuser's typed password login check failed"; }
+            ssh $SSH_OPTS root@localhost \
+                "grep -qF \"$(cat ./test_key.pub)\" '$USER_HOME/.ssh/authorized_keys'" || {
+                soft_fail "$when: realuser's SSH key is gone"; }
+            ssh $SSH_OPTS root@localhost \
+                "test -f /etc/NetworkManager/system-connections/e2e-package.nmconnection" || {
+                soft_fail "$when: the NetworkManager profile is gone"; }
         }
         check_committed "after commit"
         ssh $SSH_OPTS root@localhost "systemctl reboot" || true
