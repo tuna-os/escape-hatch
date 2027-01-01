@@ -31,7 +31,11 @@ E2E_WORKFLOWS = {
     ".github/workflows/windows-e2e-gui.yml",
     ".github/workflows/bootc-migrate-e2e-tests.yml",
     ".github/workflows/bootc-migrate-e2e-single.yml",
+    ".github/workflows/helper.yml",
 }
+# Workflows that prove a flow only when an optional job ran: the start of that
+# job's name. A green run that skipped it proves nothing.
+PROOF_JOBS = {".github/workflows/helper.yml": "install proof ("}
 E2E_EVENTS = {"schedule", "workflow_dispatch"}
 PROOF_RE = re.compile(
     r"^\s*E2E proof:\s*https://github\.com/([\w.-]+/[\w.-]+)/actions/runs/(\d+)",
@@ -65,16 +69,33 @@ def run_info(repo, run_id):
     if r.returncode != 0:
         return {}
     try:
-        return json.loads(r.stdout)
+        info = json.loads(r.stdout)
     except ValueError:
         return {}
+    if workflow(info) in PROOF_JOBS:
+        info["passed_jobs"] = passed_jobs(repo, run_id)
+    return info
+
+
+def workflow(info):
+    return (info.get("path") or "").split("@")[0]
+
+
+def passed_jobs(repo, run_id):
+    """Return the names of the run's successful jobs."""
+    r = subprocess.run(
+        ["gh", "api", f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100",
+         "--jq", '.jobs[] | select(.conclusion == "success") | .name'],
+        capture_output=True, text=True,
+    )
+    return r.stdout.splitlines() if r.returncode == 0 else []
 
 
 def run_problem(info):
     """Return why a run is not valid proof, or "" when it is."""
     if not info:
         return "unknown"
-    path = (info.get("path") or "").split("@")[0]
+    path = workflow(info)
     if path not in E2E_WORKFLOWS:
         return f"not an E2E workflow ({path or 'unknown'})"
     if info.get("event") not in E2E_EVENTS:
@@ -83,6 +104,9 @@ def run_problem(info):
         return f"status {info.get('status') or 'unknown'}"
     if info.get("conclusion") != "success":
         return f"conclusion {info.get('conclusion') or 'unknown'}"
+    job = PROOF_JOBS.get(path)
+    if job and not any(n.startswith(job) for n in info.get("passed_jobs", [])):
+        return f"no passed `{job}...)` job"
     return ""
 
 

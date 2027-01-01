@@ -61,6 +61,10 @@ a pull request started does not count.
 | `windows-e2e-gui.yml` | E2E GUI-driven (publish timelapse) |
 | `bootc-migrate-e2e-tests.yml` | E2E Migration Tests |
 | `bootc-migrate-e2e-single.yml` | E2E single cell |
+| `helper.yml` | media-writer-helper |
+
+A `helper.yml` run counts only when an `install proof (...)` job in it passed
+(`install_proof` on).
 
 An edit of the description starts the gate again with the new text. A manual
 rerun of an old gate run reads the old text, so edit the description instead.
