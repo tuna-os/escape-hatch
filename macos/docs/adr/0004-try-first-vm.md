@@ -37,8 +37,8 @@ and the
 | Intel | x86_64 | The generic amd64 image |
 
 On 2027-01-01 the `ghcr.io/tuna-os` indexes listed arm64 for `bonito`
-(`gnome`, `kde`, `niri`, `xfce`), `grouper:gnome`, `flounder:gnome`,
-`marlin:gnome` and `yellowfin:kde`. They did not list it for `yellowfin:gnome`,
+(`gnome`, `kde`, `niri`, `xfce`, `cosmic`), `grouper:gnome`, `grouper:kde`,
+`flounder:gnome`, `marlin:gnome` and `yellowfin:kde`. They did not list it for `yellowfin:gnome`,
 `yellowfin:xfce`, `skipjack:gnome` or `albacore:gnome`. A listed architecture
 does not prove that the image boots in this VM.
 
@@ -47,7 +47,10 @@ not offer it in Try and never emulates the other architecture.
 
 macOS cannot run `bootc install` itself. A small Linux builder VM of the same
 architecture installs the chosen image to a raw disk image, as the Windows
-helper does. That helper does not exist for macOS.
+helper does. That helper does not exist for macOS. The raw disk image is the
+guest disk, attached to the builder as a block device, not through a shared
+folder. The app deletes the builder's disk, with its copy of the image, when
+the guest disk is ready or the build fails.
 
 ## Can this Mac try?
 
@@ -56,15 +59,31 @@ helper does. That helper does not exist for macOS.
 | macOS | 13 or later |
 | Virtualization | [`VZVirtualMachine.isSupported`](https://developer.apple.com/documentation/virtualization/vzvirtualmachine/issupported) is true |
 | Memory | 8 GB or more. The guest gets half. |
-| Free disk | 80 GB or more: a sparse 40 GB guest disk, and macOS keeps 38 GB free |
+| Free disk | 110 GB or more. See the table below. |
 
-A failed check gives a plain reason and offers only routes that
-`MacCompatibility` does not refuse. Thus Apple silicon never gets "start from
-a USB stick", and no Intel Mac gets an install beside macOS.
+| Disk use while the app makes the VM | Size (estimate) |
+|---|---|
+| Builder VM disk, which holds the pulled image. Deleted after the build. | 30 GB |
+| Guest disk, sparse, at its largest. It stays until the person removes the VM. | 40 GB |
+| Free space that macOS keeps (`SpacePlanner.macOSFreeFloor`) | 38 GB |
+
+The sum is 108 GB. The archive of a carry-over is not in this limit. It has its
+own check (see below).
+
+A failed check gives a plain reason and offers these routes:
+
+- **USB** and **install beside macOS**, only when `MacCompatibility` does not
+  refuse them. Thus Apple silicon never gets "start from a USB stick", and
+  today no Intel Mac gets an install beside macOS.
+- **Keep macOS**, always.
+- **Replace macOS** is not offered yet. In
+  [`MIGRATION.md`](../MIGRATION.md) it is a later phase on Intel, which starts
+  from an installed Linux, and D11 recommends not to offer it on Apple silicon.
 
 ## Shared folders
 
-- Nothing is shared until the person picks a folder in the open panel.
+- Nothing is shared until the person picks a folder in the open panel. The one
+  exception is the private share of a carry-over (see below).
 - Each folder is read-only until the person allows writes. The host sets this
   on the [`VZSharedDirectory`](https://developer.apple.com/documentation/virtualization/vzshareddirectory),
   so root in the guest cannot change it.
@@ -91,15 +110,50 @@ install uses a different image and the Asahi boot chain.
 
 The files and the app choice carry over instead:
 
-1. The guest writes an archive of its home folder, which keeps Unix
-   permissions, and its Flatpak list to a private share of the app.
-2. The app puts both into the moving box of
-   [`MIGRATION.md`](../MIGRATION.md).
-3. The first start of the installed system restores them.
+1. The app starts the VM for the carry-over. The guest writes an archive of its
+   home folder, which keeps Unix permissions, and its Flatpak list to a private
+   share.
+2. The app stops the VM and checks the space (see below).
+3. After the install makes the moving box, the app puts the archive and the
+   list into the box of [`MIGRATION.md`](../MIGRATION.md). It checks their
+   hashes there, then deletes the private share.
+4. The first start of the installed system restores them.
 
-Until this works, the app says before the person starts Try that work in the VM
-stays in the VM. Intel has no install engine, so its work cannot carry over
-yet. Removing the Try VM needs a confirmation that names the files that go.
+### The private share
+
+This is the one folder that the guest can write to and that the person did not
+pick:
+
+- The app makes a new, empty folder that it owns. It holds no other app data.
+- Only the carry-over start attaches it. That start attaches no picked folder,
+  so the archive cannot take in the person's shared Mac files.
+- The app treats all that the guest writes there as untrusted. It accepts only
+  the expected regular files, with a size limit, and follows no symbolic link.
+  It does not unpack the archive on the Mac.
+- The Linux restore treats the archive as untrusted too. It refuses absolute
+  paths, `..`, and links or special files that lead outside the home folder.
+
+### Space for a carry-over
+
+The Try check does not prove that the work can carry over. The guest disk and
+the archive (up to 40 GB each) are still on the APFS container when it shrinks.
+After the archive is written, and before any change to the disk, the app runs
+`SpacePlanner` with the free space of that moment. The export size includes the
+archive. The planner keeps its 38 GB floor. If it refuses, nothing is changed
+and the person frees space first. The app removes the VM only if the person
+confirms it.
+
+### What is missing
+
+None of this is built, and neither architecture has a restore step for the
+archive or the Flatpak list. On Intel, the install engine is
+[`macos/bootstrap-x86_64`](../../bootstrap-x86_64/README.md). CI tests it only
+in QEMU. No Swift code puts its files on the disk, and `MacCompatibility` still
+returns `noIntelInstaller`. Thus work on Intel cannot carry over yet.
+
+Until the carry-over works, the app says before the person starts Try that work
+in the VM stays in the VM. Removing the Try VM needs a confirmation that names
+the files that go.
 
 ## Proof that is still open
 
