@@ -126,7 +126,8 @@ def test_stage_for_phase():
     assert stage_for_phase("verify") is Stage.VERIFYING
 
 
-def test_source_from_target_and_request(tmp_path):
+def test_source_from_target_and_request(tmp_path, monkeypatch):
+    monkeypatch.setattr("tunaos_media_writer.flow.host_platform", lambda: "linux/amd64")
     catalog = Catalog.from_event(
         {
             "desktops": [{"id": "gnome", "label": "GNOME"}],
