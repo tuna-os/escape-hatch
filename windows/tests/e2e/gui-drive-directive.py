@@ -39,6 +39,10 @@ as a person's choice. --disk-gb prints the Linux disk size for <image> (the
 default image when none is named), which is also the size of the root
 partition that the proof asserts.
 
+With WOOTC_E2E_SWITCH_KEEP=1 the native directive also sets switchKeep
+("switch and keep", #948): the app sends the choice, not setup-wootc.ps1. The
+shell refuses the directive where it does not offer the choice.
+
 With WOOTC_E2E_LUKS_PASSPHRASE_INSTALL=1 (run-e2e.sh --luks-passphrase) the
 native directive also asks for passphrase encryption (#604).
 --luks-passphrase prints the passphrase, which the harness types at the unlock
@@ -109,6 +113,8 @@ def install_directive(frontend, run_id, directive_id, image):
         value['flatpaks'] = list(NATIVE_FLATPAKS)
         if os.environ.get('WOOTC_E2E_REPLACE_WINDOWS') == '1':
             value['replaceWindows'] = True
+        if os.environ.get('WOOTC_E2E_SWITCH_KEEP') == '1':
+            value['switchKeep'] = True
         if os.environ.get('WOOTC_E2E_LUKS_PASSPHRASE_INSTALL') == '1':
             value['encryption'] = 'luks-passphrase'
             value['luksPassphrase'] = LUKS_PASSPHRASE

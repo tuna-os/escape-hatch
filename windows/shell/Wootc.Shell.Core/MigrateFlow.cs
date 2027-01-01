@@ -216,6 +216,7 @@ public static class MigrateFlow
         var apps = model.DetectedApps.Where(app => model.IsAppSelected(app.Flatpak)).Select(app => app.Name).ToArray();
         if (apps.Length == 1) lines.Add($"The app installs 1 app from Flathub: {apps[0]}.");
         else if (apps.Length > 1) lines.Add($"The app installs {apps.Length} apps from Flathub: {string.Join(", ", apps)}.");
+        if (model.SwitchKeep) lines.Add(KeepWindowsDetail);
         lines.Add("Windows and your files stay on this PC.");
         return lines;
     }
@@ -228,11 +229,18 @@ public static class MigrateFlow
     public static string ReplaceWindowsReview(int diskSizeGb) =>
         $"The app sets aside {diskSizeGb + 3} GB on drive C: for when you replace Windows. Windows stays until you are sure.";
 
+    // "Switch now, keep the old system" (#948). The shared help for it names a
+    // "Previous system" start entry, which the Windows path does not make, so
+    // this app says what it does: wootc-keep-default only puts Linux first.
+    public const string KeepWindowsDetail = "Linux becomes the default start after its first good start. Windows stays in the computer's start menu.";
+    public static string SwitchModeDetail(bool keep) => keep ? KeepWindowsDetail : SwitchStrings.TryHelp;
+
     // The manage page's line for a startup route without its own screen.
     public static string ManageNote(StartupRoute route) => route == StartupRoute.Progress
         ? "An installation is running on this PC. Keep the PC on until it finishes." : "";
 
     // The done page's way back to Windows only.
-    public static string WayBack(Branding brand) =>
-        $"Windows stays the default system. To remove {brand.Name} later, start Windows, open {brand.ProductName} and choose {MaintenanceText.Uninstall(brand)}.";
+    public static string WayBack(Branding brand, bool switchKeep = false) =>
+        (switchKeep ? $"After its first good start, {brand.Name} is the default system. Windows stays in the computer's start menu. " : "Windows stays the default system. ") +
+        $"To remove {brand.Name} later, start Windows, open {brand.ProductName} and choose {MaintenanceText.Uninstall(brand)}.";
 }

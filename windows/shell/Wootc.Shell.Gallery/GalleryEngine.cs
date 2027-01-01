@@ -90,7 +90,11 @@ internal sealed class GallerySession(GalleryConnector gallery, ConnectRequest re
     public Task<NativeConfigurationSnapshot> ReadConfigurationAsync(CancellationToken cancellationToken, Action<long>? requestFlushed = null)
     {
         requestFlushed?.Invoke(1);
-        return Task.FromResult(JsonSerializer.Deserialize<NativeConfigurationSnapshot>(gallery.Read("native-gallery", "configuration.json"))!);
+        var snapshot = JsonSerializer.Deserialize<NativeConfigurationSnapshot>(gallery.Read("native-gallery", "configuration.json"))!;
+        // The recorded engine does not offer "switch and keep" (#948). The
+        // gallery does, so that CI takes a picture of the choice.
+        snapshot.Policy.SwitchKeepOffered = true;
+        return Task.FromResult(snapshot);
     }
 
     // Recorded: the smallest image's reserve, from the registry.
@@ -106,6 +110,7 @@ internal sealed class GallerySession(GalleryConnector gallery, ConnectRequest re
         {
             SchemaVersion = 1, Session = request.SessionId, BrandId = GalleryConnector.BrandId, IntentId = Intent, ImageRef = plan.ImageRef,
             StorageDrive = plan.StorageDrive, DiskSizeGB = plan.DiskSizeGB, Encryption = plan.Encryption.Length == 0 ? "none" : plan.Encryption,
+            SwitchKeep = plan.SwitchKeep,
         });
 
     // Replays the engine's recorded stream. The final event of a success

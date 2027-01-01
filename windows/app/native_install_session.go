@@ -37,6 +37,9 @@ type NativeInstallGrant struct {
 	// ReplaceWindows discloses the "Replace Windows" choice: the install also
 	// sets aside space on C: for Linux. Absent means install beside Windows.
 	ReplaceWindows bool `json:"replaceWindows,omitempty"`
+	// SwitchKeep discloses "switch and keep": after its first good boot Linux
+	// is the default start. Absent means Windows stays the default.
+	SwitchKeep bool `json:"switchKeep,omitempty"`
 	// WindowsDriveClosed is the engine's sentence for an install from a
 	// standard account on a BitLocker C:. The install stages no recovery
 	// key, so Linux cannot open drive C: (standard_account_bitlocker.go).
@@ -176,7 +179,7 @@ func decodeNativeInstallPlan(raw json.RawMessage) (InstallConfig, error) {
 	if err != nil || token != json.Delim('{') {
 		return config, fmt.Errorf("install plan refused")
 	}
-	allowed := map[string]bool{"imageRef": true, "diskSizeGB": true, "username": true, "password": true, "hostname": true, "bootloader": true, "composeFs": true, "storageDrive": true, "encryption": true, "luksPassphrase": true, "windowsLook": true, "profileAccounts": true, "flatpaks": true, "replaceWindows": true, "allowExperimental": true}
+	allowed := map[string]bool{"imageRef": true, "diskSizeGB": true, "username": true, "password": true, "hostname": true, "bootloader": true, "composeFs": true, "storageDrive": true, "encryption": true, "luksPassphrase": true, "windowsLook": true, "profileAccounts": true, "flatpaks": true, "replaceWindows": true, "switchKeep": true, "allowExperimental": true}
 	seen := map[string]bool{}
 	for keys.More() {
 		token, err = keys.Token()

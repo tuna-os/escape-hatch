@@ -91,7 +91,8 @@ type InstallConfig struct {
 	// SwitchKeep is "switch and keep the old system" (#948): after its first
 	// good boot, the installed Linux puts its firmware entry first in
 	// BootOrder. Windows stays in the list. Default false: Windows stays the
-	// default. The app does not offer it yet, and no VM run has proven it.
+	// default. The app offers it only in E2E drive mode (SwitchKeepOffered),
+	// and no run through the app has proven it.
 	SwitchKeep bool `json:"switchKeep,omitempty"`
 	// AllowExperimental is the person's "Show untested systems" choice (#313).
 	// On a channel that offers only tested images, it lets the plan name one

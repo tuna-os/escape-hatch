@@ -153,8 +153,9 @@ on:
       # the script path. See tests/e2e/lib/stage1.sh.
       stage1: { type: boolean, default: false }
       # "Switch and keep" (#948): install with wootc.switch=keep, then prove
-      # that Linux is the default start and Windows is still listed. The script
-      # path only. See tests/e2e/lib/switch-keep.sh.
+      # that Linux is the default start and Windows is still listed. With
+      # gui_install the app's drive directive makes the choice. See
+      # tests/e2e/lib/switch-keep.sh.
       switch_keep: { type: boolean, default: false }
       # Run `ujust check-anticheat` on the installed Bazzite and publish its
       # output (#112). A failed requirement is a warning that names it; a run
@@ -1377,6 +1378,30 @@ jobs:
             /tmp/evidence/*/stage1-esp-*-grub.cfg
           retention-days: 90
           if-no-files-found: warn
+
+      # "Switch and keep" (#948): the run's evidence is too large to read, so
+      # what proves the choice goes up again, a few MB. The .ppm is the picture
+      # on a host without ffmpeg.
+      - name: Upload the switch-and-keep evidence
+        if: always() && inputs.switch_keep && steps.safe_logs.outcome == 'success'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: e2e-switch-keep-run-${{ github.run_id }}
+          path: |
+            /tmp/evidence/*/results.jsonl
+            /tmp/evidence/*/switch-keep-efibootmgr.txt
+            /tmp/evidence/*/switch-keep-before-restart.txt
+            /tmp/evidence/*/switch-keep-after-restart.txt
+            /tmp/evidence/*/switch-keep-restarted.png
+            /tmp/evidence/*/switch-keep-restarted.ppm
+            /tmp/evidence/*/switch-keep-restart-failed.png
+            /tmp/evidence/*/switch-keep-restart-failed.ppm
+            /tmp/evidence/*/switch-keep-serial-tail.txt
+            /tmp/evidence/*/switch-keep-qemu-status.txt
+          retention-days: 90
+          if-no-files-found: warn
+          # A rerun of the failed job keeps the run id.
+          overwrite: true
 
       # The MSIX checklist results (#792), apart from the very large evidence
       # artifact. The installed version is only a line of the console log.

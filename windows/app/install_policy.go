@@ -106,6 +106,9 @@ func supportPolicyFor(channel string, brand Branding, driveMode bool) SupportPol
 		// is built, but no E2E run has carried it through yet. Only the
 		// E2E cell may run it until one does.
 		pol.ReplaceWindowsComposefs = true
+		// "Switch and keep" (#948): no run through the app has passed yet.
+		// A run must pass first; only the E2E cell may choose it until then.
+		pol.SwitchKeepOffered = true
 	}
 	return pol
 }
@@ -226,6 +229,18 @@ func (p installPolicy) validate(ctx context.Context, cfg InstallConfig) (Install
 	// storage drive. The deployer checks too, but only after the reboot.
 	if err := p.checkSpace(ctx, cfg); err != nil {
 		return InstallConfig{}, err
+	}
+	// "Switch and keep" (#948). The command-line -switch-keep does not come
+	// through here.
+	if cfg.SwitchKeep {
+		switch {
+		case !p.support.SwitchKeepOffered:
+			return InstallConfig{}, fmt.Errorf("making Linux the default start is not offered in the %s yet", p.support.Channel)
+		case p.systemInfo().BitLockerOn:
+			return InstallConfig{}, fmt.Errorf("Making Linux the default start is not available yet on a PC with BitLocker drive encryption.")
+		case cfg.ReplaceWindows:
+			return InstallConfig{}, fmt.Errorf("Choose either to keep Windows or to replace it, not both.")
+		}
 	}
 	// "Replace Windows" also takes space from C: for the Linux partitions.
 	if cfg.ReplaceWindows {
