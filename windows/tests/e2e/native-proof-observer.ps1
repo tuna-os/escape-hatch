@@ -320,20 +320,33 @@ function Watch-ContinueStatus {
     $until = [DateTime]::UtcNow.AddMinutes(5)
     $last = $null
     while ([DateTime]::UtcNow -lt $until) {
-        $processes = @(Get-Process -Name Wootc.Shell -ErrorAction SilentlyContinue)
-        if ($processes.Count -eq 1) {
-            $names = @{}
-            foreach ($id in 'MaintenanceStatus','ContinueFailure','ConnectionStatus') {
-                $condition = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty, $id)
-                $found = [Windows.Automation.AutomationElement]::RootElement.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
-                if ($found) { $names[$id] = $found.Current.Name }
+        # UIA can throw, for example while the secure desktop is up. That
+        # ends this pass only, and its words are recorded.
+        try {
+            $text = $null
+            try {
+                $processes = @(Get-Process -Name Wootc.Shell -ErrorAction SilentlyContinue)
+                if ($processes.Count -eq 1) {
+                    $names = @{}
+                    foreach ($id in 'MaintenanceStatus','ContinueFailure','ConnectionStatus') {
+                        $condition = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty, $id)
+                        $found = [Windows.Automation.AutomationElement]::RootElement.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+                        if ($found) { $names[$id] = $found.Current.Name }
+                    }
+                    $text = Get-ContinueLine $names
+                }
+            } catch {
+                $cause = $_.Exception.GetBaseException()
+                $text = "$($cause.GetType().FullName): $($cause.Message)" -replace '[\x00-\x1f]+', ' '
+                $text = $text.Substring(0, [Math]::Min(300, $text.Length))
             }
-            $text = Get-ContinueLine $names
-            if ($text -ne $last) {
-                $last = $text
-                $line = "$([DateTime]::UtcNow.ToString('o')) $last`r`n"
+            if ($text -and $text -ne $last) {
+                $line = "$([DateTime]::UtcNow.ToString('o')) $text`r`n"
                 [IO.File]::AppendAllText((Join-Path $Directory 'continue-status.txt'), $line, $utf8)
+                $last = $text
             }
+        } catch {
+            # The file can be in use while the harness reads it: try again.
         }
         Start-Sleep -Seconds 2
     }

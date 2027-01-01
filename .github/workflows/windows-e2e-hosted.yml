@@ -1240,7 +1240,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-      # The prompt counts of #294 and their captures, apart from the very large
+      # The prompt counts of #294, their captures and the Continue records, apart from the very large
       # evidence artifact. The counts are only digits or not-measured, because
       # they become part of the artifact's name.
       - name: Read the standard-account prompt counts
@@ -1265,6 +1265,15 @@ jobs:
           path: |
             /tmp/evidence/${{ steps.standard_prompts.outputs.run_id }}/standard-user-prompts.txt
             /tmp/evidence/${{ steps.standard_prompts.outputs.run_id }}/standard-user-uac-*.png
+            /tmp/evidence/${{ steps.standard_prompts.outputs.run_id }}/standard-user-uac-*.ppm
+            /tmp/evidence/${{ steps.standard_prompts.outputs.run_id }}/standard-user-continue-no-restart.png
+            /tmp/evidence/${{ steps.standard_prompts.outputs.run_id }}/standard-user-continue-no-restart.ppm
+            /tmp/evidence/${{ steps.standard_prompts.outputs.run_id }}/native-continue-*/continue-status.txt
+            /tmp/evidence/${{ steps.standard_prompts.outputs.run_id }}/native-continue-*/opened.json
+            /tmp/evidence/${{ steps.standard_prompts.outputs.run_id }}/native-continue-*/logon-open.json
+            /tmp/evidence/${{ steps.standard_prompts.outputs.run_id }}/native-continue-*/first-boot-continue.png
+            /tmp/evidence/${{ steps.standard_prompts.outputs.run_id }}/native-continue-*/first-boot-continue.uia.json
+            /tmp/evidence/${{ steps.standard_prompts.outputs.run_id }}/native-continue-*/first-boot-continue.observation.json
           retention-days: 30
           if-no-files-found: warn
 

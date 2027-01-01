@@ -332,6 +332,37 @@ class ObserverContinueStatusTests(unittest.TestCase):
 
 
 @unittest.skipUnless(PWSH, 'pwsh not installed')
+class ObserverContinueWatchTests(unittest.TestCase):
+    """One UIA failure, as under the secure desktop, must not end the watch."""
+
+    def watch(self, first, second, third):
+        source = (ROOT / 'tests/e2e/native-proof-observer.ps1').read_text()
+        functions = [re.search(rf'^function {name}\b.*?^}}', source, re.M | re.S)
+                     for name in ('Get-ContinueLine', 'Watch-ContinueStatus')]
+        with tempfile.TemporaryDirectory() as directory:
+            # Each pass throws at Get-Process; the fourth pause ends the test.
+            script = '\n'.join([
+                "$ErrorActionPreference = 'Stop'",
+                *[function[0] for function in functions],
+                '$script:pass = 0; $script:pauses = 0',
+                f'function Get-Process {{ $script:pass++; $messages = @({first!r}, {second!r}, {third!r}); '
+                'if ($script:pass -le 3) { throw [InvalidOperationException]::new($messages[$script:pass - 1]) } }',
+                "function Start-Sleep { $script:pauses++; if ($script:pauses -ge 4) { throw 'stop' } }",
+                f"$Directory = '{directory}'; $utf8 = New-Object Text.UTF8Encoding($false)",
+                "try { Watch-ContinueStatus } catch { if (\"$_\" -ne 'stop') { throw } }",
+                'exit 0'])
+            subprocess.run([PWSH, '-NoProfile', '-Command', script], check=True)
+            return (Path(directory) / 'continue-status.txt').read_text().splitlines()
+
+    def test_an_exception_is_recorded_once_and_the_watch_goes_on(self):
+        lines = self.watch('secure desktop', 'secure desktop', 'gone ' + 'x' * 2000)
+        self.assertEqual(len(lines), 2, lines)
+        self.assertIn('System.InvalidOperationException: secure desktop', lines[0])
+        self.assertIn('gone xxx', lines[1])
+        self.assertLess(len(lines[1]), 400)
+
+
+@unittest.skipUnless(PWSH, 'pwsh not installed')
 class ObserverScrollTests(unittest.TestCase):
     """The observer runs only on Windows; its scroll sweep is plain PowerShell."""
 

@@ -4366,6 +4366,9 @@ if (Test-Path $cfg) { Write-Output "grub.cfg first line:"; Write-Output ("  " + 
         return 0
     fi
 
+    # The app that the logon task opens must run as a person's does.
+    if [ "$STANDARD_USER" = true ]; then standard_user_clear_drive_env || { capture_vm_diagnostics; exit 1; }; fi
+
     # Hand control to the deployer exactly as a user would: the app's own
     # Reboot binding, triggered by the reboot directive on the done screen.
     local reboot_payload

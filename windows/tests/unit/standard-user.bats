@@ -198,7 +198,7 @@ STANDARD_USER_PROMPTS=$2; standard_user_continue_verdict 1 "$3"' _ "$LIB" "$1" "
     COUNTS="$BATS_TEST_TMPDIR/standard-user-prompts.txt"
     mkdir -p "$BATS_TEST_TMPDIR/native-continue-1"
     for recorded in "a refusal" ""; do
-        rm -f "$COUNTS" "$BATS_TEST_TMPDIR/pressed"
+        rm -f "$COUNTS" "$BATS_TEST_TMPDIR/pressed" "$BATS_TEST_TMPDIR/native-continue-1/continue-status.txt"
         RECORDED="$recorded" run bash -c '
 set -Eeuo pipefail
 source "$1/lib/native-proof.sh"; source "$1/lib/standard-user.sh"
@@ -213,6 +213,7 @@ native_continue_opened_by_logon() { :; }
 qga_read() { echo "{}"; }
 qga_powershell() { case "$1" in *continue.go*) : > "$ARTIFACT_DIR/pressed" ;; *continue.done*) echo observed ;; esac; }
 standard_user_answer_uac() { [ ! -e "$ARTIFACT_DIR/pressed" ] || STANDARD_USER_PROMPTS=2; }
+vm_screendump() { :; }
 ARTIFACT_DIR="$2" SCRIPT_DIR="$1" RUN_ID=run-1 NATIVE_PACKAGE_DIR=pkg NATIVE_BUILD=b STANDARD_USER=true STANDARD_USER_PROMPTS=1
 native_continue_capture 1 C:
 ' _ "$BATS_TEST_DIRNAME/../e2e" "$BATS_TEST_TMPDIR"
@@ -483,6 +484,7 @@ native_continue_opened_by_logon() { :; }
 qga_read() { case "$1" in *recovery-verdict.json) echo "{\"canContinue\": true}" ;; *) echo "{}" ;; esac; }
 qga_powershell() { case "$1" in *continue.go*) : > "$ARTIFACT_DIR/pressed" ;; *continue.done*) echo observed ;; esac; }
 standard_user_answer_uac() { [ ! -e "$ARTIFACT_DIR/pressed" ] || STANDARD_USER_PROMPTS=2; }
+vm_screendump() { :; }
 ARTIFACT_DIR="$2" SCRIPT_DIR="$1" PTY="$2/serial" RUN_ID=run-1 TIMEOUT=1 MOK_CONTINUES=0 _phase2_root=C:
 NATIVE_PACKAGE_DIR=pkg NATIVE_BUILD=b GUI_FRONTEND=native STANDARD_USER=true STANDARD_USER_PROMPTS=1
 eval "$3"
@@ -526,4 +528,113 @@ prompt_outputs() {  # prompt_outputs <run id> <counts file content>
     # A run id that is not one names no path.
     prompt_outputs '../run-1' 'install=1\n'
     [ -z "$outputs" ]
+}
+
+# Run 53010904837: WOOTC_E2E_DRIVE=1 stayed in the machine environment, so the
+# app that the logon task opened ran in drive mode and connected at once.
+clear_drive() {
+    run env QGA_OUT="$1" QGA_EXIT="${2:-0}" bash -c '
+set -Eeuo pipefail
+source "$1"
+info() { :; }; infra_fail() { echo "INFRA $*"; }
+qga_powershell() { printf "%s" "$1" > "$SENT"; printf "%b" "$QGA_OUT"; return "$QGA_EXIT"; }
+SENT="$2"
+standard_user_clear_drive_env
+' _ "$LIB" "$BATS_TEST_TMPDIR/sent.ps1"
+}
+
+@test "the drive variable is removed from the machine environment and read back" {
+    clear_drive 'standard-user-drive-env=absent\r\n'
+    [ "$status" -eq 0 ]
+    sent=$(cat "$BATS_TEST_TMPDIR/sent.ps1")
+    [[ "$sent" == *'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment'* ]]
+    [[ "$sent" == *'Remove-ItemProperty'*'WOOTC_E2E_DRIVE'*'GetValueNames'* ]]
+    [[ "$sent" != *WOOTC_PRELOAD* ]]
+}
+
+@test "a drive variable still there, or no answer, stops the run" {
+    for answer in 'standard-user-drive-env=present\r\n' '' 'error\n'; do
+        clear_drive "$answer"
+        [ "$status" -ne 0 ]
+        [[ "$output" == INFRA* ]]
+    done
+    clear_drive 'standard-user-drive-env=absent\n' 1
+    [ "$status" -ne 0 ]
+}
+
+@test "only a standard-account run clears the drive variable, before the reboot directive" {
+    runner="$BATS_TEST_DIRNAME/../e2e/run-e2e.sh"
+    [ "$(grep -c 'standard_user_clear_drive_env' "$runner")" -eq 1 ]
+    grep -Eq 'if \[ "\$STANDARD_USER" = true \]; then standard_user_clear_drive_env \|\|' "$runner"
+    done_at=$(grep -n 'product_pass gui-install "GUI-driven install completed' "$runner" | cut -d: -f1)
+    clear=$(grep -n 'standard_user_clear_drive_env' "$runner" | cut -d: -f1)
+    reboot=$(grep -n 'gui_write_reboot_directive "\$reboot_payload"' "$runner" | cut -d: -f1)
+    [ "$done_at" -lt "$clear" ] && [ "$clear" -lt "$reboot" ]
+}
+
+# Continue did not restart Windows. $1 is STANDARD_USER. The status reads
+# answer once, then fail, then are empty; continue.error holds $OBSERVER_ERROR.
+no_restart() {
+    mkdir -p "$BATS_TEST_TMPDIR/native-continue-1"
+    rm -f "$BATS_TEST_TMPDIR/reads" "$BATS_TEST_TMPDIR/native-continue-1/continue-status.txt"
+    run bash -c '
+set -Eeuo pipefail
+source "$1/lib/native-proof.sh"; source "$1/lib/standard-user.sh"
+info() { :; }; warn() { :; }; sleep() { :; }
+fail() { echo "FAIL $*"; }; product_fail() { fail "$@"; }; product_pass() { :; }
+wootc_annotation_field() { printf "%s" "$1"; }
+vm_screendump() { echo "SHOT $1"; }
+looks=0; deadline_in() { echo 0; }; past_deadline() { looks=$((looks + 1)); [ "$looks" -gt 6 ]; }
+qga_probe() { :; }
+qga_call() {
+    case "$2" in *continue-status.txt) ;; *) return 0 ;; esac
+    echo x >> "$ARTIFACT_DIR/reads"
+    case $(wc -l < "$ARTIFACT_DIR/reads") in
+        1) echo "the saved words" ;;
+        2) echo partial; return 1 ;;
+        *) : ;;
+    esac
+}
+qga_read() { case "$1" in *continue.error) [ -n "$OBSERVER_ERROR" ] && printf "%s" "$OBSERVER_ERROR" ;; *) echo "{}" ;; esac; }
+python3() { :; }; native_proof_stage_observer() { :; }; native_proof_schedule() { :; }
+native_continue_opened_by_logon() { :; }
+qga_powershell() { case "$1" in *continue.done*) echo observed ;; esac; }
+standard_user_answer_uac() { :; }
+ARTIFACT_DIR="$2" SCRIPT_DIR="$1" RUN_ID=run-1 NATIVE_PACKAGE_DIR=pkg NATIVE_BUILD=b STANDARD_USER="$3" STANDARD_USER_PROMPTS=1
+native_continue_capture 1 C:
+' _ "$BATS_TEST_DIRNAME/../e2e" "$BATS_TEST_TMPDIR" "$1"
+    [ "$status" -ne 0 ]
+}
+
+@test "a later failed or empty status read keeps what an earlier read saved" {
+    OBSERVER_ERROR="" no_restart true
+    [ "$(cat "$BATS_TEST_TMPDIR/native-continue-1/continue-status.txt")" = "the saved words" ]
+    grep -q '^FAIL Windows did not restart after Continue; the screen said: the saved words$' <<< "$output"
+    [ -z "$(find "$BATS_TEST_TMPDIR/native-continue-1" -name '*.new')" ]
+}
+
+@test "the no-restart failure carries a bounded continue.error and a capture" {
+    OBSERVER_ERROR="System.Boom: $(printf 'a%.0s' {1..2000})"$'\r\nat line 2' no_restart true
+    line=$(grep '^FAIL Windows did not restart' <<< "$output")
+    [[ "$line" == *'observer error: System.Boom: aaa'* ]]
+    [ "${#line}" -lt 800 ]
+    grep -qx 'SHOT standard-user-continue-no-restart' <<< "$output"
+    # An administrator run takes no standard-account capture.
+    OBSERVER_ERROR="" no_restart false
+    ! grep -q '^SHOT' <<< "$output" || return 1
+    ! grep -q 'observer error' <<< "$output"
+}
+
+@test "the prompt artifact holds the PPM captures and the Continue records" {
+    step=$(awk '/name: Upload the standard-account prompt captures/{on=1} on && /retention-days:/{print; exit} on{print}' \
+        "$BATS_TEST_DIRNAME/../../../.github/workflows/windows-e2e-hosted.yml")
+    run_dir='/tmp/evidence/${{ steps.standard_prompts.outputs.run_id }}'
+    for file in 'standard-user-uac-*.png' 'standard-user-uac-*.ppm' \
+        standard-user-continue-no-restart.png standard-user-continue-no-restart.ppm \
+        'native-continue-*/continue-status.txt' 'native-continue-*/opened.json' \
+        'native-continue-*/logon-open.json' 'native-continue-*/first-boot-continue.png' \
+        'native-continue-*/first-boot-continue.uia.json' \
+        'native-continue-*/first-boot-continue.observation.json'; do
+        grep -qF -- "$run_dir/$file" <<< "$step"
+    done
 }

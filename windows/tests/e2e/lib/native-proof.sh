@@ -280,7 +280,13 @@ native_continue_capture() {
             standard_user_continue_verdict "$prompts_before" "$prompts_opened"
             return
         fi
-        qga_call read "$NATIVE_PROOF_GUEST\\continue-status.txt" > "$NATIVE_PROOF_DIR/continue-status.txt" 2>/dev/null || true
+        # A failed or empty read keeps what an earlier one saved.
+        local status_file="$NATIVE_PROOF_DIR/continue-status.txt"
+        if qga_call read "$NATIVE_PROOF_GUEST\\continue-status.txt" > "$status_file.new" 2>/dev/null \
+            && [ -s "$status_file.new" ]; then
+            mv -f "$status_file.new" "$status_file"
+        fi
+        rm -f "$status_file.new"
         sleep 5
     done
     # The counts up to here are measured, so record them. No verdict passes.
@@ -289,9 +295,11 @@ native_continue_capture() {
             continue "$((${STANDARD_USER_PROMPTS:-0} - prompts_opened))"
         standard_user_prompts_notice
     fi
-    local said
-    said=$(tr -d '\r' < "$NATIVE_PROOF_DIR/continue-status.txt" 2>/dev/null | tail -3) || said=""
-    fail "Windows did not restart after Continue; the screen said: ${said:-nothing was recorded}"
+    local said observer_error
+    said=$(tr -d '\r' 2>/dev/null < "$NATIVE_PROOF_DIR/continue-status.txt" | tail -3) || said=""
+    observer_error=$(qga_read "$NATIVE_PROOF_GUEST\\continue.error" 2>/dev/null | tr -d '\r' | tr '\n' ' ') || observer_error=""
+    if [ "${STANDARD_USER:-false}" = true ]; then vm_screendump standard-user-continue-no-restart || true; fi
+    fail "Windows did not restart after Continue; the screen said: ${said:-nothing was recorded}${observer_error:+; observer error: ${observer_error:0:500}}"
     return 1
 }
 
