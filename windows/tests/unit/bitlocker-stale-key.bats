@@ -369,3 +369,201 @@ protected=no" linux-boot=yes "$OBSERVED" 0
     [[ "$output" == *"CALL infra_fail"* ]]
     [[ "$output" == *RC=1* ]]
 }
+
+# unit_state <qga_call output> — bitlocker_stale_key_unit_state with a stub
+# that prints the given guest output.
+unit_state() {
+    STUB_OUT="$1" run bash -c 'source "$1"; qga_call() { printf "%s\n" "$STUB_OUT"; }; bitlocker_stale_key_unit_state' _ "$LIB"
+}
+
+@test "unit state: active, failed and a finished inactive unit are final" {
+    for s in active failed inactive; do
+        unit_state "UNIT_STATE=$s"
+        [ "$output" = "$s" ]
+    done
+}
+
+@test "unit state: a timeout, an empty answer or an odd state is timeout" {
+    for out in "UNIT_STATE=timeout" "" "UNIT_STATE=activating" "garbage"; do
+        unit_state "$out"
+        [ "$output" = timeout ]
+    done
+}
+
+@test "unit state: a failed guest call is timeout" {
+    run bash -c 'source "$1"; qga_call() { return 1; }; bitlocker_stale_key_unit_state' _ "$LIB"
+    [ "$output" = timeout ]
+}
+
+@test "unit state: the guest command waits on the unit the way the migration suite does" {
+    local args="$BATS_TEST_TMPDIR/args"
+    ARGS_FILE="$args" run bash -c 'source "$1"; qga_call() { echo "$*" > "$ARGS_FILE"; }; bitlocker_stale_key_unit_state' _ "$LIB"
+    output=$(cat "$args")
+    [[ "$output" == *"systemctl show -p ActiveState --value"* ]]
+    [[ "$output" == *wootc-passthrough.service* ]]
+    [[ "$output" == *ExecMainExitTimestamp* ]]
+    [[ "$output" == *UNIT_STATE=timeout* ]]
+}
+
+# observe <unit state> <journal> — observe_linux with the guest stubbed. The
+# journal read is marked in the output.
+observe() {
+    STUB_MARK="$BATS_TEST_TMPDIR/journal-read"; : > "$STUB_MARK"
+    STUB_MARK="$STUB_MARK" STUB_UNIT="$1" STUB_JOURNAL="$2" run bash -c '
+        source "$1"
+        info() { :; }
+        BITLOCKER_STALE_KEY_HASH_BEFORE=""
+        bitlocker_stale_key_unit_state() { echo "$STUB_UNIT"; }
+        bitlocker_stale_key_key_hash() { echo none; }
+        qga_call() {
+            case "$*" in
+                *journalctl*) echo called >> "$STUB_MARK"; printf "%s\nJOURNAL_READ=complete\n" "$STUB_JOURNAL" ;;
+                *findmnt*) printf "mount=absent\nMOUNT_READ=complete\n" ;;
+            esac
+        }
+        bitlocker_stale_key_observe_linux' _ "$LIB" 2>&1
+}
+
+@test "observe: a service that never finished leaves the journal unknown and unread" {
+    observe timeout ""
+    [[ "$output" == *journal-token=unknown* ]]
+    [[ "$output" == *journal-guidance=unknown* ]]
+    [ ! -s "$STUB_MARK" ]
+    verdict "$(printf '%s\n' "protector-changed=yes" "protected=yes" "linux-boot=yes" "windows-boot=yes"
+        printf '%s\n' "$output" | grep -E '^(mount|journal-|key-hash)')"
+    [ "$status" -eq 2 ]
+}
+
+@test "observe: a finished service reads the journal" {
+    observe failed "bitlkOpen failed"
+    [ -s "$STUB_MARK" ]
+    [[ "$output" == *journal-token=yes* ]]
+    observe active ""
+    [[ "$output" == *journal-token=no* ]]
+}
+
+# boot_and_record <departure budget> [quiet] — bitlocker_stale_key_boot_linux
+# with Windows that never leaves, then the record path. Prints each infra_fail.
+boot_and_record() {
+    STUB_QUIET="${2:-}" BITLOCKER_STALE_KEY_DEPARTURE_S="$1" run bash -c '
+        source "$1"
+        source "$2"
+        info() { :; }; warn() { :; }; step() { :; }; pass() { :; }
+        wootc_phase_boundary() { :; }
+        qga_powershell() { echo "{guid-1}"; }
+        qga_windows_probe() { return 0; }
+        qga_linux_probe() { return 1; }
+        product_pass() { echo "CALL product_pass"; }
+        product_fail() { echo "CALL product_fail"; }
+        infra_fail() { echo "CALL infra_fail"; }
+        booted=$(bitlocker_stale_key_boot_linux "{guid-1}")
+        echo "booted=$booted"
+        obs="protector-changed=yes
+protected=yes
+$booted
+windows-boot=yes"
+        verdict=$(bitlocker_stale_key_verdict "$obs") || rc=$?
+        bitlocker_stale_key_record "${rc:-0}" "$verdict"' _ "$LIB" "$BATS_TEST_DIRNAME/../e2e/lib/qga-transport.sh" 2>&1
+}
+
+@test "a departure that cannot be observed is recorded once, by the verdict" {
+    boot_and_record 1
+    [[ "$output" == *booted=linux-boot=unknown* ]]
+    [ "$(grep -c '^CALL infra_fail' <<< "$output")" -eq 1 ]
+    [[ "$output" != *CALL\ product_pass* ]]
+}
+
+# wait_down <report> — qga_wait_down with Windows that never leaves.
+wait_down() {
+    STUB_REPORT="$1" run bash -c '
+        source "$1"
+        info() { :; }; warn() { echo "CALL warn"; }
+        wootc_phase_boundary() { :; }
+        qga_windows_probe() { return 0; }
+        infra_fail() { echo "CALL infra_fail"; }
+        if [ -n "$STUB_REPORT" ]; then WOOTC_QGA_WAIT_DOWN_REPORT="$STUB_REPORT"; fi
+        qga_wait_down test 1; echo "RC=$?"' _ "$BATS_TEST_DIRNAME/../e2e/lib/qga-transport.sh" 2>&1
+}
+
+@test "qga_wait_down records a missed departure by default" {
+    wait_down ""
+    [[ "$output" == *"CALL infra_fail"* ]]
+    [[ "$output" == *RC=1* ]]
+}
+
+@test "qga_wait_down with report=quiet returns 1 and records nothing" {
+    wait_down quiet
+    [[ "$output" != *"CALL infra_fail"* ]]
+    [[ "$output" == *RC=1* ]]
+}
+
+# --- run-e2e.sh: the opt-in reaches the run and the required ledger ---------
+
+E2E="$BATS_TEST_DIRNAME/../e2e/run-e2e.sh"
+
+# required <BITLOCKER_STALE_KEY> — RESULT_REQUIRED from run-e2e.sh's own block.
+required() {
+    local contract="$BATS_TEST_TMPDIR/contract.sh"
+    sed -n '/^RESULT_REQUIRED=""/,/^wootc_result_init /p' "$E2E" | sed '$d' > "$contract"
+    [ -s "$contract" ]
+    BITLOCKER_STALE_KEY="$1" GUI_INSTALL=false RECOVERY_CHECK=false RESULT_SCENARIO=full-cycle LUKS_INSTALL=false \
+        WOOTC_E2E_BITLOCKER=on run bash -c 'set -eu; source "$1"; echo "$RESULT_REQUIRED"' _ "$contract"
+}
+
+@test "run-e2e.sh requires bitlocker-stale-key when the opt-in is on" {
+    required true
+    [ "$status" -eq 0 ]
+    [[ ",$output," == *,bitlocker-stale-key,* ]]
+}
+
+@test "run-e2e.sh does not require bitlocker-stale-key when the opt-in is off" {
+    required false
+    [ "$status" -eq 0 ]
+    [[ "$output" != *bitlocker-stale-key* ]]
+}
+
+# env_flag <value|unset> — run-e2e.sh's WOOTC_E2E_BITLOCKER_STALE_KEY parsing.
+env_flag() {
+    local block="$BATS_TEST_TMPDIR/env.sh"
+    sed -n '/^case "${WOOTC_E2E_BITLOCKER_STALE_KEY:-0}" in/,/^esac/p' "$E2E" > "$block"
+    [ -s "$block" ]
+    if [ "$1" = unset ]; then
+        run env -u WOOTC_E2E_BITLOCKER_STALE_KEY bash -c 'set -u; source "$1"; echo "$BITLOCKER_STALE_KEY"' _ "$block"
+    else
+        WOOTC_E2E_BITLOCKER_STALE_KEY="$1" run bash -c 'set -u; source "$1"; echo "$BITLOCKER_STALE_KEY"' _ "$block"
+    fi
+}
+
+@test "run-e2e.sh env: 1 is on, 0 and unset are off" {
+    env_flag 1
+    [ "$status" -eq 0 ]
+    [ "$output" = true ]
+    env_flag 0
+    [ "$status" -eq 0 ]
+    [ "$output" = false ]
+    env_flag unset
+    [ "$status" -eq 0 ]
+    [ "$output" = false ]
+}
+
+@test "run-e2e.sh env: any other value exits 2" {
+    for v in true yes 2 on; do
+        env_flag "$v"
+        [ "$status" -eq 2 ]
+        [[ "$output" == *WOOTC_E2E_BITLOCKER_STALE_KEY* ]]
+    done
+}
+
+@test "run-e2e.sh parses --bitlocker-stale-key as an option" {
+    local line
+    line=$(grep -E '^[[:space:]]*--bitlocker-stale-key\)' "$E2E")
+    [ -n "$line" ]
+    run bash -c 'BITLOCKER_STALE_KEY=false; arg=--bitlocker-stale-key
+        eval "case \$arg in
+$1
+*) BITLOCKER_STALE_KEY=unparsed ;;
+esac"
+        echo "$BITLOCKER_STALE_KEY"' _ "$line"
+    [ "$status" -eq 0 ]
+    [ "$output" = true ]
+}

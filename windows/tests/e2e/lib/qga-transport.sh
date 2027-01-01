@@ -166,7 +166,14 @@ qga_wait_down() {
         [ "$remaining" -ge "$pause" ] || pause="$remaining"
         sleep "$pause"
     done
-    infra_fail "Windows departure could not be observed before $label (last: $WOOTC_QGA_DEPARTURE)"
+    # WOOTC_QGA_WAIT_DOWN_REPORT=quiet: a caller that records the outcome
+    # itself (#1129) suppresses this ledger write, so one unobserved departure
+    # is one failure. Unset, the wait records it as before.
+    if [ "${WOOTC_QGA_WAIT_DOWN_REPORT:-}" = quiet ]; then
+        warn "Windows departure could not be observed before $label (last: $WOOTC_QGA_DEPARTURE)"
+    else
+        infra_fail "Windows departure could not be observed before $label (last: $WOOTC_QGA_DEPARTURE)"
+    fi
     return 1
 }
 

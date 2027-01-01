@@ -19,6 +19,8 @@ BITLOCKER_STALE_KEY_INTACT_TOKEN='still on the Windows drive'
 BITLOCKER_STALE_KEY_NEXT_TOKEN='current 48-digit BitLocker recovery key'
 BITLOCKER_STALE_KEY_SAVE_TOKEN='save it as'
 BITLOCKER_STALE_KEY_RESTART_TOKEN='and restart'
+# Seconds to wait for Windows to leave before a Linux start is judged unobserved.
+BITLOCKER_STALE_KEY_DEPARTURE_S="${BITLOCKER_STALE_KEY_DEPARTURE_S:-300}"
 
 # bitlocker_stale_key_options_valid — the fixture needs the BitLocker axis.
 bitlocker_stale_key_options_valid() {
@@ -180,7 +182,8 @@ bitlocker_stale_key_boot_linux() {
         return 0
     fi
     qga_powershell 'cmd.exe /c "shutdown.exe /a >NUL 2>&1 & shutdown.exe /r /t 1 /f >NUL 2>&1"' >/dev/null 2>&1 || true
-    qga_wait_down "stale-key Linux boot" 300 >/dev/null 2>&1 || { echo linux-boot=unknown; return 0; }
+    # quiet: the fixture's verdict records this unobserved departure once.
+    WOOTC_QGA_WAIT_DOWN_REPORT=quiet qga_wait_down "stale-key Linux boot" "$BITLOCKER_STALE_KEY_DEPARTURE_S" >/dev/null 2>&1 || { echo linux-boot=unknown; return 0; }
     deadline=$(deadline_in 600)
     while ! past_deadline "$deadline"; do
         if qga_linux_probe; then seen=linux; break; fi
@@ -209,15 +212,43 @@ bitlocker_stale_key_guidance() {
     fi
 }
 
+# bitlocker_stale_key_unit_state — in the Linux guest: wait up to about 120 s
+# for wootc-passthrough.service to finish its run. QGA answers before the unit
+# has run (it is not ordered after QGA), so an early read sees an empty
+# journal. Prints active|failed|inactive (with an exit timestamp), or timeout
+# when it never got there or could not be read.
+bitlocker_stale_key_unit_state() {
+    local out state
+    # Same pattern as migration_check_phase2. Runs in the guest.
+    # shellcheck disable=SC2016
+    out=$(WOOTC_QGA_CALL_TIMEOUT=135 qga_call exec /bin/sh -c 'u=wootc-passthrough.service; for i in $(seq 1 40); do s=$(systemctl show -p ActiveState --value $u 2>/dev/null); case "$s" in active|failed) echo "UNIT_STATE=$s"; exit 0 ;; inactive) [ -n "$(systemctl show -p ExecMainExitTimestamp --value $u 2>/dev/null)" ] && { echo "UNIT_STATE=inactive"; exit 0; } ;; esac; sleep 3; done; echo "UNIT_STATE=timeout"' 2>/dev/null | tr -d '\r') || out=""
+    state=$(printf '%s\n' "$out" | sed -n 's/^UNIT_STATE=//p' | tail -1)
+    case "$state" in
+        active|failed|inactive) echo "$state" ;;
+        *) echo timeout ;;
+    esac
+}
+
 # bitlocker_stale_key_observe_linux — in the Linux guest.
 bitlocker_stale_key_observe_linux() {
-    local mount journal after
+    local mount journal after unit
+    unit=$(bitlocker_stale_key_unit_state)
     # shellcheck disable=SC2016 # Runs in the guest.
     mount=$(qga_call exec /bin/sh -c 'if findmnt -n /run/wootc/bitlk-tmp >/dev/null 2>&1 || ls /dev/mapper/wootc-bitlk-* >/dev/null 2>&1 || findmnt -n -o SOURCE /home/wootc/Documents 2>/dev/null | grep -q "^/dev/mapper/wootc-bitlk-"; then echo mount=present; else echo mount=absent; fi; echo MOUNT_READ=complete' 2>/dev/null | tr -d '\r') || mount=""
     if printf '%s\n' "$mount" | grep -qx 'MOUNT_READ=complete'; then
         printf '%s\n' "$mount" | grep -E '^mount=(absent|present)$' | head -1
     else
         echo mount=unknown
+    fi
+    if [ "$unit" = timeout ]; then
+        # The service never finished, or its state was unreadable: the
+        # journal proves nothing either way. Inconclusive, not a product failure.
+        info "BitLocker stale key: wootc-passthrough.service did not reach a final state; the journal is not judged"
+        echo journal-token=unknown
+        echo journal-guidance=unknown
+        after=$(bitlocker_stale_key_key_hash || true)
+        echo "key-hash=$(bitlocker_stale_key_hash_state "$BITLOCKER_STALE_KEY_HASH_BEFORE" "$after")"
+        return 0
     fi
     journal=$(qga_call exec /bin/sh -c 'journalctl -b -u wootc-passthrough --no-pager 2>/dev/null; echo JOURNAL_READ=complete' 2>/dev/null | tr -d '\r') || journal=""
     if printf '%s\n' "$journal" | grep -qx 'JOURNAL_READ=complete'; then
