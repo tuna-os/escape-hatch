@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from gi.repository import Gio
 
 from . import VERSION
-from .flow import Flow
+from .flow import DriveDestination, FileDestination, Flow
 from .host import FLATPAK_INFO
 from .migrate import MigrateFlow
 from .modes import Mode
@@ -34,6 +34,10 @@ _HOST_WORDS = r"(?:host|computer)[ _-]?name"
 _SERIAL_WORDS = r"(?:serial(?:[ _-]?(?:number|short|id|no\.?))*|wwn)"
 # What stands between a name and its value, also in escaped JSON.
 _SEP = r"""(?:\\*["'])?[ \t]*[:=][ \t]*"""
+# The tools here also write "token: <why it failed>". The cause stays; a
+# token in it still goes by its form, and a URL loses its query.
+_CAUSE = (r"""(?!(?<=Requesting bearer )token:|(?<=/)token":[ \t]+(?:dial |net/http|context |EOF|read |proxyconnect |tls: |x509: )|(?<=invalid username/)password: unauthorized\b|"""
+          r"""token:[ \t]+(?:(?:Get|Post|Head) "|invalid username/password:))""")
 
 
 def _rule(pattern: str, keep: str = "", flags: int = re.IGNORECASE):
@@ -51,18 +55,19 @@ _RULES = (
     _rule(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|"
           r"eyJ[\w-]+\.[\w-]+\.[\w-]+)", flags=0),
     _rule(r"(://)[^/\s]+(?=@)", r"\1"),
-    _rule(r"""([a-z][a-z0-9+.-]*://[^\s"'<>?#]*[?#])[^\s"'<>]+""", r"\1"),
+    _rule(r"""([a-z][a-z0-9+.-]{0,30}://[^\s"'<>?#]*[?#])[^\s"'<>]+""", r"\1"),
     _rule(r"((?:^|[^\w-])--?[\w-]*(?:password|passwd|passphrase|secret|token|api-?key|private-key|access-key|psk)"
           r"[ \t]+)[^\r\n]+", r"\1", re.IGNORECASE | re.MULTILINE),
-    _rule(rf"((?:{_SECRET_WORDS}|{_ACCOUNT_WORDS}|{_SERIAL_WORDS}){_SEP})[^\r\n]+", r"\1"),
+    _rule(rf"({_CAUSE}(?:{_SECRET_WORDS}|{_ACCOUNT_WORDS}|{_SERIAL_WORDS}){_SEP})[^\r\n]+", r"\1"),
     # The helper's drive id is path|size|serial.
-    _rule(r"""(\|\d+\|)[^\r\n"']+""", r"\1"),
+    _rule(r"""(\|\d+\|)(?:'"'"'|'(?=\w)|[^\r\n"'])+""", r"\1"),
     _rule(r"""(/dev/disk/by-[\w-]+/)[^\s"',]+""", r"\1"),
-    # Mounted volumes: the user name and the volume label.
-    _rule(r"""(?<![\w.])((?:/run)?/media/)[^\r\n"']+""", r"\1"),
+    # Names of files and volumes can hold quotes and colons, so the rest of
+    # the line goes. Mounted volumes: the user name and the volume label.
+    _rule(r"""(?<![\w.])((?:/run)?/media/)[^\r\n]+""", r"\1"),
     # A file of the person. Hidden folders (the app's cache) stay.
-    _rule(r"""(/run/user/\d+/doc/)[^\r\n"':]+""", r"\1"),
-    _rule(r"""(/home/[^/\s"':]+/)(?!\.|<redacted>)[^\r\n"':]+""", r"\1"),
+    _rule(r"""(/run/user/\d+/doc/)[^\r\n]+""", r"\1"),
+    _rule(r"""(/home/[^/\s"':]+/)(?!\.|<redacted>)[^\r\n]+""", r"\1"),
     _rule(r"""(/home/)[^/\s"':<]+""", r"\1"),
     _rule(r"""([\\/]+users[\\/]+)[^\\/"<>|:*?\r\n\t]+""", r"\1"),
     _rule(r"\b(?:[0-9A-F]{2}[:-]){5}[0-9A-F]{2}\b"),
@@ -71,6 +76,10 @@ _RULES = (
     _rule(r"(?<![\w:])(?=[0-9A-F:]*::|(?:[0-9A-F]{1,4}:){5})[0-9A-F]{0,4}(?::[0-9A-F]{0,4}){2,7}(?![\w:])"),
     # Disk, partition and machine ids. Image digests are longer and stay.
     _rule(r"\b(?:[0-9A-F]{8}-(?:[0-9A-F]{4}-){3}[0-9A-F]{12}|[0-9A-F]{32})\b"),
+    # The short ids of FAT, NTFS and MBR are known by what is before them.
+    _rule(rf"""(UUID(?:_SUB|_ENC)?{_SEP}(?:\\*["'])?)[^\s"',;()<>\\]+""", r"\1"),
+    _rule(r"""(--(?:fs-|boot-)?uuid[ =](?:--set=\S+ )?)[0-9A-F][0-9A-F-]+""", r"\1"),
+    _rule(r"""(by\\x2d(?:part)?uuid-)[^\s"',]+""", r"\1"),
 )
 
 # Lines that carry a person's or a computer's name. Group 1 is the name: it is
@@ -89,9 +98,16 @@ _NAME_RULES = tuple(re.compile(pattern, flags) for pattern, flags in (
     (r"\b[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d ([\w.-]+) [\w./@-]+(?:\[\d+\])?:", 0),
     (r"""(?<![\w.])(?:/run)?/media/([^/\s"'<>]+)/[^\s"']""", 0),
     (r"""/home/([^/\s"':<>]+)""", 0),
+    # Every account of the computer, as a move with --de-migrate prints them.
+    ((r"""(?<![^\s:'"<>/])([^\s:'"<>/]+): (?:no [^\r\n:]*?config to stash|stashed \d+ path|"""
+     r"""no previous [^\r\n:]*?stash|restored \d+ previously)"""), 0),
+    (r"""(?:stashing|restoring) [^\r\n:]*?config for ([^\s:,'"<]+)""", 0),
+    (r"""running (?:pre|post)-switch hooks for ([^\s:,'"<]+)""", 0),
+    (r"human account `([^`\r\n<]+)", 0),
 ))
 
-_EMAIL = re.compile(r"[\w.%+'-]+@[\w.-]+\.[^\W\d_]{2,}")
+# It starts only at the start of a word: a very long word would stall the window.
+_EMAIL = re.compile(r"(?<![\w.%+'-])[\w.%+'-]+@[\w.-]+\.[^\W\d_]{2,}")
 # getty@tty1.service is a systemd unit, not an address.
 _UNIT = re.compile(r"\.(?:service|socket|target|timer|mount|device|slice|scope|path|swap)$")
 
@@ -120,16 +136,27 @@ def local_names() -> Names:
         full.append(entry.pw_gecos.split(",")[0])
     except KeyError:
         pass
+    # The other people of this computer. The Flatpak sees only its own account.
+    for entry in pwd.getpwall():
+        if 1000 <= entry.pw_uid < 65534:
+            users += [entry.pw_name, os.path.basename(entry.pw_dir)]
+            full.append(entry.pw_gecos.split(",")[0])
     return Names(tuple(users), tuple(full), (socket.gethostname(),))
 
 
-def scrub(text: str, names: Names) -> str:
+def scrub(text: str, names: Names, private: tuple[str, ...] = ()) -> str:
+    """private are exact values, such as the paths the person chose."""
     known = [*names.users, *names.hosts, *(host.split(".")[0] for host in names.hosts)]
     for name in names.full:
         known += [name, *(part for part in name.split() if len(part) > 2)]
     for rule in _NAME_RULES:
         known += rule.findall(text)
 
+    # Before the rules, which would take the rest of the line with a path.
+    # The second form is the inside of a shlex-quoted word.
+    exact = {form for value in private if len(value) > 3 for form in (value, value.replace("'", """'"'"'"""))}
+    for form in sorted(exact, key=len, reverse=True):
+        text = text.replace(form, REDACTED)
     for rule, replacement in _RULES:
         text = rule.sub(replacement, text)
     text = _EMAIL.sub(lambda m: m[0] if _UNIT.search(m[0]) else REDACTED, text)
@@ -195,6 +222,20 @@ def _move_lines(flow: MigrateFlow) -> list[str]:
     return lines + _fields(("Error kind", flow.failure and flow.failure.value), ("Error", flow.error))
 
 
+def _private(flow: Flow) -> tuple[str, ...]:
+    """What the person chose: the request file, the file or the drive."""
+    source, destination = flow.source, flow.destination
+    values = []
+    if source is not None and source.request_path:
+        # The image's file name can come from the request file's name.
+        values += [source.request_path, os.path.basename(source.request_path), source.save_name]
+    if isinstance(destination, FileDestination):
+        values.append(destination.path)
+    elif isinstance(destination, DriveDestination):
+        values += destination.drive.id.split("|", 2)[2:]  # path|size|serial
+    return tuple(values)
+
+
 def report(mode: Mode, flow: Flow, migrate: MigrateFlow, log: list[str], names: Names | None = None,
            root: str = "/") -> str:
     """The scrubbed report of `mode`. log is what "Show details" shows."""
@@ -206,7 +247,7 @@ def report(mode: Mode, flow: Flow, migrate: MigrateFlow, log: list[str], names: 
     # A NUL would hide text from the rules and end the preview early.
     text = "\n".join(lines).replace("\x00", "")
     text = text.encode("utf-8", "replace").decode("utf-8")
-    return scrub(text, names or local_names())
+    return scrub(text, names or local_names(), _private(flow))
 
 
 def save(file: Gio.File, text: str) -> None:

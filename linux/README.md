@@ -145,7 +145,8 @@ The report holds the app version, the system name and version, the processor
 type, whether the app runs as a Flatpak, the mode, the step that was reached,
 the error, the results of the checks, and the Details log. The app removes
 passwords, keys, tokens, Wi-Fi names, email addresses, user and computer names,
-home folders and drive labels, serial numbers, network addresses and disk ids.
+file names and drive labels, serial numbers, network addresses and disk ids.
+Where it cannot know where a file name ends, it removes the rest of the line.
 
 The scrubber can miss things. Read the whole report before you attach it to an
 issue at [tuna-os/escape-hatch](https://github.com/tuna-os/escape-hatch/issues).
