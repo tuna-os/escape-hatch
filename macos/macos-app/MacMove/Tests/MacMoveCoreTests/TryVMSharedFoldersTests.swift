@@ -49,6 +49,17 @@ final class TryVMSharedFoldersTests: XCTestCase {
         XCTAssertEqual(check(root.path + "/Volumes"), .containsProtected)
     }
 
+    func testRefusesTheParentsOfTheDataAndOtherVolumes() {
+        // Refused whatever the caller lists: these hold every home folder, or
+        // the place where volumes are mounted.
+        for volumes in [["/"], ["/", "/System/Volumes/Data"], []] {
+            for path in ["/System", "/System/Volumes", "/system/VOLUMES", "/Volumes"] {
+                XCTAssertEqual(TryVMFolderCheck.refusal(for: path, home: "/Users/ada", volumeRoots: volumes),
+                               .containsProtected, "\(path) with \(volumes)")
+            }
+        }
+    }
+
     func testRefusesWhatIsNotAnExistingAbsoluteDirectory() throws {
         try Data().write(to: URL(fileURLWithPath: home + "/file"))
         XCTAssertEqual(check("Documents"), .notAbsolute)
@@ -142,5 +153,93 @@ final class TryVMSharedFoldersTests: XCTestCase {
         try FileManager.default.removeItem(atPath: stored)
         try link(stored, to: home + "/LibraryStuff")
         XCTAssertEqual(list.remove(stored, vmRunning: false, canDetach: false), .removed)
+    }
+
+    private func add(_ list: inout TryVMShareList, _ path: String,
+                     writable: Bool = false) -> TryVMFolderCheck.Refusal? {
+        list.add(path, home: home, volumeRoots: [], writable: writable)
+    }
+
+    /// Makes two folders whose names the volume may or may not tell apart.
+    /// - Returns: both paths, and whether they are two folders.
+    private func twins(_ first: String, _ second: String) throws -> (String, String, distinct: Bool) {
+        let paths = (home + "/" + first, home + "/" + second)
+        try makeDirectory(paths.0)
+        let distinct = !FileManager.default.fileExists(atPath: paths.1)
+        if distinct { try makeDirectory(paths.1) }
+        return (paths.0, paths.1, distinct)
+    }
+
+    private func assertKeptApart(_ first: String, _ second: String) {
+        var list = TryVMShareList()
+        XCTAssertNil(add(&list, first))
+        XCTAssertFalse(list.setWritable(true, for: second), "it is not in the list")
+        XCTAssertEqual(list.remove(second, vmRunning: false, canDetach: false), .notShared)
+        XCTAssertNil(add(&list, second, writable: true))
+        XCTAssertEqual(list.folders.map(\.writable), [false, true])
+        XCTAssertEqual(list.remove(second, vmRunning: false, canDetach: false), .removed)
+        XCTAssertEqual(list.folders.map(\.writable), [false])
+    }
+
+    func testKeepsFoldersThatDifferInCaseApart() throws {
+        let (upper, lower, distinct) = try twins("Photos", "photos")
+        try XCTSkipUnless(distinct, "the volume ignores case")
+        assertKeptApart(upper, lower)
+    }
+
+    func testKeepsFoldersThatDifferInUnicodeFormApart() throws {
+        let (composed, decomposed, distinct) = try twins("caf\u{e9}", "cafe\u{301}")
+        try XCTSkipUnless(distinct, "the volume ignores the Unicode form")
+        assertKeptApart(composed, decomposed)
+    }
+
+    func testKnowsOneFolderByEitherSpelling() throws {
+        let (upper, lower, distinct) = try twins("Photos", "photos")
+        try XCTSkipIf(distinct, "the volume tells case apart")
+        var list = TryVMShareList()
+        XCTAssertNil(add(&list, upper))
+        XCTAssertNil(add(&list, lower, writable: true))
+        XCTAssertEqual(list.folders.map(\.writable), [true])
+        try makeDirectory(upper + "/x")
+        XCTAssertEqual(add(&list, lower + "/x"), .overlapsShared)
+        XCTAssertEqual(list.remove(upper, vmRunning: false, canDetach: false), .removed)
+    }
+
+    func testRefusesAFolderInsideASharedOne() throws {
+        try makeDirectory(home + "/Documents/x/y")
+        try link(home + "/LibraryStuff/x", to: home + "/Documents/x")
+        var list = TryVMShareList()
+        XCTAssertNil(add(&list, home + "/Documents", writable: true))
+        for inner in ["/Documents/x", "/Documents/x/y", "/LibraryStuff/x"] {
+            XCTAssertEqual(add(&list, home + inner), .overlapsShared, inner)
+        }
+        XCTAssertEqual(list.folders.count, 1)
+    }
+
+    func testRefusesAFolderAroundASharedOne() throws {
+        try makeDirectory(home + "/Documents/x/y")
+        var list = TryVMShareList()
+        XCTAssertNil(add(&list, home + "/Documents/x/y"))
+        XCTAssertEqual(add(&list, home + "/Documents/x", writable: true), .overlapsShared)
+        XCTAssertEqual(add(&list, home + "/Documents", writable: true), .overlapsShared)
+        XCTAssertEqual(list.folders.map(\.writable), [false])
+    }
+
+    func testAllowsSiblingsWithASharedPrefix() throws {
+        try makeDirectory(home + "/Documents2")
+        var list = TryVMShareList()
+        XCTAssertNil(add(&list, home + "/Documents"))
+        XCTAssertNil(add(&list, home + "/Documents2"))
+        XCTAssertEqual(list.folders.count, 2)
+    }
+
+    func testALinkToAnotherFolderDoesNotStandForTheListedOne() throws {
+        var list = TryVMShareList()
+        XCTAssertNil(add(&list, home + "/Documents/x"))
+        let stored = try XCTUnwrap(list.folders.first?.path)
+        try FileManager.default.removeItem(atPath: stored)
+        try link(stored, to: home + "/LibraryStuff")
+        XCTAssertFalse(list.setWritable(true, for: home + "/LibraryStuff"))
+        XCTAssertEqual(list.folders.map(\.writable), [false])
     }
 }

@@ -19,6 +19,8 @@ public enum TryVMFolderCheck {
         case volumeRoot = "volume-root"
         case library = "library"
         case containsProtected = "contains-protected"
+        /// From `TryVMShareList`: inside or around a folder in the list.
+        case overlapsShared = "overlaps-shared"
     }
 
     /// nil when the folder can be shared.
@@ -40,7 +42,11 @@ public enum TryVMFolderCheck {
         if candidate == homeKey { return .homeFolder }
         if volumes.contains(candidate) { return .volumeRoot }
         if candidate.starts(with: library) { return .library }
-        if ([users, homeKey, library] + volumes).contains(where: { $0.starts(with: candidate) }) {
+        // Protected whatever the caller lists: the Data volume holds every
+        // home folder, and volumes are mounted in `/Volumes`. The first is
+        // not passed through `canonical`, which would turn it into `/`.
+        let mounts = [dataVolume, key("/Volumes")]
+        if ([users, homeKey, library] + volumes + mounts).contains(where: { $0.starts(with: candidate) }) {
             return .containsProtected
         }
 
@@ -51,19 +57,47 @@ public enum TryVMFolderCheck {
         return isDirectory.boolValue ? nil : .notADirectory
     }
 
+    private static let dataVolume = ["system", "volumes", "data"]
+
     /// The path with symbolic links and `..` resolved, and without the
     /// Data volume prefix.
     static func canonical(_ path: String) -> String {
         let resolved = resolve(path)
         let parts = components(resolved)
-        let data = ["system", "volumes", "data"]
-        guard key(resolved).starts(with: data) else { return resolved }
-        return resolve("/" + parts.dropFirst(data.count).joined(separator: "/"))
+        guard key(resolved).starts(with: dataVolume) else { return resolved }
+        return resolve("/" + parts.dropFirst(dataVolume.count).joined(separator: "/"))
     }
 
     /// The path as whole components, for a comparison without regard to case.
     static func key(_ path: String) -> [String] {
         components(path).map { $0.folding(options: .caseInsensitive, locale: nil) }
+    }
+
+    /// Whether two resolved paths name one folder. Case and Unicode form are
+    /// not ignored here: some volumes tell such names apart. Other spellings
+    /// are one folder only when the volume says it is the same file.
+    static func isSameFolder(_ first: String, _ second: String) -> Bool {
+        if components(first).map({ Array($0.utf8) }) == components(second).map({ Array($0.utf8) }) {
+            return true
+        }
+        guard let id = fileID(first) else { return false }
+        return id == fileID(second)
+    }
+
+    /// Whether the resolved path `inner` is below the resolved path `outer`.
+    static func isInside(_ inner: String, _ outer: String) -> Bool {
+        let parts = components(inner)
+        let depth = components(outer).count
+        guard parts.count > depth else { return false }
+        return isSameFolder("/" + parts.prefix(depth).joined(separator: "/"), outer)
+    }
+
+    /// Device and file number. A link at the end is not followed.
+    private static func fileID(_ path: String) -> [UInt64]? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
+              let device = attributes[.systemNumber] as? NSNumber,
+              let file = attributes[.systemFileNumber] as? NSNumber else { return nil }
+        return [device.uint64Value, file.uint64Value]
     }
 
     private static func components(_ path: String) -> [String] {
@@ -87,7 +121,8 @@ public enum TryVMFolderCheck {
     }
 }
 
-/// The folders that the person picked for the Try VM.
+/// The folders that the person picked for the Try VM. No folder in it is
+/// inside another one, so each one's `writable` is the whole truth about it.
 public struct TryVMShareList: Equatable {
     public struct Folder: Equatable {
         /// The resolved path.
@@ -107,7 +142,8 @@ public struct TryVMShareList: Equatable {
     public init() {}
 
     /// Adds a folder that passes `TryVMFolderCheck`. A folder that is in the
-    /// list already takes the new `writable` value.
+    /// list already takes the new `writable` value. A folder inside or around
+    /// a listed one is refused with `overlapsShared`.
     /// - Returns: why the folder was refused, or nil when it is in the list.
     public mutating func add(_ path: String, home: String, volumeRoots: [String],
                              writable: Bool = false) -> TryVMFolderCheck.Refusal? {
@@ -115,7 +151,14 @@ public struct TryVMShareList: Equatable {
             return refusal
         }
         let folder = Folder(path: TryVMFolderCheck.canonical(path), writable: writable)
-        if let index = index(of: folder.path) {
+        let same = index(of: folder.path)
+        let overlaps = folders.indices.contains { index in
+            index != same
+                && (TryVMFolderCheck.isInside(folder.path, folders[index].path)
+                    || TryVMFolderCheck.isInside(folders[index].path, folder.path))
+        }
+        if overlaps { return .overlapsShared }
+        if let index = same {
             folders[index] = folder
         } else {
             folders.append(folder)
@@ -138,14 +181,13 @@ public struct TryVMShareList: Equatable {
         return .removed
     }
 
-    /// The stored path is tried as given first, so that a folder that was
-    /// moved or replaced by a link can still be removed.
+    /// The path is tried as given first, so that a folder that was moved or
+    /// replaced by a link can still be removed.
     private func index(of path: String) -> Int? {
-        let given = TryVMFolderCheck.key(path)
-        if let index = folders.firstIndex(where: { TryVMFolderCheck.key($0.path) == given }) {
+        if let index = folders.firstIndex(where: { TryVMFolderCheck.isSameFolder($0.path, path) }) {
             return index
         }
-        let resolved = TryVMFolderCheck.key(TryVMFolderCheck.canonical(path))
-        return folders.firstIndex { TryVMFolderCheck.key($0.path) == resolved }
+        let resolved = TryVMFolderCheck.canonical(path)
+        return folders.firstIndex { TryVMFolderCheck.isSameFolder($0.path, resolved) }
     }
 }
