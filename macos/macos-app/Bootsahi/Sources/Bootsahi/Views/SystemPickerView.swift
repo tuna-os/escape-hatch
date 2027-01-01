@@ -31,6 +31,9 @@ struct SystemPickerView: View {
                 Button(Strings.retryButton) { writer.send(.reloadCatalog) }
                     .primaryAction()
                 DetailsButton(text: failure.details)
+                ReportButton {
+                    .write(writer.state, check: app.compatibility(hardware: hardware), hardware: hardware)
+                }
             }
         } else {
             LoadingPage(title: Text(Strings.loadingCatalog), back: back)
