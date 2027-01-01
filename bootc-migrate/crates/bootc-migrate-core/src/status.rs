@@ -168,20 +168,20 @@ pub fn gather() -> StatusState {
 
 /// [`gather`] over explicit paths, so tests use fixtures.
 pub fn gather_from(p: &StatusPaths) -> StatusState {
-    let (route, target_image, staged_only) = match read_route(p) {
-        (None, _) => match read_report_route(&p.staged_migrate_report) {
-            Some((route, image)) => (Some(route), image, true),
-            None => (None, None, false),
-        },
-        (route, image) => (route, image, false),
+    let booted_composefs = std::fs::read_to_string(&p.cmdline)
+        .map(|c| crate::composefs_karg::present(&c))
+        .unwrap_or(false);
+    let live = read_route(p);
+    let staged = read_report_route(&p.staged_migrate_report)
+        .filter(|_| live.0.is_none() || (!booted_composefs && staged_after_install(p)));
+    let (route, target_image, staged_only) = match staged {
+        Some((route, image)) => (Some(route), image, true),
+        None => (live.0, live.1, false),
     };
     let source_distro = read_source_distro(p);
     let rollback_entry = read_rollback_entry(p);
     let (software_report, software_summary) = read_software_report(p);
     let verify = read_verify(p);
-    let booted_composefs = std::fs::read_to_string(&p.cmdline)
-        .map(|c| crate::composefs_karg::present(&c))
-        .unwrap_or(false);
     let booted_ostree = std::fs::read_to_string(&p.cmdline)
         .map(|c| c.contains("ostree="))
         .unwrap_or(false);
@@ -273,6 +273,27 @@ fn read_route(p: &StatusPaths) -> (Option<String>, Option<String>) {
     }
     (None, None)
 }
+/// Whether the staged migrate report is newer than the install report that
+/// [`read_route`] would show instead. A host that went composefs -> ostree can
+/// still hold an older migrate report in the staged `/var`. Install reports
+/// carry no timestamp, so their modification time stands in for it.
+fn staged_after_install(p: &StatusPaths) -> bool {
+    if read_report_route(&p.migrate_report).is_some() {
+        return false;
+    }
+    let staged_at = std::fs::read_to_string(&p.staged_migrate_report)
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|v| v.get("staged_at")?.as_u64());
+    let installed_at = [&p.package_install_report, &p.ostree_install_report]
+        .into_iter()
+        .filter_map(|path| std::fs::metadata(path).ok()?.modified().ok())
+        .filter_map(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|age| age.as_secs())
+        .max();
+    matches!((staged_at, installed_at), (Some(s), Some(i)) if s > i)
+}
+
 /// Route and target image of a [`MigrationReport`] file, when it has a route.
 fn read_report_route(path: &Path) -> Option<(String, Option<String>)> {
     let text = std::fs::read_to_string(path).ok()?;
@@ -792,6 +813,64 @@ mod tests {
             "ghcr.io/tuna-os/ohio:stable",
         );
         assert!(!gather_from(&p).staged_only);
+    }
+
+    /// An ostree host that came by an install route and then staged a
+    /// composefs move (#1152): the newer of the two is what `status` reports.
+    #[test]
+    fn newer_staged_move_wins_over_an_install_report() {
+        const STAGED: &str = "ostree -> composefs via CoreMigration";
+        const OSTREE: &str = "ostree=/ostree/boot.1/default/a/0\n";
+        const COMPOSEFS: &str = "composefs=abc\n";
+        for install_route in [OSTREE_INSTALL_ROUTE, PACKAGE_INSTALL_ROUTE] {
+            // (staged_at minus the install report's mtime, cmdline, staged wins)
+            for (offset, cmdline, want_staged) in [
+                (60_i64, OSTREE, true),
+                (-60, OSTREE, false),
+                (60, COMPOSEFS, false),
+            ] {
+                let dir = tempdir().unwrap();
+                let p = paths(dir.path());
+                let install = if install_route == OSTREE_INSTALL_ROUTE {
+                    &p.ostree_install_report
+                } else {
+                    &p.package_install_report
+                };
+                std::fs::write(install, r#"{"target_image": "old:t"}"#).unwrap();
+                let installed_at = std::fs::metadata(install)
+                    .unwrap()
+                    .modified()
+                    .unwrap()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs();
+                let staged_at = installed_at.checked_add_signed(offset).unwrap();
+                std::fs::write(
+                    &p.staged_migrate_report,
+                    format!(
+                        r#"{{"route": "{STAGED}", "target_image": "new:t", "staged_at": {staged_at}}}"#
+                    ),
+                )
+                .unwrap();
+                std::fs::write(&p.cmdline, cmdline).unwrap();
+
+                let s = gather_from(&p);
+                let case = format!("{install_route}, {offset}, {cmdline:?}: {s:?}");
+                let (route, image) = if want_staged {
+                    (STAGED, "new:t")
+                } else {
+                    (install_route, "old:t")
+                };
+                assert_eq!(s.route.as_deref(), Some(route), "{case}");
+                assert_eq!(s.target_image.as_deref(), Some(image), "{case}");
+                assert_eq!(s.staged_only, want_staged, "{case}");
+                assert_eq!(
+                    render(&s).contains("State: staged, not booted yet"),
+                    want_staged,
+                    "{case}"
+                );
+            }
+        }
     }
 
     #[test]
