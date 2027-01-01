@@ -699,44 +699,56 @@ fn run_package_install_preflight(args: &Args) -> Result<()> {
 /// composefs install with the boot-chain preflight and state carry.
 fn run_package_composefs_preflight(args: &Args) -> Result<()> {
     use bootc_migrate_core::package_host::{self, Verdict};
-    let image_size = match bootc_migrate_core::registry::image_compressed_size(&args.target_image) {
-        Ok(n) => Some(n),
-        Err(e) => {
-            eprintln!(
-                "Warning: could not read the size of {}: {e:#}",
-                args.target_image
+    let image_size = if args.skip_preflight {
+        println!(
+            "Skipping the registry target-image scan, software report and hardware gate \
+             (--skip-preflight); bootc install and the boot-chain checks still run."
+        );
+        None
+    } else {
+        let image_size =
+            match bootc_migrate_core::registry::image_compressed_size(&args.target_image) {
+                Ok(n) => Some(n),
+                Err(e) => {
+                    eprintln!(
+                        "Warning: could not read the size of {}: {e:#}",
+                        args.target_image
+                    );
+                    None
+                }
+            };
+        let target = bootc_migrate_core::scan::scan_target_image(&args.target_image)?;
+        let software =
+            bootc_migrate_core::software_report::gather_live(&target.software, &args.target_image)?
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "software report requires a positively detected package-managed source host"
+                    )
+                })?;
+        print!("{}", software.to_markdown());
+        if !args.dry_run {
+            let (json, markdown) = bootc_migrate_core::software_report::write_reports(
+                &software,
+                std::path::Path::new(bootc_migrate_core::software_report::STATE_DIR),
+            )?;
+            println!(
+                "Software reports written to {} and {}",
+                json.display(),
+                markdown.display()
             );
-            None
         }
+        image_size
     };
-    let target = bootc_migrate_core::scan::scan_target_image(&args.target_image)?;
-    let software =
-        bootc_migrate_core::software_report::gather_live(&target.software, &args.target_image)?
-            .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "software report requires a positively detected package-managed source host"
-                )
-            })?;
     let checks = package_host::assess(&package_host::PackageHostFacts::gather(), image_size);
     print!("{}", package_host::render(&checks));
     println!();
-    print!("{}", software.to_markdown());
-    if !args.dry_run {
-        let (json, markdown) = bootc_migrate_core::software_report::write_reports(
-            &software,
-            std::path::Path::new(bootc_migrate_core::software_report::STATE_DIR),
+    if !args.skip_preflight {
+        bootc_migrate_core::hardware::check_and_gate(
+            &args.target_image,
+            args.accept_hardware_gaps,
+            args.dry_run,
         )?;
-        println!(
-            "Software reports written to {} and {}",
-            json.display(),
-            markdown.display()
-        );
     }
-    bootc_migrate_core::hardware::check_and_gate(
-        &args.target_image,
-        args.accept_hardware_gaps,
-        args.dry_run,
-    )?;
     let decision = package_host::decision(&checks);
     let verdict = match decision {
         Verdict::Refused => "refused (see the REFUSED lines above)",

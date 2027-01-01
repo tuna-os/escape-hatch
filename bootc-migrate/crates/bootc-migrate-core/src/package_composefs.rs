@@ -393,11 +393,13 @@ fn probe_fsverity(root: &Path) -> Result<bool> {
         .context("creating an fs-verity probe file")?;
     fs::write(tmp.path(), b"fs-verity probe")?;
     tmp.as_file().sync_all()?;
-    let path = tmp.path().to_path_buf();
-    drop(tmp);
-    let file = fs::File::open(&path)?;
+    // Keep the TempPath alive while the read-only fd is measured; dropping a
+    // NamedTempFile first would unlink the probe and File::open would fail.
+    let path = tmp.into_temp_path();
+    let file = fs::File::open(&path).context("opening the fs-verity probe file")?;
     let result = enable_verity_with_retry::<Sha512HashValue>(&file);
-    let _ = fs::remove_file(&path);
+    drop(file);
+    drop(path);
     match result {
         Ok(()) | Err(EnableVerityError::AlreadyEnabled) => Ok(true),
         Err(EnableVerityError::FilesystemNotSupported) => Ok(false),
