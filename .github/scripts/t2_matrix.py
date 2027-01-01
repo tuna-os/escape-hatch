@@ -17,7 +17,6 @@ artifact of the E2E job.
 """
 
 import json
-import re
 import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -32,20 +31,24 @@ HARNESS_STEP = "Run the E2E"
 # The assertion run-e2e.sh records when Windows has staged the handoff. Before
 # it, nothing has used the image.
 HANDOFF = "layer-windows-oem"
-# The starts of untyped run-e2e.sh failures after the handoff that come from the
-# host, the harness or the Windows fixture. A run with one says nothing.
-NOT_THE_IMAGE = (
-    "Runner disk is FULL",
-    "Windows OEM setup failed",
-    "QEMU PTY not found",
-    "Could not read serial output",
-    "Could not persist observed firstboot phase",
-    "Could not read wootc BCD GUID",
-    "BCD bootsequence was not set",
-    "No-BitLocker case:",
+# The starts of the untyped run-e2e.sh failures that say the image did not
+# deploy or boot. Any other untyped failure can come from the host, the harness,
+# the guest agent or the Windows fixture, so it gives no result.
+IMAGE_FAILURES = (
+    "Deployer did NOT complete",
+    "Deployer is gone",
+    "Deployer error",
+    "Deployer process died",
+    "Deployer requested its reboot, but Windows never came back",
+    "Deployment FAILED",
+    "Deployment did not complete",
+    "Phase 2 dropped to an emergency shell",
+    "Boot failure detected",
+    "Phase 2 FAILED",
+    "Phase 2 Linux system did not boot",
+    "Passthrough: unrecoverable errors",
+    "Installed Linux first-boot record is absent",
 )
-# The row wootc_report_abort writes when the harness script itself stops.
-ABORT = re.compile(r"\(exit \d+\) during: ")
 
 
 def confirmed_digest(check, now):
@@ -97,10 +100,9 @@ def verdict(e2e_result, jobs, flake, ledger):
 
     A job also fails for a native build, a download, KVM or an upload, so a
     failure counts only when the harness step failed, without a known flake.
-    In its result ledger a product failure counts. An untyped failure (domain
-    "runner", for example "did not boot") counts only after the handoff, with
-    no infrastructure failure, and when it is not one of NOT_THE_IMAGE or a
-    crash of the harness.
+    In its result ledger a product failure counts. Untyped failures (domain
+    "runner") count only after the handoff, with no infrastructure failure, and
+    when the first of them, the cause of the others, is in IMAGE_FAILURES.
     """
     harness = [step["conclusion"] for job in jobs["jobs"] for step in job.get("steps") or []
                if step["name"].startswith(HARNESS_STEP)]
@@ -114,10 +116,8 @@ def verdict(e2e_result, jobs, flake, ledger):
     if any(row["domain"] == "product" for row in failures):
         return False
     handoff = any(row.get("kind") == "assertion" and row.get("assertionId") == HANDOFF for row in ledger)
-    messages = [row.get("message", "") for row in failures]
-    if (not handoff or any(row["domain"] != "runner" for row in failures)
-            or any(message.startswith(NOT_THE_IMAGE) for message in messages)
-            or all(ABORT.search(message) for message in messages)):
+    if (not handoff or not failures or any(row["domain"] != "runner" for row in failures)
+            or not failures[0].get("message", "").startswith(IMAGE_FAILURES)):
         return None
     return False
 

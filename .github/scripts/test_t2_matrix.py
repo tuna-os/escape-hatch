@@ -2,6 +2,7 @@
 
 import copy
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -172,11 +173,30 @@ class Verdict(unittest.TestCase):
         for reached in ((), (RESET,)):
             self.assertIsNone(self.verdict("failure", "failure", "runner", reached=reached), reached)
 
-    def test_a_failure_of_the_host_or_of_windows_after_the_handoff_says_nothing(self):
-        for marker in m.NOT_THE_IMAGE:
-            rows = failure("runner", marker + ": detail"), failure("runner", "a second line of the reason")
-            self.assertIsNone(self.verdict("failure", "failure", *rows), marker)
-            self.assertIs(False, self.verdict("failure", "failure", "product", *rows), marker)
+    def test_every_known_failure_of_the_image_counts(self):
+        for marker in m.IMAGE_FAILURES:
+            self.assertIs(False, self.verdict("failure", "failure", failure("runner", marker + ": detail")), marker)
+
+    def test_any_other_untyped_failure_says_nothing(self):
+        # The host, the harness, the Windows fixture or the guest agent.
+        for message in ("Runner disk is FULL: only 2 GiB free", "Windows OEM setup failed:",
+                        "Cannot verify user data: the Phase-2 guest agent never answered", "A new harness failure"):
+            rows = (failure("runner", message),)
+            self.assertIsNone(self.verdict("failure", "failure", *rows), message)
+            self.assertIs(False, self.verdict("failure", "failure", "product", *rows), message)
+
+    def test_the_first_untyped_failure_is_the_cause(self):
+        host = failure("runner", "Windows OEM setup failed (read through QGA):")
+        after = failure("runner", "Deployment did not complete within 90 minutes")
+        self.assertIsNone(self.verdict("failure", "failure", host, after))
+        self.assertIs(False, self.verdict("failure", "failure", after, host))
+
+    def test_the_windows_ui_check_says_nothing_unless_it_is_a_product_failure(self):
+        rows = (failure("runner", "Native return UIA/framebuffer observation timed out after 900s"),
+                failure("runner", "Control-panel proof: the installed native shell did not render "
+                                  "this boot's observed facts"))
+        self.assertIsNone(self.verdict("failure", "failure", *rows))
+        self.assertIs(False, self.verdict("failure", "failure", "product", *rows))
 
     def test_a_crash_of_the_harness_says_nothing(self):
         # wootc_report_abort in lib/result-runner.sh writes this form.
@@ -213,21 +233,31 @@ class Wiring(unittest.TestCase):
     def test_the_harness_step_exists(self):
         self.assertEqual(1, self.read("windows-e2e-hosted.yml").count("- name: " + m.HARNESS_STEP))
 
+    HARNESS = Path(__file__).parents[2] / "windows" / "tests" / "e2e"
+
     def test_the_harness_writes_what_the_script_reads(self):
-        harness = Path(__file__).parents[2] / "windows" / "tests" / "e2e"
-        source = (harness / "run-e2e.sh").read_text(encoding="utf-8")
-        for marker in m.NOT_THE_IMAGE:
+        source = (self.HARNESS / "run-e2e.sh").read_text(encoding="utf-8")
+        for marker in m.IMAGE_FAILURES:
             self.assertIn('fail "' + marker, source)
         self.assertIn("wootc_layer_oem ", source)
-        layers = (harness / "lib" / "layer-evidence.sh").read_text(encoding="utf-8")
+        layers = (self.HARNESS / "lib" / "layer-evidence.sh").read_text(encoding="utf-8")
         self.assertIn("assertion product " + m.HANDOFF.removeprefix("layer-"), layers)
-        runner = (harness / "lib" / "result-runner.sh").read_text(encoding="utf-8")
-        self.assertIn('"$cmd (exit $rc) during: $where"', runner)
+
+    def test_no_failure_of_the_windows_ui_check_counts_against_the_image(self):
+        # With gui_install false the run ends in verify_oem_native_summary.
+        messages = []
+        for name in ("oem-native-summary.sh", "native-proof.sh"):
+            source = (self.HARNESS / "lib" / name).read_text(encoding="utf-8")
+            messages += re.findall(r'(?<![\w])fail "([^"$]+)', source)
+        self.assertIn("Independent first-boot UI facts unavailable", messages)
+        for message in messages:
+            self.assertFalse(message.startswith(m.IMAGE_FAILURES), message)
 
     def test_the_record_job_reads_the_flake_verdict(self):
         source = self.read("t2-golden-path.yml")
         self.assertIn("FLAKE: ${{ needs.e2e.outputs.flake_verdict }}", source)
         self.assertIn('"$FLAKE"', source)
+
 
 if __name__ == "__main__":
     unittest.main()
