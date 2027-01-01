@@ -177,11 +177,15 @@ graduation_silent_record() {
 
 # graduation_wait_linux <label> <seconds> — after a restart: Linux, or fail.
 # The Graduation boot keeps a screen every 450 s. GRADUATION_SILENT says that
-# Windows went down for it and then no agent answered.
+# Windows went down for it and then no agent answered. GRADUATION_LEFT says
+# that Windows went down at all.
 graduation_wait_linux() {
     local label="$1" budget="$2" deadline seen="" next="" shot=0
     GRADUATION_SILENT=false
+    GRADUATION_LEFT=false
     qga_wait_down "$label" 300 || return 1
+    # shellcheck disable=SC2034 # read by own_kernel_native_boot (own-kernel.sh)
+    GRADUATION_LEFT=true
     deadline=$(deadline_in "$budget")
     if [ "$label" = "Graduation boot" ]; then next=$(deadline_in 450); fi
     while ! past_deadline "$deadline"; do

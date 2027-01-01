@@ -987,7 +987,7 @@ native_drive() {
             esac
             return 0
         }
-        qga_wait_down() { :; }
+        qga_wait_down() { [ "${LEFT:-yes}" = yes ]; }
         qga_linux_probe() { [ "$BOOTED" = linux ]; }
         qga_windows_probe() { [ "$BOOTED" = windows ]; }
         qga_call() {
@@ -1000,7 +1000,7 @@ native_drive() {
             return 0
         }
         p2_reboot_observe() { echo windows; }
-        qga_wait_windows() { [ "$BOOTED" = windows ]; }
+        qga_wait_windows() { [ "${BACK:-yes}" = yes ] && [ "$BOOTED" = windows ]; }
         own_kernel_native_check "{guid-1}" "C:" reset_vm record.json room.json
         echo "rc=$?"
     '
@@ -1193,4 +1193,21 @@ phase2_records_kept() {
     [ -s "$ARTIFACT_DIR/own-kernel-native-serial-boot.txt" ]
     absent -q PHASE2 "$ARTIFACT_DIR/own-kernel-diagnosis.txt"
     phase2_records_kept
+}
+
+@test "a Windows that never leaves is not a native entry that did not reach Linux" {
+    native_setup
+    LEFT=no native_drive windows
+    [[ "$output" == *"rc=0"* ]]
+    absent -q '^product_' "$CALLS"
+    grep -q 'booted: Windows did not leave' "$ARTIFACT_DIR/own-kernel-diagnosis.txt"
+    native_put_back
+}
+
+@test "a failed native kernel check is diagnosed also when Windows does not return" {
+    native_setup
+    BACK=no CMDLINE='BOOT_IMAGE=(hd0,gpt1)/EFI/wootc/deployer-vmlinuz root=UUID=2' native_drive linux
+    [[ "$output" == *"rc=1"* ]]
+    absent -q '^product_pass' "$CALLS"
+    grep -q 'booted: the native system, kernel check 3' "$ARTIFACT_DIR/own-kernel-diagnosis.txt"
 }
