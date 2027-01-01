@@ -466,9 +466,11 @@ below.
 Stage 4 deletes Windows and gives its space to Linux. The decisions are in
 #35 (comments 7443807905 and 7443812991). The engine is
 `wootc-graduate remove-windows`. The Linux app (`wootc-go-native-gui`) shows
-"Remove Windows…". It opens an `AdwAlertDialog`. Its destructive button stays
-off until the person ticks the box that says they understand that Windows
-goes for good.
+"Remove Windows…". It opens an `AdwAlertDialog` that itemises what is deleted
+and names the Windows folders that are copied. Its destructive button stays
+off until the person ticks two boxes: one for the deletion for good, and one
+that says they have a backup or go on without one. The app does not check for
+a backup. This dialog has unit tests only; no run has shown it.
 
 - The app offers it after 3 native boots and 24 hours. In E2E drive mode,
   there is no wait. `wootc-remove-windows.service` counts the boots.
@@ -572,8 +574,13 @@ goes for good.
   ntfs-3g cannot run there. The debug shell also records which ntfs-3g and
   libraries the initramfs has. No run has tried these changes. The cancelled
   removal and the power loss remain unproven.
-- The app offers "Replace Windows" on every channel since that run. Before
-  it takes space, it refuses the cases that no E2E has run:
+- The app hides "Replace Windows" from real users (#949). Only E2E drive mode
+  offers it, and the engine refuses the request outside that mode. The choice
+  stays hidden until the cancelled removal (`interrupt_removal=cancel`) and
+  power loss (`interrupt_removal=power-loss`) runs pass. Both are **not run**.
+  An install that already set space aside can still finish, and Linux still
+  offers **Remove Windows…**. Where the choice is offered, it refuses the cases
+  that no E2E has run, before it takes space:
   - BitLocker on C: (only the E2E cell can run it, see below);
   - root.disk on a drive other than C:, if C: does not use BitLocker;
   - an encrypted Linux root;

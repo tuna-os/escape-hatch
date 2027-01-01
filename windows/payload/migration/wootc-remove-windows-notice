@@ -159,7 +159,7 @@ def notify():
             _("Move Fully to Linux"), 0, "drive-harddisk",
             _("You Can Remove Windows Now"),
             _("Linux works well on this computer. Remove Windows to give its space to Linux. "
-              "Your files are copied to Linux first."),
+              "Only the connected Windows folders are copied to Linux."),
             actions, hints, 0)),
         GLib.VariantType("(u)"), Gio.DBusCallFlags.NONE, 10000, None)
     sent["id"] = reply.unpack()[0]

@@ -216,13 +216,16 @@ native work. Managed-VM boot-input export is also not native arming; see
 When Linux runs from its own partition, the app can offer **Remove Windows…**.
 The offer comes after 3 native boots and 24 hours, if the other checks pass.
 A boot service writes it to `/run/wootc/remove-windows-offer.json`, and the app
-reads that file when it runs without root. A dialog asks for confirmation
-before `wootc-graduate remove-windows` starts. Each step of the removal is
+reads that file when it runs without root. A dialog lists what is deleted and
+what is copied, and asks for two confirmations before
+`wootc-graduate remove-windows` starts. Each step of the removal is
 recorded in `/var/lib/wootc/remove-windows.json`.
 
 `Replace Windows` stage 4 (`wootc-graduate remove-windows` and the Linux
 dialog) is merged and proven on one cell: `yellowfin:gnome`, with C: not
-encrypted. BitLocker and other images remain unproven; see the
+encrypted. The app hides the "Replace Windows" choice until the cancelled
+removal and power loss runs pass (#949); both are not run.
+BitLocker and other images remain unproven; see the
 [stage 4 status](status.md#replace-windows-stage-4-remove-windows-proven-on-one-cell-2026-12-14)
 for scope and limits.
 This mock screenshot is not evidence of a qualifying run or support beyond

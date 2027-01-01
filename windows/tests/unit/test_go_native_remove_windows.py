@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Stage 4 of "Replace Windows" (#35) in the Linux app (wootc-go-native-gui).
 
-The dialog follows #35 decision 2: one AdwAlertDialog that lists what goes
-and what stays, with the destructive button off until the person ticks the
-acknowledgement. These tests run the app's engine wrapper against a fake
+The dialog follows #35 decision 2 and #949: one AdwAlertDialog that itemises
+what is lost and what is copied, with the destructive button off until the
+person ticks both acknowledgements (loss, and backup or no backup). These tests run the app's engine wrapper against a fake
 `wootc-graduate` and check the dialog wiring without a display.
 
 Run: python3 tests/unit/test_go_native_remove_windows.py
@@ -96,12 +96,34 @@ class RemoveWindowsTests(unittest.TestCase):
             eng.remove_windows(fake.script(run_exit=1, stderr='remove-windows: copy Music of alice: boom'))
         self.assertIn('copy Music of alice', str(failed.exception))
 
-    def test_the_dialog_lists_what_goes_and_what_stays(self):
-        text = gui.remove_windows_text({'bridged': ['/var/home/alice/Documents', '/var/home/alice/Pictures']})
-        for key in ('heading', 'body', 'acknowledge', 'remove'):
+    def test_the_dialog_itemises_the_loss_and_names_the_copied_folders(self):
+        text = gui.remove_windows_text({'bridged': ['/var/home/alice/Documents', '/home/bob/Pictures']})
+        self.assertEqual(text['copied'], ['Documents (alice)', 'Pictures (bob)'])
+        # Windows, programs, settings and accounts, the way back, other files.
+        self.assertEqual(len(text['lost']), 5)
+        self.assertEqual(len(set(text['lost'])), 5)
+        for item in text['lost'] + text['copied']:
+            self.assertIn(item, text['body'])
+        for key in ('heading', 'remove'):
             self.assertTrue(text[key])
-        self.assertIn('Documents, Pictures', text['body'])
-        self.assertNotIn('Documents, Pictures', gui.remove_windows_text({})['body'])
+
+    def test_the_dialog_claims_no_copy_the_engine_does_not_make(self):
+        # The engine copies only the six user folders of a Linux home.
+        others = ['/var/mnt/windows', '/var/home/alice/Games', '/srv/Documents',
+                  '/var/home/alice/old/Music']
+        for status in ({}, {'bridged': None}, {'bridged': []}, {'bridged': others}):
+            text = gui.remove_windows_text(status)
+            self.assertEqual(text['copied'], [], status)
+            self.assertEqual(len(text['lost']), 5)
+            for name in ('Games', 'Music', '/var/mnt/windows'):
+                self.assertNotIn(name, text['body'])
+
+    def test_both_acknowledgements_are_needed(self):
+        text = gui.remove_windows_text({})
+        self.assertEqual(len(set(text['acknowledgements'])), 2)
+        self.assertTrue(gui.remove_windows_ready([True, True]))
+        for ticked in ([], [True], [True, False], [False, True], [False, False]):
+            self.assertFalse(gui.remove_windows_ready(ticked), ticked)
 
     def test_progress_line_only_for_a_started_removal(self):
         self.assertIsNone(gui.remove_windows_progress(None))
@@ -110,13 +132,16 @@ class RemoveWindowsTests(unittest.TestCase):
         self.assertNotEqual(gui.remove_windows_progress({'stage': 'done'}),
                             gui.remove_windows_progress({'stage': 'var-armed'}))
 
-    def test_the_destructive_button_waits_for_the_acknowledgement(self):
+    def test_the_destructive_button_waits_for_both_acknowledgements(self):
         src = GUI.read_text()
         body = src[src.index('def confirm_remove_windows'):src.index('def run_remove_windows')]
         self.assertIn('Adw.AlertDialog(', body)
         self.assertIn('set_response_appearance("remove", Adw.ResponseAppearance.DESTRUCTIVE)', body)
         self.assertIn('set_response_enabled("remove", False)', body)
-        self.assertRegex(body, r'toggled.*set_response_enabled\("remove", c\.get_active\(\)\)')
+        self.assertIn('text["acknowledgements"]', body)
+        self.assertRegex(body, r'set_response_enabled\("remove", ready\(\)\)')
+        self.assertRegex(body, r'r == "remove" and ready\(\)')
+        self.assertIn('remove_windows_ready(', body)
         self.assertIn('set_close_response("cancel")', body)
         self.assertIsNone(re.search(r'Entry\(|hold', body), 'no typed word and no hold-to-confirm')
 
