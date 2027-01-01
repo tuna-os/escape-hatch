@@ -14,7 +14,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
-from . import APP_ID, go_back_sheet, listing as systems, logos, protocol, strings
+from . import APP_ID, diagnostics, go_back_sheet, listing as systems, logos, protocol, strings
 from .catalog import Target, host_platform
 from .controller import Controller, DriveChoice
 from .custom_image import default_signer
@@ -172,6 +172,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._pulse_id = 0
         self.confirm_dialog: Adw.AlertDialog | None = None
         self.details_dialog: Adw.Dialog | None = None
+        self.report_dialog: Adw.Dialog | None = None
         self.quit_dialog: Adw.AlertDialog | None = None
         self.systems_dialog: Adw.Dialog | None = None
         self.system_rows: list[Adw.ActionRow] = []
@@ -1153,6 +1154,7 @@ class MainWindow(Adw.ApplicationWindow):
         try:
             if not path:
                 raise ValueError("no local path")
+            self.flow.remember_request(path)
             source = load_request(path)
         except (OSError, ValueError) as exc:
             self.controller.details.append(f"{path}: {exc}")
@@ -1234,12 +1236,54 @@ class MainWindow(Adw.ApplicationWindow):
 
         copy.connect("clicked", copy_text)
         header.pack_start(copy)
+        report = Gtk.Button(label=strings.REPORT_BUTTON)
+        report.connect("clicked", lambda *_: self.show_report(self.controller.details if lines is None else lines))
+        header.pack_end(report)
         toolbar = Adw.ToolbarView(content=Gtk.ScrolledWindow(child=view, vexpand=True))
         toolbar.add_top_bar(header)
         dialog = Adw.Dialog(title=strings.DETAILS_TITLE, child=toolbar, content_width=640, content_height=420)
         dialog.connect("closed", lambda *_: setattr(self, "details_dialog", None))
         self.details_dialog = dialog
         dialog.present(self)
+
+    def show_report(self, lines: list[str]) -> None:
+        """Preview the scrubbed diagnostic report; only Save writes it."""
+        text = diagnostics.report(self.modes.mode, self.flow, self.migrate.flow, lines)
+        view = Gtk.TextView(buffer=Gtk.TextBuffer(text=text), editable=False, monospace=True,
+                            wrap_mode=Gtk.WrapMode.WORD_CHAR, top_margin=12, bottom_margin=12,
+                            left_margin=12, right_margin=12)
+        header = Adw.HeaderBar()
+        save = Gtk.Button(label=strings.REPORT_SAVE)
+        save.add_css_class("suggested-action")
+        save.connect("clicked", lambda *_: self._choose_report_path(text))
+        header.pack_end(save)
+        note = _label(strings.REPORT_NOTE)
+        for side in ("top", "bottom", "start", "end"):
+            note.set_property(f"margin-{side}", 12)
+        toolbar = Adw.ToolbarView(content=Gtk.ScrolledWindow(child=view, vexpand=True))
+        toolbar.add_top_bar(header)
+        toolbar.add_top_bar(note)
+        dialog = Adw.Dialog(title=strings.REPORT_TITLE, child=toolbar, content_width=640, content_height=480)
+        dialog.connect("closed", lambda *_: setattr(self, "report_dialog", None))
+        self.report_dialog = dialog
+        dialog.present(self)
+
+    def _choose_report_path(self, text: str) -> None:
+        chooser = Gtk.FileDialog(title=strings.REPORT_TITLE, modal=True, initial_name="escape-hatch-report.txt")
+
+        def chosen(dlg, res):
+            try:
+                file = dlg.save_finish(res)
+            except GLib.Error:
+                return  # dismissed
+            try:
+                diagnostics.save(file, text)
+            except GLib.Error:
+                self.toasts.add_toast(Adw.Toast(title=strings.REPORT_SAVE_FAILED))
+                return
+            self.toasts.add_toast(Adw.Toast(title=strings.REPORT_SAVED))
+
+        chooser.save(self, None, chosen)
 
 
 _MIGRATE_PAGES = {
@@ -1478,6 +1522,26 @@ class MigratePages:
         self.hardware_accept.connect("notify::active", self._on_accept_hardware)
         self.hardware_group.add(self.hardware_accept)
         box.append(self.hardware_group)
+
+        # What the computer check read; see _render_computer().
+        self.computer_group = Adw.PreferencesGroup(title=strings.MIGRATE_COMPUTER_TITLE)
+        self.refusal_row = Adw.ActionRow(title=strings.MIGRATE_COMPUTER_REFUSALS)
+        self.refusal_row.add_prefix(Gtk.Image(icon_name="dialog-error-symbolic"))
+        self.warning_row = Adw.ActionRow(title=strings.MIGRATE_COMPUTER_WARNINGS)
+        self.warning_row.add_prefix(Gtk.Image(icon_name="dialog-warning-symbolic"))
+        self.unread_row = Adw.ActionRow(title=strings.MIGRATE_COMPUTER_UNREAD,
+                                        subtitle=strings.MIGRATE_COMPUTER_UNREAD_BODY)
+        self.unread_row.add_prefix(Gtk.Image(icon_name="dialog-information-symbolic"))
+        for row in (self.refusal_row, self.warning_row, self.unread_row):
+            self.computer_group.add(row)
+        self.computer_rows: list[Adw.ActionRow] = []
+        for title in (strings.MIGRATE_COMPUTER_DISTRO, strings.MIGRATE_COMPUTER_HOST,
+                      strings.MIGRATE_COMPUTER_ROOT_FS, strings.MIGRATE_COMPUTER_LUKS,
+                      strings.MIGRATE_COMPUTER_LVM, strings.MIGRATE_COMPUTER_ESP):
+            row = Adw.ActionRow(title=title)
+            self.computer_group.add(row)
+            self.computer_rows.append(row)
+        box.append(self.computer_group)
 
         self.summary_group = Adw.PreferencesGroup(title=strings.MIGRATE_PLAN_TITLE)
         self.summary_rows: list[Adw.ActionRow] = []
@@ -1796,6 +1860,12 @@ class MigratePages:
             self.verdict_row.set_subtitle(GLib.markup_escape_text(
                 "\n".join((strings.MIGRATE_INCOMPATIBLE_BODY.format(name=name), *scan.reasons))))
             self.verdict_icon.set_from_icon_name("dialog-warning-symbolic")
+        if flow.refused and scan.compatible:
+            self.verdict_row.set_title(strings.MIGRATE_REFUSED)
+            self.verdict_row.set_subtitle(strings.MIGRATE_REFUSED_BODY)
+            self.verdict_icon.set_from_icon_name("dialog-warning-symbolic")
+        self._render_computer()
+        technical.append(flow.preflight_error)
         self.review_usb_button.set_visible(scan.compatible is False)
         warning = flow.gpu_warning(flow.selected) if flow.selected else ""
         self.gpu_row.set_subtitle(GLib.markup_escape_text(warning))
@@ -1805,8 +1875,9 @@ class MigratePages:
         # when the move can go ahead.
         for row, text in zip(self.summary_rows, flow.summary):
             row.set_title(GLib.markup_escape_text(text.format(name=name)))
-        self.summary_group.set_visible(scan.compatible is True and plan.ok)
-        self._render_differences(scan.compatible is True and plan.ok)
+        can_move = scan.compatible is True and plan.ok and not flow.refused
+        self.summary_group.set_visible(can_move)
+        self._render_differences(can_move)
         self.plan_error.set_label(plan.error if scan.compatible is True else "")
         self.plan_error.set_visible(bool(self.plan_error.get_label()))
         technical.extend(line for line in (plan.text, plan.detail) if line)
@@ -1814,6 +1885,37 @@ class MigratePages:
         self.technical.set_visible(bool(self.technical_label.get_label()))
         self.review_continue.set_sensitive(flow.can_continue)
         self.review_stack.set_visible_child_name("review")
+
+    def _render_computer(self) -> None:
+        """The computer check of a bootc host; a value that could not be read
+        shows as unknown."""
+        report, error = self.flow.preflight, self.flow.preflight_error
+        self.computer_group.set_visible(report is not None or bool(error))
+        self.unread_row.set_visible(report is None and bool(error))
+        for row, texts in ((self.refusal_row, report.refusals if report else ()),
+                           (self.warning_row, report.warnings if report else ())):
+            row.set_subtitle(GLib.markup_escape_text("\n".join(texts)))
+            row.set_visible(bool(texts))
+        for row in self.computer_rows:
+            row.set_visible(report is not None)
+        if report is None:
+            return
+
+        def known(value: str) -> str:
+            return strings.MIGRATE_UNKNOWN if value == "unknown" else value
+
+        flags = {True: strings.MIGRATE_YES, False: strings.MIGRATE_NO, None: strings.MIGRATE_UNKNOWN}
+        values = (
+            known(report.distro),
+            strings.MIGRATE_COMPUTER_HOSTS.get(report.host, strings.MIGRATE_UNKNOWN),
+            known(report.root_fs),
+            flags[report.luks],
+            flags[report.lvm],
+            strings.MIGRATE_UNKNOWN if report.esp == "unknown"
+            else strings.MIGRATE_COMPUTER_ESP_AT.format(path=report.esp),
+        )
+        for row, value in zip(self.computer_rows, values):
+            row.set_subtitle(GLib.markup_escape_text(value))
 
     def _render_differences(self, visible: bool) -> None:
         flow = self.flow

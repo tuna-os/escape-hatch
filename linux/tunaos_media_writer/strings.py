@@ -69,6 +69,15 @@ IMAGE_NOT_ALLOWED = _("Your organization does not allow this image.")
 NO_ALLOWED_IMAGES = _("Your organization allows none of these systems")
 MIGRATE_DEFAULT_GROUP = _("Suggested by Your Organization")
 
+# "Try first" in a window: why this computer cannot do it (kvm.Problem)
+TRY_VM_PROBLEMS = {
+    "missing": _("This computer cannot run the new system in a window. Virtualization is turned off "
+                 "in its firmware settings, or the processor does not have it."),
+    "denied": _("Your account is not allowed to run the new system in a window. "
+                "An administrator can give it access to virtualization."),
+    "broken": _("Virtualization on this computer does not work, so the new system cannot run in a window."),
+}
+
 # Step 1: choose
 CATALOG_LOADING = _("Loading the list of systems…")
 CHOOSE_TITLE = _("Choose your desktop")
@@ -272,6 +281,13 @@ ERROR_PERMISSION = _("Writing to the USB stick needs your permission. Try again 
 DETAILS_TITLE = _("Details")
 COPY = _("Copy")
 COPIED = _("Copied")
+REPORT_BUTTON = _("Make a Report")
+REPORT_TITLE = _("Diagnostic Report")
+REPORT_NOTE = _("Nothing is sent. Private data is removed, but some can be missed. "
+                "Read the report before you share it.")
+REPORT_SAVE = _("Save…")
+REPORT_SAVED = _("Report saved")
+REPORT_SAVE_FAILED = _("Could not save the report.")
 ABOUT = _("About Escape Hatch")
 MAIN_MENU = _("Main Menu")
 QUIT_HEADING = _("Quit while working?")
@@ -340,6 +356,29 @@ MIGRATE_INCOMPATIBLE_BODY = _("{name} cannot replace the system on this computer
 MIGRATE_UNCHECKED = _("Could Not Check This System")
 MIGRATE_UNCHECKED_BODY = _("Check your internet connection, then go back and try again.")
 MIGRATE_CHECK_FAILED = _("The check stopped unexpectedly.")
+# The computer check (`bootc-rebase preflight`) on the review page.
+MIGRATE_COMPUTER_TITLE = _("This Computer")
+MIGRATE_COMPUTER_DISTRO = _("Distribution")
+MIGRATE_COMPUTER_HOST = _("System type")
+MIGRATE_COMPUTER_HOSTS = {
+    "ostree": _("bootc system (OSTree)"),
+    "composefs": _("bootc system (composefs)"),
+    "package": _("Package-managed system, not bootc"),
+}
+MIGRATE_COMPUTER_ROOT_FS = _("Root filesystem")
+MIGRATE_COMPUTER_LUKS = _("Disk encryption (LUKS)")
+MIGRATE_COMPUTER_LVM = _("Logical volumes (LVM)")
+MIGRATE_COMPUTER_ESP = _("EFI system partition")
+MIGRATE_COMPUTER_ESP_AT = _("Mounted at {path}")
+MIGRATE_YES = _("Yes")
+MIGRATE_NO = _("No")
+MIGRATE_UNKNOWN = _("Unknown")
+MIGRATE_COMPUTER_WARNINGS = _("Warnings")
+MIGRATE_COMPUTER_REFUSALS = _("Why this computer cannot move now")
+MIGRATE_COMPUTER_UNREAD = _("Could not read the computer check")
+MIGRATE_COMPUTER_UNREAD_BODY = _("The move still checks this computer before it changes anything.")
+MIGRATE_REFUSED = _("This Computer Cannot Move Yet")
+MIGRATE_REFUSED_BODY = _("See the reasons under “This Computer”.")
 MIGRATE_PLAN_TITLE = _("What Will Happen")
 MIGRATE_SUMMARY = (
     _("Your files and settings stay"),
