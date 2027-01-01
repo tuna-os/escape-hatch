@@ -682,6 +682,10 @@ The plan check has a known time risk.
 The shell waits 110 seconds for `PrepareNativeInstall`.
 In that time the engine reads the system once and observes the storage twice, with a limit of 40 seconds for each observation.
 The second observation also selects the state root again, and the grant contract needs it, so the check keeps both.
+For an image with a GPU warning rule, the engine then lists the Plug and Play devices for `graphicsWarnings`.
+This read has a limit of 10 seconds, and then the engine ends its PowerShell process.
+If the list is not complete, the grant warns that the graphics card was not checked, and the plan stays valid.
+The time of this read on Windows is not measured.
 Run 38857241312 passed, but it did not record the margin.
 If a slow disk causes a timeout, measure each part before you change a limit.
 
@@ -921,7 +925,8 @@ native plan/confirmation contracts do **not** accept positional arrays.
 The native install grant returns `schemaVersion`, `session`, `brandId`,
 `intentId`, admitted `imageRef`, `storageDrive`, `diskSizeGB`, `encryption`,
 `bitLockerOn`, `bitLockerRecoveryKeyWarning`, `fastStartupOn`, and
-`secureBootChainWarning`, `profileAccounts` and `profileWarnings`. It adds
+`secureBootChainWarning`, `profileAccounts`, `profileWarnings` and
+`graphicsWarnings` (GPU warnings for the image; they refuse nothing). It adds
 `replaceWindows` and `windowsDriveClosed` only when they apply. Display the
 engine's grant and mapping before confirmation; do not manufacture a grant
 from the form. Confirmation is:

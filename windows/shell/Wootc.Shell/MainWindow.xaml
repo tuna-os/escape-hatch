@@ -177,6 +177,7 @@
       <TextBlock x:Name="ReviewStep" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="ReviewStep" />
       <TextBlock x:Name="ReviewTitle" Style="{StaticResource SubtitleTextBlockStyle}" AutomationProperties.HeadingLevel="Level2" AutomationProperties.AutomationId="ReviewTitle" />
       <StackPanel x:Name="ReviewSummary" Spacing="8" AutomationProperties.AutomationId="ReviewSummary" />
+      <StackPanel x:Name="ReviewGraphicsWarnings" Spacing="8" AutomationProperties.AutomationId="ReviewGraphicsWarnings" />
       <StackPanel x:Name="ProfileAccountsPanel" Visibility="Collapsed" Spacing="8" AutomationProperties.AutomationId="ProfileAccountsPanel">
         <TextBlock Text="Windows profiles and Linux accounts" Style="{StaticResource BodyLargeStrongTextBlockStyle}" AutomationProperties.HeadingLevel="Level3" />
         <TextBlock Text="Look at the account names before you continue. A changed name needs a new check." TextWrapping="Wrap" />

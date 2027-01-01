@@ -29,6 +29,8 @@ public sealed class InstallGate : IAsyncDisposable
     public event Action? Changed;
     public string Reason { get; private set; } = "";
     public NativeInstallGrant? Grant { get; private set; }
+    // What the review page warns about before Install, for the grant it confirms.
+    public IReadOnlyList<string> GraphicsWarnings => CanInstall ? Grant!.GraphicsWarnings : Array.Empty<string>();
     // An error event, or the engine's own status, said that the confirmed
     // install stopped. A cancel that did not finish says neither.
     private bool stopped;

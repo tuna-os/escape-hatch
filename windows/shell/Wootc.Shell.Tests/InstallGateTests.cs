@@ -138,6 +138,27 @@ public sealed class InstallGateTests
         Assert.Equal(0, connector.Sessions[0].Disposed);
     }
 
+    // The review page lists the warnings of the grant that Install would confirm (#717).
+    [Fact]
+    public async Task GraphicsWarningsShowOnlyWhileTheirGrantStands()
+    {
+        const string warning = "The engine's graphics card warning.";
+        var connector = new FakeConnector
+        {
+            Configure = session =>
+            {
+                var plain = session.Grant;
+                session.Grant = (plan, id) => { var grant = plain(plan, id); grant.GraphicsWarnings = new() { warning }; return grant; };
+            },
+        };
+        await using var gate = new InstallGate(connector, Brand);
+        Assert.Empty(gate.GraphicsWarnings);
+        await gate.PrepareAsync(Plan());
+        Assert.Equal(new[] { warning }, gate.GraphicsWarnings);
+        await gate.InvalidateAsync();
+        Assert.Empty(gate.GraphicsWarnings);
+    }
+
     [Fact]
     public async Task AnEditedProfileMappingRequiresTheExactAccountsInANewGrant()
     {

@@ -39,6 +39,14 @@ public sealed class InstallDisclosureTests
     }
 
     [Fact]
+    public void TheGrantsGraphicsWarningsAreDisclosed()
+    {
+        const string warning = "The engine's graphics card warning.";
+        var disclosure = InstallDisclosure.For(Brand, new NativeInstallGrant { GraphicsWarnings = new() { warning } });
+        Assert.Equal(new[] { InstallDisclosure.DataSafety(Brand), warning }, disclosure.Lines);
+    }
+
+    [Fact]
     public void AStandardAccountInstallSaysLinuxCannotOpenTheWindowsDrive()
     {
         const string closed = "The engine's sentence about drive C:.";
