@@ -107,10 +107,12 @@ struct DiagnosticReport: Identifiable {
             case .writing: phase = "writing"
             case .verifying: phase = "verifying"
             }
-            if let reported = state.failureKind { kind = ErrorKind(rawValue: reported)?.rawValue }
+            // Only this code has a kind the helper sent.
+            if code == .helperError, let reported = state.failureKind { kind = ErrorKind(rawValue: reported)?.rawValue }
         } else if let failure = state.listingsError ?? state.catalogError {
             status = "failure"
             code = failure.code ?? (state.listingsError == nil ? .catalog : .listings)
+            if let reported = failure.kind { kind = ErrorKind(rawValue: reported)?.rawValue }
         }
         return make(system: system, mode: "write-usb", step: step, phase: phase, status: status, kind: kind,
                     code: code?.rawValue, check: check, hardware: hardware)

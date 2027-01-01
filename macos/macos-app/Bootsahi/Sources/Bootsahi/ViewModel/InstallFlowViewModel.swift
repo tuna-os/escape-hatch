@@ -350,11 +350,16 @@ final class InstallFlowViewModel: ObservableObject {
     /// override names for local dry-runs and CI fixtures (InstallBackend).
     func startBundledBackend() {
         let environment = ProcessInfo.processInfo.environment
-        guard let backend = InstallBackend.locate(environment: environment) else {
+        start(InstallBackend.locate(environment: environment), environment: environment)
+    }
+
+    /// `startBundledBackend` with what it found, so tests can reach each refusal.
+    func start(_ backend: InstallBackend?, environment: [String: String], effectiveUserID: uid_t = geteuid()) {
+        guard let backend else {
             fail(.backendMissing, "The asahi-installer backend is not bundled. Set BOOTSAHI_BACKEND_MAIN for a development run.")
             return
         }
-        guard backend.canStart() else {
+        guard backend.canStart(effectiveUserID: effectiveUserID) else {
             fail(.noAdministrator, "The installer needs administrator rights, and this version of the app cannot ask for them. Nothing was changed.")
             return
         }
@@ -398,9 +403,11 @@ final class InstallFlowViewModel: ObservableObject {
         }
     }
 
-    /// Test/dry-run seam: callers can exercise the exact config handoff with
-    /// a mounted fixture instead of invoking diskutil on a real Mac.
-    func finishBackendForTesting(exitCode: Int32, writeConfig: (InstallConfig, String) throws -> Void) {
+    /// Ends a backend run. Tests and dry runs give their own `writeConfig`, so
+    /// that they exercise the handoff without diskutil on a real Mac.
+    func finishBackend(exitCode: Int32, writeConfig: (InstallConfig, String) throws -> Void = {
+        try InstallConfigWriter.write($0, efiPartUUID: $1)
+    }) {
         let terminal = Self.terminalStep(exitCode: exitCode, result: backendResult)
         guard case .recoveryWalkthrough = terminal else { end(terminal, exitCode: exitCode); return }
         guard let uuid = backendResult?.efiPartUuid else {
@@ -409,21 +416,6 @@ final class InstallFlowViewModel: ObservableObject {
         }
         do {
             try writeConfig(config, uuid)
-            step = .recoveryWalkthrough
-        } catch {
-            fail(.configWrite, "installer completed, but the install configuration could not be written: \(error)")
-        }
-    }
-
-    private func finishBackend(exitCode: Int32) {
-        let terminal = Self.terminalStep(exitCode: exitCode, result: backendResult)
-        guard case .recoveryWalkthrough = terminal else { end(terminal, exitCode: exitCode); return }
-        guard let uuid = backendResult?.efiPartUuid else {
-            fail(.noEFIUUID, "installer reported success without an EFI partition UUID")
-            return
-        }
-        do {
-            try InstallConfigWriter.write(config, efiPartUUID: uuid)
             step = .recoveryWalkthrough
         } catch {
             fail(.configWrite, "installer completed, but the install configuration could not be written: \(error)")

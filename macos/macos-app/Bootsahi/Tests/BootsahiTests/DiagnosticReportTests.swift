@@ -156,6 +156,147 @@ final class DiagnosticReportTests: XCTestCase {
         XCTAssertEqual(fields(report)["error-code"], WriteFailureCode.catalog.rawValue)
     }
 
+    /// The kinds of `helper/internal/protocol`, so a new one cannot be missed.
+    func testEveryHelperKindIsPrintedByName() throws {
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<6 { root.deleteLastPathComponent() }
+        let source = try String(contentsOf: root.appendingPathComponent("helper/internal/protocol/protocol.go"),
+                                encoding: .utf8)
+        let kinds = source.split(separator: "\n").filter { $0.contains(" Kind = \"") }
+            .map { $0.components(separatedBy: "\"")[1] }
+        XCTAssertTrue(kinds.contains("signature") && kinds.contains("image-mismatch"), "\(kinds)")
+        for kind in kinds {
+            var state = try writeJob()
+            state.reduce(.helperEvent(.error(ErrorEvent(kind: kind, message: Fake.joined))))
+            state.reduce(.failed(.helperError, message: Fake.joined))
+            let report = DiagnosticReport.write(state, check: nil, hardware: hardware, system: system)
+            XCTAssertEqual(fields(report)["result-kind"], kind)
+        }
+    }
+
+    private func catalogReport(_ client: HelperClient) async -> [String: String] {
+        let controller = FlowController(client: client, writeMode: .eventsFile,
+                                        stagingDirectory: FileManager.default.temporaryDirectory)
+        controller.start()
+        await waitUntil("the catalog failure") {
+            !controller.state.loadingCatalog
+                && (controller.state.catalogError ?? controller.state.listingsError) != nil
+        }
+        let report = DiagnosticReport.write(controller.state, check: nil, hardware: hardware, system: system)
+        assertClean(report)
+        return fields(report)
+    }
+
+    func testCatalogAndListingsFailuresSayWhy() async throws {
+        let directory = try Fixture.temporaryDirectory()
+        let silent = directory.appendingPathComponent("silent.sh")
+        try "#!/bin/sh\nexit 0\n".write(to: silent, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: silent.path)
+        let missing = directory.appendingPathComponent("no-such-helper")
+
+        let cases: [(HelperClient, String, String)] = [
+            (Fixture.client(["FAKE_HELPER_FAIL": "catalog"]), "catalog", "network"),
+            (Fixture.client(["FAKE_HELPER_FAIL": "listings"]), "listings", "network"),
+            (Fixture.client(["FAKE_HELPER_PROTOCOL": "2"]), "helper-too-old", "none"),
+            (HelperClient(executable: silent), "helper-stopped", "none"),
+            (HelperClient(executable: missing), "helper-not-started", "none"),
+        ]
+        for (client, code, kind) in cases {
+            let values = await catalogReport(client)
+            XCTAssertEqual(values["error-code"], code)
+            XCTAssertEqual(values["result-kind"], kind, code)
+        }
+    }
+
+    func testAHelperThatCannotStartTheJobIsNotAHelperError() async throws {
+        let helper = try Fixture.temporaryDirectory().appendingPathComponent("helper.sh")
+        try FileManager.default.copyItem(at: Fixture.fakeHelper, to: helper)
+        let controller = FlowController(client: HelperClient(executable: helper), writeMode: .eventsFile,
+                                        stagingDirectory: try Fixture.temporaryDirectory())
+        controller.start()
+        await waitUntil("catalog") { controller.state.catalog != nil }
+        controller.send(.continueToDestination)
+        await waitUntil("drives") { !controller.state.drives.isEmpty }
+        controller.send(.selectDrive("fake-usb-0001"))
+        controller.send(.requestErase)
+        try FileManager.default.removeItem(at: helper)
+        controller.send(.confirmErase)
+        await waitUntil("the failure") { controller.state.step == .done }
+        let values = fields(.write(controller.state, check: nil, hardware: hardware, system: system))
+        XCTAssertEqual(values["error-code"], "helper-not-started")
+        XCTAssertEqual(values["result-kind"], "none")
+    }
+
+    func testARefusedAdministratorLaunchHasItsOwnCode() {
+        let failed = HelperClient.elevationFailure(output: Fake.joined, stderr: "")
+        XCTAssertEqual(failed.appFailure, .permissionFailed)
+        let dismissed = HelperClient.elevationFailure(output: "User canceled. (-128)", stderr: "")
+        XCTAssertNil(dismissed.appFailure)
+        XCTAssertTrue(dismissed.cancelled)
+    }
+
+    /// Each way a backend run can end, through the real process.
+    func testEveryEndOfABackendRunHasItsCode() async throws {
+        let success = #"{"event":"result","status":"success"}"#
+        let aborted = #"{"event":"result","status":"aborted"}"#
+        let cases: [(String, InstallFailureCode)] = [
+            ("echo '\(success)'; exit 1", .exitAfterSuccess),
+            ("echo '\(success)'; exit 0", .noEFIUUID),
+            ("echo '\(aborted)'; exit 0", .backendAborted),
+            ("exit 0", .noResult),
+        ]
+        for (body, code) in cases {
+            let flow = try await finished(backend: body)
+            XCTAssertEqual(flow.failureCode, code)
+            XCTAssertEqual(flow.failureStep, .installing, code.rawValue)
+        }
+    }
+
+    private func finished(backend body: String) async throws -> InstallFlowViewModel {
+        let directory = try Fixture.temporaryDirectory()
+        let script = directory.appendingPathComponent("backend.sh")
+        try body.write(to: script, atomically: true, encoding: .utf8)
+        let flow = InstallFlowViewModel()
+        flow.startBackend(pythonPath: "/bin/sh", mainPyPath: script.path, workingDirectory: directory)
+        await waitUntil("the failure") {
+            if case .failed = flow.step { return true }
+            return false
+        }
+        return flow
+    }
+
+    func testAConfigThatCannotBeWrittenHasItsCode() async throws {
+        let directory = try Fixture.temporaryDirectory()
+        let script = directory.appendingPathComponent("backend.sh")
+        // The backend stays up, so that the test ends the run itself.
+        try """
+        echo '{"event":"result","status":"success","efiPartUuid":"aabbccdd"}'
+        exec sleep 5
+        """.write(to: script, atomically: true, encoding: .utf8)
+        let flow = InstallFlowViewModel()
+        flow.startBackend(pythonPath: "/bin/sh", mainPyPath: script.path, workingDirectory: directory)
+        await waitUntil("the result") { flow.backendResult != nil }
+        flow.finishBackend(exitCode: 0) { _, _ in throw CocoaError(.fileWriteUnknown) }
+        XCTAssertEqual(flow.failureCode, .configWrite)
+    }
+
+    func testEveryRefusalToStartHasItsCode() throws {
+        let missing = try Fixture.temporaryDirectory().appendingPathComponent("none/main.py").path
+        let bundled = InstallBackend(mainPath: missing, pythonPath: "/bin/sh", isBundled: true)
+        let unlaunchable = InstallBackend(mainPath: missing, pythonPath: missing, isBundled: false)
+        let cases: [(InstallBackend?, uid_t, InstallFailureCode)] = [
+            (nil, 501, .backendMissing),
+            (bundled, 501, .noAdministrator),
+            (bundled, 0, .workingDirectory),
+            (unlaunchable, 501, .backendLaunch),
+        ]
+        for (backend, user, code) in cases {
+            let flow = InstallFlowViewModel.fixture(step: .diskSlider)
+            flow.start(backend, environment: [:], effectiveUserID: user)
+            XCTAssertEqual(flow.failureCode, code)
+        }
+    }
+
     func testASystemValueOfAnotherShapeIsUnknown() {
         let odd = DiagnosticReport.SystemFacts(
             appVersion: Fake.email, macOSVersion: "15.5\n\(Fake.user)", architecture: nil, model: Fake.serial)

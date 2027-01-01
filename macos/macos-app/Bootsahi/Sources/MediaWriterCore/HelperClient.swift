@@ -36,6 +36,8 @@ public struct HelperResult: Equatable, Sendable {
     public var authorizationDenied: Bool = false
     /// The last `done` event the helper emitted, if any.
     public var done: DoneEvent?
+    /// Set when the app made `error` itself: the helper reported nothing.
+    public var appFailure: WriteFailureCode? = nil
 
     /// The process exited 0. Enough for the one-shot queries, which answer
     /// with their own event instead of `done`.
@@ -55,6 +57,8 @@ public struct HelperFailure: Error, Equatable, LocalizedError {
     public var details: String
     /// Set where the failure is more exact than the read that failed.
     public var code: WriteFailureCode? = nil
+    /// The kind of the helper's error event, if the helper sent one.
+    public var kind: String? = nil
     public var errorDescription: String? { message }
 }
 
@@ -218,7 +222,9 @@ public struct HelperClient: Sendable {
         if result.succeeded, let value = found.get() { return value }
         throw HelperFailure(
             message: result.error?.message ?? Strings.helperStoppedUnexpectedly,
-            details: result.stderr
+            details: result.stderr,
+            code: result.appFailure ?? (result.error == nil ? .helperStopped : nil),
+            kind: result.appFailure == nil ? result.error?.kind : nil
         )
     }
 
@@ -239,7 +245,8 @@ public struct HelperClient: Sendable {
         HelperResult(
             exitCode: 127,
             error: ErrorEvent(kind: ErrorKind.engine.rawValue, message: Strings.helperCouldNotStart),
-            stderr: stderr + "\(executable.path): \(error.localizedDescription)\n"
+            stderr: stderr + "\(executable.path): \(error.localizedDescription)\n",
+            appFailure: .helperNotStarted
         )
     }
 
@@ -386,13 +393,18 @@ public struct HelperClient: Sendable {
         }
         // The shell never ran: the password prompt was dismissed (-128) or
         // authorization failed.
-        let osascriptText = String(decoding: osascriptData.get(), as: UTF8.self)
-        let denied = osascriptText.contains("-128")
+        return Self.elevationFailure(output: String(decoding: osascriptData.get(), as: UTF8.self), stderr: stderrText)
+    }
+
+    /// The result of an administrator launch whose shell never ran.
+    static func elevationFailure(output: String, stderr: String) -> HelperResult {
+        let denied = output.contains("-128")
         return HelperResult(
             exitCode: denied ? 130 : 1,
             error: denied ? nil : ErrorEvent(kind: ErrorKind.permission.rawValue, message: Strings.permissionFailed),
-            stderr: stderrText + osascriptText,
-            authorizationDenied: denied
+            stderr: stderr + output,
+            authorizationDenied: denied,
+            appFailure: denied ? nil : .permissionFailed
         )
     }
 

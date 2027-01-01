@@ -165,6 +165,8 @@ public enum WriteFailureCode: String, Sendable {
     case catalog, listings
     case helperTooOld = "helper-too-old"
     case stagingDirectory = "staging-directory"
+    case helperNotStarted = "helper-not-started"
+    case permissionFailed = "permission-failed"
     case helperError = "helper-error"
     case helperStopped = "helper-stopped"
     case signerChanged = "signer-changed"

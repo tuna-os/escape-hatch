@@ -308,7 +308,7 @@ public final class FlowController: ObservableObject {
         if result.cancelled {
             send(.cancelled)
         } else {
-            send(.failed(result.error == nil ? .helperStopped : .helperError,
+            send(.failed(result.appFailure ?? (result.error == nil ? .helperStopped : .helperError),
                          message: result.error?.message ?? Strings.helperStoppedUnexpectedly))
         }
         return nil
