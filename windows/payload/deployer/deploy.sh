@@ -3360,6 +3360,9 @@ QGAEOF
     # first time an initramfs without the payload met it — a missing welcome
     # screen is never worth a dead migration. module-setup.sh now ships the
     # files, and the landing bats pin both sides of that contract.
+    # "Check Your New System" (#1133): the welcome opens it; the app grid reopens it.
+    mig_opt 755 wootc-first-boot-check "$DEPLOY_ROOT/var/usrlocal/bin/wootc-first-boot-check"
+    mig_opt 644 wootc-first-boot-check.desktop "$DEPLOY_ROOT/var/usrlocal/share/applications/wootc-first-boot-check.desktop"
     mig_opt 755 wootc-welcome "$DEPLOY_ROOT/var/usrlocal/bin/wootc-welcome"
     mig_opt 644 wootc-welcome.desktop "$DEPLOY_ROOT/etc/xdg/autostart/wootc-welcome.desktop"
     # Slurped Windows look (wallpaper/theme), if the installer collected it.
