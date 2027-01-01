@@ -35,6 +35,7 @@ has the newest set from `main`.
 | `tunaos_media_writer/catalog.py` | `catalog` event model, host-arch standard/generic defaults |
 | `tunaos_media_writer/flow.py` | the four-step write flow as a pure state machine |
 | `tunaos_media_writer/kvm.py` | can this computer run the "Try first" VM; no screen uses it yet ([ADR 0004](../docs/adr/0004-linux-try-vm.md)) |
+| `tunaos_media_writer/try_vm.py` | the "Try first" VM's sparse disk, its list of shared folders, and the `virtiofsd` and QEMU command lines; starts no process, and no screen uses it yet |
 | `tunaos_media_writer/listing.py` | the Bootables list: grouping, order, search and filter, as in the macOS app |
 | `tunaos_media_writer/launch.py` | `--target ID` / `tunaos-media-writer://build?target=ID` / `?bootables=OWNER/ID` / `?system=ID` parsing |
 | `tunaos_media_writer/custom_image.py` | the form of a typed image and of the repository that must have signed it |
