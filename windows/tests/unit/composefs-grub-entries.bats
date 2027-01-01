@@ -609,21 +609,143 @@ EOF2
     [ "$(menu_composefs | head -1)" = b ]
 }
 
-@test "after the move only a Phase 2 boot has the own-kernel entry" {
-    secure_boot "$SB_OFF"
+# phase2_boot_entries / native_boot_entries: /boot of the system that booted,
+# before and after "Replace Windows".
+phase2_boot_entries() {
+    rm -rf "$BOOT"; mkdir -p "$BOOT"
     graduated_entry "$A" bootc_bluefin-1-1.conf "$PHASE2_ROOT"
     echo kernel > "$BOOT/$A/vmlinuz"
+}
+native_boot_entries() {
+    rm -rf "$BOOT"; mkdir -p "$BOOT"
+    graduated_entry "$A" bootc_bluefin-1-1.conf "$NATIVE"
+    echo kernel > "$BOOT/$A/vmlinuz"
+}
+# moved: the first Phase 2 boot after the move, then /boot of the native system.
+moved() {
+    phase2_boot_entries
+    cfs_sync --install --native-root "$PHASE2_ROOT:$NATIVE"
+    native_boot_entries
+}
+native_sync() { cfs_sync --native-root "$PHASE2_ROOT:$NATIVE" --booted native "$@"; }
+native_entry() { cfg | sed -n '/--id wootc-native {/,/^}/p'; }
+# The tester's opt-in for the native own-kernel entry; nothing in the product
+# creates this file.
+native_opt_in() { touch "$HOST_ESP/EFI/wootc/native-own-kernel"; }
+
+@test "after the move a Phase 2 boot keeps its own-kernel entry" {
+    secure_boot "$SB_OFF"
+    phase2_boot_entries
     cfs_sync --install --native-root "$PHASE2_ROOT:$NATIVE"
     cfg | grep -qx 'set default=wootc-native'
     [ "$(cfg | grep '^menuentry' | tail -2 | cut -d"'" -f2 | head -1)" = "Bluefin (from the Windows drive) (own kernel, experimental)" ]
     own_entry | grep -qF "root=UUID=$PHASE2_ROOT "
-    rm -rf "$BOOT"; mkdir -p "$BOOT"
-    graduated_entry "$A" bootc_bluefin-1-1.conf "$NATIVE"
-    echo kernel > "$BOOT/$A/vmlinuz"
-    cfs_sync --native-root "$PHASE2_ROOT:$NATIVE" --booted native
+}
+
+@test "a native boot without the opt-in marker has no own-kernel entry and no copy" {
+    secure_boot "$SB_OFF"
+    moved
+    native_sync
     no_own_kernel
+    native_entry | grep -qF "/EFI/wootc/$A-initrd"
+    # Opted in, then out again: the next sync removes the entry and the copy.
+    native_opt_in
+    native_sync
+    [ -n "$(own_entry)" ]
+    [ -f "$HOST_ESP/EFI/wootc/$A-vmlinuz" ]
+    [ -f "$HOST_ESP/EFI/wootc/native-own-kernel" ]
+    rm "$HOST_ESP/EFI/wootc/native-own-kernel"
+    native_sync
+    no_own_kernel
+    native_entry | grep -qF "/EFI/wootc/$A-initrd"
+}
+
+@test "an opted-in native boot with Secure Boot off adds an own-kernel entry that is not the default" {
+    secure_boot "$SB_OFF"
+    moved
+    native_opt_in
+    run native_sync
+    [ "$status" -eq 0 ]
+    [ "$(cfg | grep -c 'own kernel, experimental')" -eq 1 ]
+    own_entry | head -n 1 | grep -qxF "menuentry 'Bluefin (own kernel, experimental)' --id wootc-own-kernel {"
+    cfg | grep -qx 'set default=wootc-native'
+    ! cfg | grep -qE 'set default=wootc-own-kernel|set fallback' || false
+    # No try record and no one-time move on the experimental kernel.
+    ! own_entry | grep -qE 'save_env|wootc_own_try|wootc_native_args' || false
+    own_entry | grep -qE "^    linux /EFI/wootc/$A-vmlinuz root=UUID=$NATIVE "
+    ! own_entry | grep -q 'loop=' || false
+    # The options and initrds of the native entry, with the image's kernel.
+    diff <(own_entry | sed '1d;s|/EFI/wootc/[^ ]*vmlinuz[^ ]*|KERNEL|') \
+        <(native_entry | sed '1d;s|/EFI/wootc/deployer-vmlinuz|KERNEL|;s| \${wootc_native_args}||')
+    [ "$(cat "$HOST_ESP/EFI/wootc/$A-vmlinuz")" = kernel ]
+    native_entry | grep -qF '/EFI/wootc/deployer-vmlinuz '
+    native_entry | grep -qF '${wootc_native_args}'
+}
+
+@test "a native boot with Secure Boot on or unknown has no own-kernel entry and no copy" {
+    local value
+    for value in "$SB_ON" ''; do
+        secure_boot "$SB_OFF"
+        moved
+    native_opt_in
+        native_sync
+        [ -f "$HOST_ESP/EFI/wootc/$A-vmlinuz" ]
+        secure_boot "$value"
+        native_sync
+        no_own_kernel
+        [ -f "$HOST_ESP/EFI/wootc/$A-initrd" ]
+    done
+    rm "$WOOTC_SECURE_BOOT_VAR"
+    native_sync
+    no_own_kernel
+}
+
+@test "after Windows is deleted the native own-kernel entry is still there" {
+    secure_boot "$SB_OFF"
+    moved
+    native_opt_in
+    native_sync
+    run native_sync --gone
+    [ "$status" -eq 0 ]
+    [ "$(cfg | grep '^menuentry' | cut -d"'" -f2 | tr '\n' '|')" = "Bluefin|Bluefin (own kernel, experimental)|" ]
+    cfg | grep -qx 'set default=wootc-native'
+    ! own_entry | grep -q 'wootc.host_uuid=' || false
+    [ -f "$HOST_ESP/EFI/wootc/$A-vmlinuz" ]
+}
+
+@test "a native boot with too little ESP space leaves only the own-kernel entry out" {
+    secure_boot "$SB_OFF"
+    moved
+    native_opt_in
+    stub_df 1
+    run native_sync
+    [ "$status" -eq 0 ]
+    [[ "$output" == *WARNING* ]]
+    no_own_kernel
+    native_entry | grep -qF "/EFI/wootc/$A-initrd"
     cfg | grep -q "^menuentry 'Bluefin (from the Windows drive)' {"
-    cfg | grep -q "^menuentry 'Bluefin' --id wootc-native {"
+    cfg | grep -q "^menuentry 'Windows'"
+}
+
+@test "a later Phase 2 sync does not keep the native own-kernel entry as another kind" {
+    secure_boot "$SB_OFF"
+    moved
+    native_opt_in
+    native_sync
+    # The next native sync does not take it for a Phase 2 entry to keep.
+    native_sync
+    [ "$(cfg | grep -c 'own kernel, experimental')" -eq 1 ]
+    phase2_boot_entries
+    cfs_sync --native-root "$PHASE2_ROOT:$NATIVE"
+    [ "$(cfg | grep -c 'own kernel, experimental')" -eq 1 ]
+    own_entry | grep -qF "root=UUID=$PHASE2_ROOT "
+    [ "$(cfg | grep -c -- '--id wootc-native')" -eq 1 ]
+    native_boot_entries
+    native_sync
+    secure_boot "$SB_ON"
+    phase2_boot_entries
+    cfs_sync --native-root "$PHASE2_ROOT:$NATIVE"
+    no_own_kernel
 }
 
 # ── The own kernel as the default, and its fallback (#717) ───────────────────

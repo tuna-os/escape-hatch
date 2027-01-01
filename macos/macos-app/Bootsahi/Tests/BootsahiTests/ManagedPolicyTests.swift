@@ -171,7 +171,8 @@ final class ManagedPolicyTests: XCTestCase {
     // MARK: The mode chooser
 
     func testDisableMigrateTurnsOffTheInstallAndItsTextWinsOverTheHardwareGate() {
-        let app = AppModeModel(screen: .chooser, policy: ManagedPolicy(disableMigrate: true))
+        let app = AppModeModel(screen: .chooser, policy: ManagedPolicy(disableMigrate: true),
+                               macProfile: MoveWelcomeTests.generations[2].profile)
         let listed = HardwareGate.Status.supported(SupportedModel(
             model: "MacBookAir10,1", name: "MacBook Air (M1, 2020)",
             product: "J313AP", soc: "T8103", caution: "Read this."))

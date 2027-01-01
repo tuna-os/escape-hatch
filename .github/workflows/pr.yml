@@ -178,6 +178,11 @@ jobs:
           - 'macos/scripts/mac-move-*'
           - 'windows/payload/migration/**'
           - 'macos/macos-app/Bootsahi/**/Move*'
+          - 'macos/macos-app/Bootsahi/Sources/Bootsahi/Views/ModeChooserView.swift'
+          - 'macos/macos-app/Bootsahi/Sources/Bootsahi/ViewModel/AppModeModel.swift'
+          - 'macos/macos-app/Bootsahi/Sources/Bootsahi/Models/HardwareGate.swift'
+          - 'macos/macos-app/Bootsahi/Sources/Bootsahi/Models/ManagedPolicy.swift'
+          - 'macos/macos-app/Bootsahi/Sources/Bootsahi/Resources/supported-models.json'
           - '.github/workflows/macos-move.yml'
         macos-selftest:
           - 'macos/**'
