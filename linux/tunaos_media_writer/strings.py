@@ -612,12 +612,13 @@ HELP_LINK = _("To send it, from this computer or another device, open {url}, sig
 # The opt-in step counts (docs/funnel.md).
 FUNNEL_HEADING = _("Share Which Steps You Reach?")
 FUNNEL_BODY = _("This helps to find where people get stuck. Only the names of steps are counted, such as "
-                "“download started”, by the counting service GoatCounter. No files, no names and no "
-                "identifiers are sent. You can turn this off at any time on the start page.")
+                "“download started”, by the counting service GoatCounter. No files and no names are "
+                "sent, but the service sees the IP address of the request, as any website does. "
+                "You can turn this off at any time on the start page.")
 FUNNEL_NO = _("Don’t Share")
 FUNNEL_YES = _("Share")
 FUNNEL_SWITCH = _("Share step counts")
-FUNNEL_SWITCH_SUBTITLE = _("Only the names of the steps you reach. No files, names or identifiers.")
+FUNNEL_SWITCH_SUBTITLE = _("Only the names of the steps you reach. No files or names. The counting service sees your IP address.")
 
 MIGRATE_REBOOT = _("Restart Now")
 MIGRATE_RESTART_LATER = _("Restart Later")

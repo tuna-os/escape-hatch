@@ -12,10 +12,10 @@ GET https://bootables.goatcounter.com/count?p=funnel/<name>&e=true
 User-Agent: Escape Hatch/app
 ```
 
-The request has no other parameter, no cookie, no referrer and no identifier.
+The request has no other parameter, no cookie, no referrer and no identifier of its own.
 It has no app or system version, no language, no system name, no error text,
 and no file names or contents. As with any request, the server sees the IP
-address that it comes from.
+address that it comes from, and the consent question and the switch say so.
 
 The counts go to GoatCounter, the account that bootables.org also counts into.
 The names start with `app_` to keep them apart from the website's.
