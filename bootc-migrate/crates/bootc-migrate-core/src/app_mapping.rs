@@ -327,23 +327,38 @@ fn validate_note(id: &str, note: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// An `https://` address with a DNS-style host, an optional decimal port and
+/// no userinfo, whitespace or control characters. IP literals are refused.
 fn valid_https_url(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://") else {
         return false;
     };
+    if url.len() > 512 || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return false;
+    }
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let host = authority.rsplit('@').next().unwrap_or_default();
-    let host = host.split(':').next().unwrap_or_default();
-    url.len() <= 512
-        && !authority.contains('@')
-        && host.len() <= 253
+    let (host, port) = match authority.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (authority, None),
+    };
+    port.is_none_or(valid_port) && valid_host(host)
+}
+
+/// A port is 1 to 5 ASCII digits, from 1 to 65535.
+fn valid_port(port: &str) -> bool {
+    (1..=5).contains(&port.len())
+        && port.bytes().all(|b| b.is_ascii_digit())
+        && port.parse::<u16>().is_ok_and(|n| n != 0)
+}
+
+fn valid_host(host: &str) -> bool {
+    host.len() <= 253
         && host.split('.').all(|label| {
-            !label.is_empty()
+            (1..=63).contains(&label.len())
                 && !label.starts_with('-')
                 && !label.ends_with('-')
                 && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
         })
-        && !url.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
 /// The reviewed catalog bundled into the binary for offline consumers.
@@ -701,6 +716,46 @@ mod tests {
     }
 
     #[test]
+    fn accepts_well_formed_https_addresses() {
+        for url in [
+            "https://example.org",
+            "https://example.org/",
+            "https://web.whatsapp.com/path?q=1#frag",
+            "https://example.org:443/",
+            "https://example.org:8443/app",
+            "https://example.org:65535",
+            "https://xn--bcher-kva.example/",
+        ] {
+            assert!(valid_https_url(url), "{url} should be valid");
+        }
+    }
+
+    #[test]
+    fn rejects_malformed_https_addresses() {
+        for url in [
+            "http://example.org/",
+            "https://",
+            "https://?x",
+            "https://#x",
+            "https://:443/",
+            "https://user@example.org/",
+            "https://exa mple.org/",
+            "https://-bad.example/",
+            "https://example..org/",
+            "https://example.org:/",
+            "https://example.org:65536/",
+            "https://example.org:0/",
+            "https://example.org:443x/",
+            "https://example.org:80:80/",
+            "https://example.org:+443/",
+            "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example/",
+            "https://[::1]:443/",
+        ] {
+            assert!(!valid_https_url(url), "{url} should be invalid");
+        }
+    }
+
+    #[test]
     fn rejects_invalid_relation_and_listed_answers() {
         let with_listed = |listed: &str| {
             format!(
@@ -735,38 +790,8 @@ mod tests {
                 "needs an https address",
             ),
             (
-                "web with malformed host 0",
-                with_listed(&item("w", "web", r#""url":"https://?x","#, r#""w-pkg""#)),
-                "needs an https address",
-            ),
-            (
-                "web with malformed host 1",
-                with_listed(&item("w", "web", r#""url":"https://#x","#, r#""w-pkg""#)),
-                "needs an https address",
-            ),
-            (
-                "web with malformed host 2",
-                with_listed(&item("w", "web", r#""url":"https://:443/","#, r#""w-pkg""#)),
-                "needs an https address",
-            ),
-            (
-                "web with malformed host 3",
-                with_listed(&item("w", "web", r#""url":"https://user@example.org/","#, r#""w-pkg""#)),
-                "needs an https address",
-            ),
-            (
-                "web with malformed host 4",
-                with_listed(&item("w", "web", r#""url":"https://exa mple.org/","#, r#""w-pkg""#)),
-                "needs an https address",
-            ),
-            (
-                "web with malformed host 5",
-                with_listed(&item("w", "web", r#""url":"https://-bad.example/","#, r#""w-pkg""#)),
-                "needs an https address",
-            ),
-            (
-                "web with malformed host 6",
-                with_listed(&item("w", "web", r#""url":"https://example..org/","#, r#""w-pkg""#)),
+                "web with malformed port",
+                with_listed(&item("w", "web", r#""url":"https://example.org:bogus/","#, r#""w-pkg""#)),
                 "needs an https address",
             ),
             (

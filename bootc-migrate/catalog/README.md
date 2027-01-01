@@ -56,10 +56,14 @@ useful state, and `none` when the Flatpak is a replacement rather than a state
 migration target.
 
 The schema is versioned. Consumers must reject versions they do not implement.
-Version 1 stays, because `relation` and `listedAnswers` are additive: the Swift and
-shell readers ignore unknown keys, and the Rust reader treats an absent
-`listedAnswers` as empty. It still requires `relation` on every application, and
-refuses unknown keys, so older Rust readers cannot read this file.
+Version 1 stays, because `relation` and `listedAnswers` are additive for the
+readers that ship with this file: the Swift, jq and Python readers ignore unknown
+keys, and the Rust reader is compiled together with the bundled file. Nothing in
+this repository fetches the published `apps.json` into a Rust binary. The Rust
+reader requires `relation` on every application and refuses unknown keys, so a
+Rust binary built before this change cannot read this file and this reader
+cannot read a file without `relation`. The reader treats an absent
+`listedAnswers` as empty.
 The Rust reader in `bootc_migrate_core::app_mapping` validates the bundled file
 and provides deterministic lookup for all four source inventories. The package-host
 software report asks it first and falls back to its own table.
@@ -70,7 +74,8 @@ program or an unofficial client. `applications` lists only apps with a Flatpak.
 
 The top-level `listedAnswers` list holds host apps with no Flatpak. Each item
 has a stable `id`, a `kind`, a `note` and the same `match` object as an
-application. `kind` is `web` with an https `url`, or `none` with no `url`.
+application. `kind` is `web` with an https `url`, or `none` with no `url`. The `url` has a
+DNS-style host (no IP literal, no user name) and, if present, a decimal port from 1 to 65535.
 Ids and match aliases are unique across both lists. The reader's lookups by
 package name, Windows display name and macOS bundle ID return a Flatpak, a listed
 answer or not known. Not known is not the same as `none`: the catalog says `none`
