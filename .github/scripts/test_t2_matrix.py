@@ -15,6 +15,15 @@ CATALOG = json.loads(Path(__file__).with_name("t2_catalog_fixture.json").read_te
 CHECK = CATALOG["entries"][0]["check"]
 DIGEST = CHECK["digest"]
 NOW = datetime(2027, 1, 10, tzinfo=timezone.utc)
+OTHER, AMD64, ARM64 = ("sha256:" + n * 64 for n in "234")
+# The raw manifest of a multi-platform tag, and of a single image.
+INDEX = {"manifests": [{"digest": AMD64, "platform": {"os": "linux", "architecture": "amd64"}},
+                       {"digest": ARM64, "platform": {"os": "linux", "architecture": "arm64"}}]}
+SINGLE = {"config": {}, "layers": []}
+
+
+def bootc_status(digest):
+    return json.dumps({"status": {"booted": {"image": {"imageDigest": digest}}}})
 
 
 def result(age=timedelta(days=1), **changes):
@@ -87,7 +96,7 @@ class Matrix(unittest.TestCase):
 
 class Record(unittest.TestCase):
     def round_trip(self, passed):
-        records = m.record(DIGEST, DIGEST, DIGEST, passed, NOW - timedelta(hours=1))
+        records = m.record(DIGEST, DIGEST, DIGEST, passed, NOW - timedelta(hours=1), booted=DIGEST)
         return jobs(*json.loads(json.dumps(records)))[0]["evidence"]
 
     def test_round_trip(self):
@@ -95,40 +104,78 @@ class Record(unittest.TestCase):
         self.assertEqual("failed", self.round_trip(False))
 
     def test_the_record_names_the_cell(self):
-        self.assertEqual([result(age=timedelta())], m.record(DIGEST, DIGEST, DIGEST, True, NOW))
+        self.assertEqual([result(age=timedelta())], m.record(DIGEST, DIGEST, DIGEST, True, NOW, booted=DIGEST))
 
     def test_refuses_an_empty_job_digest(self):
         for digest in ("", None):
             with self.assertRaises(ValueError):
-                m.record(digest, digest, digest, True, NOW)
+                m.record(digest, digest, digest, True, NOW, booted=digest)
 
-    def test_refuses_an_image_that_is_not_the_job_digest(self):
-        other = "sha256:" + "2" * 64
-        for before, after in ((other, DIGEST), (DIGEST, other), ("", DIGEST), (DIGEST, "")):
-            for passed in (True, False):
-                with self.assertRaises(ValueError):
-                    m.record(DIGEST, before, after, passed, NOW)
+    def test_a_failed_run_needs_a_tag_that_did_not_move(self):
+        # A failed guest may never have booted: the booted digest does not help.
+        for before, after in ((OTHER, DIGEST), (DIGEST, OTHER), ("", DIGEST), (DIGEST, "")):
+            with self.assertRaises(ValueError):
+                m.record(DIGEST, before, after, False, NOW, booted=DIGEST, manifest=SINGLE)
 
-    def test_command_line(self):
-        def run(e2e, step, *domains, after=DIGEST, flake=""):
-            with tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                (root / "jobs.json").write_text(json.dumps(api_jobs(step)))
-                (root / "run-e2e.current").write_text("run_id=r1\nstatus=exited\n")
-                (root / "r1").mkdir()
-                (root / "r1" / "results.jsonl").write_text("".join(json.dumps(r) + "\n" for r in ledger(*domains)))
-                return subprocess.run([sys.executable, m.__file__, "record", DIGEST, DIGEST, after, e2e, flake,
-                                       str(root / "jobs.json"), directory],
-                                      capture_output=True, text=True, check=False)
+    def test_a_pass_records_the_image_that_booted(self):
+        for booted, manifest in ((AMD64, INDEX), (DIGEST, INDEX), (DIGEST, SINGLE), (DIGEST, None)):
+            records = m.record(DIGEST, DIGEST, OTHER, True, NOW, booted=booted, manifest=manifest)
+            self.assertEqual([result(age=timedelta())], records, (booted, manifest))
 
-        for done, passed in ((run("success", "success"), True), (run("failure", "failure", "product"), False)):
-            self.assertEqual(0, done.returncode, done.stderr)
-            self.assertIs(passed, json.loads(done.stdout)[0]["passed"])
-        for done in (run("failure", "failure", "product", flake="qga-channel-lost"), run("failure", "skipped")):
-            self.assertEqual((0, ""), (done.returncode, done.stdout), done.stderr)
-        done = run("success", "success", after="sha256:" + "2" * 64)
+    def test_a_pass_of_another_image_is_refused(self):
+        # An unmoved tag does not prove what the VM booted.
+        for booted, manifest in ((OTHER, INDEX), (ARM64, INDEX), (AMD64, SINGLE), (AMD64, None), (None, INDEX)):
+            with self.assertRaises(ValueError) as raised:
+                m.record(DIGEST, DIGEST, DIGEST, True, NOW, booted=booted, manifest=manifest)
+            for value in (DIGEST, repr(booted)):
+                self.assertIn(value, str(raised.exception))
+
+    def run_record(self, e2e, step, *domains, after=DIGEST, flake="", booted=bootc_status(AMD64),
+                   manifest=INDEX):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "jobs.json").write_text(json.dumps(api_jobs(step)))
+            (root / "manifest.json").write_text(json.dumps(manifest))
+            (root / "run-e2e.current").write_text("run_id=r1\nstatus=exited\n")
+            (root / "r1").mkdir()
+            (root / "r1" / "results.jsonl").write_text("".join(json.dumps(r) + "\n" for r in ledger(*domains)))
+            if booted is not None:
+                (root / "r1" / m.BOOTED_IMAGE).write_text(booted)
+            return subprocess.run([sys.executable, m.__file__, "record", DIGEST, DIGEST, after, e2e, flake,
+                                   str(root / "jobs.json"), directory, str(root / "manifest.json")],
+                                  capture_output=True, text=True, check=False)
+
+    def assert_written(self, done, passed):
+        self.assertEqual(0, done.returncode, done.stderr)
+        [record] = json.loads(done.stdout)
+        self.assertEqual((DIGEST, passed), (record["digest"], record["passed"]))
+
+    def assert_refused(self, done, *shown):
         self.assertNotEqual(0, done.returncode)
         self.assertEqual("", done.stdout)
+        for value in shown:
+            self.assertIn(value, done.stderr)
+
+    def test_command_line(self):
+        self.assert_written(self.run_record("success", "success"), True)
+        self.assert_written(self.run_record("failure", "failure", "product", booted=None), False)
+        for done in (self.run_record("failure", "failure", "product", flake="qga-channel-lost"),
+                     self.run_record("failure", "skipped")):
+            self.assertEqual((0, ""), (done.returncode, done.stdout), done.stderr)
+
+    def test_a_moved_tag_does_not_discard_a_pass(self):
+        self.assert_written(self.run_record("success", "success", after=OTHER), True)
+        self.assert_written(self.run_record("success", "success", after=OTHER, booted=bootc_status(DIGEST),
+                                            manifest=SINGLE), True)
+
+    def test_a_pass_without_the_booted_job_image_is_refused(self):
+        self.assert_refused(self.run_record("success", "success", after=OTHER, booted=bootc_status(ARM64)),
+                            DIGEST, ARM64, OTHER)
+        for booted in (None, "", "not json", "[]", "{}", bootc_status(None), '{"status": {"booted": null}}'):
+            self.assert_refused(self.run_record("success", "success", booted=booted), DIGEST, "None")
+
+    def test_a_failed_run_with_a_moved_tag_is_refused(self):
+        self.assert_refused(self.run_record("failure", "failure", "product", after=OTHER), DIGEST, OTHER)
 
 
 def api_jobs(conclusion):
@@ -210,6 +257,16 @@ class Wiring(unittest.TestCase):
         source = self.read("t2-golden-path.yml")
         self.assertIn("FLAKE: ${{ needs.e2e.outputs.flake_verdict }}", source)
         self.assertIn('"$FLAKE"', source)
+
+    def test_the_harness_writes_the_booted_image(self):
+        harness = Path(__file__).parents[2] / "windows" / "tests" / "e2e" / "run-e2e.sh"
+        self.assertIn(f'> "$ARTIFACT_DIR/{m.BOOTED_IMAGE}" 2>/dev/null || true', harness.read_text(encoding="utf-8"))
+        self.assertIn(m.BOOTED_IMAGE, self.read("t2-golden-path.yml"))
+
+    def test_the_record_job_reads_the_evidence_of_a_pass(self):
+        source = self.read("t2-golden-path.yml")
+        self.assertNotIn("if: needs.e2e.result == 'failure'", source)
+        self.assertIn('skopeo inspect --raw "docker://${IMAGE%:*}@$DIGEST"', source)
 
 
 if __name__ == "__main__":

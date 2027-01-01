@@ -19,6 +19,7 @@ from .catalog import Target, host_platform
 from .controller import Controller, DriveChoice
 from .custom_image import default_signer
 from .flow import ARM, DriveDestination, FileDestination, Flow, Notice, Part, Source, Stage, Step, error_text, load_request
+from .funnel import Funnel
 from .migrate import (RUN_STAGE_COUNT, BackupState, MigrateFlow, MigrateStep, Offer, RemovalPlan,
                       Unavailable)
 from .migrate_controller import MigrateController
@@ -157,13 +158,15 @@ def _start_button(modes: Modes) -> Gtk.Button:
 
 class MainWindow(Adw.ApplicationWindow):
     def __init__(self, app: Adw.Application, flow: Flow, controller: Controller, modes: Modes,
-                 migrate_flow: MigrateFlow, migrate_controller: MigrateController) -> None:
+                 migrate_flow: MigrateFlow, migrate_controller: MigrateController, counts: Funnel) -> None:
         # 360 x 294: the smallest size the GNOME HIG asks an app to fit.
         super().__init__(application=app, title=strings.APP_NAME, default_width=640, default_height=720,
                          width_request=360, height_request=294)
         self.flow = flow
         self.controller = controller
         self.modes = modes
+        self.counts = counts
+        self.funnel_dialog: Adw.AlertDialog | None = None
         self.platform = host_platform()
         self._rendered_step: Step | None = None
         self._rendered_source: Source | None = None
@@ -275,11 +278,37 @@ class MainWindow(Adw.ApplicationWindow):
             group.add(row)
             self.mode_rows[mode] = row
         box.append(group)
+        counting = Adw.PreferencesGroup(visible=self.counts.available)
+        self.funnel_row = Adw.SwitchRow(title=strings.FUNNEL_SWITCH, subtitle=strings.FUNNEL_SWITCH_SUBTITLE,
+                                        active=self.counts.enabled)
+        self.funnel_row.connect("notify::active", self._on_counting_switched)
+        counting.add(self.funnel_row)
+        box.append(counting)
         header = Adw.HeaderBar()
         header.pack_end(_menu_button())
         view = Adw.ToolbarView(content=_scrolled(box))
         view.add_top_bar(header)
         return view
+
+    def _on_counting_switched(self, row: Adw.SwitchRow, _param) -> None:
+        if row.get_active() != self.counts.enabled:
+            self.counts.set_enabled(row.get_active())
+
+    def ask_to_count(self) -> None:
+        """The first start: may the app count steps? Closing it means no."""
+        dialog = Adw.AlertDialog(heading=strings.FUNNEL_HEADING, body=strings.FUNNEL_BODY)
+        dialog.add_response("no", strings.FUNNEL_NO)
+        dialog.add_response("yes", strings.FUNNEL_YES)
+        dialog.set_default_response("no")
+        dialog.set_close_response("no")
+
+        def responded(_dialog, response):
+            self.counts.set_enabled(response == "yes")
+            self.funnel_row.set_active(self.counts.enabled)
+
+        dialog.connect("response", responded)
+        self.funnel_dialog = dialog
+        dialog.present(self)
 
     def _build_turned_off(self) -> Gtk.Widget:
         status = Adw.StatusPage(icon_name="dialog-warning-symbolic", title=strings.APP_TURNED_OFF)
@@ -1577,7 +1606,9 @@ class MigratePages:
             self.computer_rows.append(row)
         box.append(self.computer_group)
 
-        self.summary_group = Adw.PreferencesGroup(title=strings.MIGRATE_PLAN_TITLE)
+        # The one switch choice this app does, under the shared name (#948).
+        self.summary_group = Adw.PreferencesGroup(title=strings.MIGRATE_PLAN_TITLE,
+                                                  description=strings.SWITCH_MODE_TEXT["keep"][0])
         self.summary_rows: list[Adw.ActionRow] = []
         for icon in ("folder-symbolic", "view-app-grid-symbolic", "system-reboot-symbolic", "edit-undo-symbolic"):
             row = Adw.ActionRow()

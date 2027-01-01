@@ -3113,6 +3113,9 @@ QGAEOF
     # in directly.
     install -D -m755 /usr/bin/fisherman "$DEPLOY_ROOT/var/usrlocal/bin/fisherman"
     mig_opt 755 wootc-go-native  "$DEPLOY_ROOT/var/usrlocal/bin/wootc-go-native"
+    # Its WOOTC_GN_BACKEND=bootc path sources the deployer's bootc helpers.
+    install -D -m644 "${WOOTC_DEPLOY_BOOTC_FILE:-/usr/libexec/wootc-deploy-bootc.sh}" \
+        "$DEPLOY_ROOT/var/usrlocal/bin/wootc-deploy-bootc.sh"
     mig_opt 755 wootc-go-native-gui "$DEPLOY_ROOT/var/usrlocal/bin/wootc-go-native-gui"
     mig_opt 644 wootc-go-native.desktop "$DEPLOY_ROOT/var/usrlocal/share/applications/wootc-go-native.desktop"
     # QGA commands run in virt_qemu_ga_t, which SELinux prevents from executing podman/bootc.
