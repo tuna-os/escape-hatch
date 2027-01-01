@@ -327,6 +327,24 @@ The artifact also keeps `results.jsonl`, the deployer logs,
 timeouts, and each picture is preceded by a key press, so the screen is awake.
 The lane stays unproven until a new run produces these and someone opens them.
 
+## Recovery evidence (#1198)
+
+A fault-injection cell uploads the small artifact
+`recovery-logs-<case>-<run id>-<attempt>`: the serial and console logs, the
+failure ledger, `recovery/`, `results.jsonl`, the container log, the QEMU status
+and the screenshots. It has no video frames and no disk images. When a restart
+in the recovery check sees no new boot, `recovery-stage2-no-boot.png` or
+`recovery-stage5-no-boot.png` shows the screen at the end of the wait.
+
+For a run that has only the full artifact `e2e-<case>-<run id>`, dispatch
+`windows-e2e-evidence-extract.yml` while that artifact still exists (14 days):
+
+`gh workflow run windows-e2e-evidence-extract.yml --ref main -f run_id=<run id> -f case_name=<case>`
+
+It uploads `recovery-evidence-<case>-<run id>` with the logs, the records, up to
+60 video frames from the end of the run as PNG, and `index.txt`, which lists
+each file and what was not found.
+
 ## 200 MiB EFI partition (#715)
 
 `--small-esp-refusal` proves that the engine refuses an image whose startup

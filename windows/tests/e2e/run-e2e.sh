@@ -3198,6 +3198,7 @@ recovery_check() {
     # 2. Windows reboot test
     step "Recovery Stage 2: Rebooting Windows to verify clean boot without Automatic Repair..."
     if ! qga_restart_windows "Windows after interruption" 600; then
+        vm_screendump recovery-stage2-no-boot   # the guest as the wait left it
         qga_classify_reboot_failure
         product_fail "Recovery: no new Windows boot was observed after the interruption (verdict: $WOOTC_QGA_REBOOT_VERDICT)"
         recovery_evidence
@@ -3256,6 +3257,7 @@ recovery_check() {
     # 5. Post-uninstall reboot
     step "Recovery Stage 5: Final reboot to verify Windows boots cleanly after uninstall..."
     if ! qga_restart_windows "Windows after recovery uninstall" 600; then
+        vm_screendump recovery-stage5-no-boot   # the guest as the wait left it
         qga_classify_reboot_failure
         product_fail "Recovery: no new Windows boot was observed after the recovery uninstall (verdict: $WOOTC_QGA_REBOOT_VERDICT)"
         recovery_evidence
