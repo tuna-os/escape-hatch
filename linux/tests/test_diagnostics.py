@@ -268,3 +268,79 @@ def test_a_very_long_word_does_not_stall_the_window(word):
     start = time.monotonic()
     diagnostics.scrub(word, LOCAL)
     assert time.monotonic() - start < 5
+
+
+# What helper/cmd/tunaos-media-helper prints before a build: the whole
+# request, as Go's MarshalIndent writes it.
+REQUEST_LOG = r"""engine /app/bin/tunaos-media-engine (tacklebox v0.2.1)
+request:
+{
+  "image": "tuna-os/yellowfin:gnome",
+  "note": "for Wilma",
+  "options": {
+    "extraRun": [
+      "echo 'wilma:sw0rdfish' | chpasswd",
+      "useradd -c 'Wilma Flint' wflint"
+    ],
+    "label": "WILMA_STICK",
+    "outputFilename": "Wilma \u0026 Fred.iso"
+  }
+}""".split("\n")
+REQUEST_VALUES = ("Wilma", "sw0rdfish", "wflint", "Flint", "WILMA_STICK", "Fred", "yellowfin:gnome\",")
+
+
+def test_the_request_that_the_helper_prints_is_removed():
+    text = report(write_failure(""), lines=[*REQUEST_LOG, "the build failed", "[exit 1]"])
+    assert [value for value in REQUEST_VALUES if value in text] == []
+    for useful in ("engine /app/bin/tunaos-media-engine", "request:", "the build failed\n[exit 1]"):
+        assert useful in text
+
+
+def test_a_request_that_is_cut_off_is_removed_to_the_end():
+    text = report(lines=REQUEST_LOG[:-2])
+    assert [value for value in REQUEST_VALUES if value in text] == []
+
+
+# folder of the chosen file, and what must not be in the report
+FOLDERS = [
+    ("/mnt/data/Jane Roe", "Jane Roe"),
+    ("/var/mnt/disk/Jane's papers", "papers"),
+    ("/mnt/Jane Roe 10.0.0.1", "Jane Roe"),
+    ("/JaneRoe", "JaneRoe"),
+]
+
+
+def folder_lines(folder):
+    return [f"The folder {folder} does not exist.",
+            f"open {folder}/.tacklebox-trust-123/root.json: no",
+            shlex.join(["write-medium", "--trust-root", f"{folder}/.sigstore-trusted-root-1.json"])]
+
+
+@pytest.mark.parametrize("folder,secret", FOLDERS)
+@pytest.mark.parametrize("picked", ["destination", "request"])
+def test_the_folder_of_a_chosen_file_is_removed(folder, secret, picked):
+    flow = write_failure("")
+    flow.step, flow.source = Step.DESTINATION, Source(label="x", save_name="x.iso", target_id="t")
+    if picked == "request":
+        flow.remember_request(f"{folder}/x.json")
+    else:
+        flow.start(FileDestination(f"{folder}/x.iso"))
+    flow.error = protocol.Error("storage", folder_lines(folder)[0])
+    text = report(flow, lines=folder_lines(folder))
+    assert secret not in text
+    assert "does not exist." in text and "root.json: no" in text
+
+
+def test_a_chosen_folder_in_a_home_does_not_keep_its_other_files():
+    flow = Flow()
+    flow.remember_request("/home/someone/x.json")
+    text = report(flow, lines=["open /home/someone/Documents/Divorce.pdf"])
+    assert "someone" not in text and "Divorce" not in text
+
+
+@pytest.mark.parametrize("folder", ["/", "/tmp", "/mnt", "/var/tmp", "/run/media"])
+def test_a_general_folder_is_not_removed_everywhere(folder):
+    flow = Flow()
+    flow.remember_request(f"{folder.rstrip('/')}/x.json")
+    line = f"mounted at {folder} now"
+    assert line in report(flow, lines=[line])

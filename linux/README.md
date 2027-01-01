@@ -146,6 +146,9 @@ type, whether the app runs as a Flatpak, the mode, the step that was reached,
 the error, the results of the checks, and the Details log. The app removes
 passwords, keys, tokens, Wi-Fi names, email addresses, user and computer names,
 file names and drive labels, serial numbers, network addresses and disk ids.
+It also removes the build request that the helper prints, with its custom
+commands, and the folder of each file that you chose, unless that folder is a
+general one such as `/mnt` or `/tmp`.
 Where it cannot know where a file name ends, it removes the rest of the line.
 In the lists of files that the move tool compares, only the top folder stays.
 

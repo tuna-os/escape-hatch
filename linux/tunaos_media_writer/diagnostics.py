@@ -59,6 +59,10 @@ def _rule(pattern: str, keep: str = "", flags: int = re.IGNORECASE):
 # In this order: a Bearer value before "Authorization:", and key blocks
 # before anything can change their markers.
 _RULES = (
+    # The helper prints the whole build request, with the custom commands in
+    # it. It ends at the "}" that is not indented; one that was cut off goes
+    # to the end.
+    _rule(r"^(request:\n).*?(?:^\}$|\Z)", r"\1", re.MULTILINE | re.DOTALL),
     _rule(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", flags=re.DOTALL),
     _rule(r"(<keyMaterial>).*?(?=</keyMaterial>|\Z)", r"\1", re.IGNORECASE | re.DOTALL),
     _rule(r"\b(bearer|basic) +[A-Za-z0-9._~+/=-]{8,}", r"\1 "),
@@ -154,6 +158,24 @@ _VAR_LISTING = re.compile(
 _LISTED = re.compile(r"^( {4}(?:(?:home|lib|log|mnt|opt|roothome|spool|srv|usrlocal)/)?)(?!… and \d)[^\r\n]+", re.MULTILINE)
 
 
+# Folders that say nothing about the person. Removing them everywhere would
+# take the start of most paths.
+_GENERAL_FOLDERS = frozenset({"/", "/home", "/media", "/mnt", "/opt", "/run", "/run/media", "/run/user", "/srv",
+                              "/tmp", "/var", "/var/home", "/var/mnt", "/var/tmp"})
+
+
+def _forms(value: str) -> tuple[str, str, str]:
+    """The second form is the inside of a shlex-quoted word. The third is
+    how Python's own errors show a path."""
+    return value, value.replace("'", """'"'"'"""), repr(value)[1:-1]
+
+
+def _apply_rules(text: str) -> str:
+    for rule, replacement in _RULES:
+        text = rule.sub(replacement, text)
+    return text
+
+
 @dataclass(frozen=True)
 class Names:
     """The account and computer names that are known without a log."""
@@ -193,15 +215,19 @@ def scrub(text: str, names: Names, private: tuple[str, ...] = ()) -> str:
                   if name not in _SYSTEM_ACCOUNTS and not name.startswith(("_", "systemd-"))]
 
     # Before the rules, which would take the rest of the line with a path.
-    # The second form is the inside of a shlex-quoted word.
-    # The third is how Python's own errors show a path.
-    exact = {form for value in private if len(value) > 3
-             for form in (value, value.replace("'", """'"'"'"""), repr(value)[1:-1])}
+    exact = {form for value in private if len(value) > 3 for form in _forms(value)}
     for form in sorted(exact, key=len, reverse=True):
         text = text.replace(form, REDACTED)
     text = _VAR_LISTING.sub(lambda m: m[1] + _LISTED.sub(lambda p: p[1] + REDACTED, m[2]), text)
-    for rule, replacement in _RULES:
-        text = rule.sub(replacement, text)
+    text = _apply_rules(text)
+    # The folder of a chosen file is printed alone and with other files in
+    # it. After the rules: removed first, a folder of a home would keep them
+    # from seeing the file names behind it. A rule may have changed a part
+    # of the folder, so that form counts too.
+    folders = {os.path.dirname(value) for value in private if os.path.isabs(value)} - _GENERAL_FOLDERS
+    folders = {form for folder in folders for form in _forms(folder)}
+    for form in sorted(folders | set(map(_apply_rules, folders)), key=len, reverse=True):
+        text = text.replace(form, REDACTED)
     text = _EMAIL.sub(lambda m: m[0] if _UNIT.search(m[0]) else REDACTED, text)
     for rule in _NAME_RULES:
         text = rule.sub(lambda m: m[0][:m.start(1) - m.start()] + REDACTED + m[0][m.end(1) - m.start():], text)
