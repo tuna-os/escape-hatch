@@ -290,21 +290,72 @@ end of the page, leads back to the move, where the move is allowed.
 Under **For a Different Computer**, below the USB stick step, the writer lists
 the desktops of the Bootables catalog, grouped by project, with a search box and
 a desktop filter, as the Mac app does (#945). A picked system has a page with its
-versions. The page has the content and words of the Mac page: the project, the
+versions. The page stands alone, as on the Mac: the stick step, the list and
+**For This Computer** are hidden while it is open, and link and refusal messages
+stay. **Back** returns to the row. When **Continue** passes the signature check,
+the page closes, with the system selected as the installer image. A failed check
+keeps the page open. A USB stick offer also closes it. A `bootables` link's
+page still to come does not open after **Continue** on the stick step.
+The page has the content and words of the Mac page: the project, the
 logo, the name, the summary, **For a Different Computer**, the tag, the version,
 the computer type, the desktop, the base, the variant note and the link to the
 screenshots. The computer type is always **Intel or AMD PC** (#946). The
 system's colour from its listing is on **Continue**, on the screenshots link and
 on the tile behind the letter (`ImageLook.PageLook`). In light and dark, the
 button label and the letter read at 4.5:1 on their shade. The link reads at 4.5:1
-on the page's card, also while the pointer is over it. With no colour, a refused value or high contrast, the page
-keeps the window's colours. These colours and this layout are not yet proven on
-Windows. **Continue** checks who signed it, and only then makes it the installer
+on the page's card, also while the pointer is over it. With no colour or a refused value, the button and the
+link keep the window's colours and the letter's tile is grey. In high contrast,
+the page keeps the window's colours and has no tile. Each row of the list has
+the same tile behind its letter. **Good First Desktop** is green and **Preview**
+is in the caution colour, as on the Mac. The page's **Back** is the only one:
+the window's **Back** is hidden while the page is open. **Continue** checks who signed it, and only then makes it the installer
 image. An organization or a brand that limits the systems gets no list. An ARM
 PC gets no list either and refuses a `bootables` link. Some of these systems
 have an `arm64` build, but the Windows writer cannot make a stick from it yet
 (#946).
-The list is not yet proven on Windows.
+If the Windows writer pictures in the tuna-os/docs install guide change, take
+them again from the CI screenshots.
+
+### Comparison with the Mac app (#945)
+
+These pictures were opened and compared:
+
+- Windows run 52980559203, `winui-native-gallery`: `usb-systems`,
+  `usb-systems-rows`, `usb-system`, `usb-this-computer`, `system` (the Move list
+  with **Show untested systems** off), `writer` and `writer-untested`.
+- Mac run 52956783077, `gui-screenshots`: `writer-1-choose`, `writer-2-system`,
+  `writer-9-untested-choose` and `writer-10-untested-destination`, with
+  `SystemPickerView.swift` and `Brand.swift` for what they do not show.
+
+**Proven** by these pictures: the list has the Mac's title, subtitle, search
+words, desktop filter and project groups. Bazzite has the same name, desktop,
+base and **Good First Desktop** tag in both lists, and **Preview** is the same
+word. The page shows the project, name, summary, **For a Different Computer**,
+the computer type, desktop, base and screenshots link, with the system's colour.
+No text is cut off except where the window is scrolled. The fixtures differ, so
+the summaries differ, and Bazzite has a logo only in the Mac pictures.
+
+The pictures showed three differences, now changed. The look of each change is
+**unproven**, because the pictures are older:
+
+- The page had two **Back** buttons.
+- A list row drew a bare letter, not a coloured tile.
+- The tags had no colour, on the list, the page and the Move list.
+
+Accepted platform differences: native control styling, button placement, tag
+shape, no icon beside **For a Different Computer**, a status line instead of a
+spinner, the list below the stick step, and the fixed computer type (#946).
+
+Not in any picture, so **unproven**: **Show untested systems** turned on, the
+version picker on the page, and a logo on Windows (the gallery loads none).
+
+### A stick from a Bootables listing (#945)
+
+**Proven**: `helper.yml` run 52976446925, job "Intel/AMD stick (Bootables
+listing)", passed on `main` at 0c1b52c4 with the default listing
+`almalinux/atomic-desktop-gnome`. It builds the installer, writes it to a
+file-backed device and verifies the write. It does **not** boot the stick, and
+it runs the helper on Linux, not through the Windows app.
 
 The writer never writes anything itself. It runs `tunaos-media-helper.exe`
 from beside `Wootc.Shell.exe` as [`helper/PROTOCOL.md`](../../helper/PROTOCOL.md) specifies, always
@@ -553,8 +604,9 @@ The screens are `startup` (the mode page), `system`, `apps`, `account`, `review`
 `done-restart-failed` (the gallery refuses the restart),
 `install-failed` (the install stopped with an error, with ✖ at the failed step and Back in place of Cancel),
 `writer` and `writer-untested` (the USB installer, with a tested and an untested
-image), `usb-start`, `usb-choose`, `usb-this-computer`, `usb-systems` (the Bootables
-list), `usb-system` (the page of one system), `usb-confirm`, `usb-building`,
+image), `usb-start`, `usb-choose`, `usb-this-computer`, `usb-systems` (the top of
+the Bootables list), `usb-systems-rows` (its project groups, with a preview),
+`usb-system` (the page of one system), `usb-confirm`, `usb-building`,
 `usb-writing` and `usb-done` (a whole USB write), `interrupted` (with Details open),
 `manage`, `manage-uninstall-confirm`, `linux-window` (the manage page with
 `WOOTC_EXPERIMENTAL_VM=1`), `recovery` and

@@ -346,7 +346,7 @@ func installedDrive(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if entries, err := os.ReadDir(bundle); err != nil || len(entries) != len(repairBundleSources)+4 {
+	if entries, err := os.ReadDir(bundle); err != nil || len(entries) != len(repairBundleSources)+5 {
 		t.Fatalf("the repair bundle has %d files: %v", len(entries), err)
 	}
 

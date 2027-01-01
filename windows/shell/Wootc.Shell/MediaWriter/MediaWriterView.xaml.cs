@@ -20,7 +20,7 @@ public sealed partial class MediaWriterView : UserControl
     private (IReadOnlyList<Listing>? Listings, string Desktop, string Search) shownList;
     private IReadOnlyList<Listing>? shownDesktops;
     private Listing? shownListing;
-    private bool checkingListing;
+    private bool pageOpen;
     private readonly bool highContrast = new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast;
 
     public MediaWriterView()
@@ -41,8 +41,7 @@ public sealed partial class MediaWriterView : UserControl
         WriterPickSource.Content = MediaWriterText.PickSource;
         WriterVersionLabel.Text = MediaWriterText.VersionLabel;
         WriterSystemComputer.Text = MediaWriterText.ForOtherComputer;
-        // A logo takes the letter's place, and the tile behind it.
-        WriterSystemLetter.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => ShowTile());
+        FollowLetter(WriterSystemTile, WriterSystemLetter);
         AutomationProperties.SetName(WriterVersionChoice, MediaWriterText.VersionLabel);
         WriterSystemScreenshots.Content = MediaWriterText.SeeScreenshots;
         // The logos are chosen per theme.
@@ -159,7 +158,8 @@ public sealed partial class MediaWriterView : UserControl
                 shownScreen = screen;
                 Control? focus = screen switch
                 {
-                    WriterScreen.Choose => WriterImageChoice,
+                    // A link may open a page as the step comes back.
+                    WriterScreen.Choose => model.PickedListing is null ? WriterImageChoice : WriterSystemBackButton,
                     WriterScreen.Confirm => WriterBackButton,
                     WriterScreen.Working => WriterCancelButton,
                     WriterScreen.Done or WriterScreen.Failed or WriterScreen.Cancelled => WriterStartOverButton,
@@ -176,12 +176,26 @@ public sealed partial class MediaWriterView : UserControl
     {
         WriterSystemsPanel.Visibility = model.Listings.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         var picked = model.PickedListing;
-        // A link opens or closes a page on its own. Focus inside the part
-        // that goes away moves to the image, which names what is selected.
-        if (HoldsFocus(picked is null ? WriterSystemPage : WriterSystemList))
-            WriterImageChoice.Focus(FocusState.Programmatic);
-        WriterSystemList.Visibility = picked is null ? Visibility.Visible : Visibility.Collapsed;
+        // The page stands alone: the rest of the step goes while it is open.
+        bool closed = pageOpen && picked is null;
+        // Focus inside a part that goes away must move to one that stays.
+        bool hidesFocus = picked is null ? HoldsFocus(WriterSystemPage)
+            : HoldsFocus(WriterStickStep) || HoldsFocus(WriterSystemList) || HoldsFocus(WriterThisComputerArea);
+        pageOpen = picked is not null;
+        var others = picked is null ? Visibility.Visible : Visibility.Collapsed;
+        // The title is shared by every screen of the writer.
+        WriterHeading.Visibility = model.PageShown ? Visibility.Collapsed : Visibility.Visible;
+        WriterStickStep.Visibility = others;
+        WriterSystemList.Visibility = others;
+        WriterThisComputerArea.Visibility = others;
         WriterSystemPage.Visibility = picked is null ? Visibility.Collapsed : Visibility.Visible;
+        // A pass, or a newer choice, closes the page: the image names what is
+        // selected. Back moves focus to the row after this.
+        if ((closed || hidesFocus) && model.Screen == WriterScreen.Choose)
+        {
+            WriterChoosePanel.UpdateLayout();
+            (picked is null ? (Control)WriterImageChoice : WriterSystemBackButton).Focus(FocusState.Programmatic);
+        }
         if (!ReferenceEquals(shownDesktops, model.Listings))
         {
             shownDesktops = model.Listings;
@@ -193,11 +207,6 @@ public sealed partial class MediaWriterView : UserControl
         shownListing = picked;
         WriterSystemContinueButton.IsEnabled = !model.CheckingListing;
         WriterSystemStatus.Text = model.CheckingListing ? MediaWriterText.CheckingSignature : model.ListingProblem;
-        // A system that passed is now the installer image above.
-        if (checkingListing && !model.CheckingListing && picked is not null && model.ListingProblem.Length == 0
-            && model.SelectedImage?.Bootables?.Listing == picked.Id)
-            WriterImageChoice.Focus(FocusState.Programmatic);
-        checkingListing = model.CheckingListing;
     }
 
     private bool HoldsFocus(UIElement part)
@@ -237,7 +246,12 @@ public sealed partial class MediaWriterView : UserControl
     {
         var letter = new TextBlock { Text = Letter(listing), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         var logo = new XamlImage { Visibility = Visibility.Collapsed };
+        var tile = new Microsoft.UI.Xaml.Shapes.Ellipse();
+        AutomationProperties.SetAccessibilityView(tile, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+        FollowLetter(tile, letter);
+        ShowTile(tile, letter, listing);
         var mark = new Grid { Width = 32, Height = 32 };
+        mark.Children.Add(tile);
         mark.Children.Add(letter);
         mark.Children.Add(logo);
         ShowLogo?.Invoke(logo, letter, listing);
@@ -245,7 +259,13 @@ public sealed partial class MediaWriterView : UserControl
         string[] lines = new[] { listing.Summary, listing.Facts }.Concat(MediaWriterText.ListingRowTags(listing)).Where(line => line.Length != 0).ToArray();
         var words = new StackPanel();
         words.Children.Add(new TextBlock { Text = listing.Name, TextWrapping = TextWrapping.Wrap, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
-        foreach (string line in lines) words.Children.Add(new TextBlock { Text = line, TextWrapping = TextWrapping.Wrap });
+        var tags = MediaWriterText.ListingRowTags(listing);
+        foreach (string line in lines)
+        {
+            var text = new TextBlock { Text = line, TextWrapping = TextWrapping.Wrap };
+            if (tags.Contains(line)) text.Style = TagStyle(line);
+            words.Children.Add(text);
+        }
 
         var content = new Grid { ColumnSpacing = 12 };
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -272,6 +292,7 @@ public sealed partial class MediaWriterView : UserControl
         WriterSystemName.Text = listing.Name;
         WriterSystemSummary.Text = listing.Summary;
         WriterSystemTag.Text = MediaWriterText.ListingTag(listing);
+        WriterSystemTag.Style = TagStyle(WriterSystemTag.Text);
         WriterSystemTag.Visibility = WriterSystemTag.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         var versions = SystemList.Versions(listing.Id, listings)
             .Select(version => new CatalogLabel(version.Id, version.Variant.Length == 0 ? MediaWriterText.StandardVersion : version.Variant)).ToArray();
@@ -288,6 +309,7 @@ public sealed partial class MediaWriterView : UserControl
         WriterSystemLogo.Source = null;
         WriterSystemLogo.Visibility = Visibility.Collapsed;
         ApplyPageLook(listing);
+        ShowTile(WriterSystemTile, WriterSystemLetter, listing);
         ShowLogo?.Invoke(WriterSystemLogo, WriterSystemLetter, listing);
     }
 
@@ -303,8 +325,8 @@ public sealed partial class MediaWriterView : UserControl
         return row;
     }
 
-    // The system's own colour on the Continue button, the screenshots link and
-    // the letter's tile. With none, the window's accent stays.
+    // The system's own colour on the Continue button and the screenshots link.
+    // With none, the window's accent stays.
     private void ApplyPageLook(Listing listing)
     {
         var look = ImageLook.PageLook(listing.Color, ActualTheme == ElementTheme.Dark, highContrast);
@@ -331,17 +353,21 @@ public sealed partial class MediaWriterView : UserControl
             control.RequestedTheme = ActualTheme == ElementTheme.Dark ? ElementTheme.Light : ElementTheme.Dark;
             control.RequestedTheme = ElementTheme.Default;
         }
-        WriterSystemTile.Fill = look is { } colors ? Brush(colors.Tile) : null;
-        ShowTile();
     }
 
-    private void ShowTile()
+    private void ShowTile(Microsoft.UI.Xaml.Shapes.Ellipse tile, TextBlock letter, Listing listing)
     {
-        bool tile = WriterSystemTile.Fill is not null && WriterSystemLetter.Visibility == Visibility.Visible;
-        WriterSystemTile.Visibility = tile ? Visibility.Visible : Visibility.Collapsed;
-        if (tile) WriterSystemLetter.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
-        else WriterSystemLetter.ClearValue(TextBlock.ForegroundProperty);
+        var color = ImageLook.LetterTile(listing.Color, highContrast);
+        tile.Fill = color is { } c ? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, c.R, c.G, c.B)) : null;
+        if (color is null) letter.ClearValue(TextBlock.ForegroundProperty);
+        else letter.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
     }
+
+    // A logo takes the letter's place, and the disc behind it.
+    private static void FollowLetter(UIElement tile, TextBlock letter) =>
+        letter.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => tile.Visibility = letter.Visibility);
+
+    private Style TagStyle(string tag) => (Style)Resources[tag == MediaWriterText.GoodFirstDesktop ? "GoodFirstTagStyle" : "PreviewTagStyle"];
 
     private static string Letter(Listing listing) => listing.Name.Length == 0 ? "" : listing.Name[..1].ToUpperInvariant();
 

@@ -161,6 +161,16 @@ pub(crate) struct TargetMount {
 }
 
 impl TargetMount {
+    /// A directory that stands for a mounted image.
+    #[cfg(test)]
+    pub(crate) fn unmounted(path: &Path) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            _cfs: None,
+            _podman: None,
+        }
+    }
+
     /// The usable rootfs — the composefs overlay, or the podman mount it fell
     /// back to.
     pub(crate) fn path(&self) -> &Path {

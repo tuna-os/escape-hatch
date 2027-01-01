@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "platform": "windows",
+  "checks": [
+    {"id": "esp-space", "status": "block", "reason": "The startup files need 284 MB on the EFI system partition, and 196 MB is available (#715).", "alternative": {"action": "other-image", "text": "Choose a Linux image with smaller startup files."}},
+    {"id": "disk-space", "status": "pass"},
+    {"id": "encryption", "status": "pass"},
+    {"id": "secure-boot", "status": "pass"},
+    {"id": "architecture", "status": "pass"},
+    {"id": "ram", "status": "pass"},
+    {"id": "network", "status": "pass"},
+    {"id": "wifi", "status": "unknown", "reason": "The known-issue data is not published yet.", "alternative": {"action": "usb-try", "text": "Start the system from a USB stick and try it first."}},
+    {"id": "gpu", "status": "unknown", "reason": "The known-issue data is not published yet.", "alternative": {"action": "usb-try", "text": "Start the system from a USB stick and try it first."}}
+  ],
+  "backup": {
+    "state": "not-answered"
+  },
+  "summary": {
+    "willChange": [
+      "Nothing. The install cannot start."
+    ],
+    "kept": [
+      "Windows and your files"
+    ],
+    "goBack": [
+      "No change to undo."
+    ],
+    "powerLoss": "Nothing is being written."
+  },
+  "verdict": "blocked"
+}

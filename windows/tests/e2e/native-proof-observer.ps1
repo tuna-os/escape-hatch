@@ -281,6 +281,14 @@ function Observe($Journey, $Required) {
         framebufferFile="$Journey.png";framebufferSha256=(Get-FileHash -LiteralPath $frame -Algorithm SHA256).Hash.ToLowerInvariant()}
     if ($Journey -eq 'install-confirmation') {
         # The observer, not drive mode, accepts the real dialog, only AFTER capture.
+        # With a BitLocker warning, Install waits for the recovery key box.
+        $saved = $elements.InstallConfirmation[0].FindFirst([Windows.Automation.TreeScope]::Descendants,
+            (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty, 'RecoveryKeySaved')))
+        if ($saved) {
+            $box = $saved.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+            if ($box.Current.ToggleState -ne [Windows.Automation.ToggleState]::On) { $box.Toggle() }
+            Start-Sleep -Milliseconds 500
+        }
         $buttons = $elements.InstallConfirmation[0].FindAll([Windows.Automation.TreeScope]::Descendants,
             (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Button)))
         $install = @($buttons | Where-Object { $_.Current.AutomationId -eq 'PrimaryButton' -and $_.Current.IsEnabled -and -not $_.Current.IsOffscreen })

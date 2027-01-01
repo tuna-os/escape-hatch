@@ -117,23 +117,59 @@ app_way_back() {
 
     def test_the_boot_transaction_is_checked_without_efibootmgr(self):
         # #912: the check runs on the source, and marlin ships no efibootmgr.
+        # On efivarfs a read that seeks (`od -j`) returned nothing.
         start = HARNESS.index("<<'BOOTTXNASSERT'\n") + len("<<'BOOTTXNASSERT'\n")
         script = HARNESS[start : HARNESS.index("\nBOOTTXNASSERT\n", start)]
         guid = "8be4df61-93ca-11d2-aa0d-00e098032b8c"
-        for next_entry, code in ((7, 0), (8, 1)):
+        cases = (
+            ([7, 0], 0, "OK: journal committed"),
+            ([8, 0], 1, "FAIL: BootNext=0008, target=0007"),
+            (None, 1, "FAIL: cannot read BootNext"),
+            ([], 1, "FAIL: cannot read BootNext"),
+        )
+        for next_entry, code, message in cases:
             with self.subTest(next_entry), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 (root / "journal").write_text("{}")
-                (root / f"BootNext-{guid}").write_bytes(bytes([7, 0, 0, 0, next_entry, 0]))
+                if next_entry is not None:
+                    (root / f"BootNext-{guid}").write_bytes(bytes([7, 0, 0, 0, *next_entry]))
                 (root / f"BootOrder-{guid}").write_bytes(bytes([7, 0, 0, 0, 8, 0, 7, 0]))
                 body = script.replace("/var/lib/bootc-rebase/boot-transaction.json", str(root / "journal"))
                 body = body.replace("/sys/firmware/efi/efivars", directory)
                 stubs = (
                     "efibootmgr() { echo 'efibootmgr: command not found' >&2; return 127; }\n"
+                    'od() { case " $* " in *" -j"*) return 0;; esac; command od "$@"; }\n'
                     'jq() { case "$2" in .phase) echo committed;; .target_entry) echo 0007;; *) echo 0008;; esac; }\n'
                 )
                 run = subprocess.run(["bash", "-c", stubs + body], capture_output=True, text=True)
-                self.assertEqual(run.returncode, code, run.stdout + run.stderr)
+                output = run.stdout + run.stderr
+                self.assertEqual(run.returncode, code, output)
+                self.assertIn(message, output)
+                if "cannot read" in message:
+                    # The `ls -l` of the entry says whether it is there.
+                    self.assertIn(f"BootNext-{guid}", output)
+
+    def test_a_failed_image_swap_reaches_its_diagnostics(self):
+        # #912: errexit and pipefail ended the harness at the pipeline.
+        start = HARNESS.index('running bootc-rebase --target-backend composefs ${SWAP_FLAGS}')
+        start = HARNESS.index("\n", start) + 1
+        block = HARNESS[start : HARNESS.index('grep -q "Image swap staged"', start)]
+        with tempfile.TemporaryDirectory() as directory:
+            block = block.replace("/tmp/rebase-out.log", f"{directory}/out.log")
+            stubs = r"""
+set -euo pipefail
+SSH_OPTS=; SIGNATURE_ENV=; VM_TARGET_IMAGE=img; SWAP_FLAGS=
+ssh() {
+    case "${@: -1}" in
+        *bootc-rebase*) echo pulling; return 1 ;;
+        *) printf '%s\n' "${@: -1}" ;;
+    esac
+}
+"""
+            run = subprocess.run(["bash", "-c", stubs + block], capture_output=True, text=True)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("[swap-failure] df -h", run.stdout)
+        self.assertIn("FAIL: bootc-rebase exited nonzero (1)", run.stdout)
 
     def test_the_wiped_esp_cell_leaves_port_22_to_the_harness_socket(self):
         # #912: the recovered source booted sshd.service beside e2e-sshd.socket.
@@ -173,7 +209,10 @@ jq() { echo img; }
             capture_output=True, text=True,
         )
         self.assertEqual(run.returncode, 1)
-        for wanted in ("/etc/resolv.conf", "systemd-resolved", "/var/lib/ca-certificates"):
+        for wanted in (
+            "/etc/resolv.conf", "systemd-resolved", "/var/lib/ca-certificates",
+            "/sysroot/ostree/deploy/*/deploy/*/etc/resolv.conf", "tmpfiles.d",
+        ):
             self.assertIn(wanted, run.stdout)
 
     def test_a_failed_dry_run_on_a_composefs_host_shows_its_output(self):

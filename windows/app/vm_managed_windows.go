@@ -165,7 +165,7 @@ func vmDesktopCommand(cap VMCapability, disk, display string, extra ...string) (
 	cmd := exec.Command(cap.QEMUPath, append(desktop.args(), extra...)...)
 	cmd.Dir = filepath.Dir(cap.QEMUPath)
 	cmd.Env = vmProcessEnvironment(cmd.Dir, previewDir())
-	cmd.SysProcAttr = vmProcessAttributes()
+	cmd.SysProcAttr = vmDesktopProcessAttributes()
 	return cmd, nil
 }
 
@@ -181,7 +181,7 @@ func (a *App) launchManagedDesktop(cap VMCapability, state VMState, release func
 	if err := createVMVars(); err != nil {
 		return fmt.Errorf("prepare persistent VM firmware: %w", err)
 	}
-	cmd, err := vmDesktopCommand(cap, state.DiskPath, "gtk,window-close=off,show-menubar=off")
+	cmd, err := vmDesktopCommand(cap, state.DiskPath, vmDesktopDisplay)
 	if err != nil {
 		return err
 	}

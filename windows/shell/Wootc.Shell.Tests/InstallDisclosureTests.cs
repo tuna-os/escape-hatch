@@ -48,4 +48,17 @@ public sealed class InstallDisclosureTests
         Assert.Equal(standard.Lines.Count - 1, administrator.Lines.Count);
         Assert.DoesNotContain(closed, administrator.Lines);
     }
+
+    [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, false)]
+    public void InstallWaitsForTheSavedRecoveryKeyOnlyWhenTheGrantWarns(bool bitLocker, bool warning, bool waits)
+    {
+        var disclosure = InstallDisclosure.For(Brand, new NativeInstallGrant { BitLockerOn = bitLocker, BitLockerRecoveryKeyWarning = warning });
+        Assert.Equal(waits, disclosure.RecoveryKeyConfirmation is not null);
+        Assert.Equal(!waits, disclosure.CanConfirm(recoveryKeySaved: false));
+        Assert.True(disclosure.CanConfirm(recoveryKeySaved: true));
+    }
 }

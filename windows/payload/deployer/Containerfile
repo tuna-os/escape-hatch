@@ -119,10 +119,10 @@ RUN printf 'sysloglvl=0\n' > /etc/dracut.conf.d/99-wootc.conf && \
 # the fallback. That is precisely the silent-drop failure this loop exists to
 # catch, so assert it here too.
 RUN for bin in wootc-json-check wootc-ntfs-state-write conmon crun podman skopeo fisherman ostree cpio sfdisk mkfs.ext4 resize2fs \
-        mkfs.xfs qemu-ga qemu-img qemu-nbd cryptsetup systemd-cryptenroll \
+        mkfs.xfs mkfs.btrfs qemu-ga qemu-img qemu-nbd cryptsetup systemd-cryptenroll \
         ntfs-3g efibootmgr mokutil \
         df sync truncate journalctl jq tee which basename date head mv find \
-        dd tr wc gzip zstd xz lz4 mkfs.fat partprobe fstrim chroot chmod awk gawk grep setfattr timeout; do \
+        dd tr wc gzip zstd xz lz4 mkfs.fat partprobe fstrim chroot chmod awk gawk grep setfattr getfattr useradd chpasswd timeout; do \
         lsinitrd /out/deployer-initramfs.img | grep -qE "bin/${bin}( -> .*)?$" || \
             { echo "FATAL: ${bin} missing from initramfs"; exit 1; }; \
     done && \

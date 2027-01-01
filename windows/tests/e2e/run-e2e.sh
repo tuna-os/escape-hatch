@@ -59,6 +59,8 @@ source "$SCRIPT_DIR/lib/mok.sh"
 source "$SCRIPT_DIR/lib/snapshot-prime.sh"
 # shellcheck source=tests/e2e/lib/offline-bundle.sh
 source "$SCRIPT_DIR/lib/offline-bundle.sh"
+# shellcheck source=lib/bootc-backend.sh
+source "$SCRIPT_DIR/lib/bootc-backend.sh"
 # shellcheck source=tests/e2e/lib/boot-artifacts.sh
 source "$SCRIPT_DIR/lib/boot-artifacts.sh"
 trap 'wootc_report_abort "$?" "$BASH_COMMAND"' ERR
@@ -1946,6 +1948,13 @@ case "$E2E_FILESYSTEM" in
     auto|xfs|ext4|btrfs) ;;
     *) fail "Unsupported E2E filesystem: $E2E_FILESYSTEM"; exit 2 ;;
 esac
+# Who installs (docs/adr/0001), test only: auto = the deployer's own default;
+# WOOTC_E2E_BACKEND=bootc adds wootc.backend=bootc.
+E2E_BACKEND="${WOOTC_E2E_BACKEND:-auto}"
+case "$E2E_BACKEND" in
+    auto|bootc) ;;
+    *) fail "Unsupported E2E backend: $E2E_BACKEND"; exit 2 ;;
+esac
 # MOK enrollment axis (#248): the GUI path gets wootc.mok=enroll from the app's
 # catalog (imageNeedsMok); the script path asks the SAME catalog field here so
 # setup-wootc.ps1 queues the enrollment for the same images. Keyed on the
@@ -1964,6 +1973,7 @@ fi
     printf 'Bootloader=%s\n' "$E2E_BOOTLOADER"
     printf 'ComposeFs=%s\n'  "$E2E_COMPOSEFS"
     printf 'Filesystem=%s\n' "$E2E_FILESYSTEM"
+    printf 'Backend=%s\n' "$E2E_BACKEND"
     [ -n "$NATIVE_SETUP_ASSET" ] && printf 'SetupAsset=%s\n' "$NATIVE_SETUP_ASSET"
     [ -n "$NATIVE_SETUP_ASSET" ] && printf 'SetupBrand=%s\n' "$NATIVE_SETUP_BRAND"
     [ -n "$FAULT_INJECT" ] && printf 'FaultInject=%s\n' "$FAULT_INJECT"
@@ -1995,8 +2005,8 @@ if [ "$STAGE1" = true ]; then
     mkdir -p "$ARTIFACT_DIR"
     grep '^Stage1Sha256=' "$OEM_DIR/wootc-config.txt" | tee "$ARTIFACT_DIR/stage1-sha256.txt" >&2
 fi
-printf '[INFO] Deployer config: image=%s bootloader=%s composefs=%s filesystem=%s mok=%s\n' \
-    "$IMAGE_REF" "$E2E_BOOTLOADER" "$E2E_COMPOSEFS" "$E2E_FILESYSTEM" "${E2E_MOK_ENROLL:-none}" >&2
+printf '[INFO] Deployer config: image=%s bootloader=%s composefs=%s filesystem=%s backend=%s mok=%s\n' \
+    "$IMAGE_REF" "$E2E_BOOTLOADER" "$E2E_COMPOSEFS" "$E2E_FILESYSTEM" "$E2E_BACKEND" "${E2E_MOK_ENROLL:-none}" >&2
 
 # ── Step 1: Check prerequisites ──────────────────────────────────────────────
 step "Checking prerequisites..."
@@ -3911,6 +3921,7 @@ else {
     linux_room_record_before || { capture_vm_diagnostics; return 1; }
     if [ "${STANDARD_USER:-false}" = true ]; then standard_user_focus_shell; fi
 
+    gui_guest_boot_baseline
     step "Driving the REAL install through the live form (drive directive)..."
     local drive_directive_id drive_payload drive_ack
     drive_directive_id=$(python3 -c 'import uuid; print(uuid.uuid4().hex)') || return 1
@@ -3965,7 +3976,7 @@ Write-Output 'gui-install-directive-written'" 2>/dev/null); then
     # when reads come back empty, probe QGA liveness and say which one broke.
     local drive_deadline drive_state="" last_report="" driven=false
     local last_good="" last_screen="" last_hint="" last_step="" empty_reads=0 total_empty=0 blocked_reads=0
-    local dead_app_checks=0
+    local dead_app_checks=0 stale_reads=0
     # One reconnect cycle per run, not per stall: the second time the channel
     # goes deaf we already know reopening is on the table, and the answer is a
     # verdict rather than another round of dialling.
@@ -4002,6 +4013,19 @@ Write-Output 'gui-install-directive-written'" 2>/dev/null); then
             [ -n "$drive_state" ] && break
             sleep 2
         done
+
+        # A guest restart ends the app and engine but leaves the last report
+        # on disk. Ask at every third pass without a new one.
+        if [ -n "$drive_state" ] && [ "$drive_state" != "$last_report" ]; then
+            stale_reads=0
+        elif [[ "$drive_state" != *'"screen":"done"'* ]]; then
+            stale_reads=$((stale_reads + 1))
+            if [ $((stale_reads % 3)) -eq 0 ] && gui_guest_restarted; then
+                gui_guest_restart_report "$last_step"
+                capture_vm_diagnostics
+                exit 1
+            fi
+        fi
 
         # The shared engine takes the drive channel with it when its install
         # session ends, so the last report goes stale. Its own
@@ -4906,6 +4930,21 @@ done
     tail -30 "$PTY"
     exit 1
 }
+
+# ── Assert the bootc backend actually ran (docs/adr/0001) ───────────────────
+if [ "$E2E_BACKEND" = bootc ]; then
+    BACKEND_PERSISTED="$STORAGE_DIR/backend-deployer.log"
+    : > "$BACKEND_PERSISTED"
+    if _backend_root=$(guest_wootc_root); then
+        qga_safe_log "${_backend_root}\wootc\logs\deployer.log" > "$BACKEND_PERSISTED" 2>/dev/null || true
+    fi
+    if wootc_bootc_backend_ran "$PTY" "$BACKEND_PERSISTED"; then
+        pass "Backend: the deployer installed with bootc install (wootc.backend=bootc)"
+    else
+        fail "Backend: neither the serial log nor deployer.log shows the bootc install path"
+        exit 1
+    fi
+fi
 
 # ── Assert the offline axis actually took effect (#217) ─────────────────────
 # The deploy can complete over the network after a bundle rejection, so a

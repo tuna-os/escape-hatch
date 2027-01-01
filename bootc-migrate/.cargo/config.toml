@@ -1,0 +1,4 @@
+[env]
+# Build PCRE2 (SELinux labelling, through composefs-boot) into the binary, so
+# that it needs no libpcre2 on the host or in the release image.
+PCRE2_SYS_STATIC = "1"

@@ -60,6 +60,8 @@ have durable evidence linked from the release notes:
       recorded scope decision rather than an unexamined default.
 - [ ] Publish a signed and notarized DMG, checksums, supported-host statement,
       known limitations, recovery guidance, and the exact tested image digest.
+      The DMG is the macOS download route. The Mac App Store cannot carry the
+      app ([ADR 0003](docs/adr/0003-mac-app-store.md)).
 - [ ] Tag the same commit used to build the artifact and publish it as the first
       GitHub prerelease.
 - [ ] Spike: build the payload from the CI-qualified installer medium

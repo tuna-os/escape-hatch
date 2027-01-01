@@ -33,6 +33,7 @@ The maintainer reaffirmed VM-first as an RC requirement on 2026-10-30 in
 [#596](https://github.com/tuna-os/wootc/issues/596#issuecomment-6514382140).
 Closure of #178 does not establish complete acceptance here.
 That still needs a desktop on Windows, persistent work, and native promotion of the same system.
+A CI fixture showed such a desktop on 2026-12-31 (see [Phase 1](#phase-1-linux-inside-windows)); the app's own path is unproven.
 The soak has no recorded start; earlier native/Wails passes cannot count.
 
 The following dated records remain historical evidence. References below to
@@ -64,11 +65,11 @@ real BitLocker/TPM, signed setup, firmware mutation or VM promotion of the same 
 
 ## Phase 1: Linux inside Windows
 
-| Gate | Status | Evidence as of 2026-09-26 |
+| Gate | Status | Evidence as of 2026-12-31 |
 |---|:--:|---|
-| Windows-hosted VM readiness | 🟡 | Experimental helper preflight passed under nested WHPX: both disks, DHCP, scratch mounts, and matching serial/IPC marker; full target desktop unproven |
-| Persistent target preparation and first desktop | ⚪ | No complete Windows-hosted target desktop proof yet |
-| Guest work survives VM restart and native promotion | ⚪ | Same-disk lifecycle and migration acceptance remain open |
+| Windows-hosted VM readiness | 🟡 | Experimental helper preflight passed under nested WHPX: both disks, DHCP, scratch mounts, and matching serial/IPC marker. That preflight installed no target; the next row has the fixture desktop. The app's own path to a desktop is unproven |
+| Persistent target preparation and first desktop | 🟡 | Fixture only, on a hosted Windows runner: run `53007585997` prepared the disk and showed its desktop in a QEMU window. The app's own launch path and the "Try first" screen are unproven |
+| Guest work survives VM restart and native promotion | 🟡 | Run `53007585997`: a marker file of the first boot is there in a second VM boot. The job now also tries the native boot export of the disk, report only; on a real prepared disk it is not run until a receipt shows it. A direct start of that disk is not run ([plan](experiments/vm-direct-start-plan.md)). Migration acceptance remains open |
 
 On the review page of a first installation, the opt-in panel
 (`WOOTC_EXPERIMENTAL_VM=1`) has the heading "Try first". There, a PC that
@@ -79,7 +80,8 @@ instead, through the normal install. Windows stays the default. A PC below
 CI builds a test-signed VM runtime (`windows-vm-runtime.yml`) and keeps it as a
 short-lived artifact. It also checks that runtime on a hosted Windows runner and
 records whether WHPX works there. No release ships the runtime, so a released
-build cannot set up the Linux window. The desktop on Windows is still unproven.
+build cannot set up the Linux window. A CI fixture has shown the desktop in a window
+(run `53007585997`, below). The app's own path to that window is unproven.
 
 Run `52854859887` recorded this on a hosted `windows-latest` runner:
 
@@ -91,7 +93,7 @@ Run `52854859887` recorded this on a hosted `windows-latest` runner:
 | Free space | C: 24.4 GiB, D: 219.3 GiB |
 
 The probe runs a 512-byte boot sector. It installs no Linux and shows no desktop,
-so the desktop is unproven. A second job in the same workflow has the real helper
+so the probe does not prove a desktop. A second job in the same workflow has the real helper
 prepare a persistent disk under WHPX on such a runner. Its result is report
 only.
 
@@ -194,9 +196,142 @@ schema. This was read from the image layers on 2026-12-31. The
 same fault in this image: the `gnome-shell-common` package was absent. The
 fixture now uses the `yellowfin:gnome` amd64 image of 2026-12-19
 (`sha256:c979412420c81f31ceb9bc9737ca875f6d8537b0c321212b1746ea857d55f87f`),
-which has both. A boot of that image is not run, so a login screen or a desktop
-is still unproven. The app's catalog uses the `yellowfin:gnome` tag, not the
-old digest.
+which has both. The app's catalog uses the `yellowfin:gnome` tag, not the old
+digest.
+
+Run `52963431351` (attempt 1, head `c4c6b6ea`) boots that image:
+
+| Observable | Result |
+|---|---|
+| Outcome and detail | `passed`; detail empty |
+| Boot outcome and detail | `captured`; detail empty |
+| Elapsed time | preparation 533 seconds; boot 600 seconds |
+| Boot pictures | 20, of which 7 are distinct files, all 1280x800 |
+| Pictures 1 to 10 | the GDM login screen: one user (the fixture account), "Not listed?", the Yellowfin logo and a clock |
+| Pictures 11 to 20 | one and the same file, all black |
+| QEMU stderr | preparation: `failed to get xsave state` twice; boot: empty |
+
+The serial log holds 8 `WOOTC_DIAG` blocks, from 72 to 494 seconds of guest
+uptime:
+
+| Observable | Result |
+|---|---|
+| System state | `starting` in the first block, `degraded` in the other 7 |
+| `graphical.target` | inactive in the first block, then active |
+| Display manager (gdm) | active in all blocks |
+| Pending jobs | 7 in the first block, with `flatpak-preinstall.service` running; then none |
+| Failed system units | `mcelog.service` |
+| Sessions | the `gdm-greeter` user only; idle from the sixth block |
+| Display | `card0-Virtual-1` connected; enabled in the first 5 blocks, then disabled |
+| Journal | GNOME Shell 50.0 runs; the excerpts hold no missing-schema error and no core dump, unlike run `52946361459` |
+
+So in that run the prepared disk reaches a login screen, in a hidden VM
+(`-display none`) on a hosted runner. The black pictures come after the greeter
+went idle, so the screen blanking is the likely cause.
+
+The fixture also checks whether a file stays on the disk. In the first boot, a
+fixture unit writes a marker file, runs `sync` and turns on automatic login for
+the fixture account. The test then asks the guest to shut down, and stops QEMU
+if it does not. A second boot of the same disk reports on the serial log whether
+the marker is there.
+
+Run `52976300802` (attempt 1, head `0377ad87`) is the first run of this check.
+Its job passed:
+
+| Observable | Result |
+|---|---|
+| Preparation | `passed`, 774 seconds; detail empty |
+| First boot | `captured`, 600 seconds; marker `written`; shutdown `clean` |
+| Second boot | `captured`, 300 seconds; marker `present`; shutdown `clean` |
+| Pictures | first boot 20, of which 7 are distinct files; second boot 10, of which 6 are distinct; all 1280x800; 12 distinct in total |
+| First picture of each boot | one and the same file: the boot splash with the Yellowfin logo |
+| First boot, pictures 2 to 11 | the GNOME desktop of the fixture session, in the overview: top bar, search field, wallpaper and dock. The dock holds more apps from picture 6 |
+| First boot, pictures 12 to 20 | one and the same file, all black |
+| Second boot, pictures 2 to 10 | the same desktop overview; none is black |
+| QEMU stderr | empty for the preparation and both boots |
+
+The serial logs hold 8 `WOOTC_DIAG` blocks in the first boot (79 to 503 seconds
+of guest uptime) and 4 in the second (74 to 256 seconds):
+
+| Observable | First boot | Second boot |
+|---|---|---|
+| System state | `starting` in blocks 1 and 2, then `running` | `running` |
+| `graphical.target` | inactive in blocks 1 and 2, then active | active |
+| Display manager (gdm) | active | active |
+| Pending jobs | 7 in blocks 1 and 2, with `flatpak-preinstall.service` running; then none | none |
+| Failed system units | none | none |
+| Sessions | the fixture account only; idle from block 6 | the fixture account only; not idle |
+| Display | connected; enabled in blocks 1 to 5, then disabled | connected and enabled |
+| Journal | GNOME Shell 50.0 runs; the excerpts hold no core dump or missing-schema abort; one extension, `custom-command-list`, cannot open its schema | the same |
+
+So the prepared disk reaches a desktop in a hidden VM on a hosted runner, and a
+file of the first boot is there in a second boot of the same disk. This run did
+not try a window on Windows or a direct start of the disk.
+
+The job then boots the same disk a third time, for 3 minutes, with the display
+that the app uses for its window. It takes pictures of the Windows screen and
+records in the receipt whether QEMU opened a visible window, and why not if it
+did not. The result is report only.
+
+Run `52988004835` (attempt 1, head `296df430`) is the first run of the third
+boot. Its job passed, but **no window opened**:
+
+| Observable | Result |
+|---|---|
+| `window_outcome` | `not opened` |
+| `window_detail` | `no visible window of the QEMU process; 12 hidden windows` |
+| Screen capture error | none; 6 pictures of the Windows screen, 1024x768, of which 4 are distinct files |
+| What the screen pictures show | the Windows Server 2025 desktop of the runner with the runner's own terminal window; no QEMU window |
+| Elapsed time and stop | 180 seconds; shutdown `clean` |
+| Guest pictures | 6, of which 4 are distinct: the boot splash, then the GNOME desktop overview; none is black |
+| QEMU stderr | empty |
+
+The other boots of that run:
+
+| Observable | Result |
+|---|---|
+| Preparation | `passed`, 751 seconds; detail empty; QEMU stderr `failed to get xsave state` twice |
+| First boot | `captured`, 600 seconds; marker `written`; shutdown `clean` |
+| Second boot | `captured`, 300 seconds; marker `present`; shutdown `clean` |
+| Pictures | first boot 20, of which 8 are distinct: splash, then the desktop overview in 2 to 11, black from 12; second boot 10, of which 6 are distinct: splash, then the desktop overview |
+| Guest state | the fixture account only; no core dump or missing-schema abort; `mcelog.service` failed in every block of all three boots, so systemd reports `degraded` |
+
+The app and the fixture build the desktop process with the same function, and it
+set `HideWindow`. Windows then hides the first window that a process shows. That
+is the likely cause of the hidden windows. The desktop launch no longer sets it.
+It sets `CREATE_NO_WINDOW`, so that QEMU opens no console window. The helper VM
+stays hidden.
+
+Run `53007585997` (attempt 1, head `1f4c0843`) is the first run with that change.
+Its job passed, and **a window opened**:
+
+| Observable | Result |
+|---|---|
+| `window_outcome` | `opened` |
+| `window_detail` | `gdkWindowToplevel, 1296x839` |
+| Screen capture error | none; 6 pictures of the Windows screen, 1024x768, of which 3 are distinct files (`…-window-boot-screen-01.png`, `-03.png` and `-05.png`) |
+| What the screen pictures show | a window titled `QEMU (TunaOS (VM))` on the runner's Windows desktop, with the GNOME desktop overview in it: clock, search field and wallpaper. The window is larger than the screen, so its right and lower parts are not in the pictures |
+| Elapsed time and stop | 180 seconds; shutdown `clean` |
+| Guest pictures | 6, of which 3 are distinct: the GNOME desktop overview; none is black |
+| QEMU stderr | empty |
+
+The other boots of that run:
+
+| Observable | Result |
+|---|---|
+| Preparation | `passed`, 621 seconds; detail empty; QEMU stderr `failed to get xsave state` twice |
+| First boot | `captured`, 600 seconds; marker `written`; shutdown `clean` |
+| Second boot | `captured`, 300 seconds; marker `present`; shutdown `clean` |
+| Pictures | first boot 20, of which 8 are distinct: the desktop overview in 1 to 10, black from 11; second boot 10, of which 6 are distinct: the desktop overview |
+| Guest state | the fixture account only; no core dump or missing-schema abort; `mcelog.service` failed in every block of all three boots, so systemd reports `degraded` once startup ends |
+
+So the first done-when item of #953, a Linux desktop in a window, is met on a
+hosted Windows runner. The pictures are in the artifact
+`wootc-vm-prepare-53007585997-1`, which GitHub keeps for 14 days. The fixture
+does not go through the app's own launch path (`launchManagedDesktop`) or a "Try
+first" screen, so those stay unproven. It also turns on automatic login, which
+the app does not do. The second item, a file still there after a direct start,
+is not run: see the [plan](experiments/vm-direct-start-plan.md).
 
 In run `52884018335`, that job stopped with a harness error: QEMU exited before
 the guest started. The helper's arguments used `-drive serial=`, which QEMU no
@@ -397,6 +532,13 @@ goes for good.
   Run 52908160158 (main, 4e4e162a) stopped before both, at the stage 3
   Graduation boot: no agent identified itself within 45 minutes. The cause is
   unknown, and both removal checks remain unproven.
+  Run 52968101581 (main) stopped at the same boot. Its six opened pictures
+  show the same screen from 7 to 45 minutes: `wootc-attach` could not mount
+  the Windows drive read-write (`ntfs3=0 ntfs-3g=yes`), and systemd then
+  waited for the root device without a limit. Why ntfs-3g refused is unknown,
+  because the initramfs discards its error. The E2E harness now asks for it
+  in a debug shell and records what Windows sees after a reset; no run has
+  tried that yet. The cancelled removal and the power loss remain unproven.
 - The app offers "Replace Windows" on every channel since that run. Before
   it takes space, it refuses the cases that no E2E has run:
   - BitLocker on C: (only the E2E cell can run it, see below);
@@ -468,7 +610,15 @@ refuses it for real users. The design is in
   with its own kernel. It is now the default, with a fallback to the deployer
   kernel after a failed try. Run 51737720245 passed with the default (see below;
   pictures not looked at). The fallback is unproven (VM run not run). After
-  "Replace Windows" the native entry is the default, with the installer's kernel. A weekly VM test
+  "Replace Windows" the native entry is the default, with the installer's kernel.
+  The native system also has an own-kernel entry, off by default and for testers
+  only. A tester turns it on with the file `EFI\wootc\native-own-kernel` on the
+  ESP ([steps](systemd-boot.md#the-own-kernel-entry-experimental)). With Secure
+  Boot off, the next native sync then adds an entry that can be selected and is
+  not the default. It has no fallback and gets no pending `/var` move. It has
+  unit tests only, and no VM run has booted it. A VM run is necessary before it
+  can be on by default. The own-kernel E2E knob does not work with
+  `--replace-windows`. A weekly VM test
   run exists (`windows-e2e-own-kernel.yml`), and it can also be dispatched. Its
   runs up to 51674103839 tested a
   selected entry that was not the default. Its run 51558714042 proved the
@@ -512,7 +662,7 @@ refuses it for real users. The design is in
   `set default=0` and Windows returned. The serial log of this run does not have
   the two GRUB lines that the test adds. The VM has no NVIDIA GPU, so the pass
   says nothing about the NVIDIA driver. Still open: Secure Boot on (not run), the
-  native entries (not run) and the check on an NVIDIA PC (not run).
+  native own-kernel entry (not run) and the check on an NVIDIA PC (not run).
 - The fallback is unproven (unit tests only, no VM run). The entry records
   `wootc_own_try=<kernel copy>` in `EFI\wootc\grubenv` before it loads the
   kernel. The boot-time sync on a boot of that kernel clears it; the sync at

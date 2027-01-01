@@ -60,7 +60,9 @@ CMDLINE_FILE="${WOOTC_CMDLINE:-/proc/cmdline}"
 
 ESP_MNT=""
 MOUNTED=0
+OVERLAY_TMP=""
 cleanup() {
+    [[ -z "$OVERLAY_TMP" ]] || rm -rf "$OVERLAY_TMP"
     [[ "$MOUNTED" -eq 1 ]] && umount "$ESP_MNT" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -451,6 +453,52 @@ direct_text() {  # direct_text TEXT DESTINATION
 }
 clear_graduate_env || log "could not clear the one-time move request in EFI/wootc/grubenv"
 
+# The deployer writes each ESP initramfs as its own wootc overlay (an
+# uncompressed cpio: attach script, NTFS driver) followed by the OS's
+# initramfs. The OS's file alone need not be able to mount the Windows volume,
+# so the overlay stays in front of every update (#948: the restart booted the
+# bare file and never found root.disk).
+keep_overlay() {  # keep_overlay ESP_FILE: sets PUBLISH_INITRD for that file
+    PUBLISH_INITRD="$INITRD"
+    [[ -f "$1" ]] || return 0
+    [[ -n "$OVERLAY_TMP" ]] || OVERLAY_TMP=$(mktemp -d)
+    local out="$OVERLAY_TMP/${1##*/}" rc=0
+    python3 - "$1" "$INITRD" "$out" <<'PY' || rc=$?
+import shutil, sys
+esp, base, out = sys.argv[1:]
+data = open(esp, 'rb').read()
+pos, names = 0, set()
+try:
+    while data[pos:pos + 6] == b'070701':
+        size = int(data[pos + 54:pos + 62], 16)
+        length = int(data[pos + 94:pos + 102], 16)
+        name = data[pos + 110:pos + 110 + length - 1]
+        body = (pos + 110 + length + 3) & ~3
+        pos = (body + size + 3) & ~3
+        if name == b'TRAILER!!!':
+            break
+        names.add(name)
+    else:
+        sys.exit(3)
+except ValueError:
+    sys.exit(3)
+# An overlay has the attach script and no /init; a whole initramfs has both.
+if b'usr/lib/wootc/wootc-attach-loop.sh' not in names or b'init' in names:
+    sys.exit(3)
+while data[pos:pos + 1] == b'\0':
+    pos += 1
+with open(out, 'wb') as target, open(base, 'rb') as source:
+    target.write(data[:pos])
+    shutil.copyfileobj(source, target)
+PY
+    case "$rc" in
+        0) PUBLISH_INITRD="$out" ;;
+        3) ;;  # no overlay there
+        127) log "no python3; ${1##*/} is replaced without its overlay" ;;
+        *) log "cannot keep the overlay of ${1##*/}; nothing written"; exit 1 ;;
+    esac
+}
+
 # A native pair from the files this Phase 2 boot just made current: the
 # copy of /boot that the native entry boots is the copy of this /boot.
 init_native_pair() {
@@ -467,8 +515,9 @@ init_native_pair() {
 if [[ "$NATIVE_BOOT" -eq 1 ]]; then
     [[ "${BOOTLOADER:-}" != systemd ]] || { log "native boot with systemd-boot is not supported; nothing refreshed"; exit 0; }
     [[ "$HAVE_KERNEL_PAIR" -eq 1 ]] || { log "kernel/initramfs not found (kernel=$KERNEL initrd=$INITRD)"; exit 0; }
+    keep_overlay "$WOOTC_DIR/native-initramfs.img"
     direct_file "$KERNEL" "$WOOTC_DIR/native-vmlinuz"
-    direct_file "$INITRD" "$WOOTC_DIR/native-initramfs.img"
+    direct_file "$PUBLISH_INITRD" "$WOOTC_DIR/native-initramfs.img"
     for d in "$ESP_MNT"/EFI/*/grub.cfg; do
         [[ -f "$d" ]] && grep -q '# wootc' "$d" && direct_text "$WANT_CFG" "$d"
     done
@@ -479,8 +528,9 @@ fi
 if [[ "${BOOTLOADER:-}" == systemd || ! -x "$CONTROL" ]]; then
     [[ "$HAVE_KERNEL_PAIR" -eq 1 ]] || { log "kernel/initramfs not found (kernel=$KERNEL initrd=$INITRD)"; exit 0; }
     if [[ "${BOOTLOADER:-}" == systemd ]]; then
+        keep_overlay "$WOOTC_DIR/phase2-initramfs.img"
         direct_file "$KERNEL" "$WOOTC_DIR/phase2-vmlinuz"
-        direct_file "$INITRD" "$WOOTC_DIR/phase2-initramfs.img"
+        direct_file "$PUBLISH_INITRD" "$WOOTC_DIR/phase2-initramfs.img"
         mkdir -p "$ESP_MNT/loader/entries"
         direct_text "title $MENU_NAME
 linux /EFI/wootc/phase2-vmlinuz
@@ -495,8 +545,9 @@ options $OPTIONS
         done
         # Without wootc's marker no grub.cfg here is ours to rewrite.
         [[ -n "$GRUB_CFG" ]] || { log "no wootc grub.cfg on the ESP; nothing refreshed"; exit 0; }
+        keep_overlay "$WOOTC_DIR/phase2-initramfs.img"
         direct_file "$KERNEL" "$WOOTC_DIR/phase2-vmlinuz"
-        direct_file "$INITRD" "$WOOTC_DIR/phase2-initramfs.img"
+        direct_file "$PUBLISH_INITRD" "$WOOTC_DIR/phase2-initramfs.img"
         init_native_pair
         direct_text "$WANT_CFG" "$GRUB_CFG"
     fi
@@ -597,8 +648,9 @@ sync_file() {
         log "updated $(basename "$dst")"
     fi
 }
+keep_overlay "$WOOTC_DIR/phase2-initramfs.img"
 sync_file "$KERNEL" "$WOOTC_DIR/phase2-vmlinuz"
-sync_file "$INITRD" "$WOOTC_DIR/phase2-initramfs.img"
+sync_file "$PUBLISH_INITRD" "$WOOTC_DIR/phase2-initramfs.img"
 # EFI/wootc is wootc's own namespace; the controller publishes only the
 # Phase 2 pair, so the native pair is written directly.
 init_native_pair

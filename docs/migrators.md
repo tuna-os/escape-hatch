@@ -18,6 +18,9 @@ code without a passed run, and **absent** has no code.
 | 5. Settle in | The new system, with files and account | Undo works from both systems until step 6. |
 | 6. Finish | "Free the space of the old system" | One-way. A separate, explicit confirmation. |
 
+[`interruption-matrix.md`](interruption-matrix.md) says what happens when a
+step stops part way, and which of those cases are proven.
+
 ## The three switch modes
 
 | Mode | After the restart | Old system | Who picks it |

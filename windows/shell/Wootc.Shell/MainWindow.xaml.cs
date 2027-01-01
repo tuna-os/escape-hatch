@@ -949,7 +949,10 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         text.Children.Add(new TextBlock { Text = MigrateFlow.ImageTitle(image), Style = TextStyle("BodyStrongTextBlockStyle") });
         if (image.Preview)
         {
-            var tag = new Border { Style = (Style)RootScroll.Resources["PreviewTagStyle"], Child = new TextBlock { Text = MigrateFlow.Preview, Style = TextStyle("CaptionTextBlockStyle") } };
+            // In the Mac app's caution colour, but not in high contrast, where
+            // it would break the selected state.
+            var words = new TextBlock { Text = MigrateFlow.Preview, Style = highContrast ? TextStyle("CaptionTextBlockStyle") : (Style)RootScroll.Resources["PreviewTagTextStyle"] };
+            var tag = new Border { Style = (Style)RootScroll.Resources["PreviewTagStyle"], Child = words };
             AutomationProperties.SetAutomationId(tag, $"ImageChoicePreview{index}");
             text.Children.Add(tag);
         }
@@ -1161,8 +1164,26 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             foreach (string warning in progress.HardwareWarnings)
                 DoneHardwareWarnings.Children.Add(new InfoBar { Message = warning, Severity = InfoBarSeverity.Warning, IsOpen = true, IsClosable = false });
             DoneWayBack.Text = MigrateFlow.WayBack(BrandIdentity.ForScreens(brand, null), installGate?.SwitchKeep == true);
+            RenderRestartGuide();
             DoneSaveWork.Text = InstallProgressText.SaveWork;
             RebootNowButton.IsEnabled = state == InstallGateState.Finished && MokGuide.RestartAllowed(image, MokReady.IsChecked == true);
+        }
+    }
+
+    // What to expect at the restart (RestartGuide), above Restart now.
+    private void RenderRestartGuide()
+    {
+        var guide = RestartGuide.For(BrandIdentity.ForScreens(brand, null), installGate?.SwitchKeep == true);
+        RestartGuideTitle.Text = guide.Title;
+        RestartGuideSections.Children.Clear();
+        foreach (var section in guide.Sections)
+        {
+            var words = new StackPanel { Spacing = 4 };
+            words.Children.Add(new TextBlock { Text = section.Heading, Style = TextStyle("BodyStrongTextBlockStyle"), TextWrapping = TextWrapping.Wrap });
+            var text = new TextBlock { Text = section.Text, TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetAutomationId(text, section.Id);
+            words.Children.Add(text);
+            RestartGuideSections.Children.Add(words);
         }
     }
 
@@ -1406,6 +1427,15 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             DefaultButton = ContentDialogButton.Close, XamlRoot = Content.XamlRoot, Style = DialogStyle,
         };
         AutomationProperties.SetAutomationId(dialog, "InstallConfirmation");
+        if (disclosure.RecoveryKeyConfirmation is { } confirmation)
+        {
+            var saved = new CheckBox { Content = confirmation };
+            AutomationProperties.SetAutomationId(saved, "RecoveryKeySaved");
+            saved.Checked += (_, _) => dialog.IsPrimaryButtonEnabled = disclosure.CanConfirm(true);
+            saved.Unchecked += (_, _) => dialog.IsPrimaryButtonEnabled = disclosure.CanConfirm(false);
+            lines.Children.Add(saved);
+            dialog.IsPrimaryButtonEnabled = disclosure.CanConfirm(false);
+        }
         InstallButton.IsEnabled = false;
         var answer = await dialog.ShowAsync();
         if (answer == ContentDialogResult.Primary)

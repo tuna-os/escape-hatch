@@ -86,12 +86,22 @@ export_boot_inputs() {
 # its config/scripts can modify the person's read-only image or generic initrd.
 prepare_native_initramfs() {
     [ -n "$deployment" ] || failed 'installed deployment is unavailable for native closure'
-    kver=$(awk '$1 == "version" { if (NF != 2) exit 1; print $2 }' "$entry")
+    # The entry's "version" line is ostree's sort number. The kernel version is
+    # the name of the one module tree that holds the kernel of the entry.
+    kver=""
+    for candidate in "$deployment"/usr/lib/modules/*/vmlinuz; do
+        [ -f "$candidate" ] || continue
+        resolved=$(readlink -f "$candidate")
+        case "$resolved" in "$deployment"/*) ;; *) failed 'kernel module tree escapes the deployment' ;; esac
+        cmp -s "$boot_root$kernel" "$resolved" || continue
+        [ -z "$kver" ] || failed 'installed kernel matches more than one module tree'
+        kver=${candidate%/vmlinuz}
+        kver=${kver##*/}
+    done
+    [ -n "$kver" ] || failed 'installed kernel has no matching module tree'
     printf '%s\n' "$kver" | grep -Eq '^[A-Za-z0-9_+.-]{1,128}$' || failed 'unsupported installed kernel version'
-    [ -f "$deployment/usr/lib/modules/$kver/vmlinuz" ] || failed 'installed kernel has no matching module tree'
     modules=$(readlink -f "$deployment/usr/lib/modules/$kver")
     case "$modules" in "$deployment"/*) ;; *) failed 'kernel module tree escapes the deployment' ;; esac
-    cmp "$boot_root$kernel" "$deployment/usr/lib/modules/$kver/vmlinuz" || failed 'boot kernel and module tree differ'
     overlay="$export_root/target"
     mkdir -p "$export_root/upper" "$export_root/work" "$overlay"
     mount -t overlay overlay -o "lowerdir=$deployment,upperdir=$export_root/upper,workdir=$export_root/work" "$overlay"

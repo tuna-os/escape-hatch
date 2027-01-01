@@ -46,6 +46,9 @@ on:
       # Empty/auto = the deployer's own default (xfs unsealed, ext4 sealed).
       # The btrfs matrix cell uses this to prove #35.
       filesystem: { type: string, default: '' }
+      # Test only (docs/adr/0001): bootc adds wootc.backend=bootc.
+      # Empty/auto = the deployer's own default (fisherman).
+      backend: { type: string, default: '' }
       # The GUI arm of Phase 1 uses the shipped Windows shell (drive mode);
       # setup-wootc.ps1 still owns the OEM boot-chain handoff and, on native
       # runs, silently stages the production setup before reboot. The shell is
@@ -835,6 +838,8 @@ jobs:
           WOOTC_E2E_BOOTLOADER: ${{ inputs.bootloader }}
           # Empty string → the deployer's own filesystem default.
           WOOTC_E2E_FILESYSTEM: ${{ inputs.filesystem }}
+          # Empty string → the deployer's own default backend (fisherman).
+          WOOTC_E2E_BACKEND: ${{ inputs.backend }}
           # WOOTC_E2E_SNAPSHOT_IN is set by the pull step above on a cache hit.
           # Drive mode gate for the app's E2E bindings (inert otherwise).
           WOOTC_E2E_GUI_DOCUMENTS: ${{ inputs.gui_documents && '1' || '0' }}
