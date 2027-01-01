@@ -234,6 +234,8 @@ install() {
     # here while deploy.sh stages it is exactly how the whole 7d45616 smoke
     # matrix died ("ABORT: line 2616: install ... wootc-welcome"): the file
     # was referenced by every deploy and present in none of the initramfses.
+    inst /usr/lib/wootc/migration/wootc-first-boot-check
+    inst /usr/lib/wootc/migration/wootc-first-boot-check.desktop
     inst /usr/lib/wootc/migration/wootc-welcome
     inst /usr/lib/wootc/migration/wootc-welcome.desktop
     inst /usr/lib/wootc/migration/wootc-identity
