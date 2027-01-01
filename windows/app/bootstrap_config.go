@@ -2,13 +2,17 @@ package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -33,9 +37,17 @@ const (
 	reasonConfigValueInvalid      = "config-value-invalid"
 	reasonConfigSignerRequired    = "config-signer-required"
 	reasonConfigCustomImage       = "config-custom-image-refused"
+	reasonConfigSignatureInvalid  = "config-signature-invalid"
 )
 
 const maxBootstrapConfigBytes = 64 << 10
+
+// The results of the signature check, as plan.signature.
+const (
+	signatureNone     = "none"
+	signatureNoKey    = "no-key"
+	signatureVerified = "verified"
+)
 
 // The modes of a file. The Windows engine cannot yet do the last one.
 const (
@@ -92,7 +104,8 @@ type BootstrapConfig struct {
 // ConfigPlan is what a file would do on this computer.
 type ConfigPlan struct {
 	ConfigSHA256 string `json:"configSha256"`
-	// Signed is always false: no version has a signature.
+	// Signature is none, no-key or verified. Signed is true only for verified.
+	Signature   string `json:"signature"`
 	Signed      bool   `json:"signed"`
 	Mode        string `json:"mode"`
 	Interaction string `json:"interaction"`
@@ -242,11 +255,11 @@ func duplicateJSONKey(data []byte) string {
 	return walk()
 }
 
-// loadBootstrapConfig reads a file and also returns its SHA-256.
-func loadBootstrapConfig(path string) (BootstrapConfig, string, string, error) {
+// readBootstrapConfigBytes reads a file one time, and also returns its SHA-256.
+func readBootstrapConfigBytes(path string) ([]byte, string, string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return BootstrapConfig{}, "", reasonConfigUnreadable, err
+		return nil, "", reasonConfigUnreadable, err
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, maxBootstrapConfigBytes+1))
@@ -254,8 +267,55 @@ func loadBootstrapConfig(path string) (BootstrapConfig, string, string, error) {
 		err = errors.New("the file is larger than 64 KiB")
 	}
 	if err != nil {
-		return BootstrapConfig{}, "", reasonConfigUnreadable, err
+		return nil, "", reasonConfigUnreadable, err
 	}
-	c, code, err := parseBootstrapConfig(data)
-	return c, fmt.Sprintf("%x", sha256.Sum256(data)), code, err
+	return data, fmt.Sprintf("%x", sha256.Sum256(data)), "", nil
+}
+
+// signatureFileState reads the file beside a config: `<path>.sig`. exists is
+// false only when the file is certainly absent. An unreadable or wrong-sized
+// file has an error.
+func signatureFileState(path string) (sig []byte, exists bool, err error) {
+	f, err := os.Open(path + ".sig")
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, true, err
+	}
+	defer f.Close()
+	sig, err = io.ReadAll(io.LimitReader(f, ed25519.SignatureSize+1))
+	if err == nil && len(sig) != ed25519.SignatureSize {
+		err = fmt.Errorf("the signature file must be exactly %d bytes", ed25519.SignatureSize)
+	}
+	return sig, true, err
+}
+
+// verifyBootstrapSignature checks the exact bytes of a config against the
+// signature file and the machine's key. It returns the plan.signature value,
+// or a reason when a usable key is set and the signature is not good. The key
+// comes only from the policy.
+func verifyBootstrapSignature(data []byte, path string, policy func() (ManagedPolicy, error)) (string, *AssessReason) {
+	sig, exists, sigErr := signatureFileState(path)
+	if !exists {
+		return signatureNone, nil
+	}
+	m, err := policy()
+	if err != nil {
+		return "", &AssessReason{Code: reasonPolicyUnreadable, Message: err.Error()}
+	}
+	key, err := hex.DecodeString(m.BootstrapPublicKey)
+	if err != nil || len(key) != ed25519.PublicKeySize {
+		return signatureNoKey, nil
+	}
+	refused := func(format string, args ...any) (string, *AssessReason) {
+		return "", &AssessReason{Code: reasonConfigSignatureInvalid, Message: fmt.Sprintf(format, args...)}
+	}
+	if sigErr != nil {
+		return refused("the signature file %s.sig cannot be used: %v", filepath.Base(path), sigErr)
+	}
+	if !ed25519.Verify(key, data, sig) {
+		return refused("the signature does not match the file and the key of the policy %s", policyBootstrapKey)
+	}
+	return signatureVerified, nil
 }

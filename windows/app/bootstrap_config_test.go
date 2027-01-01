@@ -3,7 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -392,5 +395,145 @@ func TestBootstrapVersion2Example(t *testing.T) {
 func TestInstallDoesNotTakeAConfig(t *testing.T) {
 	if code := headlessInstall([]string{"--config", "bootstrap.json"}); code != 2 {
 		t.Fatalf("install --config: code %d, want 2", code)
+	}
+}
+
+// signedBootstrap writes bootstrapTry beside an optional signature and runs
+// `assess --config` with a policy that has the key, if any.
+func signedBootstrap(t *testing.T, config string, policy ManagedPolicy, sig func(path string)) (AssessReport, int) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "bootstrap.json")
+	if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if sig != nil {
+		sig(path + ".sig")
+	}
+	var stdout, stderr bytes.Buffer
+	d := bootstrapDeps(policy)
+	d.identity = func(context.Context) computerIdentity { return computerIdentity{SerialNumber: "sn1"} }
+	code := runAssess([]string{"--config", path, "--json"}, d, &stdout, &stderr)
+	var report AssessReport
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+		t.Fatalf("%v: %s / %s", err, stdout.String(), stderr.String())
+	}
+	return report, code
+}
+
+func TestAssessConfigSignature(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, other, _ := ed25519.GenerateKey(nil)
+	keyed := ManagedPolicy{BootstrapPublicKey: hex.EncodeToString(pub)}
+	write := func(sig []byte) func(string) {
+		return func(path string) {
+			if err := os.WriteFile(path, sig, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	good := ed25519.Sign(priv, []byte(bootstrapTry))
+	changed := append([]byte(nil), good...)
+	changed[0] ^= 1
+	unattended := strings.Replace(bootstrapTry, `"schemaVersion":1,`, `"schemaVersion":2,"interaction":"unattended","match":{"serialNumbers":["sn1"]},`, 1)
+
+	for name, tc := range map[string]struct {
+		config    string
+		policy    ManagedPolicy
+		sig       func(string)
+		signature string
+		refused   bool
+	}{
+		"verified":          {bootstrapTry, keyed, write(good), signatureVerified, false},
+		"no sig file":       {bootstrapTry, keyed, nil, signatureNone, false},
+		"no sig, no key":    {bootstrapTry, ManagedPolicy{}, nil, signatureNone, false},
+		"sig without key":   {bootstrapTry, ManagedPolicy{}, write(good), signatureNoKey, false},
+		"malformed key":     {bootstrapTry, ManagedPolicy{Invalid: []string{"BootstrapPublicKey"}}, write(good), signatureNoKey, false},
+		"changed file":      {bootstrapTry + "\n", keyed, write(good), "", true},
+		"changed signature": {bootstrapTry, keyed, write(changed), "", true},
+		"short signature":   {bootstrapTry, keyed, write(good[:63]), "", true},
+		"long signature":    {bootstrapTry, keyed, write(append(append([]byte(nil), good...), 0)), "", true},
+		"empty signature":   {bootstrapTry, keyed, write(nil), "", true},
+		"other key":         {bootstrapTry, keyed, write(ed25519.Sign(other, []byte(bootstrapTry))), "", true},
+		"unreadable sig": {bootstrapTry, keyed, func(path string) {
+			if err := os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}, "", true},
+	} {
+		r, code := signedBootstrap(t, tc.config, tc.policy, tc.sig)
+		if tc.refused {
+			if code != exitManagedFailed || r.Plan != nil || strings.Join(reasonCodes(r), ",") != reasonConfigSignatureInvalid {
+				t.Errorf("%s: code %d, report %+v", name, code, r)
+			}
+			continue
+		}
+		if code != exitManagedOK || r.Plan == nil || r.Plan.Signature != tc.signature ||
+			r.Plan.Signed != (tc.signature == signatureVerified) {
+			t.Errorf("%s: code %d, report %+v", name, code, r)
+		}
+	}
+
+	// The interaction of an unsigned file is confirm-each; a verified one keeps it.
+	// The match rule still reads the file's own interaction.
+	for name, tc := range map[string]struct {
+		sig  func(string)
+		want string
+	}{
+		"verified": {write(ed25519.Sign(priv, []byte(unattended))), "unattended"},
+		"none":     {nil, "confirm-each"},
+		"no key":   {write(good), "confirm-each"},
+	} {
+		policy := keyed
+		if name == "no key" {
+			policy = ManagedPolicy{}
+		}
+		r, _ := signedBootstrap(t, unattended, policy, tc.sig)
+		if r.Plan == nil || r.Plan.Interaction != tc.want {
+			t.Errorf("%s: plan %+v", name, r.Plan)
+		}
+	}
+	noMatch := strings.Replace(unattended, `"match":{"serialNumbers":["sn1"]},`, "", 1)
+	if r, _ := signedBootstrap(t, noMatch, ManagedPolicy{}, nil); r.Plan == nil ||
+		r.Plan.Interaction != "confirm-each" || strings.Join(reasonCodes(r), ",") != reasonConfigMatchRequired {
+		t.Errorf("unsigned unattended without match: %+v", r)
+	}
+}
+
+func TestAssessConfigSignatureNeedsReadablePolicy(t *testing.T) {
+	d := bootstrapDeps(ManagedPolicy{})
+	d.policy = func() (ManagedPolicy, error) { return ManagedPolicy{}, errors.New("denied") }
+	path := filepath.Join(t.TempDir(), "bootstrap.json")
+	for _, name := range []string{path, path + ".sig"} {
+		if err := os.WriteFile(name, []byte(bootstrapTry), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var stdout, stderr bytes.Buffer
+	if code := runAssess([]string{"--config", path, "--json"}, d, &stdout, &stderr); code != exitManagedFailed ||
+		!strings.Contains(stdout.String(), reasonPolicyUnreadable) {
+		t.Fatalf("code %d: %s", code, stdout.String())
+	}
+}
+
+func TestParseBootstrapPublicKeyPolicy(t *testing.T) {
+	good := strings.Repeat("Ab", 32)
+	for name, tc := range map[string]struct {
+		value   rawPolicyValue
+		want    string
+		invalid bool
+	}{
+		"hex":        {sz(good), strings.ToLower(good), false},
+		"short":      {sz(good[:62]), "", true},
+		"not hex":    {sz(strings.Repeat("zz", 32)), "", true},
+		"wrong type": {dword(1), "", true},
+		"empty":      {sz(""), "", true},
+	} {
+		m := parseManagedPolicy("wootc", rawPolicyKey{Values: map[string]rawPolicyValue{"bootstrappublickey": tc.value}}, true)
+		if m.BootstrapPublicKey != tc.want || (len(m.Invalid) == 1) != tc.invalid {
+			t.Errorf("%s: %+v", name, m)
+		}
 	}
 }
