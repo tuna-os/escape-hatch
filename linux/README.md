@@ -151,6 +151,7 @@ commands, and the folder of each file that you chose, unless that folder is a
 general one such as `/mnt` or `/tmp`.
 Where it cannot know where a file name ends, it removes the rest of the line.
 In the lists of files that the move tool compares, only the top folder stays.
+The same is true of other paths in `/var`.
 
 The scrubber can miss things. Read the whole report before you attach it to an
 issue at [tuna-os/escape-hatch](https://github.com/tuna-os/escape-hatch/issues).

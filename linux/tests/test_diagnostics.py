@@ -138,6 +138,27 @@ PLANTED = [
      "copying file /var/srv/Divorce: Full (os error 28): copying file /var/srv/b: Full (os error 28)", "Divorce"),
     ("1 more error(s) in the same copy: copying file /var/srv/a: Full (os error 28): "
      "copying file /var/srv/Divorce: Full (os error 28)", "Divorce"),
+    # What setfiles prints when it labels the new /var.
+    ("setfiles: Could not set context for /target/ostree/deploy/default/var/srv/Jane Roe/Divorce.pdf:  "
+     "Invalid argument", "Jane Roe"),
+    ("Error: setfiles in the target image failed (exit 255): setfiles: Could not set context for "
+     "/target/ostree/deploy/default/var/srv/Divorce.pdf:  Operation not permitted", "Divorce"),
+    # Any other tool, and any other text before the path.
+    ("cp: cannot stat '/var/Jane Roe/a': denied", "Jane Roe"),
+    ("odd /sysroot/var/lib/libvirt/images/Divorce.qcow2 is busy", "Divorce"),
+    ("see /var/log/Divorce.log", "Divorce"),
+    ("see /var/tmpDivorce/a", "Divorce"),
+    # The package move prints each top folder of /var.
+    ("[var] carried /var/Divorce -> /sysroot/ostree/deploy/default/var/Divorce (12 files, 3 MB, 20 ms)",
+     "Divorce"),
+    ("[var] carried /var/Jane -> Roe -> /sysroot/ostree/deploy/default/var/Jane -> Roe (1 files, 0 MB, 2 ms)",
+     "Roe"),
+    ("[package-data] /var/Divorce: 1200 files, 300 MB, still copying…", "Divorce"),
+    ("[package-data] /var/Jane Roe: 1200 files, 300 MB, still copying…", "Jane Roe"),
+    ("Error: carrying /var/Divorce to /sysroot/ostree/deploy/default/var/Divorce: copying directory "
+     "/var/Divorce: No space left on device (os error 28)", "Divorce"),
+    ("    0: carrying /var/Jane Roe to /sysroot/ostree/deploy/default/var/Jane Roe", "Jane Roe"),
+    ("carrying /var/a: Roe to /sysroot/var/a: Roe: Permission denied (os error 13)", "Roe"),
 ]
 
 
@@ -262,6 +283,45 @@ def test_a_failed_copy_keeps_the_top_folder_and_the_cause(line, kept):
     assert f"\n{kept}\n" in report(lines=[line])
 
 
+_DEPLOY = "/sysroot/ostree/deploy/default/var"
+
+
+@pytest.mark.parametrize("line,kept", [
+    (f"[var] carried /var/Jane Roe -> {_DEPLOY}/Jane Roe (12 files, 3 MB, 20 ms)",
+     f"[var] carried /var/<redacted> -> {_DEPLOY}/<redacted> (12 files, 3 MB, 20 ms)"),
+    (f"[var] carried /var/srv -> {_DEPLOY}/srv (12 files, 3 MB, 20 ms)",
+     f"[var] carried /var/srv -> {_DEPLOY}/srv (12 files, 3 MB, 20 ms)"),
+    (f"[var] carried /opt -> {_DEPLOY}/opt (1 files, 0 MB, 2 ms)",
+     f"[var] carried /opt -> {_DEPLOY}/opt (1 files, 0 MB, 2 ms)"),
+    ("[package-data] /var/lib/flatpak: 1200 files, 300 MB, still copying…",
+     "[package-data] /var/lib/<redacted>: 1200 files, 300 MB, still copying…"),
+    (f"Error: carrying /var/Jane Roe to {_DEPLOY}/Jane Roe: copying directory /var/Jane Roe: "
+     "No space left on device (os error 28)",
+     f"Error: carrying /var/<redacted> to {_DEPLOY}/<redacted>: copying directory /var/<redacted>: "
+     "No space left on device (os error 28)"),
+    (f"carrying /var/srv to {_DEPLOY}/srv: Permission denied (os error 13)",
+     f"carrying /var/srv to {_DEPLOY}/srv: Permission denied (os error 13)"),
+    (f"carrying /var/log to {_DEPLOY}/log: copying file /var/log/Jane Roe: Full (os error 28)",
+     f"carrying /var/log to {_DEPLOY}/log: copying file /var/log/<redacted>: Full (os error 28)"),
+    ("setfiles: Could not set context for /target/ostree/deploy/default/var/srv/a b:  Invalid argument",
+     "setfiles: Could not set context for /target/ostree/deploy/default/var/srv/<redacted>"),
+])
+def test_the_package_move_keeps_the_top_folder_and_the_counts(line, kept):
+    assert f"\n{kept}\n" in report(lines=[line])
+
+
+@pytest.mark.parametrize("line", [
+    "Logging re-base output to /var/log/bootc-rebase.log",
+    "reading the snapshot in /var/log/bootc-migrate/snapshot.json",
+    "state in /var/lib/bootc-rebase/report.json",
+    "scratch /var/tmp/bootc-1/x",
+    "[var] live /var copied to /sysroot/ostree/deploy/default/var (3 files, 0 MB, 1s)",
+    "linking /opt of the new deployment to /var/opt",
+])
+def test_the_paths_that_maintainers_need_survive(line):
+    assert f"\n{line}\n" in report(lines=[line])
+
+
 def test_the_var_listing_keeps_its_counts_and_top_folders():
     text = report(lines=["  41 path(s) missing from the live /var:", "    lib/app/Divorce", "    … and 40 more",
                          "=== Kept ==="])
@@ -350,6 +410,7 @@ FOLDERS = [
     ("/var/mnt/disk/Jane's papers", "papers"),
     ("/mnt/Jane Roe 10.0.0.1", "Jane Roe"),
     ("/JaneRoe", "JaneRoe"),
+    ("/var/srv/Jane Roe", "Jane Roe"),
 ]
 
 
@@ -379,6 +440,14 @@ def test_a_chosen_folder_in_a_home_does_not_keep_its_other_files():
     flow.remember_request("/home/someone/x.json")
     text = report(flow, lines=["open /home/someone/Documents/Divorce.pdf"])
     assert "someone" not in text and "Divorce" not in text
+
+
+def test_a_chosen_folder_in_var_does_not_keep_its_other_files():
+    flow = Flow()
+    flow.remember_request("/var/srv/share/x.json")
+    text = report(flow, lines=["open /var/srv/share/Divorce.pdf",
+                               "open /target/ostree/deploy/default/var/srv/share/Divorce.pdf"])
+    assert "Divorce" not in text
 
 
 @pytest.mark.parametrize("folder", ["/", "/tmp", "/mnt", "/var/tmp", "/run/media"])

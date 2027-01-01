@@ -53,7 +53,8 @@ _ACCOUNT_FILES = r"(?:AccountsService/(?:users|icons)|spool/(?:mail|cron)|system
 
 
 # The top folders of /var that may stay: they say enough.
-_VAR_TOPS = r"(?:home|lib|log|mnt|opt|roothome|spool|srv|usrlocal)/"
+_VAR_NAMES = r"(?:home|lib|log|mnt|opt|roothome|spool|srv|usrlocal)"
+_VAR_TOPS = _VAR_NAMES + "/"
 # What the move tool prints before a full path, mostly while it copies /var
 # (bootc-migrate-core/src/xattr.rs). The plain verbs count only before a path
 # into a var folder.
@@ -65,6 +66,11 @@ _PATH_MESSAGE = (r"(?:(?:copying (?:file|directory|symlink)|reading (?:directory
 # of the same line. Names hold colons and semicolons, so only those count.
 _PATH_END = (r"(?=(?:: (?:[^:/\r\n]+ \(os error \d+\)|it is not a regular file))?"
              rf"(?:$|[:;] {_PATH_MESSAGE}))")
+# The start of a path in /var that the package move names
+# (bootc-migrate-core/src/package_data.rs): up to and with its top folder. A
+# known top folder with nothing after it does not match.
+_CARRIED = (rf"/var/(?!(?:{_VAR_TOPS})?<redacted>|{_VAR_NAMES}(?: -> | to |: \d| \(\d|: |$))"
+            rf"(?:{_VAR_TOPS})?")
 
 
 def _rule(pattern: str, keep: str = "", flags: int = re.IGNORECASE):
@@ -81,8 +87,15 @@ _RULES = (
     _rule(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", flags=re.DOTALL),
     _rule(r"(<keyMaterial>).*?(?=</keyMaterial>|\Z)", r"\1", re.IGNORECASE | re.DOTALL),
     # Before the rules that take the rest of a line, which would hide the end.
-    _rule(rf"""({_PATH_MESSAGE}"?(?:/var/(?:{_VAR_TOPS})?)?)(?!<redacted>)[^\r\n]+?{_PATH_END}""", r"\1",
-          re.IGNORECASE | re.MULTILINE),
+    # The package move names a folder of /var as the source and again as the
+    # destination; the counts and the cause stay.
+    _rule(rf"""((?:\[var\] carried |\[package-data\] |carrying ){_CARRIED})[^\r\n]+?"""
+          r"""(?= -> /|: \d+ files, | to /)""", r"\1"),
+    _rule(r"""((?:\[var\] carried|carrying) /var/[^\r\n]{0,300}?(?: -> | to )/[^\r\n]{0,200}?"""
+          rf"""{_CARRIED})[^\r\n]+?"""
+          rf"""(?:(?= \(\d+ files, )|{_PATH_END})""", r"\1", re.IGNORECASE | re.MULTILINE),
+    _rule(rf"""({_PATH_MESSAGE}"?(?:/var/(?:{_VAR_TOPS})?)?)(?!(?:/var/)?(?:{_VAR_TOPS})?<redacted>)"""
+          rf"""[^\r\n]+?{_PATH_END}""", r"\1", re.IGNORECASE | re.MULTILINE),
     _rule(r"\b(bearer|basic) +[A-Za-z0-9._~+/=-]{8,}", r"\1 "),
     _rule(r"""\$(?:1|2[abxy]?|5|6|7|y|gy|argon2(?:id|i|d))\$[^\s"':]+"""),
     _rule(r"\b\d{6}(?:-\d{6}){7}\b"),
@@ -164,6 +177,16 @@ _UNIT = re.compile(r"\.(?:service|socket|target|timer|mount|device|slice|scope|p
 _GENERIC = frozenset({"root", "system", "public", "default", "localhost", "localhost-live", "unknown", "user",
                       "linux", "fedora", "ubuntu", "debian", "arch", "archlinux", "bazzite", "bluefin", "aurora",
                       "tunaos", REDACTED})
+
+# Any other path through a var folder, whatever text is before it: setfiles
+# and other tools of the move print them too. Only a known top folder stays.
+# Home folders have their own rules. The rest of the line goes, because a
+# name can hold any character. What follows "(?!" stays: this tool's own
+# state and /var/tmp.
+_VAR_PATH = re.compile(
+    rf"(/var/(?!(?:home|roothome)/|tmp(?![\w.-])|(?:lib|log)/bootc-(?:rebase|migrate)(?![\w-])|"
+    rf"(?:{_VAR_TOPS})?<redacted>|{_VAR_NAMES}(?=$|[\"':),]| -> | to | \(\d))(?:{_VAR_TOPS})?)[^\r\n]+",
+    re.IGNORECASE | re.MULTILINE)
 
 # The same for the accounts of a list, which holds system ones too.
 _SYSTEM_ACCOUNTS = frozenset(
@@ -248,7 +271,14 @@ def scrub(text: str, names: Names, private: tuple[str, ...] = ()) -> str:
     # of the folder, so that form counts too.
     folders = {os.path.dirname(value) for value in private if os.path.isabs(value)} - _GENERAL_FOLDERS
     folders = {form for folder in folders for form in _forms(folder)}
-    for form in sorted(folders | set(map(_apply_rules, folders)), key=len, reverse=True):
+    folders = sorted(folders | set(map(_apply_rules, folders)), key=len, reverse=True)
+    # First the folder alone or before a hidden file of this app, so that the
+    # cause after it stays. The /var rule then sees the other files of a
+    # folder there, also behind a longer start such as the new system's.
+    for form in folders:
+        text = re.sub(re.escape(form) + r"(?!/(?!\.(?:tacklebox|sigstore)-))", REDACTED, text)
+    text = _VAR_PATH.sub(rf"\1{REDACTED}", text)
+    for form in folders:
         text = text.replace(form, REDACTED)
     text = _EMAIL.sub(lambda m: m[0] if _UNIT.search(m[0]) else REDACTED, text)
     for rule in _NAME_RULES:
