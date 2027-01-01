@@ -1037,6 +1037,7 @@ qga_wait_windows() {
     started=$(date +%s)
     deadline=$((started + budget))
     next_idle_check=$((started + 900))
+    WOOTC_QGA_LAST_IDENTITY="none"
     while [ "$(date +%s)" -lt "$deadline" ]; do
         remaining=$((deadline - $(date +%s)))
         if qga_windows_probe "$remaining"; then
@@ -1061,6 +1062,7 @@ qga_wait_windows() {
                     idle_hits=$((idle_hits + 1))
                     warn "Windows identity unavailable; observed guest CPU ${cpu}% (${idle_hits}/3 samples)"
                     if [ "$idle_hits" -ge 3 ]; then
+                        qga_record_failure "Windows identity wait ($budget s): repeated low CPU" "last Windows identity: $WOOTC_QGA_LAST_IDENTITY"
                         "$report" "Windows identity unavailable with repeated low CPU; startup observation refused"
                         return 1
                     fi
@@ -1078,6 +1080,7 @@ qga_wait_windows() {
         [ "$remaining" -ge "$pause" ] || pause="$remaining"
         sleep "$pause"
     done
+    qga_record_failure "Windows identity wait ($budget s): Windows identity unavailable within the deadline" "last Windows identity: $WOOTC_QGA_LAST_IDENTITY"
     "$report" "Windows identity unavailable within the deadline"
     return 1
 }
