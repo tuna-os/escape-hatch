@@ -1,0 +1,107 @@
+name: T2 golden path
+
+# One VM run of the golden-path cell of ADR 0003 (#1163): tuna-os/bonito-gnome,
+# from Windows, "switch and keep", amd64. The result is an artifact that names
+# the image digest. Nothing gates on it. It uses the script install path, not
+# the Windows GUI. A VM result is not evidence from real hardware. Manual only.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read                 # granted through to the reusable e2e-hosted (base-image pull)
+  actions: read                  # e2e-hosted's native jobs list this run's artifacts
+
+# The VM pulls this tag. The plan and record jobs resolve it.
+env:
+  IMAGE: ghcr.io/tuna-os/bonito:gnome
+
+concurrency:
+  group: t2-golden-path
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    outputs:
+      digest: ${{ steps.plan.outputs.digest }}
+      observed: ${{ steps.plan.outputs.observed }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - id: plan
+        name: Write the job and check the digest of the image
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/catalog.json" https://tuna-os.github.io/bootables/v1/catalog.json
+          python3 .github/scripts/t2_matrix.py "$RUNNER_TEMP/catalog.json" | tee "$RUNNER_TEMP/matrix.json"
+          digest=$(jq -r '.jobs[0].digest // empty' "$RUNNER_TEMP/matrix.json")
+          observed=$(skopeo inspect --no-tags --format '{{.Digest}}' "docker://$IMAGE")
+          if [ -z "$digest" ] || [ "$observed" != "$digest" ]; then
+            echo "::error::$IMAGE is $observed, but the job digest from the catalog is '${digest:-none}'. A run could not be recorded. Dispatch again after the catalog check has the current digest."
+            exit 1
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "observed=$observed" >> "$GITHUB_OUTPUT"
+
+  e2e:
+    needs: plan
+    uses: $/.github/workflows/windows-e2e-hosted.yml
+    with:
+      # The same image as env.IMAGE: `with` cannot read env.
+      image: ghcr.io/tuna-os/bonito:gnome
+      win_version: '11'
+      bitlocker: 'off'
+      # Names the evidence artifact. A new attempt never reads an old one.
+      case_name: t2-golden-${{ github.run_attempt }}
+      switch_keep: true
+      gui_install: false
+
+  record:
+    needs: [plan, e2e]
+    # A cancelled or skipped run says nothing about the image. Neither does a
+    # run with a flake verdict, one that failed outside the harness step, or one
+    # whose ledger does not show that the image failed. `t2_matrix.py record`
+    # decides that, and then it writes no result.
+    if: >-
+      ${{ always() && needs.plan.result == 'success' &&
+      (needs.e2e.result == 'success' || needs.e2e.result == 'failure') }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      # For the result ledger. Without it a failed run gives no result.
+      - uses: actions/download-artifact@v8.0.2
+        if: needs.e2e.result == 'failure'
+        continue-on-error: true
+        with:
+          name: e2e-t2-golden-${{ github.run_attempt }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/evidence
+      - id: result
+        name: Write the result
+        env:
+          DIGEST: ${{ needs.plan.outputs.digest }}
+          BEFORE: ${{ needs.plan.outputs.observed }}
+          E2E_RESULT: ${{ needs.e2e.result }}
+          FLAKE: ${{ needs.e2e.outputs.flake_verdict }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          after=$(skopeo inspect --no-tags --format '{{.Digest}}' "docker://$IMAGE")
+          # The step conclusions say whether the harness ran.
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json"
+          python3 .github/scripts/t2_matrix.py record "$DIGEST" "$BEFORE" "$after" "$E2E_RESULT" "$FLAKE" \
+            "$RUNNER_TEMP/jobs.json" "$RUNNER_TEMP/evidence" > "$RUNNER_TEMP/t2-result.json"
+          cat "$RUNNER_TEMP/t2-result.json"
+          if [ -s "$RUNNER_TEMP/t2-result.json" ]; then echo "written=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/upload-artifact@v7.0.2
+        if: steps.result.outputs.written == 'true'
+        with:
+          name: t2-result-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/t2-result.json
+          if-no-files-found: error
