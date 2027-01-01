@@ -13,7 +13,9 @@ type sibling struct {
 // it with the live and with the embedded documents. Once the website lists a
 // target, its entry wins (Model).
 //
-// To add or move a pin, take every value from the published image: the ref is
+// The sibling-pins.yml workflow moves the pin to each newer image, so do not
+// edit one by hand. To add a pin, take every value from the published image,
+// and add the sibling to .github/scripts/sibling_pins.py. The ref is
 // the manifest digest (never a tag, which can move), sha256 and sizeBytes are
 // in its config blob, and receiptDigest is its
 // org.tunaos.installer.receipt-sha256 annotation. compressedSize is the

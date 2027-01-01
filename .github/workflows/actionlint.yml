@@ -51,6 +51,8 @@ jobs:
         run: python3 .github/scripts/test_bootstrap_package.py
       - name: Test the lanes of the merge queue
         run: python3 .github/scripts/test_queue_lanes.py
+      - name: Test the sibling installer pins
+        run: python3 .github/scripts/test_sibling_pins.py
       - name: Test the interruption matrix
         run: python3 .github/scripts/test_interruption_matrix.py
       - name: Test the T2 migration matrix prototype
