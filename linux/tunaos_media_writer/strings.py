@@ -272,6 +272,13 @@ ERROR_PERMISSION = _("Writing to the USB stick needs your permission. Try again 
 DETAILS_TITLE = _("Details")
 COPY = _("Copy")
 COPIED = _("Copied")
+REPORT_BUTTON = _("Make a Report")
+REPORT_TITLE = _("Diagnostic Report")
+REPORT_NOTE = _("Nothing is sent. Private data is removed, but some can be missed. "
+                "Read the report before you share it.")
+REPORT_SAVE = _("Save…")
+REPORT_SAVED = _("Report saved")
+REPORT_SAVE_FAILED = _("Could not save the report.")
 ABOUT = _("About Escape Hatch")
 MAIN_MENU = _("Main Menu")
 QUIT_HEADING = _("Quit while working?")

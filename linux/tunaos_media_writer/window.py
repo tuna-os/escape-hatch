@@ -13,7 +13,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
-from . import APP_ID, listing as systems, logos, protocol, strings
+from . import APP_ID, diagnostics, listing as systems, logos, protocol, strings
 from .catalog import Target, host_platform
 from .controller import Controller, DriveChoice
 from .custom_image import default_signer
@@ -171,6 +171,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._pulse_id = 0
         self.confirm_dialog: Adw.AlertDialog | None = None
         self.details_dialog: Adw.Dialog | None = None
+        self.report_dialog: Adw.Dialog | None = None
         self.quit_dialog: Adw.AlertDialog | None = None
         self.systems_dialog: Adw.Dialog | None = None
         self.system_rows: list[Adw.ActionRow] = []
@@ -1233,12 +1234,54 @@ class MainWindow(Adw.ApplicationWindow):
 
         copy.connect("clicked", copy_text)
         header.pack_start(copy)
+        report = Gtk.Button(label=strings.REPORT_BUTTON)
+        report.connect("clicked", lambda *_: self.show_report(self.controller.details if lines is None else lines))
+        header.pack_end(report)
         toolbar = Adw.ToolbarView(content=Gtk.ScrolledWindow(child=view, vexpand=True))
         toolbar.add_top_bar(header)
         dialog = Adw.Dialog(title=strings.DETAILS_TITLE, child=toolbar, content_width=640, content_height=420)
         dialog.connect("closed", lambda *_: setattr(self, "details_dialog", None))
         self.details_dialog = dialog
         dialog.present(self)
+
+    def show_report(self, lines: list[str]) -> None:
+        """Preview the scrubbed diagnostic report; only Save writes it."""
+        text = diagnostics.report(self.modes.mode, self.flow, self.migrate.flow, lines)
+        view = Gtk.TextView(buffer=Gtk.TextBuffer(text=text), editable=False, monospace=True,
+                            wrap_mode=Gtk.WrapMode.WORD_CHAR, top_margin=12, bottom_margin=12,
+                            left_margin=12, right_margin=12)
+        header = Adw.HeaderBar()
+        save = Gtk.Button(label=strings.REPORT_SAVE)
+        save.add_css_class("suggested-action")
+        save.connect("clicked", lambda *_: self._choose_report_path(text))
+        header.pack_end(save)
+        note = _label(strings.REPORT_NOTE)
+        for side in ("top", "bottom", "start", "end"):
+            note.set_property(f"margin-{side}", 12)
+        toolbar = Adw.ToolbarView(content=Gtk.ScrolledWindow(child=view, vexpand=True))
+        toolbar.add_top_bar(header)
+        toolbar.add_top_bar(note)
+        dialog = Adw.Dialog(title=strings.REPORT_TITLE, child=toolbar, content_width=640, content_height=480)
+        dialog.connect("closed", lambda *_: setattr(self, "report_dialog", None))
+        self.report_dialog = dialog
+        dialog.present(self)
+
+    def _choose_report_path(self, text: str) -> None:
+        chooser = Gtk.FileDialog(title=strings.REPORT_TITLE, modal=True, initial_name="escape-hatch-report.txt")
+
+        def chosen(dlg, res):
+            try:
+                file = dlg.save_finish(res)
+            except GLib.Error:
+                return  # dismissed
+            try:
+                diagnostics.save(file, text)
+            except GLib.Error:
+                self.toasts.add_toast(Adw.Toast(title=strings.REPORT_SAVE_FAILED))
+                return
+            self.toasts.add_toast(Adw.Toast(title=strings.REPORT_SAVED))
+
+        chooser.save(self, None, chosen)
 
 
 _MIGRATE_PAGES = {
