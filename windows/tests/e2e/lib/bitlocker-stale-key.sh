@@ -17,6 +17,8 @@ BITLOCKER_STALE_KEY_TOKEN='bitlkOpen failed'
 # Stable fragments of the next steps wootc-mount-user-dirs logs with it.
 BITLOCKER_STALE_KEY_INTACT_TOKEN='still on the Windows drive'
 BITLOCKER_STALE_KEY_NEXT_TOKEN='current 48-digit BitLocker recovery key'
+BITLOCKER_STALE_KEY_SAVE_TOKEN='save it as'
+BITLOCKER_STALE_KEY_RESTART_TOKEN='and restart'
 
 # bitlocker_stale_key_options_valid — the fixture needs the BitLocker axis.
 bitlocker_stale_key_options_valid() {
@@ -169,6 +171,21 @@ bitlocker_stale_key_boot_linux() {
     esac
 }
 
+# bitlocker_stale_key_guidance — journal text on stdin. Prints yes only when
+# the failed unlock is followed by all the next steps: the files are intact,
+# and the user saves the current recovery key and restarts.
+bitlocker_stale_key_guidance() {
+    local journal
+    journal=$(cat)
+    printf '%s\n' "$journal" | grep -qF "$BITLOCKER_STALE_KEY_INTACT_TOKEN" || { echo no; return 0; }
+    if printf '%s\n' "$journal" | grep -F "$BITLOCKER_STALE_KEY_NEXT_TOKEN" |
+        grep -F "$BITLOCKER_STALE_KEY_SAVE_TOKEN" | grep -qF "$BITLOCKER_STALE_KEY_RESTART_TOKEN"; then
+        echo yes
+    else
+        echo no
+    fi
+}
+
 # bitlocker_stale_key_observe_linux — in the Linux guest.
 bitlocker_stale_key_observe_linux() {
     local mount journal after
@@ -179,9 +196,10 @@ bitlocker_stale_key_observe_linux() {
     else
         echo mount=unknown
     fi
-    journal=$(qga_call exec /bin/sh -c "if journalctl -b -u wootc-passthrough --no-pager 2>/dev/null | grep -qF '$BITLOCKER_STALE_KEY_TOKEN'; then echo journal-token=yes; else echo journal-token=no; fi; if journalctl -b -u wootc-passthrough --no-pager 2>/dev/null | grep -qF '$BITLOCKER_STALE_KEY_INTACT_TOKEN' && journalctl -b -u wootc-passthrough --no-pager 2>/dev/null | grep -qF '$BITLOCKER_STALE_KEY_NEXT_TOKEN'; then echo journal-guidance=yes; else echo journal-guidance=no; fi; journalctl -b -u wootc-passthrough --no-pager >/dev/null 2>&1 && echo JOURNAL_READ=complete" 2>/dev/null | tr -d '\r') || journal=""
+    journal=$(qga_call exec /bin/sh -c 'journalctl -b -u wootc-passthrough --no-pager 2>/dev/null; echo JOURNAL_READ=complete' 2>/dev/null | tr -d '\r') || journal=""
     if printf '%s\n' "$journal" | grep -qx 'JOURNAL_READ=complete'; then
-        printf '%s\n' "$journal" | grep -E '^journal-(token|guidance)=(yes|no)$'
+        if printf '%s\n' "$journal" | grep -qF "$BITLOCKER_STALE_KEY_TOKEN"; then echo journal-token=yes; else echo journal-token=no; fi
+        echo "journal-guidance=$(printf '%s\n' "$journal" | bitlocker_stale_key_guidance)"
     else
         echo journal-token=unknown
         echo journal-guidance=unknown

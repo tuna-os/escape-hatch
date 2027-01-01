@@ -103,3 +103,33 @@ with() {
     run bash -c 'source "$1"; BITLOCKER_STALE_KEY=false bitlocker_stale_key_scenario_valid recovery' _ "$LIB"
     [ "$status" -eq 0 ]
 }
+
+# guidance <journal text> — the next-steps judgement on a journal excerpt.
+guidance() {
+    run bash -c 'source "$1"; printf "%s\n" "$2" | bitlocker_stale_key_guidance' _ "$LIB" "$1"
+}
+
+@test "the journal with every next step is accepted" {
+    guidance "bitlkOpen failed
+your Windows files are still on the Windows drive, and Windows still starts
+get the current 48-digit BitLocker recovery key in Windows, save it as /etc/wootc/bitlocker-key and restart"
+    [ "$output" = yes ]
+}
+
+@test "the journal without saving the key or restarting is rejected" {
+    guidance "bitlkOpen failed
+your Windows files are still on the Windows drive, and Windows still starts
+get the current 48-digit BitLocker recovery key in Windows"
+    [ "$output" = no ]
+    guidance "your Windows files are still on the Windows drive
+get the current 48-digit BitLocker recovery key in Windows, save it as /etc/wootc/bitlocker-key"
+    [ "$output" = no ]
+    guidance "your Windows files are still on the Windows drive
+get the current 48-digit BitLocker recovery key in Windows and restart"
+    [ "$output" = no ]
+}
+
+@test "the journal without the files-are-intact line is rejected" {
+    guidance "get the current 48-digit BitLocker recovery key in Windows, save it as /etc/wootc/bitlocker-key and restart"
+    [ "$output" = no ]
+}
