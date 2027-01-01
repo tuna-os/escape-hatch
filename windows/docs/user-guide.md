@@ -158,6 +158,10 @@ screenshots need their own retained evidence.*
 If the app warns you about BitLocker when you confirm the install, save your recovery key first.
 Then check **I have saved my BitLocker recovery key**. The install button stays unavailable until you do.
 
+The confirmation also asks about a backup. Choose **I have a copy** or **Continue without a backup**.
+A backup is highly recommended, but not required. For a copy, say where it is and check that a file from it opens.
+The install button stays unavailable until you answer.
+
 Before **Restart now**, the final screen tells you what to expect:
 
 - **At the restart:** the PC starts the installer by itself. Keep the PC plugged in and do not turn it off.

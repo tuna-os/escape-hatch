@@ -58,6 +58,8 @@ jobs:
       filters: |
         actionlint:
           - '.github/**'
+          # .github/scripts/test_xcode_runner_pins.py reads it.
+          - 'renovate.json'
           # The files that docs/interruption-matrix.json names.
           - 'bootc-migrate/.github/e2e-scenarios.yml'
           - 'bootc-migrate/crates/bootc-migrate-core/src/firmware_name.rs'

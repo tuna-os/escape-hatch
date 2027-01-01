@@ -395,4 +395,20 @@ public sealed class E2EDriveTests
         Assert.True(chosen.ReplaceWindows);
         Assert.True(chosen.ToInstallMapping().ReplaceWindows);
     }
+
+    // "Switch and keep" (#948): the same shape as replaceWindows.
+    [Fact]
+    public void TheSwitchKeepKeyIsOptionalAndReachesTheMapping()
+    {
+        var golden = E2EDriveDirective.Parse(Golden("directive-install.json"));
+        Assert.Null(golden.SwitchKeep);
+        Assert.Null(golden.ToInstallMapping().SwitchKeep);
+        var node = System.Text.Json.Nodes.JsonNode.Parse(Golden("directive-install.json"))!.AsObject();
+        node["switchKeep"] = true;
+        var chosen = E2EDriveDirective.Parse(node.ToJsonString());
+        Assert.True(chosen.SwitchKeep);
+        Assert.True(chosen.ToInstallMapping().SwitchKeep);
+        node["switchKeep"] = "true";
+        Assert.Throws<InvalidDataException>(() => E2EDriveDirective.Parse(node.ToJsonString()));
+    }
 }

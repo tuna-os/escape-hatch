@@ -162,6 +162,15 @@
         <ComboBoxItem Content="Passphrase" Tag="luks-passphrase" /><ComboBoxItem Content="No encryption" Tag="none" />
       </ComboBox>
       <PasswordBox x:Name="LinuxLuksPassphrase" AutomationProperties.Name="Encryption passphrase" Header="Encryption passphrase" PasswordChanged="ConfigurationChanged" AutomationProperties.AutomationId="LinuxLuksPassphrase" />
+      <!-- "Try first" or "Switch now, keep the old system" (#948). Hidden
+           where the engine does not offer the second one. -->
+      <StackPanel x:Name="SwitchModePanel" Visibility="Collapsed" Spacing="4">
+        <RadioButtons x:Name="SwitchModeChoice" MaxColumns="1" SelectionChanged="ConfigurationChanged" AutomationProperties.AutomationId="SwitchModeChoice">
+          <RadioButton x:Name="SwitchModeTry" AutomationProperties.AutomationId="SwitchModeTry" />
+          <RadioButton x:Name="SwitchModeKeep" AutomationProperties.AutomationId="SwitchModeKeep" />
+        </RadioButtons>
+        <TextBlock x:Name="SwitchModeDetail" TextWrapping="Wrap" AutomationProperties.AutomationId="SwitchModeDetail" />
+      </StackPanel>
       <!-- "Replace Windows" (media-writer#35, stage 1): never preselected.
            The engine sets aside space on C: and Windows stays. -->
       <CheckBox x:Name="LinuxReplaceWindows" Checked="ConfigurationChanged" Unchecked="ConfigurationChanged" AutomationProperties.AutomationId="LinuxReplaceWindows" />

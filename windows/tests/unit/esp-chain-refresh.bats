@@ -24,3 +24,11 @@ setup() { REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"; }
     run python3 "$REPO_ROOT/tests/unit/test_wootc_esp_control.py"
     [ "$status" -eq 0 ]
 }
+@test "an ESP sync keeps the deployer's initramfs overlay on every route" {
+    run python3 "$REPO_ROOT/tests/unit/test_esp_sync_overlay.py"
+    [ "$status" -eq 0 ]
+}
+@test "an ESP sync keeps the agent request and the serial console" {
+    run python3 "$REPO_ROOT/tests/unit/test_esp_sync_kargs.py"
+    [ "$status" -eq 0 ]
+}

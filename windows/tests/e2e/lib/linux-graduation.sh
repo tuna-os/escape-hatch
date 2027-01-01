@@ -18,6 +18,8 @@
 # Records linux-graduated, linux-graduated-windows-return, linux-native-boot
 # linux-room-kept and linux-uninstall-kept. Returns non-zero only when Windows could not be
 # brought back; every other failure is a recorded product failure.
+# With WOOTC_E2E_OWN_KERNEL=1, step 4 also tests the native own-kernel entry
+# (own-kernel.sh, which the caller then sources too).
 #
 # Callers provide the run's QGA helpers, the result API, ARTIFACT_DIR,
 # SCRIPT_DIR, linux_room_observe (run-e2e.sh) and Windows booted and
@@ -234,6 +236,20 @@ graduation_restart_into_linux() {
     qga_powershell 'cmd.exe /c "shutdown.exe /a >NUL 2>&1 & shutdown.exe /r /t 1 /f >NUL 2>&1"' >/dev/null 2>&1 || true
 }
 
+# graduation_native_observe <file> — what the booted native system says about
+# its command line and its root.
+graduation_native_observe() {
+    # shellcheck disable=SC2016  # expanded in the guest
+    qga_call exec /bin/sh -c 'echo "cmdline=$(cat /proc/cmdline)"
+s=$(findmnt -n -o SOURCE /sysroot 2>/dev/null || findmnt -n -o SOURCE /)
+echo "root_source=$s"
+echo "root_partuuid=$(blkid -s PARTUUID -o value "$s" 2>/dev/null)"
+echo "root_uuid=$(blkid -s UUID -o value "$s" 2>/dev/null)"
+echo "loop_devices=$(losetup -n -l 2>/dev/null | grep -c root.disk)"
+echo "host=$(findmnt -n -o SOURCE /run/initramfs/wootc-host 2>/dev/null)"' \
+        2>/dev/null | tr -d '\r' > "$1" || true
+}
+
 linux_graduation_check() {
     local guid="$1" root="$2" reset="$3" out rc=0
     local record="$ARTIFACT_DIR/linux-graduation.json" room="$ARTIFACT_DIR/linux-graduation-room.json"
@@ -312,22 +328,16 @@ linux_graduation_check() {
         infra_fail "Native boot: BCD bootsequence was not set to $guid"
         return 0
     fi
+    local native_ok=false own_armed=false
     rc=0
     graduation_wait_linux "Native boot" 900 || rc=$?
     [ "$rc" -ne 1 ] || return 1
     if [ "$rc" -eq 0 ]; then
-        # shellcheck disable=SC2016  # expanded in the guest
-        qga_call exec /bin/sh -c 'echo "cmdline=$(cat /proc/cmdline)"
-s=$(findmnt -n -o SOURCE /sysroot 2>/dev/null || findmnt -n -o SOURCE /)
-echo "root_source=$s"
-echo "root_partuuid=$(blkid -s PARTUUID -o value "$s" 2>/dev/null)"
-echo "root_uuid=$(blkid -s UUID -o value "$s" 2>/dev/null)"
-echo "loop_devices=$(losetup -n -l 2>/dev/null | grep -c root.disk)"
-echo "host=$(findmnt -n -o SOURCE /run/initramfs/wootc-host 2>/dev/null)"' \
-            2>/dev/null | tr -d '\r' > "$ARTIFACT_DIR/linux-native-boot.txt" || true
+        graduation_native_observe "$ARTIFACT_DIR/linux-native-boot.txt"
         sed 's/^/    native: /' "$ARTIFACT_DIR/linux-native-boot.txt"
         if out=$(python3 "$SCRIPT_DIR/linux-graduation-check.py" native "$ARTIFACT_DIR/linux-native-boot.txt" "$record" "$room" 2>&1); then
             product_pass linux-native-boot "Replace Windows: Linux started from its own root partition, with no root.disk"
+            native_ok=true
         else
             printf '%s\n' "$out" | sed 's/^/    linux-native: /'
             product_fail "Replace Windows: the native boot did not start from the root partition"
@@ -335,10 +345,18 @@ echo "host=$(findmnt -n -o SOURCE /run/initramfs/wootc-host 2>/dev/null)"' \
         if graduation_record_is_composefs "$record"; then
             graduation_bootc_observe
         fi
+        # The tester-only native own-kernel entry (#717): WOOTC_E2E_OWN_KERNEL=1.
+        if [ "${OWN_KERNEL:-false}" = true ] && [ "$native_ok" = true ]; then
+            own_armed=true
+            own_kernel_native_arm || true
+        fi
         if ! graduation_back_to_windows "Native boot" "$reset"; then
             return 1
         fi
         pass "Native boot: Windows returned"
+        if [ "$own_armed" = true ]; then
+            own_kernel_native_check "$guid" "$root" "$reset" "$record" "$room" || return 1
+        fi
     fi
 
     # 5. The give-back must not delete the Linux that now runs from the room.

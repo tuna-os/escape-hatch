@@ -677,6 +677,80 @@ public sealed class ConsumerConfigurationTests
         Assert.False(ConfigurationProjection.ToCatalogue(new NativeConfigurationSnapshot()).ReplaceWindowsOffered);
     }
 
+    private static ConsumerConfiguration OfferingSwitchKeep()
+    {
+        var model = Complete();
+        model.ApplyCatalogue(Catalogue() with { SwitchKeepOffered = true });
+        Assert.True(model.SelectImage("yellowfin"));
+        Assert.True(model.SelectStorage(StorageId));
+        model.ApplyInstallSpace(new(Reference, "F", ConsumerConfiguration.MinimumInstallReserveGb, "registry"));
+        return model;
+    }
+
+    // "Switch and keep" (#948): off by default, only where offered, cleared by
+    // a new catalogue, and never together with "Replace Windows".
+    [Fact]
+    public void SwitchKeepIsAChoiceOfItsOwnAndOnlyWhereOffered()
+    {
+        var closed = Complete();
+        Assert.False(closed.OffersSwitchKeep);
+        closed.SwitchKeep = true;
+        Assert.False(closed.SwitchKeep);
+
+        var model = Complete();
+        model.ApplyCatalogue(Catalogue() with { SwitchKeepOffered = true });
+        Assert.True(model.OffersSwitchKeep);
+        Assert.False(model.SwitchKeep);
+        model.SwitchKeep = true;
+        Assert.True(model.SwitchKeep);
+        model.ReplaceWindows = true;
+        Assert.True(model.ReplaceWindows);
+        Assert.False(model.SwitchKeep);
+        model.SwitchKeep = true;
+        Assert.False(model.SwitchKeep);
+        model.ReplaceWindows = false;
+        model.SwitchKeep = true;
+        model.ApplyCatalogue(Catalogue() with { SwitchKeepOffered = true });
+        Assert.False(model.SwitchKeep);
+    }
+
+    [Fact]
+    public void TheProjectionCarriesTheSwitchKeepOffer()
+    {
+        var snapshot = new NativeConfigurationSnapshot { Policy = new() { SwitchKeepOffered = true } };
+        Assert.True(ConfigurationProjection.ToCatalogue(snapshot).SwitchKeepOffered);
+        Assert.False(ConfigurationProjection.ToCatalogue(new NativeConfigurationSnapshot()).SwitchKeepOffered);
+    }
+
+    // The directive's choice reaches the plan. Where the form does not offer
+    // it, the directive is refused, so a run cannot pass without it.
+    [Fact]
+    public void ADriveDirectiveSetsSwitchKeepOrIsRefused()
+    {
+        var directive = Directive();
+        var chosen = new InstallDriveMapping
+        {
+            SchemaVersion = 1, RunId = directive.RunId, DirectiveId = directive.DirectiveId, Action = "install", ImageRef = Reference,
+            Username = "fixture", Password = "public fixture password", Hostname = "fixture-pc", StorageId = StorageId,
+            SwitchKeep = true,
+        };
+        var offered = OfferingSwitchKeep();
+        Assert.True(offered.ApplyDriveMapping(chosen, "hosted-current").Mapped);
+        Assert.True(offered.SwitchKeep);
+        Assert.True(offered.CreateDraft().SwitchKeep);
+
+        var closed = CompleteWithApps();
+        var refused = closed.ApplyDriveMapping(chosen, "hosted-current");
+        Assert.False(refused.Mapped);
+        Assert.NotEqual("", refused.BlockedReason);
+        Assert.False(closed.SwitchKeep);
+
+        var absent = OfferingSwitchKeep();
+        absent.SwitchKeep = true;
+        Assert.True(absent.ApplyDriveMapping(Directive(), "hosted-current").Mapped);
+        Assert.False(absent.SwitchKeep);
+    }
+
     // A drive directive sets "Replace Windows" as a person's checkbox does,
     // and one that does not name it leaves it off.
     [Fact]

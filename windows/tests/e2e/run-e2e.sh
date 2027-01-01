@@ -167,7 +167,7 @@ case "${WOOTC_E2E_STAGE1:-0}" in
     1) STAGE1=true ;;
     *) echo "[FAIL] WOOTC_E2E_STAGE1 must be 0 or 1 (got '$WOOTC_E2E_STAGE1')" >&2; exit 2 ;;
 esac
-# "Switch and keep" (#948), the script path: see lib/switch-keep.sh.
+# "Switch and keep" (#948): see lib/switch-keep.sh.
 case "${WOOTC_E2E_SWITCH_KEEP:-0}" in
     0) SWITCH_KEEP=false ;;
     1) SWITCH_KEEP=true ;;
@@ -587,6 +587,10 @@ if [ "${OWN_KERNEL:-false}" = true ]; then
         RESULT_REQUIRED="$RESULT_REQUIRED,own-kernel-boot"
     else
         RESULT_REQUIRED="own-kernel-boot"
+    fi
+    # With Replace Windows, the native system's entry too.
+    if [ "${REPLACE_WINDOWS:-false}" = true ]; then
+        RESULT_REQUIRED="$RESULT_REQUIRED,native-own-kernel-boot"
     fi
 fi
 # "Switch and keep" (#948): both halves must be observed.
@@ -1971,7 +1975,8 @@ fi
 {
     printf 'ImageRef=%s\n'   "$IMAGE_REF"
     [ -n "$E2E_MOK_ENROLL" ] && printf 'MokEnroll=1\n'
-    [ "$SWITCH_KEEP" = true ] && printf 'SwitchKeep=1\n'
+    # With --gui-install the app sends the choice (gui-drive-directive.py).
+    [ "$SWITCH_KEEP" = true ] && [ "$GUI_INSTALL" != true ] && printf 'SwitchKeep=1\n'
     printf 'Bootloader=%s\n' "$E2E_BOOTLOADER"
     printf 'ComposeFs=%s\n'  "$E2E_COMPOSEFS"
     printf 'Filesystem=%s\n' "$E2E_FILESYSTEM"

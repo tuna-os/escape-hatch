@@ -532,7 +532,7 @@ fn dm_stack(sys: &Path, majmin: &str, depth: u8) -> (bool, bool) {
     (luks, lvm)
 }
 
-fn source_majmin(source: &str) -> Option<String> {
+pub(crate) fn source_majmin(source: &str) -> Option<String> {
     use std::os::unix::fs::MetadataExt;
     let rdev = std::fs::metadata(source).ok()?.rdev();
     Some(format!(

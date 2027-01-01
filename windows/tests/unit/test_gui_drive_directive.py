@@ -44,6 +44,16 @@ class GuiDriveDirectiveTests(unittest.TestCase):
                          (FIXTURES / 'directive-install.json').read_text())
         self.assertEqual(json.loads(module.install_directive('native', RUN, DIRECTIVE, IMAGE))['storageId'], 'C:')
 
+    def test_switch_keep_reaches_the_native_directive_only_when_asked(self):
+        for value, expected in (('1', True), ('0', None), (None, None)):
+            env = {k: v for k, v in os.environ.items() if k != 'WOOTC_E2E_SWITCH_KEEP'}
+            if value is not None:
+                env['WOOTC_E2E_SWITCH_KEEP'] = value
+            result = subprocess.run(['python3', str(BUILDER), 'native', RUN, DIRECTIVE, IMAGE],
+                                    text=True, capture_output=True, env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIs(json.loads(base64.b64decode(result.stdout.strip())).get('switchKeep'), expected)
+
     def test_native_directive_migrates_like_a_person_and_records_it(self):
         # Windows-Style Mode on and two of the three seeded apps kept: without
         # them the look checks skip and the app install is never exercised.

@@ -1,8 +1,10 @@
 # shellcheck shell=bash
 # Source-only: "switch and keep" (#948), run-e2e.sh with WOOTC_E2E_SWITCH_KEEP=1.
 #
-# setup-wootc.ps1 -SwitchKeep asks the deployer for it (wootc.switch=keep). In
-# the installed Linux this:
+# The deployer is asked for it (wootc.switch=keep): by setup-wootc.ps1
+# -SwitchKeep on the script path, and with --gui-install by the app, from the
+# drive directive's switchKeep (gui-drive-directive.py). In the installed Linux
+# this:
 #   1. waits for wootc-keep-default.service to finish;
 #   2. reads efibootmgr: the booted Linux loader is first in BootOrder and
 #      Windows Boot Manager is still listed (switch-keep-default);
@@ -17,15 +19,17 @@
 # proves nothing: the firmware's list is the evidence.
 #
 # Callers provide qga_call, qga_windows_probe, the result API, step, info,
-# vm_screendump, deadline_in, past_deadline and ARTIFACT_DIR.
+# vm_screendump, capture_vm_diagnostics, deadline_in, past_deadline and
+# ARTIFACT_DIR.
 
-# switch_keep_options_valid — the script install path only, and no stage that
-# needs Windows to stay the default start.
+# switch_keep_options_valid — no stage that needs Windows to stay the default
+# start, and no install that this check cannot restart or that installs nothing.
 switch_keep_options_valid() {
     local why=""
     [ "${SWITCH_KEEP:-false}" = true ] || return 0
-    if [ "${GUI_INSTALL:-false}" = true ]; then why="--gui-install: only the script path has the option"
-    elif [ "${RUN_PHASE3:-false}" = true ]; then why="--phase3"
+    if [ "${RUN_PHASE3:-false}" = true ]; then why="--phase3"
+    elif [ "${LUKS_INSTALL:-false}" = true ]; then why="--luks-passphrase: the restart would wait at the passphrase prompt"
+    elif [ "${SMALL_ESP_REFUSAL:-false}" = true ]; then why="--small-esp-refusal: nothing is installed"
     elif [ "${REPLACE_WINDOWS:-false}" = true ] || [ "${REMOVE_WINDOWS:-false}" = true ]; then why="--replace-windows or --remove-windows"
     elif [ "${ENGINE_INSTALL:-false}" = true ]; then why="--engine-install"
     elif [ "${OWN_KERNEL:-false}" = true ] || [ "${STAGE1:-false}" = true ]; then why="the own-kernel or stage1 boot"
@@ -121,6 +125,16 @@ swk_restart() {
     return 1
 }
 
+# swk_restart_evidence — what the VM showed when the restart went wrong, before
+# anything else touches it. Small copies for the run's own artifact; the
+# workflow sanitizes them before it publishes them.
+swk_restart_evidence() {
+    vm_screendump switch-keep-restart-failed
+    capture_vm_diagnostics || true
+    tail -c 2097152 "$ARTIFACT_DIR/qemu.pty" > "$ARTIFACT_DIR/switch-keep-serial-tail.txt" 2>/dev/null || true
+    cp "$ARTIFACT_DIR/qemu-status.txt" "$ARTIFACT_DIR/switch-keep-qemu-status.txt" 2>/dev/null || true
+}
+
 # swk_default_check <reset-command> — steps 1 to 3.
 swk_default_check() {
     local reset="$1" why rc=0
@@ -152,6 +166,7 @@ swk_default_check() {
         return 0
     fi
     swk_restart "$reset" || rc=$?
+    [ "$rc" -eq 0 ] || swk_restart_evidence
     case "$rc" in
         0) ;;
         2) product_fail "Switch and keep: a restart with no BootNext started Windows"; return 0 ;;

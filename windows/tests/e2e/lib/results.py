@@ -54,6 +54,8 @@ REQUIRED = {
 # (lib/engine-install.sh, run-e2e.sh --engine-install, #212).
 # own-kernel-boot: the "(own kernel, experimental)" menu entry with Secure
 # Boot off (lib/own-kernel.sh, WOOTC_E2E_OWN_KERNEL=1, #717).
+# native-own-kernel-boot: the same entry of the native system, with
+# --replace-windows also.
 # stage1-boot: Phase 2 through the small startup stage and back to Windows
 # (lib/stage1.sh, WOOTC_E2E_STAGE1=1, #715).
 # stage1-changed-file: the same run then changes one byte of the staged
@@ -65,7 +67,7 @@ REQUIRED = {
 # it at boot and runs from a root on LUKS (lib/luks-passphrase.sh,
 # run-e2e.sh --luks-passphrase, #604).
 OPTIONAL = {'gui-install', 'native-shell', 'native-shell-unelevated', 'native-engine-elevated',
-            'user-data-second-boot', 'own-kernel-boot', 'stage1-boot',
+            'user-data-second-boot', 'own-kernel-boot', 'native-own-kernel-boot', 'stage1-boot',
             'switch-keep-default', 'switch-keep-restart', 'stage1-changed-file',
             'linux-room-made', 'linux-room-returned',
             'linux-graduated', 'linux-graduated-windows-return', 'linux-native-boot', 'linux-room-kept',

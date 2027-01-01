@@ -184,9 +184,11 @@ def phase2_menus(esp, owned):
 def same_initramfs(on_esp, default, owned_sha256):
     """Whether the owned ESP initramfs is the default boot entry's.
 
-    Until the first normal sync, the ESP has what the deployer's
-    build_phase2_initrd wrote: its own newc overlay, then the exact bytes of
-    the /boot initramfs (#112). That form is accepted too. This is safe:
+    The ESP has what the deployer's build_phase2_initrd wrote: its own newc
+    overlay, then the exact bytes of the /boot initramfs (#112). The overlay
+    stays after a sync, and an OS update replaces only the part after it
+    (wootc-esp-sync keep_overlay); no VM run has proven this. That form is
+    accepted too. This is safe:
     both files are on the ESP already and only grub.cfg is written, so nothing
     new becomes bootable. The end of the overlay must touch the initramfs;
     cpio writes only NUL padding after its end record.

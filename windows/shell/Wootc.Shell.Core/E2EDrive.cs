@@ -30,6 +30,9 @@ namespace Wootc.Shell.Core;
 // replaceWindows (true or false) sets the "Replace Windows" checkbox
 // (media-writer#35); absent keeps it off, as a person's form starts. The
 // engine checks the plan as it checks a person's.
+// switchKeep (true or false) chooses "Switch now, keep the old system"
+// (#948); absent keeps "Try first". Where the form does not offer the choice,
+// a directive that asks for it is refused.
 // luksPassphrase goes with encryption "luks-passphrase" (#604). Like password
 // it is private: no report, message or ToString carries it.
 
@@ -60,6 +63,7 @@ public sealed class E2EDriveDirective
     public bool? WindowsLook { get; private init; }
     public IReadOnlyList<string>? Flatpaks { get; private init; }
     public bool? ReplaceWindows { get; private init; }
+    public bool? SwitchKeep { get; private init; }
 
     private E2EDriveDirective() { }
 
@@ -77,7 +81,7 @@ public sealed class E2EDriveDirective
         var seen = new HashSet<string>(StringComparer.Ordinal);
         string runId = "", directiveId = "", action = "";
         int schema = 0, diskSize = 0;
-        bool? windowsLook = null, replaceWindows = null;
+        bool? windowsLook = null, replaceWindows = null, switchKeep = null;
         List<string>? flatpaks = null;
         var text = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var property in document.RootElement.EnumerateObject())
@@ -114,6 +118,14 @@ public sealed class E2EDriveDirective
                         _ => throw new InvalidDataException("Invalid drive Windows choice"),
                     };
                     break;
+                case "switchKeep":
+                    switchKeep = value.ValueKind switch
+                    {
+                        JsonValueKind.True => true,
+                        JsonValueKind.False => false,
+                        _ => throw new InvalidDataException("Invalid drive switch choice"),
+                    };
+                    break;
                 case "flatpaks":
                     if (value.ValueKind != JsonValueKind.Array || value.GetArrayLength() > MaximumFlatpaks)
                         throw new InvalidDataException("Invalid drive app list");
@@ -135,7 +147,7 @@ public sealed class E2EDriveDirective
             Image = Text("image"), Username = Text("username"), Password = Text("password"),
             Hostname = Text("hostname"), Encryption = Text("encryption"), LuksPassphrase = Text("luksPassphrase"), StorageId = Text("storageId"),
             DiskSizeGb = diskSize, WindowsLook = windowsLook, Flatpaks = flatpaks?.AsReadOnly(),
-            ReplaceWindows = replaceWindows,
+            ReplaceWindows = replaceWindows, SwitchKeep = switchKeep,
         };
     }
 
@@ -149,7 +161,7 @@ public sealed class E2EDriveDirective
             SchemaVersion = SchemaVersion, RunId = RunId, DirectiveId = DirectiveId, Action = Action,
             ImageRef = Image, Username = Username, Password = Password, Hostname = Hostname,
             DiskSizeGb = DiskSizeGb, Encryption = Encryption, LuksPassphrase = LuksPassphrase, StorageId = StorageId,
-            WindowsLook = WindowsLook, Flatpaks = Flatpaks, ReplaceWindows = ReplaceWindows,
+            WindowsLook = WindowsLook, Flatpaks = Flatpaks, ReplaceWindows = ReplaceWindows, SwitchKeep = SwitchKeep,
         };
 
     public override string ToString() => $"E2E drive directive {Action} {DirectiveId} (private configuration omitted)";
