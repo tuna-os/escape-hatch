@@ -17,7 +17,7 @@ not from a run.
 | [`apps.json`](../../bootc-migrate/catalog/apps.json), the shared catalog | 36 apps, with rpm, deb, pacman, Windows and macOS names. The Mac import reads it. Its Rust reader, `bootc_migrate_core::app_mapping`, has no caller outside its own module. |
 | `flatpak_id` in [`software_report.rs`](../../bootc-migrate/crates/bootc-migrate-core/src/software_report.rs) | 22 package names for the package-host software report. 10 of its Flatpaks, all GNOME apps, are not in the shared catalog. The [catalog README](../../bootc-migrate/catalog/README.md) says that the report uses the catalog. It does not. |
 | AppData scan in [`wootc-detect-apps`](../../windows/payload/migration/wootc-detect-apps) | Its own list of folders and Flatpaks, and a browser detector that maps Edge to Chrome. So a Windows move does map Edge, although `app-flatpaks.json` does not. |
-| `map_candidates` in [`wootc-apply-look`](../../windows/payload/migration/wootc-apply-look) | Program and shortcut names to launchers, to restore taskbar pins. It installs nothing. |
+| `map_candidates` in [`wootc-apply-look`](../../windows/payload/migration/wootc-apply-look) | Program and shortcut names to launchers, to restore taskbar pins and desktop shortcuts (it copies the launcher into `~/Desktop`). It installs nothing. |
 
 ### Inventories
 
@@ -28,6 +28,26 @@ not from a run.
 | Linux, package host | The engine reads the installed packages, sorts out desktop applications and suggests Flatpaks (`software_report::gather_live`). The Linux app's check runs `bootc-rebase rebase --dry-run`, which prints this report. The app shows no app list and offers no choice. A real move writes `/var/lib/bootc-rebase/software-report.json` and `.md` without a separate question. The printed report also goes to `/var/log/bootc-rebase.log`. |
 | Linux, bootc host | No inventory: `software_report` in `bootc-rebase scan --json` is empty. `/var` stays in the move, and the system Flatpaks with it. |
 
+### Where app names can leave the computer
+
+I found no code that uploads the inventory. A person can share it in these
+ways:
+
+- **Windows repair bundle.** Each boot check writes a folder under
+  `install\repair` to attach to a bug report, and people attach it to public
+  issues. It copies the deployer's logs, and the deployer logs the ID of each
+  chosen Flatpak there (`flatpak installed: <id>`, and the failed ones).
+  `recovery-verdict.json`, also copied, can hold the last lines of that log.
+  [`bundle_scrub.go`](../../windows/app/bundle_scrub.go) removes secrets and
+  names of people and computers, but not app IDs. So the bundle lists apps
+  that were matched from the person's Windows programs, and nothing asks first.
+- **Linux "Show details".** On the page for a failed move, it shows the whole
+  output of the check and the move, with the software report of a package host
+  in it, and has a Copy button. [Get help](../support.md) says to remove
+  personal data before a post, and does not name app lists.
+- **Text on screen.** The Windows page for a failed install can show the last
+  lines of the deployer log. A photo of it can include app IDs.
+
 ### Gaps
 
 - Neither JSON table can say "use the web version" or "there is no
@@ -37,17 +57,20 @@ not from a run.
   person to web.whatsapp.com.
 - The maps disagree. The Flatpak for Teams and for PuTTY differs between the
   two JSON tables. The shared catalog offers Chrome for Edge. The Windows table
-  never matches Edge. The taskbar candidates for Teams do not include the
-  Flatpak that the Windows table installs, so that pin is not restored.
+  never matches Edge. The `map_candidates` entry for Teams does not include the
+  Flatpak that the Windows table installs, so neither the taskbar pin nor the
+  desktop shortcut is restored.
 - **Names match parts of words today.** In the Windows table and in the shared
   catalog, "TeamSpeak" matches `teams` and "Adobe Photoshop Elements" matches
   `element`. So a person with TeamSpeak is offered Microsoft Teams, with the
   box already checked. The shared catalog also matches `git` in "Logitech
-  Options". In `wootc-apply-look`, "1Password" matches `*word*` and gets a
-  LibreOffice Writer pin.
+  Options". In `wootc-apply-look`, "1Password" matches `*word*`. When Writer
+  is installed, a "1Password" pin becomes a Writer pin, and a "1Password"
+  desktop shortcut puts a Writer launcher on the desktop.
 - Only a free-text note tells the same app (Firefox) from a replacement
   (Evince for Adobe Acrobat). `portability` is about the data, not about this.
-- No rule says what of the inventory may leave the computer.
+- No rule says what of the inventory may leave the computer, and the repair
+  bundle already puts chosen app IDs into a file meant to be shared.
 
 ## Decision
 
@@ -75,9 +98,17 @@ not from a run.
    app next to the answer.
 4. **The inventory stays on the computer.** No app uploads it. It goes into no
    file that is meant to be shared, such as a support bundle, unless the person
-   chooses that. Local reports and logs are allowed, so the software report and
-   the engine log stay as they are. An upload needs a new decision and an
-   explicit choice by the person.
+   chooses that. The inventory includes what is derived from it: the IDs of the
+   matched and chosen apps say which programs the person has.
+   - Local reports and logs are allowed, so the software report, the engine log
+     and the deployer log stay as they are. A copy of one in a shared file is
+     not local: no file of the repair bundle may hold app IDs. The bundle is
+     written without a question, so the app removes them and does not ask. The
+     rest of each line stays, a failure reason included.
+   - Text that the app only shows is allowed. "Show details" shows the whole
+     text, and the person presses Copy, so that is their choice.
+     [Get help](../support.md) must name app lists as a thing to remove.
+   - An upload needs a new decision and an explicit choice by the person.
 5. **Keep only what is used.** The app says that it reads the list of programs,
    and the person can refuse. A refusal does not stop the move. Files that the
    Windows or macOS side hands to Linux hold only the fields that the import
@@ -101,7 +132,10 @@ it.
 
 ## Proof for each system
 
-| System | Inventory and mapping | Chosen apps after the direct start | Nothing uploaded |
+The last column covers uploads and shared files. The Windows restart trial
+cannot pass it while the repair bundle holds app IDs.
+
+| System | Inventory and mapping | Chosen apps after the direct start | Nothing uploaded or put in a shared file |
 |---|---|---|---|
 | Windows, VM trial | unproven | not run (no code) | unproven |
 | Windows, restart trial | unproven | unproven | unproven |
@@ -114,20 +148,25 @@ it.
 Each item is one PR or more.
 
 1. Fix the live matching fault: match whole words in `app_flatpaks.go`,
-   `wootc-detect-apps`, `app_mapping` and `wootc-apply-look`, with tests.
+   `wootc-detect-apps`, `app_mapping` and `wootc-apply-look`, with tests. The
+   tests for `wootc-apply-look` cover taskbar pins and desktop shortcuts.
    **This is next.**
-2. Add `relation` and the `web` and `none` list to the catalog and its Rust
+2. Remove the app IDs from every file of the Windows repair bundle, with a test
+   that puts them in the deployer logs and in `recovery-verdict.json`. Name app
+   lists in [Get help](../support.md).
+3. Add `relation` and the `web` and `none` list to the catalog and its Rust
    reader, with tests. The reader refuses unknown fields, so both change
    together.
-3. Settle Teams, PuTTY and Edge. Move the Windows table and the AppData maps to
-   the catalog, and add the test for `map_candidates`.
-4. Add the apps of `flatpak_id` to the catalog, and make the software report
+4. Settle Teams, PuTTY and Edge. Move the Windows table and the AppData maps to
+   the catalog, and add the test for `map_candidates`, for pins and
+   desktop shortcuts.
+5. Add the apps of `flatpak_id` to the catalog, and make the software report
    read it.
-5. Windows: ask before the inventory, and cut `programs.json` to the fields
+6. Windows: ask before the inventory, and cut `programs.json` to the fields
    that the import reads.
-6. Windows: show the three answers, and "same app" or "replacement".
-7. Windows: install the chosen apps on the VM disk.
-8. Linux: build the choice on the software report, which already is the
+7. Windows: show the three answers, and "same app" or "replacement".
+8. Windows: install the chosen apps on the VM disk.
+9. Linux: build the choice on the software report, which already is the
    inventory of a package host. Then the Try work.
-9. macOS: the choice and the Try work.
-10. The proof for each system.
+10. macOS: the choice and the Try work.
+11. The proof for each system.
