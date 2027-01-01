@@ -2,7 +2,7 @@
 # One module that holds the three builds, so a manifest lists it with one line:
 #   modules:
 #     - try-vm-modules.yml
-# Only org.tunaos.MediaWriter.TryVM.yml includes it today, so the product
+# Only org.tunaos.MediaWriter.TryVMTest.yml includes it today, so the product
 # bundle does not grow. x86_64 only: the aarch64 machine ("virt") is unproven.
 #
 # Every source is pinned by a sha256 or a commit:

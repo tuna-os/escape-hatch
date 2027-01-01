@@ -99,8 +99,9 @@ and adds a cloud-init seed and a serial console. It checks that:
 
 A result counts only with the run id of a job that passed.
 
-The job does not check these, so they stay unproven: portal folders, the GTK
-window, a person's own host, aarch64 and the direct start.
+The job does not check these, so they stay unproven: portal folders, a person's
+own host, aarch64 and the direct start. The GTK window is not checked by this
+job (no window); the sandbox job below covered it under Xvfb only.
 
 ### The same check inside the Flatpak sandbox
 
@@ -130,11 +131,20 @@ does not change the product manifest. It has two jobs:
    `genisoimage`, which the runtime lacks, runs outside with
    `flatpak-spawn --host`.
 
-What the modules add to the bundle is in the job summary of the `boot` job.
-Nothing here is proven until that job has passed; the run id goes in this
-record. If `virtiofsd` cannot serve a folder inside the sandbox, the job fails
-with its log and that error goes here against the 9p alternative. The checks
-are not weakened and no broad permission is added.
+Result: run
+[53199162734](https://github.com/tuna-os/escape-hatch/actions/runs/53199162734)
+passed. It proves that the bundle's QEMU 11.1.4, `qemu-img` and `virtiofsd`
+1.15.0 built and ran inside the Flatpak sandbox on a hosted ubuntu-24.04 x86_64
+runner, with `-display gtk` under Xvfb, Fedora's stateless OVMF and two
+vhost-user-fs folders (one read-write, one read-only). All the guest and host
+checks of `try_vm_boot_e2e.py` passed. The 9p fallback stays only as the
+alternative; it was not needed. The module sizes are in the job summary of run
+53199162734.
+
+Still unproven: portal (document portal) folders (the log shows that the
+document portal did not mount on the runner, and the test used
+`--filesystem`), the screens, a person's own host and desktop, aarch64 and the
+direct start.
 
 The folder rules compare the paths that the sandbox sees. A document portal
 folder (`/run/user/…/doc/…`) hides its host path, so they cannot tell that it

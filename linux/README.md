@@ -500,8 +500,11 @@ Python code, under Xvfb. `org.tunaos.MediaWriter.yml` does not include the
 modules, so the released bundle is unchanged. The job is not in the merge gate
 and no release calls it. The test folders reach the sandbox with
 `flatpak run --filesystem=`, which is not the portal path. The job summary
-lists what the modules add to the bundle. Neither job checks portal folders,
-the screens, a person's own host, aarch64 or the direct start
+lists what the modules add to the bundle (in the job summary of run
+[53199162734](https://github.com/tuna-os/escape-hatch/actions/runs/53199162734),
+which passed: QEMU, `qemu-img` and `virtiofsd` ran inside the sandbox with
+`-display gtk` under Xvfb and two vhost-user-fs folders). Neither job checks
+portal folders, the screens, a person's own host, aarch64 or the direct start
 ([ADR 0004](../docs/adr/0004-linux-try-vm.md#the-boot-check-in-ci)).
 
 `loop_e2e.py` never touches a real disk: it creates a file-backed loop
