@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
+use serde_json::json;
 
 use crate::firmware_name::{self, Removal};
 use crate::ostree_install_commit::{format_bytes, remount_command, tree_usage};
@@ -67,6 +68,33 @@ pub struct Plan {
 impl Plan {
     pub fn total_bytes(&self) -> u64 {
         self.targets.iter().map(|t| t.bytes).sum()
+    }
+
+    /// The plan for a program to read. `old_system` is "" when it is not
+    /// known; `firmware` is as in [`Plan::print`].
+    pub fn to_json(
+        &self,
+        old_system: &str,
+        firmware: &Result<Removal, String>,
+    ) -> serde_json::Value {
+        let delete: Vec<_> = self
+            .targets
+            .iter()
+            .map(|t| json!({ "path": format!("/{}", t.name), "bytes": t.bytes }))
+            .collect();
+        let keep: Vec<_> = self
+            .kept
+            .iter()
+            .map(|(name, why)| json!({ "path": format!("/{name}"), "reason": why }))
+            .collect();
+        json!({
+            "old_system": (!old_system.is_empty()).then_some(old_system),
+            "refusal": self.refusal,
+            "delete": delete,
+            "keep": keep,
+            "firmware": firmware_name::describe(firmware),
+            "total_bytes": self.total_bytes(),
+        })
     }
 
     /// `firmware` is what the run does to the firmware entries.
@@ -374,16 +402,42 @@ fn firmware_plan(layout: &Layout) -> (Result<Removal, String>, String) {
     (removal, now)
 }
 
+/// The plan of this host, from `/proc`.
+fn host_plan(layout: &Layout) -> Result<Plan> {
+    let cmdline = fs::read_to_string("/proc/cmdline").context("reading /proc/cmdline")?;
+    let mountinfo =
+        fs::read_to_string("/proc/self/mountinfo").context("reading /proc/self/mountinfo")?;
+    plan(layout, &cmdline, &mountinfo)
+}
+
+/// `bootc-rebase commit --plan-json`: print the plan as one JSON object and
+/// change nothing. A refused plan is printed too, and is an error.
+pub fn print_host_plan_json() -> Result<()> {
+    let layout = Layout::host();
+    let plan = host_plan(&layout)?;
+    let (old_system, firmware) = match &plan.refusal {
+        Some(why) => (String::new(), Err(why.clone())),
+        None => (
+            package_rollback::read_snapshot(&layout.state_dir)
+                .map(|s| s.source.pretty_name)
+                .unwrap_or_default(),
+            firmware_plan(&layout).0,
+        ),
+    };
+    println!("{}", plan.to_json(&old_system, &firmware));
+    if let Some(why) = &plan.refusal {
+        bail!("commit refused: {why}");
+    }
+    Ok(())
+}
+
 /// `bootc-rebase commit` on a package host that switched. Without `apply`
 /// it only prints the plan. `confirm` gets the total size and says whether
 /// to go ahead.
 pub fn run_host(apply: bool, confirm: &dyn Fn(&str) -> Result<bool>) -> Result<()> {
     println!("=== Commit: remove the previous package system ===");
     let layout = Layout::host();
-    let cmdline = fs::read_to_string("/proc/cmdline").context("reading /proc/cmdline")?;
-    let mountinfo =
-        fs::read_to_string("/proc/self/mountinfo").context("reading /proc/self/mountinfo")?;
-    let plan = plan(&layout, &cmdline, &mountinfo)?;
+    let plan = host_plan(&layout)?;
     if let Some(why) = &plan.refusal {
         println!("Refused: {why}");
         bail!("commit refused: {why}");
@@ -583,5 +637,37 @@ mod tests {
         assert!(out.contains("--id mine") && out.contains("linux /a"));
         assert!(out.contains("### BEGIN bootc-rebase entry selection ###"));
         assert!(!out.contains("linux /b"));
+    }
+
+    #[test]
+    fn json_plan_lists_a_populated_srv_with_its_size() {
+        let tmp = tempdir().unwrap();
+        let layout = old_system(tmp.path());
+        fs::create_dir_all(layout.physical_root.join("srv/www")).unwrap();
+        fs::write(layout.physical_root.join("srv/www/index.html"), "site").unwrap();
+        let plan = plan(&layout, OSTREE_CMDLINE, &mountinfo(&layout)).unwrap();
+        let json = plan.to_json("Ubuntu 24.04 LTS", &Err("no entries".into()));
+        assert_eq!(json["old_system"], "Ubuntu 24.04 LTS");
+        assert!(json["refusal"].is_null());
+        assert_eq!(json["total_bytes"], plan.total_bytes());
+        let delete = json["delete"].as_array().unwrap();
+        let srv = delete.iter().find(|t| t["path"] == "/srv").unwrap();
+        assert!(srv["bytes"].as_u64().unwrap() > 0);
+        assert!(!delete.iter().any(|t| t["path"] == "/home"));
+        assert!(!json["firmware"].as_array().unwrap().is_empty());
+        assert!(layout.physical_root.join("srv/www/index.html").exists());
+    }
+
+    #[test]
+    fn json_plan_of_a_refusal_says_why_and_lists_nothing() {
+        let tmp = tempdir().unwrap();
+        let layout = old_system(tmp.path());
+        let plan = plan(&layout, "root=UUID=1 rw", &mountinfo(&layout)).unwrap();
+        let json = plan.to_json("", &Err("not read".into()));
+        assert!(!json["refusal"].as_str().unwrap().is_empty());
+        assert_eq!(json["delete"].as_array().unwrap().len(), 0);
+        assert!(json["old_system"].is_null());
+        assert!(execute(&layout, &plan).is_err());
+        assert!(layout.physical_root.join("usr/bin/bash").exists());
     }
 }

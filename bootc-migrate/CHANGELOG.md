@@ -24,6 +24,11 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 
 ## [Unreleased]
 
+### Added
+
+- `bootc-rebase commit --plan-json` prints what removing the old package
+  system would delete, with sizes, as JSON, and changes nothing (#1165).
+
 ### Fixed
 
 - The image that the migrated system boots has the SELinux labels of its own
