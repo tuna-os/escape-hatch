@@ -1116,7 +1116,8 @@ graduate_to_disk_execute() {
     if [[ "$backend" == bootc ]]; then
         # A link such as /dev/disk/by-id/... must not pass for another disk.
         target=$(readlink -f "$target")
-        windows=$(readlink -f "$DISK") \
+        # uutils `readlink -f ""` succeeds with the working directory.
+        [[ -n "$DISK" ]] && windows=$(readlink -f "$DISK") \
             || die "cannot tell which disk is Windows; nothing was downloaded or written"
     fi
     [[ "$target" != "$windows" ]] || die "refusing to install onto the Windows disk ($DISK)"

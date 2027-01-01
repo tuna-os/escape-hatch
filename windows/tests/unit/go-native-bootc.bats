@@ -291,7 +291,10 @@ refused() {
 }
 
 @test "bootc refuses when it cannot tell which disk is Windows" {
-    run bash -c 'source "$GN"; gn_is_block() { true; }; DISK=; graduate_to_disk_execute /dev/fake'
+    # uutils readlink (Ubuntu's coreutils) resolves "" to the working
+    # directory and succeeds; GNU readlink fails. Stand in for the former.
+    stub readlink '[ -n "${!#}" ] || { pwd; exit 0; }; exec /usr/bin/readlink "$@"'
+    run bash -c 'source "$GN"; PATH="$BIN:$PATH"; gn_is_block() { true; }; DISK=; graduate_to_disk_execute /dev/fake'
     refused "cannot tell which disk is Windows"
 }
 
