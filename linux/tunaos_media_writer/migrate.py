@@ -740,29 +740,28 @@ def _check(check_id: str, status: str, reason: str = "", action: str = "stop", t
     return {**check, **extra}
 
 
-def preflight_result(report: HostReport | None, scan: ScanResult | None, gpu_warning: str, nvidia_found: bool,
+def preflight_result(report: HostReport | None, scan: ScanResult | None, gpu_warning: str,
                      accepted_hardware: bool, backup: dict, summary: dict) -> dict:
     """The preflight result (catalog/schema/preflight.v1.schema.json, docs/adr/0003)
     from what this app holds. A check that the app cannot read is `unknown`, never
     a pass. Report only: nothing in the app follows the verdict yet."""
     unread = strings.PREFLIGHT_UNREAD
     checks = []
+    # The report has no free-space figure, so esp-space stays unknown; its
+    # refusals are about the host and belong to system-state.
+    checks.append(_check("esp-space", "unknown", strings.PREFLIGHT_NO_REPORT if report is None
+                         else strings.PREFLIGHT_ESP_NOT_MEASURED))
     if report is None:
-        checks.append(_check("esp-space", "unknown", strings.PREFLIGHT_NO_REPORT))
         checks.append(_check("encryption", "unknown", strings.PREFLIGHT_NO_REPORT))
         checks.append(_check("system-state", "unknown", strings.PREFLIGHT_NO_REPORT))
     else:
-        if report.refusals:
-            checks.append(_check("esp-space", "block", "\n".join(report.refusals), "usb-try", strings.PREFLIGHT_USB_TRY))
-        else:
-            checks.append(_check("esp-space", "unknown", strings.PREFLIGHT_ESP_NOT_MEASURED))
         if report.luks is None:
             checks.append(_check("encryption", "unknown", strings.PREFLIGHT_NO_REPORT))
         elif report.luks:
             checks.append(_check("encryption", "warn", strings.PREFLIGHT_ENCRYPTED))
         else:
             checks.append(_check("encryption", "pass"))
-        if report.decision == "refused":
+        if report.decision == "refused" or report.refusals:
             checks.append(_check("system-state", "block", "\n".join(report.refusals) or report.decision,
                                  "usb-try", strings.PREFLIGHT_USB_TRY))
         elif report.decision == "warning":
@@ -773,18 +772,16 @@ def preflight_result(report: HostReport | None, scan: ScanResult | None, gpu_war
             checks.append(_check("system-state", "unknown", strings.PREFLIGHT_NO_REPORT))
     for check_id in ("disk-space", "secure-boot", "architecture", "ram", "network"):
         checks.append(_check(check_id, "unknown", unread))
+    # A blocking hardware finding is not typed as Wi-Fi or GPU, so it holds both.
     if scan is None or scan.compatible is None:
-        checks.append(_check("wifi", "unknown", strings.PREFLIGHT_SCAN_MISSING, acknowledged=False))
+        for check_id in ("wifi", "gpu"):
+            checks.append(_check(check_id, "unknown", strings.PREFLIGHT_SCAN_MISSING, acknowledged=False))
     elif scan.hardware:
-        checks.append(_check("wifi", "unknown", "\n".join(scan.hardware), acknowledged=accepted_hardware))
+        for check_id in ("wifi", "gpu"):
+            checks.append(_check(check_id, "unknown", "\n".join(scan.hardware), acknowledged=accepted_hardware))
     else:
         checks.append(_check("wifi", "pass"))
-    if gpu_warning:
-        checks.append(_check("gpu", "warn", gpu_warning))
-    elif nvidia_found or scan is not None:
-        checks.append(_check("gpu", "pass"))
-    else:
-        checks.append(_check("gpu", "unknown", strings.PREFLIGHT_SCAN_MISSING, acknowledged=False))
+        checks.append(_check("gpu", "warn", gpu_warning) if gpu_warning else _check("gpu", "pass"))
 
     def open_check(check: dict) -> bool:
         return check["status"] == "block" or (
@@ -1346,9 +1343,8 @@ class MigrateFlow:
         steps = self.summary
         summary = {"willChange": [steps[2].format(name=name)], "kept": [steps[0], steps[1]],
                    "goBack": [self.way_back], "powerLoss": strings.POWER_LOSS_BODY}
-        nvidia = bool(self.nvidia_gpus)
         return preflight_result(self.preflight, self.scan, self.gpu_warning(self.selected) if self.selected else "",
-                                nvidia, self.accept_hardware, self.backup(), summary)
+                                self.accept_hardware, self.backup(), summary)
 
     def _write_preflight_result(self) -> None:
         """Beside the state file. A failure is logged and stops nothing."""

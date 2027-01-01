@@ -63,7 +63,7 @@ def test_a_refusal_blocks_with_a_safe_alternative():
     flow.planned(PlanResult("Route: x (implemented)", True))
     flow.preflighted(report(decision="refused", refusals=("no room",)))
     result = valid(flow.preflight_result())
-    assert statuses(result)["esp-space"] == "block"
+    assert statuses(result)["esp-space"] == "unknown"
     assert statuses(result)["system-state"] == "block"
     assert result["verdict"] == "blocked"
     assert all("alternative" in check for check in result["checks"] if check["status"] == "block")
@@ -94,11 +94,25 @@ def test_backup_answer_is_in_the_result(answer, state):
 def test_hardware_gap_is_unknown_until_acknowledged():
     for accepted in (False, True):
         result = valid(migrate.preflight_result(
-            report(), ScanResult(True, hardware=("Wi-Fi card",)), "", False, accepted,
+            report(), ScanResult(True, hardware=("Wi-Fi card",)), "", accepted,
             {"state": "waived", "consequence": "x"}, {"willChange": ["a"], "kept": ["b"], "goBack": ["c"],
                                                       "powerLoss": "d"}))
-        wifi = next(check for check in result["checks"] if check["id"] == "wifi")
-        assert wifi["status"] == "unknown" and wifi["acknowledged"] is accepted
+        for check_id in ("wifi", "gpu"):
+            check = next(check for check in result["checks"] if check["id"] == check_id)
+            assert check["status"] == "unknown" and check["acknowledged"] is accepted
+
+
+@pytest.mark.parametrize("scan, warning, status", [
+    (None, "", "unknown"),
+    (ScanResult(None, error="x"), "", "unknown"),
+    (ScanResult(True), "", "pass"),
+    (ScanResult(True), "old card", "warn"),
+])
+def test_gpu_passes_only_after_a_scan(scan, warning, status):
+    result = valid(migrate.preflight_result(
+        report(), scan, warning, False, {"state": "waived", "consequence": "x"},
+        {"willChange": ["a"], "kept": ["b"], "goBack": ["c"], "powerLoss": "d"}))
+    assert statuses(result)["gpu"] == status
 
 
 def test_start_writes_the_result_and_a_failed_write_does_not_stop_the_move(tmp_path):
