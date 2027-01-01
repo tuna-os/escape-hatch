@@ -362,7 +362,7 @@ not that it is safe or that it starts.
 
 The helper says in its check whether it adds an installer to such an image or
 to a Bootables listing (`installer`, [`helper/PROTOCOL.md`](../helper/PROTOCOL.md)).
-It adds none now. Then, for these two, the app says from the USB-stick step to the last page that the stick
+It adds one for Intel and AMD PCs, and none for ARM. When it adds none, the app says from the USB-stick step to the last page that the stick
 or file starts the system to try it and may have no installer
 (`Source.may_lack_installer`, `strings.TRY_TEXT`).
 

@@ -118,6 +118,11 @@ struct CommitArgs {
     /// host switched.
     #[arg(long)]
     force: bool,
+
+    /// Print what would be deleted as JSON and change nothing. Only after a
+    /// package host switched; otherwise the JSON says why it is refused.
+    #[arg(long, conflicts_with_all = ["apply", "yes", "force"])]
+    plan_json: bool,
 }
 
 #[derive(clap::Args, Debug, Clone)]
@@ -1115,6 +1120,18 @@ mod tests {
                 _ => panic!("expected DeMigrateAction::Restore"),
             },
             _ => panic!("expected Commands::DeMigrate"),
+        }
+    }
+
+    #[test]
+    fn commit_plan_json_cannot_delete() {
+        match Cli::parse_from(["bootc-rebase", "commit", "--plan-json"]).command {
+            Some(Commands::Commit(args)) => assert!(args.plan_json && !args.apply),
+            other => panic!("expected Commands::Commit, got {other:?}"),
+        }
+        for other in ["--apply", "--yes", "--force"] {
+            let argv = ["bootc-rebase", "commit", "--plan-json", other];
+            assert!(Cli::try_parse_from(argv).is_err(), "{other}");
         }
     }
 
