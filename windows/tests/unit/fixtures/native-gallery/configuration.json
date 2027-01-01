@@ -11,7 +11,7 @@
     "experimentalImages": false,
     "bitlockerSupported": false,
     "customImageAllowed": false,
-    "replaceWindowsOffered": true,
+    "replaceWindowsOffered": false,
     "replaceWindowsComposefs": false,
     "reason": "Alpha — only fully-tested images and unencrypted disks are offered. More unlock as testing goes green."
   },
