@@ -14,6 +14,9 @@ name: PR
 #
 # push, merge_group, schedule, release and workflow_dispatch are not handled
 # here. The called workflows keep those triggers and run exactly as before.
+# Some heavy jobs of linux.yml, macos-move.yml, windows-ci.yml and
+# windows-winui-preview.yml skip a pull request and run in the merge queue,
+# through e2e-proof-gate.yml.
 # drop-bot-review-requests.yml stays on its own pull_request trigger: it is
 # housekeeping on opened/reopened/ready_for_review, not a check.
 #

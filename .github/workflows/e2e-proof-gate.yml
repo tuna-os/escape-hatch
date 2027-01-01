@@ -13,7 +13,13 @@ name: e2e-proof-gate
 # path filter, and the job always runs: it passes at once when the PR needs no
 # proof. In the merge queue (merge_group) the PR already passed the gate, so
 # the job does not look at the PR again. There it waits for `queue-tests` (the
-# fast tier, lint and the lanes the queued change touches) and `queue-catalog`.
+# fast tier, lint and the lanes the queued change touches), `queue-catalog`, and
+# the heavy lanes that a pull request does not run: `queue-linux` (aarch64),
+# `queue-macos-move` (rehearsal and import) and `queue-winui` (branded
+# packages). `queue-changes` picks those with the path filters of pr.yml.
+#
+# The merge queue ruleset gives the checks 60 minutes. A lane that can take
+# longer than that, with its wait for a runner, does not belong here.
 
 on:
   pull_request:
@@ -30,8 +36,8 @@ permissions:
 
 jobs:
   e2e-proof-gate:
-    needs: [queue-tests, queue-catalog]
-    # Both are skipped on a pull request.
+    needs: [queue-changes, queue-tests, queue-catalog, queue-linux, queue-macos-move, queue-winui]
+    # All are skipped on a pull request.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -39,10 +45,19 @@ jobs:
       - name: Merge queue
         if: github.event_name == 'merge_group'
         env:
-          RESULT: ${{ needs.queue-tests.result }} ${{ needs.queue-catalog.result }}
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          echo "The pull request passed the proof gate before it was queued. Tests in the queue: $RESULT"
-          [ "$RESULT" = "success success" ]
+          echo "The pull request passed the proof gate before it was queued. Tests in the queue:"
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
+          # A lane may be skipped only when queue-changes did not select it.
+          jq -e '
+            . as $n
+            | ([$n["queue-changes", "queue-tests", "queue-catalog"].result] | all(. == "success"))
+              and ([("linux", "macos-move", "winui") as $lane
+                    | $n["queue-" + $lane].result
+                      == (if $n["queue-changes"].outputs[$lane] == "true" then "success" else "skipped" end)]
+                   | all)
+          ' <<<"$NEEDS" >/dev/null
       # The trusted script comes from the base branch, not the PR head.
       - if: github.event_name == 'pull_request'
         uses: actions/checkout@v7.0.1
@@ -89,3 +104,55 @@ jobs:
     permissions:
       contents: read
     uses: $/.github/workflows/catalog.yml
+
+  # Which heavy lanes the queued change touches. A failure here fails the gate.
+  queue-changes:
+    if: github.event_name == 'merge_group'
+    permissions:
+      contents: read
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      linux: ${{ steps.lanes.outputs.linux }}
+      macos-move: ${{ steps.lanes.outputs.macos-move }}
+      winui: ${{ steps.lanes.outputs.winui }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: lanes
+        env:
+          BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          git fetch -q --depth=1 origin "$BASE"
+          git diff --name-only --no-renames "$BASE" HEAD | tee /dev/stderr |
+            python3 .github/scripts/queue_lanes.py | tee -a "$GITHUB_OUTPUT"
+
+  queue-linux:
+    needs: queue-changes
+    if: needs.queue-changes.outputs.linux == 'true'
+    permissions:
+      contents: read
+    uses: $/.github/workflows/linux.yml
+
+  queue-macos-move:
+    needs: queue-changes
+    if: needs.queue-changes.outputs.macos-move == 'true'
+    permissions:
+      contents: read
+    uses: $/.github/workflows/macos-move.yml
+
+  queue-winui:
+    needs: queue-changes
+    if: needs.queue-changes.outputs.winui == 'true'
+    permissions:
+      # The ceiling for the called workflow, as in pr.yml. Only its
+      # publish-preview job declares these, and it never runs here.
+      contents: write
+      actions: write
+    uses: $/.github/workflows/windows-winui-preview.yml
+    secrets:
+      WINDOWS_CERT_PFX: ${{ secrets.WINDOWS_CERT_PFX }}
+      WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
