@@ -100,4 +100,6 @@ Issues are public. Before you post text, a file or a photo, remove:
 - recovery keys;
 - names of people and of the computer;
 - Wi-Fi network names and email addresses;
-- serial numbers.
+- serial numbers;
+- lists of installed or chosen apps, for example in the text that **Show
+  Details** shows in the Linux app.

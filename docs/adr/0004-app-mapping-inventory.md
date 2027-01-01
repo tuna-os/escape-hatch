@@ -1,7 +1,7 @@
 # ADR 0004: one app catalog, and an inventory that stays on the computer
 
-- Status: proposed (2027-01-01). No code changes with this record. Item 1 of
-  the order of work is done since.
+- Status: proposed (2027-01-01). No code changes with this record. Items 1
+  and 2 of the order of work are done since.
 - Issue: [#1162](https://github.com/tuna-os/escape-hatch/issues/1162)
 
 ## Context
@@ -40,18 +40,20 @@ computer in these ways:
   So Flathub learns which apps this computer asks for. Every box starts checked,
   and the Apps page says that the apps come from Flathub. With `-flatpaks` on
   the command line, only the named apps are installed.
-- **Windows repair bundle.** Each boot check writes a folder under
-  `install\repair` to attach to a bug report, and people attach it to public
-  issues. It copies the deployer's logs, and the deployer logs the ID of each
-  chosen Flatpak there (`flatpak installed: <id>`, and the failed ones).
-  `recovery-verdict.json`, also copied, can hold the last lines of that log.
-  [`bundle_scrub.go`](../../windows/app/bundle_scrub.go) removes secrets and
-  names of people and computers, but not app IDs. So the bundle lists apps
-  that were matched from the person's Windows programs, and nothing asks first.
+- **Windows repair bundle. Fixed (item 2 of the order of work).** Each boot
+  check writes a folder under `install\repair` to attach to a bug report, and
+  people attach it to public issues. It copies the deployer's logs, and the
+  deployer logs the ID of each chosen Flatpak there
+  (`flatpak installed: <id>`, and the failed ones). `recovery-verdict.json`,
+  also copied, can hold the last lines of that log.
+  [`bundle_scrub.go`](../../windows/app/bundle_scrub.go) now removes app IDs
+  from every file of the folder: the IDs of the app table, of `apps.json` and
+  of the deployer's per-app lines. A bundle that an older build wrote still
+  holds them.
 - **Linux "Show details".** On the page for a failed move, it shows the whole
   output of the check and the move, with the software report of a package host
   in it, and has a Copy button. [Get help](../support.md) says to remove
-  personal data before a post, and does not name app lists.
+  personal data before a post, and names app lists.
 - **Text on screen.** The Windows page for a failed install can show the last
   lines of the deployer log. A photo of it can include app IDs.
 
@@ -74,8 +76,7 @@ computer in these ways:
   ASCII letter or digit directly before or after the name.
 - Only a free-text note tells the same app (Firefox) from a replacement
   (Evince for Adobe Acrobat). `portability` is about the data, not about this.
-- No rule says what of the inventory may leave the computer, and the repair
-  bundle already puts chosen app IDs into a file meant to be shared.
+- No rule in the code says what of the inventory may leave the computer.
 
 ## Decision
 
@@ -150,8 +151,8 @@ The last column uses decision 4. A Flathub download of a confirmed app passes.
 A request for any other app, any other upload of the inventory, or app IDs in a
 shared file fail. A network capture shows the servers, not the app names inside
 HTTPS. So the proof also compares the list that the installer requested with the
-confirmed choice. The Windows restart trial cannot pass this column while the
-repair bundle holds app IDs.
+confirmed choice. The repair bundle no longer holds app IDs, which a unit test
+checks. No run has checked the Windows restart trial against this column.
 
 | System | Inventory and mapping | Chosen apps after the direct start | Nothing uploaded or put in a shared file |
 |---|---|---|---|
@@ -186,12 +187,12 @@ Each item is one PR or more.
    `app_flatpaks.go`, `wootc-detect-apps`, `app_mapping` and
    `wootc-apply-look`, with tests. The tests for `wootc-apply-look` cover
    taskbar pins and desktop shortcuts.
-2. Remove the app IDs from every file of the Windows repair bundle, with a test
-   that puts them in the deployer logs and in `recovery-verdict.json`. Name app
-   lists in [Get help](../support.md). **This is next.**
+2. **Done.** Remove the app IDs from every file of the Windows repair bundle,
+   with a test that puts them in the deployer logs and in
+   `recovery-verdict.json`. Name app lists in [Get help](../support.md).
 3. Add `relation` and the `web` and `none` list to the catalog and its Rust
    reader, with tests. The reader refuses unknown fields, so both change
-   together.
+   together. **This is next.**
 4. Settle Teams, PuTTY and Edge. Move the Windows table and the AppData maps to
    the catalog, and add the test for `map_candidates`, for pins and
    desktop shortcuts.
