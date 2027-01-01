@@ -15,7 +15,8 @@ Version 2 is version 1 with an optional [`match`](#match-a-computer) block.
 
 No move from these files is proven, because the engine cannot start one.
 Two of them, side-by-side keep and unattended fleet, use `switch-keep`, which is
-unproven (see [the modes](#fields)).
+proven in E2E drive mode but not run through a config file (see
+[the modes](#fields)).
 The unattended fleet example does not run unattended yet.
 
 PXE and HTTP Boot delivery do not exist yet.
