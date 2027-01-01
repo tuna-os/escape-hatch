@@ -82,7 +82,7 @@ graduation_keys() {
     local -A key=([' ']=spc ['-']=minus ['=']=equal ['/']=slash ['.']=dot [',']=comma
         [';']=semicolon [':']=shift-semicolon ["'"]=apostrophe ['?']=shift-slash
         ['>']=shift-dot ['&']=shift-7 ['$']=shift-4 ['(']=shift-9
-        [')']=shift-0 ['|']=shift-backslash ['_']=shift-minus)
+        [')']=shift-0 ['|']=shift-backslash ['_']=shift-minus [*]=shift-8)
     for ((i = 0; i < ${#text}; i++)); do
         c="${text:i:1}"
         case "$c" in
@@ -106,6 +106,7 @@ graduation_probe_mount() {
     for line in 'exec >/dev/ttyS0 2>&1' \
         'echo wootc-probe-begin; mkdir -p /run/p' \
         'for d in $(blkid -t TYPE=ntfs -o device); do echo $d; ntfs-3g -o rw,umask=000,nosuid,nodev $d /run/p; echo rc=$?; umount /run/p; done' \
+        'p=$(command -v ntfs-3g); echo $p; ls -l $p /usr/lib*/libntfs-3g* /usr/lib/*/libntfs-3g*' \
         'ls -l /dev/fuse; sed -n p /proc/cmdline; dmesg | sed -e :a -e '\''$q;N;16,$D;ba'\' \
         'journalctl -b --no-pager -o short-monotonic -u wootc-attach'; do
         if ! typed=$(graduation_keys "$line"); then
