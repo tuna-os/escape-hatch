@@ -279,6 +279,15 @@ public sealed class GalleryTests
                 await Task.Delay(60);
                 await Capture(failed, "install-failed", "ProgressBack", await failed.Reach("ProgressBack"));
                 Assert.False(failed.Find("ProgressBack").Properties.IsOffscreen.ValueOrDefault, "Back is out of view with keyboard focus on it");
+                // Get Help shows the whole draft and does not send it.
+                await failed.Press("GetHelp");
+                await failed.WaitFor("HelpDraft", element => !element.Properties.IsOffscreen.ValueOrDefault, 10);
+                Assert.False(string.IsNullOrEmpty(failed.Find("HelpDraft").Patterns.Value.Pattern.Value.ValueOrDefault), "The Get Help draft is empty");
+                await failed.WaitFor("HelpOpen");
+                await failed.WaitFor("HelpSave");
+                await Capture(failed, "install-failed-help", "HelpOpen", []);
+                Keyboard.Type(VirtualKeyShort.ESCAPE);
+                await failed.WaitFor("ProgressBack", element => element.IsEnabled);
                 await failed.Press("ProgressBack");
                 await failed.WaitFor("ReviewBack", element => element.IsEnabled);
                 await failed.WaitFor("ReviewBack", element => element.Properties.HasKeyboardFocus.ValueOrDefault, 10);
