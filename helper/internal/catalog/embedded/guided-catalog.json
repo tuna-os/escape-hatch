@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "kind": "guided-image-catalog",
   "catalogId": "stock",
-  "generatedAt": "2026-12-16T01:32:44Z",
-  "snapshotDigest": "sha256:f88769b599fb07b72f17198a82e73e0ba938af59e1a76c659ddff6c8a9fa6503",
+  "generatedAt": "2027-01-01T18:48:09Z",
+  "snapshotDigest": "sha256:6a3a382cc0f4fc2754300246d3403aa9e6febf0f532f491648e3c08e41d45a9f",
   "leaves": [
     {
       "id": "albacore:base-hwe:linux/amd64",
@@ -256,6 +256,31 @@
       "notices": []
     },
     {
+      "id": "albacore:cosmic:linux/arm64",
+      "source": {
+        "kind": "target",
+        "targetKey": "albacore:cosmic:linux/arm64"
+      },
+      "facets": {
+        "base": [
+          "albacore"
+        ],
+        "desktop": [
+          "cosmic"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/arm64"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
       "id": "albacore:gnome-hwe:linux/amd64",
       "source": {
         "kind": "target",
@@ -301,6 +326,31 @@
         ],
         "edition": [
           "hwe"
+        ]
+      },
+      "notices": []
+    },
+    {
+      "id": "albacore:gnome-nvidia-hwe:linux/amd64",
+      "source": {
+        "kind": "target",
+        "targetKey": "albacore:gnome-nvidia-hwe:linux/amd64"
+      },
+      "facets": {
+        "base": [
+          "albacore"
+        ],
+        "desktop": [
+          "gnome"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/amd64"
+        ],
+        "edition": [
+          "nvidia-hwe"
         ]
       },
       "notices": []
@@ -373,6 +423,31 @@
         ],
         "platform": [
           "linux/amd64/v2"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
+      "id": "albacore:gnome:linux/arm64",
+      "source": {
+        "kind": "target",
+        "targetKey": "albacore:gnome:linux/arm64"
+      },
+      "facets": {
+        "base": [
+          "albacore"
+        ],
+        "desktop": [
+          "gnome"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/arm64"
         ],
         "edition": [
           "standard"
@@ -881,6 +956,31 @@
       "notices": []
     },
     {
+      "id": "albacore:xfce:linux/arm64",
+      "source": {
+        "kind": "target",
+        "targetKey": "albacore:xfce:linux/arm64"
+      },
+      "facets": {
+        "base": [
+          "albacore"
+        ],
+        "desktop": [
+          "xfce"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/arm64"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
       "id": "bonito-rawhide:base-hwe:linux/amd64",
       "source": {
         "kind": "target",
@@ -1026,31 +1126,6 @@
         ],
         "edition": [
           "nvidia"
-        ]
-      },
-      "notices": []
-    },
-    {
-      "id": "bonito-rawhide:cosmic:linux/amd64",
-      "source": {
-        "kind": "target",
-        "targetKey": "bonito-rawhide:cosmic:linux/amd64"
-      },
-      "facets": {
-        "base": [
-          "bonito-rawhide"
-        ],
-        "desktop": [
-          "cosmic"
-        ],
-        "hardware": [
-          "generic"
-        ],
-        "platform": [
-          "linux/amd64"
-        ],
-        "edition": [
-          "standard"
         ]
       },
       "notices": []
@@ -2531,31 +2606,6 @@
       "notices": []
     },
     {
-      "id": "grouper:cosmic:linux/amd64",
-      "source": {
-        "kind": "target",
-        "targetKey": "grouper:cosmic:linux/amd64"
-      },
-      "facets": {
-        "base": [
-          "grouper"
-        ],
-        "desktop": [
-          "cosmic"
-        ],
-        "hardware": [
-          "generic"
-        ],
-        "platform": [
-          "linux/amd64"
-        ],
-        "edition": [
-          "standard"
-        ]
-      },
-      "notices": []
-    },
-    {
       "id": "grouper:gnome-asahi:linux/arm64",
       "source": {
         "kind": "target",
@@ -2731,6 +2781,31 @@
       "notices": []
     },
     {
+      "id": "grouper:pantheon:linux/amd64",
+      "source": {
+        "kind": "target",
+        "targetKey": "grouper:pantheon:linux/amd64"
+      },
+      "facets": {
+        "base": [
+          "grouper"
+        ],
+        "desktop": [
+          "pantheon"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/amd64"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
       "id": "grouper:tuna:linux/amd64",
       "source": {
         "kind": "target",
@@ -2881,6 +2956,31 @@
       "notices": []
     },
     {
+      "id": "guppy:pantheon:linux/amd64",
+      "source": {
+        "kind": "target",
+        "targetKey": "guppy:pantheon:linux/amd64"
+      },
+      "facets": {
+        "base": [
+          "guppy"
+        ],
+        "desktop": [
+          "pantheon"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/amd64"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
       "id": "guppy:tuna:linux/amd64",
       "source": {
         "kind": "target",
@@ -2942,56 +3042,6 @@
         ],
         "desktop": [
           "none"
-        ],
-        "hardware": [
-          "generic"
-        ],
-        "platform": [
-          "linux/amd64"
-        ],
-        "edition": [
-          "standard"
-        ]
-      },
-      "notices": []
-    },
-    {
-      "id": "hummingbird:cosmic:linux/amd64",
-      "source": {
-        "kind": "target",
-        "targetKey": "hummingbird:cosmic:linux/amd64"
-      },
-      "facets": {
-        "base": [
-          "hummingbird"
-        ],
-        "desktop": [
-          "cosmic"
-        ],
-        "hardware": [
-          "generic"
-        ],
-        "platform": [
-          "linux/amd64"
-        ],
-        "edition": [
-          "standard"
-        ]
-      },
-      "notices": []
-    },
-    {
-      "id": "hummingbird:gnome:linux/amd64",
-      "source": {
-        "kind": "target",
-        "targetKey": "hummingbird:gnome:linux/amd64"
-      },
-      "facets": {
-        "base": [
-          "hummingbird"
-        ],
-        "desktop": [
-          "gnome"
         ],
         "hardware": [
           "generic"
@@ -3148,6 +3198,31 @@
         ],
         "platform": [
           "linux/amd64"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
+      "id": "marlin:cosmic:linux/arm64",
+      "source": {
+        "kind": "target",
+        "targetKey": "marlin:cosmic:linux/arm64"
+      },
+      "facets": {
+        "base": [
+          "marlin"
+        ],
+        "desktop": [
+          "cosmic"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/arm64"
         ],
         "edition": [
           "standard"
@@ -3331,6 +3406,31 @@
       "notices": []
     },
     {
+      "id": "marlin:kde:linux/arm64",
+      "source": {
+        "kind": "target",
+        "targetKey": "marlin:kde:linux/arm64"
+      },
+      "facets": {
+        "base": [
+          "marlin"
+        ],
+        "desktop": [
+          "kde"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/arm64"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
       "id": "marlin:niri-cachyos:linux/amd64",
       "source": {
         "kind": "target",
@@ -3406,6 +3506,31 @@
       "notices": []
     },
     {
+      "id": "marlin:niri:linux/arm64",
+      "source": {
+        "kind": "target",
+        "targetKey": "marlin:niri:linux/arm64"
+      },
+      "facets": {
+        "base": [
+          "marlin"
+        ],
+        "desktop": [
+          "niri"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/arm64"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
       "id": "marlin:pantheon:linux/amd64",
       "source": {
         "kind": "target",
@@ -3448,6 +3573,31 @@
         ],
         "platform": [
           "linux/amd64"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
+      "id": "marlin:tuna:linux/arm64",
+      "source": {
+        "kind": "target",
+        "targetKey": "marlin:tuna:linux/arm64"
+      },
+      "facets": {
+        "base": [
+          "marlin"
+        ],
+        "desktop": [
+          "tuna"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/arm64"
         ],
         "edition": [
           "standard"
@@ -3531,6 +3681,31 @@
       "notices": []
     },
     {
+      "id": "marlin:xfce:linux/arm64",
+      "source": {
+        "kind": "target",
+        "targetKey": "marlin:xfce:linux/arm64"
+      },
+      "facets": {
+        "base": [
+          "marlin"
+        ],
+        "desktop": [
+          "xfce"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/arm64"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
       "id": "sailfin:base:linux/amd64",
       "source": {
         "kind": "target",
@@ -3573,31 +3748,6 @@
         ],
         "platform": [
           "linux/arm64"
-        ],
-        "edition": [
-          "standard"
-        ]
-      },
-      "notices": []
-    },
-    {
-      "id": "sailfin:cosmic:linux/amd64",
-      "source": {
-        "kind": "target",
-        "targetKey": "sailfin:cosmic:linux/amd64"
-      },
-      "facets": {
-        "base": [
-          "sailfin"
-        ],
-        "desktop": [
-          "cosmic"
-        ],
-        "hardware": [
-          "generic"
-        ],
-        "platform": [
-          "linux/amd64"
         ],
         "edition": [
           "standard"
@@ -3798,31 +3948,6 @@
         ],
         "platform": [
           "linux/amd64"
-        ],
-        "edition": [
-          "standard"
-        ]
-      },
-      "notices": []
-    },
-    {
-      "id": "sailfin:tuna:linux/arm64",
-      "source": {
-        "kind": "target",
-        "targetKey": "sailfin:tuna:linux/arm64"
-      },
-      "facets": {
-        "base": [
-          "sailfin"
-        ],
-        "desktop": [
-          "tuna"
-        ],
-        "hardware": [
-          "generic"
-        ],
-        "platform": [
-          "linux/arm64"
         ],
         "edition": [
           "standard"
@@ -4081,6 +4206,31 @@
       "notices": []
     },
     {
+      "id": "skipjack:cosmic:linux/arm64",
+      "source": {
+        "kind": "target",
+        "targetKey": "skipjack:cosmic:linux/arm64"
+      },
+      "facets": {
+        "base": [
+          "skipjack"
+        ],
+        "desktop": [
+          "cosmic"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/arm64"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
       "id": "skipjack:gnome-hwe:linux/amd64",
       "source": {
         "kind": "target",
@@ -4126,6 +4276,31 @@
         ],
         "edition": [
           "hwe"
+        ]
+      },
+      "notices": []
+    },
+    {
+      "id": "skipjack:gnome-nvidia-hwe:linux/amd64",
+      "source": {
+        "kind": "target",
+        "targetKey": "skipjack:gnome-nvidia-hwe:linux/amd64"
+      },
+      "facets": {
+        "base": [
+          "skipjack"
+        ],
+        "desktop": [
+          "gnome"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/amd64"
+        ],
+        "edition": [
+          "nvidia-hwe"
         ]
       },
       "notices": []
@@ -4198,6 +4373,31 @@
         ],
         "platform": [
           "linux/amd64/v2"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
+      "id": "skipjack:gnome:linux/arm64",
+      "source": {
+        "kind": "target",
+        "targetKey": "skipjack:gnome:linux/arm64"
+      },
+      "facets": {
+        "base": [
+          "skipjack"
+        ],
+        "desktop": [
+          "gnome"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/arm64"
         ],
         "edition": [
           "standard"
@@ -4506,6 +4706,31 @@
       "notices": []
     },
     {
+      "id": "skipjack:xfce:linux/arm64",
+      "source": {
+        "kind": "target",
+        "targetKey": "skipjack:xfce:linux/arm64"
+      },
+      "facets": {
+        "base": [
+          "skipjack"
+        ],
+        "desktop": [
+          "xfce"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/arm64"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
       "id": "stingray:base:linux/amd64",
       "source": {
         "kind": "target",
@@ -4548,6 +4773,31 @@
         ],
         "platform": [
           "linux/arm64"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
+      "id": "stingray:cosmic:linux/amd64",
+      "source": {
+        "kind": "target",
+        "targetKey": "stingray:cosmic:linux/amd64"
+      },
+      "facets": {
+        "base": [
+          "stingray"
+        ],
+        "desktop": [
+          "cosmic"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/amd64"
         ],
         "edition": [
           "standard"
@@ -4781,31 +5031,6 @@
       "notices": []
     },
     {
-      "id": "wahoo:cosmic:linux/amd64",
-      "source": {
-        "kind": "target",
-        "targetKey": "wahoo:cosmic:linux/amd64"
-      },
-      "facets": {
-        "base": [
-          "wahoo"
-        ],
-        "desktop": [
-          "cosmic"
-        ],
-        "hardware": [
-          "generic"
-        ],
-        "platform": [
-          "linux/amd64"
-        ],
-        "edition": [
-          "standard"
-        ]
-      },
-      "notices": []
-    },
-    {
       "id": "wahoo:cosmic:linux/arm64",
       "source": {
         "kind": "target",
@@ -4823,31 +5048,6 @@
         ],
         "platform": [
           "linux/arm64"
-        ],
-        "edition": [
-          "standard"
-        ]
-      },
-      "notices": []
-    },
-    {
-      "id": "wahoo:gnome:linux/amd64",
-      "source": {
-        "kind": "target",
-        "targetKey": "wahoo:gnome:linux/amd64"
-      },
-      "facets": {
-        "base": [
-          "wahoo"
-        ],
-        "desktop": [
-          "gnome"
-        ],
-        "hardware": [
-          "generic"
-        ],
-        "platform": [
-          "linux/amd64"
         ],
         "edition": [
           "standard"
@@ -4881,31 +5081,6 @@
       "notices": []
     },
     {
-      "id": "wahoo:kde:linux/amd64",
-      "source": {
-        "kind": "target",
-        "targetKey": "wahoo:kde:linux/amd64"
-      },
-      "facets": {
-        "base": [
-          "wahoo"
-        ],
-        "desktop": [
-          "kde"
-        ],
-        "hardware": [
-          "generic"
-        ],
-        "platform": [
-          "linux/amd64"
-        ],
-        "edition": [
-          "standard"
-        ]
-      },
-      "notices": []
-    },
-    {
       "id": "wahoo:kde:linux/arm64",
       "source": {
         "kind": "target",
@@ -4931,31 +5106,6 @@
       "notices": []
     },
     {
-      "id": "wahoo:tuna:linux/amd64",
-      "source": {
-        "kind": "target",
-        "targetKey": "wahoo:tuna:linux/amd64"
-      },
-      "facets": {
-        "base": [
-          "wahoo"
-        ],
-        "desktop": [
-          "tuna"
-        ],
-        "hardware": [
-          "generic"
-        ],
-        "platform": [
-          "linux/amd64"
-        ],
-        "edition": [
-          "standard"
-        ]
-      },
-      "notices": []
-    },
-    {
       "id": "wolffish:base:linux/amd64",
       "source": {
         "kind": "target",
@@ -4967,31 +5117,6 @@
         ],
         "desktop": [
           "none"
-        ],
-        "hardware": [
-          "generic"
-        ],
-        "platform": [
-          "linux/amd64"
-        ],
-        "edition": [
-          "standard"
-        ]
-      },
-      "notices": []
-    },
-    {
-      "id": "wolffish:cosmic:linux/amd64",
-      "source": {
-        "kind": "target",
-        "targetKey": "wolffish:cosmic:linux/amd64"
-      },
-      "facets": {
-        "base": [
-          "wolffish"
-        ],
-        "desktop": [
-          "cosmic"
         ],
         "hardware": [
           "generic"
@@ -5381,6 +5506,31 @@
       "notices": []
     },
     {
+      "id": "yellowfin:cosmic:linux/arm64",
+      "source": {
+        "kind": "target",
+        "targetKey": "yellowfin:cosmic:linux/arm64"
+      },
+      "facets": {
+        "base": [
+          "yellowfin"
+        ],
+        "desktop": [
+          "cosmic"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/arm64"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
       "id": "yellowfin:gnome-hwe:linux/amd64",
       "source": {
         "kind": "target",
@@ -5426,6 +5576,31 @@
         ],
         "edition": [
           "hwe"
+        ]
+      },
+      "notices": []
+    },
+    {
+      "id": "yellowfin:gnome-nvidia-hwe:linux/amd64",
+      "source": {
+        "kind": "target",
+        "targetKey": "yellowfin:gnome-nvidia-hwe:linux/amd64"
+      },
+      "facets": {
+        "base": [
+          "yellowfin"
+        ],
+        "desktop": [
+          "gnome"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/amd64"
+        ],
+        "edition": [
+          "nvidia-hwe"
         ]
       },
       "notices": []
@@ -5498,6 +5673,31 @@
         ],
         "platform": [
           "linux/amd64/v2"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
+      "id": "yellowfin:gnome:linux/arm64",
+      "source": {
+        "kind": "target",
+        "targetKey": "yellowfin:gnome:linux/arm64"
+      },
+      "facets": {
+        "base": [
+          "yellowfin"
+        ],
+        "desktop": [
+          "gnome"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/arm64"
         ],
         "edition": [
           "standard"
@@ -5998,6 +6198,283 @@
         ],
         "platform": [
           "linux/amd64/v2"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
+      "id": "yellowfin:xfce:linux/arm64",
+      "source": {
+        "kind": "target",
+        "targetKey": "yellowfin:xfce:linux/arm64"
+      },
+      "facets": {
+        "base": [
+          "yellowfin"
+        ],
+        "desktop": [
+          "xfce"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/arm64"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    }
+  ],
+  "withheldLeaves": [
+    {
+      "id": "bonito-rawhide:cosmic:linux/amd64",
+      "source": {
+        "kind": "target",
+        "targetKey": "bonito-rawhide:cosmic:linux/amd64"
+      },
+      "facets": {
+        "base": [
+          "bonito-rawhide"
+        ],
+        "desktop": [
+          "cosmic"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/amd64"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
+      "id": "grouper:cosmic:linux/amd64",
+      "source": {
+        "kind": "target",
+        "targetKey": "grouper:cosmic:linux/amd64"
+      },
+      "facets": {
+        "base": [
+          "grouper"
+        ],
+        "desktop": [
+          "cosmic"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/amd64"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
+      "id": "hummingbird:cosmic:linux/amd64",
+      "source": {
+        "kind": "target",
+        "targetKey": "hummingbird:cosmic:linux/amd64"
+      },
+      "facets": {
+        "base": [
+          "hummingbird"
+        ],
+        "desktop": [
+          "cosmic"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/amd64"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
+      "id": "hummingbird:gnome:linux/amd64",
+      "source": {
+        "kind": "target",
+        "targetKey": "hummingbird:gnome:linux/amd64"
+      },
+      "facets": {
+        "base": [
+          "hummingbird"
+        ],
+        "desktop": [
+          "gnome"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/amd64"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
+      "id": "sailfin:cosmic:linux/amd64",
+      "source": {
+        "kind": "target",
+        "targetKey": "sailfin:cosmic:linux/amd64"
+      },
+      "facets": {
+        "base": [
+          "sailfin"
+        ],
+        "desktop": [
+          "cosmic"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/amd64"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
+      "id": "wahoo:cosmic:linux/amd64",
+      "source": {
+        "kind": "target",
+        "targetKey": "wahoo:cosmic:linux/amd64"
+      },
+      "facets": {
+        "base": [
+          "wahoo"
+        ],
+        "desktop": [
+          "cosmic"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/amd64"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
+      "id": "wahoo:gnome:linux/amd64",
+      "source": {
+        "kind": "target",
+        "targetKey": "wahoo:gnome:linux/amd64"
+      },
+      "facets": {
+        "base": [
+          "wahoo"
+        ],
+        "desktop": [
+          "gnome"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/amd64"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
+      "id": "wahoo:kde:linux/amd64",
+      "source": {
+        "kind": "target",
+        "targetKey": "wahoo:kde:linux/amd64"
+      },
+      "facets": {
+        "base": [
+          "wahoo"
+        ],
+        "desktop": [
+          "kde"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/amd64"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
+      "id": "wahoo:tuna:linux/amd64",
+      "source": {
+        "kind": "target",
+        "targetKey": "wahoo:tuna:linux/amd64"
+      },
+      "facets": {
+        "base": [
+          "wahoo"
+        ],
+        "desktop": [
+          "tuna"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/amd64"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
+      "id": "wolffish:cosmic:linux/amd64",
+      "source": {
+        "kind": "target",
+        "targetKey": "wolffish:cosmic:linux/amd64"
+      },
+      "facets": {
+        "base": [
+          "wolffish"
+        ],
+        "desktop": [
+          "cosmic"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/amd64"
         ],
         "edition": [
           "standard"
