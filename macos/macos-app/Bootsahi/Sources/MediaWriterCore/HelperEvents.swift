@@ -234,10 +234,19 @@ public struct OtherSystem: Codable, Equatable, Identifiable, Sendable {
 public struct SignatureEvent: Codable, Equatable, Sendable {
     public var image: String
     public var signedBy: String
+    /// "keyless" or "key".
+    public var method: String?
+    public var platformDigest: String?
+    /// For a typed image: the helper puts an installer on the stick.
+    public var installer: Bool?
 
-    public init(image: String, signedBy: String) {
+    public init(image: String, signedBy: String, method: String? = nil, platformDigest: String? = nil,
+                installer: Bool? = nil) {
         self.image = image
         self.signedBy = signedBy
+        self.method = method
+        self.platformDigest = platformDigest
+        self.installer = installer
     }
 }
 

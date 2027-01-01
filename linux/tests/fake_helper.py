@@ -200,6 +200,7 @@ FAKE_CATALOG = [
     listing("fake/known-os-kde", "Fake OS", "KDE", "kde", variantNote="For people who know KDE."),
     listing("fake/other-os", "Other OS", desktop="kde", family="other", experimental=True, color="#8a2be2"),
     listing("fake/pc-os", "PC Only OS", family="other", architectures=["amd64"]),
+    listing("fake/arm-os", "ARM Only OS", family="other", architectures=["arm64"]),
     listing("fake/server-os", "Server OS", desktop="none", family="other"),
     listing("tuna-os/yellowfin-gnome", "Yellowfin", family="tunaos", architectures=["amd64"]),
 ]

@@ -310,6 +310,7 @@ FOR_OTHER_COMPUTER = _("For a Different Computer")
 THIS_COMPUTER_ROW_SUBTITLE = _("Switch to a new system without a USB stick. Your files stay.")
 OTHER_COMPUTER_ROW_SUBTITLE = _("Put a system on a USB stick for a different computer")
 OTHER_COMPUTER_PC = _("Put one on a USB stick for an Intel or AMD PC. The stick also starts this computer, for a fresh install.")
+OTHER_COMPUTER_LISTED = _("Put one on a USB stick. The page of each system says which kinds of computer it runs on.")
 OTHER_COMPUTER_ARM = _("Put one on a USB stick for an ARM computer of the same kind as this one.")
 
 # Move this computer to a new system

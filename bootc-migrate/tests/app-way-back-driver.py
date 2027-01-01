@@ -4,7 +4,7 @@ host, the way a person does.
 
 `move` starts the move: it opens the app with the link a bootables.org
 button opens, picks the system that the link marked, reads the review,
-types the confirmation and starts. The app's log goes to stdout.
+waives the backup, types the confirmation and starts. The app's log goes to stdout.
 
 The other actions run on a migrated system: check that the choose page
 offers the way back, and activate one of its rows (the row, then the
@@ -129,6 +129,8 @@ def move(app, out: str, result: dict):
         result["fail"] = "the start button works before the confirmation is typed"
         return
     migrate.confirm_entry.set_text(CONFIRM_WORD)
+    # The page also asks for a backup. This throwaway VM has none: waive it.
+    migrate.backup_waive.set_active(True)
     yield migrate.start_button.get_sensitive
     yield settled()
     shot("confirm")

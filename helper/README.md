@@ -185,8 +185,8 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   `PROTOCOL.md` item 7). An ARM stick has none: TunaOS publishes no ARM
   installer yet.
   `--platform linux/arm64` builds the ARM version of a listing or of a
-  `--image` image (`PROTOCOL.md` item 7, tuna-os/escape-hatch#946). The macOS
-  app passes it for a listing. The Linux and Windows apps do not yet. The
+  `--image` image (`PROTOCOL.md` item 7, tuna-os/escape-hatch#946). The
+  three apps pass it for a listing. The
   ARM boot evidence is under `arm-listing-smoke` above.
 
 - **Other image-based systems.** `systems` and `system --id ID` read the

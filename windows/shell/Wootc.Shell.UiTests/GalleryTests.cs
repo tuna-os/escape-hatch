@@ -236,6 +236,8 @@ public sealed class GalleryTests
                 // keyboard checks.
                 Assert.False(fresh.Find("RebootNow").IsEnabled, "Restart now is enabled before I'm ready");
                 Assert.NotEmpty(fresh.Find("MokGuidePassword").Name);
+                // Saving the recovery steps is optional and does not wait for "I'm ready".
+                Assert.True(fresh.Find("SaveRecoverySheet").IsEnabled, "Save these instructions is disabled");
                 await Capture(fresh, "done-mok-guide", "MokGuideLink", await fresh.Reach("MokGuideLink"));
                 await fresh.Press("MokReady");
                 await fresh.WaitFor("RebootNow", element => element.IsEnabled, 10);
@@ -315,6 +317,12 @@ public sealed class GalleryTests
                 Keyboard.Type(VirtualKeyShort.SPACE);
                 await usb.WaitFor("WriterContinue", element => element.IsEnabled, 10);
                 await Capture(usb, "usb-choose", "WriterContinue", await usb.Reach("WriterRefreshDrives", "WriterContinue"));
+                // The fields for an image of one's own, and a refusal by their form.
+                await usb.Press("WriterOwnImage");
+                await usb.Press("WriterOwnImageCheck");
+                await usb.WaitFor("WriterOwnImageStatus", element => element.Name.Length != 0, 10);
+                await Capture(usb, "usb-own-image", "WriterOwnImageCheck", await usb.Reach("WriterOwnImageField", "WriterOwnImageSigner", "WriterOwnImageCheck"));
+                await usb.Press("WriterOwnImage");
                 await Capture(usb, "usb-this-computer", "WriterMove", await usb.Reach("WriterMove"));
                 // The list, twice: its head with the first suggestion, then
                 // the project groups down to a preview. A row that takes focus
@@ -329,7 +337,7 @@ public sealed class GalleryTests
                     Assert.Null(usb.Maybe(hidden));
                 // The page's own Back is the only one.
                 Assert.Null(usb.Maybe("ModeBack"));
-                await Capture(usb, "usb-system", "WriterSystemContinue", await usb.Reach("WriterSystemBack", "WriterSystemScreenshots", "WriterSystemContinue"));
+                await Capture(usb, "usb-system", "WriterSystemContinue", await usb.Reach("WriterSystemBack", "WriterComputerChoice", "WriterSystemScreenshots", "WriterSystemContinue"));
                 await usb.Press("WriterSystemBack");
                 await usb.WaitFor("WriterSystemSearch");
                 await usb.Press("WriterContinue");
@@ -409,7 +417,7 @@ public sealed class GalleryTests
             Directory.CreateDirectory(Output);
             File.WriteAllText(Path.Combine(Output, "gallery.json"), JsonSerializer.Serialize(new { source = "recorded fixtures (shell/Wootc.Shell.Gallery)", shots }, new JsonSerializerOptions { WriteIndented = true }));
         }
-        string[] screens = ["startup", "system", "apps", "account", "review", "install-confirm", "progress", "done-mok-guide", "done", "done-restart-failed", "install-failed", "writer", "writer-untested", "usb-start", "usb-choose", "usb-this-computer", "usb-systems", "usb-systems-rows", "usb-system", "usb-confirm", "usb-building", "usb-writing", "usb-done", "interrupted", "manage", "manage-uninstall-confirm", "linux-window", "recovery", "startup-high-contrast"];
+        string[] screens = ["startup", "system", "apps", "account", "review", "install-confirm", "progress", "done-mok-guide", "done", "done-restart-failed", "install-failed", "writer", "writer-untested", "usb-start", "usb-choose", "usb-own-image", "usb-this-computer", "usb-systems", "usb-systems-rows", "usb-system", "usb-confirm", "usb-building", "usb-writing", "usb-done", "interrupted", "manage", "manage-uninstall-confirm", "linux-window", "recovery", "startup-high-contrast"];
         Assert.Equal(screens, shots.Select(shot => shot.Screen));
         foreach (var shot in shots) Assert.True(new FileInfo(Path.Combine(Output, shot.File)).Length > 0);
     }

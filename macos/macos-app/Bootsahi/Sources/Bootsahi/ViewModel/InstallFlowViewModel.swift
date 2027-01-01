@@ -70,6 +70,8 @@ final class InstallFlowViewModel: ObservableObject {
     @Published var config = InstallConfig(
         targetImgref: "", rootPartition: nil, espPartition: nil,
         filesystem: "btrfs", hostname: "")
+    /// The disk page's answer. The backend does not start without one.
+    @Published var backup = BackupAnswer()
 
     /// The organization's policy (ManagedPolicy): AllowedImages narrows the
     /// entries on offer, and DefaultImage preselects one.
@@ -136,6 +138,8 @@ final class InstallFlowViewModel: ObservableObject {
             config.filesystem = value
         case .startBackend:
             startBundledBackend()
+        case .setBackup(let answer):
+            backup = answer
         case .advance:
             switch step {
             case .welcome: advanceToCatalog()
@@ -191,6 +195,8 @@ final class InstallFlowViewModel: ObservableObject {
         // done", which is exactly the distinction terminalStep exists to make.
         state["backendStatus"] = backendResult?.status.rawValue ?? NSNull()
         state["backendHasEfiPartUuid"] = backendResult?.efiPartUuid != nil
+        // The state only, never the person's words for the place.
+        state["backup"] = backup.preflight.state.rawValue
         E2EDrive.report(state)
     }
 
@@ -343,6 +349,7 @@ final class InstallFlowViewModel: ObservableObject {
 
     func advanceToDiskSlider() {
         guard step == .options, !config.hostname.isEmpty else { return }
+        backup = BackupAnswer()
         step = .diskSlider
     }
 
@@ -355,6 +362,8 @@ final class InstallFlowViewModel: ObservableObject {
 
     /// `startBundledBackend` with what it found, so tests can reach each refusal.
     func start(_ backend: InstallBackend?, environment: [String: String], effectiveUserID: uid_t = geteuid()) {
+        // The button is disabled too; this covers every other way in.
+        guard backup.isAnswered else { return }
         guard let backend else {
             fail(.backendMissing, "The asahi-installer backend is not bundled. Set BOOTSAHI_BACKEND_MAIN for a development run.")
             return
@@ -519,7 +528,8 @@ final class InstallFlowViewModel: ObservableObject {
         config: InstallConfig? = nil,
         log: [BackendMessage] = [],
         pendingAsk: BackendAsk? = nil,
-        policy: ManagedPolicy = ManagedPolicy()
+        policy: ManagedPolicy = ManagedPolicy(),
+        backup: BackupAnswer = BackupAnswer()
     ) -> InstallFlowViewModel {
         let vm = InstallFlowViewModel(policy: policy)
         vm.step = step
@@ -528,6 +538,7 @@ final class InstallFlowViewModel: ObservableObject {
         if let config { vm.config = config }
         vm.log = log
         vm.pendingAsk = pendingAsk
+        vm.backup = backup
         return vm
     }
 

@@ -278,6 +278,12 @@
         <TextBlock x:Name="RestartGuideTitle" Style="{StaticResource SubtitleTextBlockStyle}" TextWrapping="Wrap" AutomationProperties.HeadingLevel="Level3" AutomationProperties.AutomationId="RestartGuideTitle" />
         <StackPanel x:Name="RestartGuideSections" Spacing="8" />
       </StackPanel>
+      <!-- The same recovery steps as a text file (RecoverySheet), for when the PC does not start Linux. Optional. -->
+      <StackPanel Spacing="4">
+        <Button x:Name="SaveRecoverySheetButton" Click="SaveRecoverySheet_Click" AutomationProperties.AutomationId="SaveRecoverySheet" />
+        <TextBlock x:Name="RecoverySheetHint" TextWrapping="Wrap" AutomationProperties.AutomationId="RecoverySheetHint" />
+        <TextBlock x:Name="RecoverySheetStatus" Visibility="Collapsed" TextWrapping="Wrap" AutomationProperties.AutomationId="RecoverySheetStatus" AutomationProperties.LiveSetting="Polite" />
+      </StackPanel>
       <TextBlock x:Name="DoneSaveWork" TextWrapping="Wrap" AutomationProperties.AutomationId="DoneSaveWork" />
       <CheckBox x:Name="MokReady" Visibility="Collapsed" Checked="MokReady_Changed" Unchecked="MokReady_Changed" AutomationProperties.AutomationId="MokReady" />
       <InfoBar x:Name="RebootFailure" Severity="Error" IsOpen="False" IsClosable="False" AutomationProperties.AutomationId="RebootFailure" />

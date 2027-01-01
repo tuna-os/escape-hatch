@@ -6,8 +6,14 @@ namespace Wootc.Shell.Core.MediaWriter;
 // macos/.../MediaWriterCore/Listing.swift; keep the two in step.
 public sealed record Listing(string Id, string Name, string Variant, string DisplayName, string Summary, string VariantNote,
     string Desktop, string DesktopName, string Base, string Family, string FamilyName, string FamilySummary,
-    bool Experimental, bool Recommended, string Logo, string LogoDark, string Color)
+    bool Experimental, bool Recommended, string Logo, string LogoDark, string Color, IReadOnlyList<string>? Architectures = null)
 {
+    // The computers that a stick of it can be for, as --platform values. A
+    // helper that names none builds the Intel and AMD version.
+    public IReadOnlyList<string> Platforms =>
+        new[] { "amd64", "arm64" }.Where(name => Architectures?.Contains(name) == true).Select(name => "linux/" + name).ToArray()
+            is { Length: > 0 } found ? found : ["linux/amd64"];
+
     // Its page on bootables.org.
     public Uri Page => new($"https://bootables.org/image.html?id={Uri.EscapeDataString(Id[(Id.LastIndexOf('/') + 1)..])}");
 

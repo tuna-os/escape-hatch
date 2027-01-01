@@ -33,6 +33,11 @@ public enum BuildSource: Equatable, Sendable {
     case bootables(listing: String, displayName: String, signedBy: String, platform: String? = nil,
                    installer: Bool = false)
 
+    /// An image that the person typed, after the helper checked that `signer`
+    /// (OWNER/NAME or OWNER/NAME@BRANCH) signed it. `digest` is what the check
+    /// found; the build must report the same one.
+    case image(reference: String, signer: String, signedBy: String, digest: String, installer: Bool)
+
     /// A system that is not a bootc image: the project's own installer is
     /// downloaded, compared with the project's checksum and written.
     case system(OtherSystem)
@@ -45,8 +50,10 @@ public enum BuildSource: Equatable, Sendable {
     /// An image that is not in the catalog has an installer only when the
     /// helper says it adds one (`installer`, helper/PROTOCOL.md).
     public var mayLackInstaller: Bool {
-        if case .bootables(_, _, _, _, let installer) = self { return !installer }
-        return false
+        switch self {
+        case .bootables(_, _, _, _, let installer), .image(_, _, _, _, let installer): return !installer
+        default: return false
+        }
     }
 
     public var mediumText: MediumText { mayLackInstaller ? .tryOnly : .installer }
@@ -101,6 +108,8 @@ public struct Job: Equatable, Sendable {
             return ["medium", "--cell", ref, "--out", output]
         case .bootables(let listing, _, _, let platform, _):
             return ["build", "--bootables", listing, "--out", output] + (platform.map { ["--platform", $0] } ?? [])
+        case .image(let reference, let signer, _, _, _):
+            return ["build", "--image", reference, "--signed-by", signer, "--out", output]
         case .system(let system):
             return ["system", "--id", system.id, "--out", output]
         }
@@ -201,6 +210,9 @@ public enum FlowAction: Equatable, Sendable {
     /// A system from the list on step 1 or from a link, as the helper read
     /// it from the signed Bootables catalog: opens step 2 like a target link.
     case openSystem(OtherSystem)
+    /// A typed image that the helper checked (`FlowController.open(image:signer:)`):
+    /// opens step 2 like a target link.
+    case openImage(BuildSource)
     case systemsLoaded([OtherSystem])
     case listingsLoaded([Listing])
     case listingsFailed(HelperFailure)
@@ -427,7 +439,7 @@ public struct FlowState: Equatable, Sendable {
             return listings.first { $0.id == listing }
         case .target(let target)?, .cell(let target, _, _)?:
             return listings.first { $0.id == "tuna-os/\(target.base)-\(target.desktop)" }
-        case .request?, .system?:
+        case .request?, .system?, .image?:
             return nil
         case nil:
             return listings.first { $0.id == selectedListing }
@@ -470,6 +482,9 @@ public struct FlowState: Equatable, Sendable {
         case .bootables(let listing, _, _, let platform, _):
             let arm = platform == "linux/arm64" ? "-arm64" : ""
             return "bootables-\(listing.replacingOccurrences(of: "/", with: "-"))\(arm).iso"
+        case .image(let reference, _, _, _, _):
+            let name = reference.split(separator: "/").last?.prefix { $0 != ":" } ?? "image"
+            return "\(name.prefix(100)).iso"
         case .system(let system):
             return "\(system.id).iso"
         case .cell:
@@ -643,6 +658,15 @@ public struct FlowState: Equatable, Sendable {
                 return nil
             }
             request = .system(system)
+            pendingErase = nil
+            outcome = nil
+            job = nil
+            notice = nil
+            step = .destination
+
+        case .openImage(let source):
+            guard step == .choose, case .image = source else { return nil }
+            request = source
             pendingErase = nil
             outcome = nil
             job = nil

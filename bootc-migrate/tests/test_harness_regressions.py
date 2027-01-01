@@ -1,6 +1,7 @@
 """Exercise the harness inputs that failed E2E run 39227338849."""
 
 import configparser
+import hashlib
 import os
 import socket
 import subprocess
@@ -533,6 +534,7 @@ sha256sum() { case "$1" in */grubenv) command sha256sum "$GRUBENV" ;; esac; }
         ]
         for base, expected in [
             ("ubuntu-cloud", "network-manager"),
+            ("debian-cloud", "network-manager"),
             ("fedora-cloud", "NetworkManager"),
             ("fedora-workstation", "NetworkManager"),
         ]:
@@ -547,6 +549,8 @@ sha256sum() { case "$1" in */grubenv) command sha256sum "$GRUBENV" ;; esac; }
                     "UBUNTU_CLOUD_URL": "https://example/ubuntu",
                     "FEDORA_CLOUD_SHA256": "0",
                     "UBUNTU_CLOUD_SHA256": "0",
+                    "DEBIAN_CLOUD_URL": "https://example/debian",
+                    "DEBIAN_CLOUD_SHA512": "0",
                 }
                 subprocess.run(["bash", "-euc", selection + "\n" + seed], env=env, check=True)
                 packages = output.read_text().split("packages:\n", 1)[1].split("runcmd:", 1)[0]
@@ -554,6 +558,56 @@ sha256sum() { case "$1" in */grubenv) command sha256sum "$GRUBENV" ;; esac; }
                     [line.removeprefix("  - ") for line in packages.splitlines()],
                     ["openssh-server", "podman", expected],
                 )
+
+    def test_package_base_checksum_uses_the_published_algorithm(self):
+        # Debian publishes SHA512SUMS only; the other bases pin SHA256.
+        # Run the real selection and verification, with the overrides.
+        selection = BASE[BASE.index('case "$PACKAGE_BASE" in') : BASE.index("\nesac") + 6]
+        verify = next(
+            line for line in BASE.splitlines() if line.endswith('sum -c -') or line.endswith('" -c -')
+        )
+        image = b"image"
+        for base, variable, digest in [
+            ("debian-cloud", "E2E_PACKAGE_BASE_SHA512", hashlib.sha512),
+            ("ubuntu-cloud", "E2E_PACKAGE_BASE_SHA256", hashlib.sha256),
+            ("fedora-cloud", "E2E_PACKAGE_BASE_SHA256", hashlib.sha256),
+        ]:
+            for content, passes in [(image, True), (b"tampered", False)]:
+                with self.subTest(base=base, passes=passes), tempfile.TemporaryDirectory() as directory:
+                    source = Path(directory) / "image.qcow2"
+                    source.write_bytes(content)
+                    env = {
+                        **os.environ,
+                        "PACKAGE_BASE": base,
+                        "SOURCE_PATH": str(source),
+                        "E2E_PACKAGE_BASE_URL": "https://example/image.qcow2",
+                        variable: digest(image).hexdigest(),
+                        **{
+                            f"{distro}_CLOUD_{key}": "0"
+                            for distro in ("FEDORA", "UBUNTU", "DEBIAN")
+                            for key in ("URL", "NAME", "SHA256", "SHA512")
+                        },
+                    }
+                    result = subprocess.run(
+                        ["bash", "-euc", selection + "\n" + verify], env=env, capture_output=True
+                    )
+                    self.assertEqual(result.returncode == 0, passes, result.stderr)
+
+    def test_previous_system_id_matches_the_package_base(self):
+        start = HARNESS.index('    case "$E2E_PACKAGE_BASE" in\n        ubuntu-cloud)')
+        check = HARNESS[start : HARNESS.index("esac", start) + 4]
+        accepted = HARNESS[HARNESS.index('    case "$E2E_PACKAGE_BASE" in') :]
+        accepted = accepted[: accepted.index("esac") + 4]
+        for base, distro in [
+            ("debian-cloud", "debian"),
+            ("ubuntu-cloud", "ubuntu"),
+            ("fedora-cloud", "fedora"),
+            ("fedora-workstation", "fedora"),
+        ]:
+            with self.subTest(base=base):
+                script = 'soft_fail() { echo "$*"; exit 1; }\n' + accepted + "\n" + check
+                env = {**os.environ, "E2E_PACKAGE_BASE": base, "SOURCE_ID": distro}
+                subprocess.run(["bash", "-euc", script], env=env, check=True)
 
     def test_migrations_ask_for_boot_diagnostics_explicitly(self):
         # himachal (2026-12-04): CI=true copied from here to a laptop turned
@@ -942,6 +996,79 @@ ssh() {
         record = HARNESS.index('REALUSER_ID=$(ssh $SSH_OPTS root@localhost "id realuser"')
         self.assertLess(record, HARNESS.index("APP_OUT=$(app_way_back remove)"))
         self.assertLess(record, HARNESS.index("bootc-rebase commit --apply --yes\""))
+
+
+class AppStep(unittest.TestCase):
+    """Run 53147824505: the switched system (fedora-bootc) had no Flatpak, so
+    the app never ran and the only failure said the row removed nothing."""
+
+    def drive(self, install_works):
+        start = HARNESS.index("# The installed app does the step")
+        functions = HARNESS[start : HARNESS.index("\napp_way_back() {", start)]
+        # The VM: no flatpak until the harness installs it on a writable /usr.
+        stubs = r"""
+set -euo pipefail
+SSH_OPTS=
+ssh() {
+    local command="${!#}"
+    printf '%s\n---\n' "$command" >> "$STATE/calls"
+    case "$command" in
+        *"dnf -y install flatpak"*) [ "$INSTALL_WORKS" = 1 ] && touch "$STATE/flatpak" ;;
+        "command -v flatpak"*) test -e "$STATE/flatpak" ;;
+        "flatpak info"*) return 1 ;;
+        *"app-way-back-driver.py remove"*) cat >/dev/null; echo "RESULT ok removed" ;;
+        *) cat >/dev/null ;;
+    esac
+}
+"""
+        with tempfile.TemporaryDirectory() as state:
+            bundle = Path(state, "app.flatpak")
+            bundle.write_text("bundle")
+            result = subprocess.run(
+                ["bash", "-c", f"{stubs}{functions}\napp_drive remove"],
+                cwd=ROOT,
+                env={**os.environ, "STATE": state, "E2E_APP_FLATPAK": str(bundle),
+                     "INSTALL_WORKS": "1" if install_works else "0"},
+                capture_output=True,
+                text=True,
+                stdin=subprocess.DEVNULL,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout, Path(state, "calls").read_text()
+
+    def test_a_vm_without_flatpak_gets_it_before_the_app(self):
+        output, calls = self.drive(install_works=True)
+        self.assertIn("RESULT ok removed", output)
+        self.assertLess(calls.index("bootc usr-overlay"), calls.index("flatpak install --system"))
+
+    def test_a_vm_that_cannot_get_flatpak_says_so(self):
+        output, calls = self.drive(install_works=False)
+        (result,) = [line for line in output.splitlines() if line.startswith("RESULT ")]
+        self.assertTrue(result.startswith("RESULT fail "), result)
+        self.assertIn("flatpak", result)
+        self.assertNotIn("flatpak install --system", calls)
+
+    def test_the_remove_failure_repeats_why_the_app_failed(self):
+        start = HARNESS.index("            APP_OUT=$(app_way_back remove)")
+        block = HARNESS[start : HARNESS.index("            fetch_app_shots", start)]
+        why = HARNESS.index("app_why() {")
+        helper = HARNESS[why : HARNESS.index("\n}\n", why) + 3]
+        for output, reason in (
+            ("  [app] RESULT fail no remove dialog: refused\n  [app] later noise", "no remove dialog: refused"),
+            ("  [app] sh: line 4: flatpak: command not found\n\n", "flatpak: command not found"),
+            ("", "no output"),
+        ):
+            with self.subTest(output):
+                result = subprocess.run(
+                    ["bash", "-c", "set -euo pipefail\n" + helper
+                     + 'app_way_back() { printf "%s" "$OUTPUT"; }\nsoft_fail() { echo "FAIL: $*"; }\n' + block],
+                    env={**os.environ, "OUTPUT": output},
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                (failure,) = [line for line in result.stdout.splitlines() if line.startswith("FAIL: ")]
+                self.assertIn(reason, failure)
 
 
 class KnownFlakeSignature(unittest.TestCase):
