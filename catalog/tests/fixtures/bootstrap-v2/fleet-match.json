@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 2,
+  "image": "ghcr.io/tuna-os/bonito:gnome",
+  "mode": "switch-keep",
+  "interaction": "unattended",
+  "backup": "recommended",
+  "diskSizeGB": 64,
+  "account": {"username": "student"},
+  "match": {
+    "serialNumbers": ["EXAMPLE-SN-0001", "EXAMPLE-SN-0002"],
+    "hostnames": ["lab-*"],
+    "macAddresses": ["02:00:5E:00:00:01", "02-00-5E-00-00-02"]
+  }
+}

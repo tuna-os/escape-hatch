@@ -3,7 +3,7 @@
   {"name": "unknown inner key", "code": "config-unknown-key", "config": {"schemaVersion": 1, "image": "dakota", "mode": "try", "account": {"username": "alice", "sudo": true}}},
   {"name": "password", "code": "config-password-inline", "config": {"schemaVersion": 1, "image": "dakota", "mode": "try", "account": {"username": "alice", "password": "x"}}},
   {"name": "password hash", "code": "config-password-inline", "config": {"schemaVersion": 1, "image": "dakota", "mode": "try", "account": {"username": "alice"}, "passwordHash": "x"}},
-  {"name": "schema version", "code": "config-schema-unsupported", "config": {"schemaVersion": 2, "image": "dakota", "mode": "try", "account": {"username": "alice"}}},
+  {"name": "schema version", "code": "config-schema-unsupported", "config": {"schemaVersion": 3, "image": "dakota", "mode": "try", "account": {"username": "alice"}}},
   {"name": "image", "code": "config-image-invalid", "config": {"schemaVersion": 1, "image": "not an image", "mode": "try", "account": {"username": "alice"}}},
   {"name": "empty image", "code": "config-image-invalid", "config": {"schemaVersion": 1, "image": "", "mode": "try", "account": {"username": "alice"}}},
   {"name": "mode", "code": "config-mode-unsupported", "config": {"schemaVersion": 1, "image": "dakota", "mode": "wipe", "account": {"username": "alice"}}},
@@ -45,5 +45,18 @@
   {"name": "signer o/n@x.lock", "code": "config-value-invalid", "config": {"schemaVersion": 1, "image": "dakota", "mode": "try", "account": {"username": "alice"}, "signedBy": "o/n@x.lock"}},
   {"name": "signer o/n@x.", "code": "config-value-invalid", "config": {"schemaVersion": 1, "image": "dakota", "mode": "try", "account": {"username": "alice"}, "signedBy": "o/n@x."}},
   {"name": "signer o/n@", "code": "config-value-invalid", "config": {"schemaVersion": 1, "image": "dakota", "mode": "try", "account": {"username": "alice"}, "signedBy": "o/n@"}},
-  {"name": "wrong type", "code": "config-value-invalid", "config": {"schemaVersion": 1, "image": "dakota", "mode": 7, "account": {"username": "alice"}}}
+  {"name": "wrong type", "code": "config-value-invalid", "config": {"schemaVersion": 1, "image": "dakota", "mode": 7, "account": {"username": "alice"}}},
+  {"name": "v1 match", "code": "config-unknown-key", "config": {"schemaVersion": 1, "image": "dakota", "mode": "try", "account": {"username": "alice"}, "match": {"hostnames": ["pc-*"]}}},
+  {"name": "null match", "code": "config-value-invalid", "config": {"schemaVersion": 2, "image": "dakota", "mode": "try", "account": {"username": "alice"}, "match": null}},
+  {"name": "empty match", "code": "config-value-invalid", "config": {"schemaVersion": 2, "image": "dakota", "mode": "try", "account": {"username": "alice"}, "match": {}}},
+  {"name": "match not an object", "code": "config-value-invalid", "config": {"schemaVersion": 2, "image": "dakota", "mode": "try", "account": {"username": "alice"}, "match": []}},
+  {"name": "unknown match key", "code": "config-unknown-key", "config": {"schemaVersion": 2, "image": "dakota", "mode": "try", "account": {"username": "alice"}, "match": {"domains": ["x"]}}},
+  {"name": "match key in other case", "code": "config-unknown-key", "config": {"schemaVersion": 2, "image": "dakota", "mode": "try", "account": {"username": "alice"}, "match": {"SerialNumbers": ["x"]}}},
+  {"name": "password in match", "code": "config-password-inline", "config": {"schemaVersion": 2, "image": "dakota", "mode": "try", "account": {"username": "alice"}, "match": {"password": ["x"]}}},
+  {"name": "null match kind", "code": "config-value-invalid", "config": {"schemaVersion": 2, "image": "dakota", "mode": "try", "account": {"username": "alice"}, "match": {"serialNumbers": null}}},
+  {"name": "empty match kind", "code": "config-value-invalid", "config": {"schemaVersion": 2, "image": "dakota", "mode": "try", "account": {"username": "alice"}, "match": {"assetTags": []}}},
+  {"name": "empty match value", "code": "config-value-invalid", "config": {"schemaVersion": 2, "image": "dakota", "mode": "try", "account": {"username": "alice"}, "match": {"hostnames": [""]}}},
+  {"name": "null match value", "code": "config-value-invalid", "config": {"schemaVersion": 2, "image": "dakota", "mode": "try", "account": {"username": "alice"}, "match": {"macAddresses": [null]}}},
+  {"name": "match value type", "code": "config-value-invalid", "config": {"schemaVersion": 2, "image": "dakota", "mode": "try", "account": {"username": "alice"}, "match": {"serialNumbers": [7]}}},
+  {"name": "match kind type", "code": "config-value-invalid", "config": {"schemaVersion": 2, "image": "dakota", "mode": "try", "account": {"username": "alice"}, "match": {"serialNumbers": "x"}}}
 ]

@@ -1,22 +1,27 @@
 # Bootstrap config
 
 A bootstrap config is one JSON file that describes a move.
-Version 1 only checks a file and shows the plan. It cannot start a move.
+The engine only checks a file and shows the plan. It cannot start a move.
+Version 2 is version 1 with an optional [`match`](#match-a-computer) block.
 
-- Schema: [`bootstrap.v1.schema.json`](../../catalog/schema/bootstrap.v1.schema.json)
+- Schema: [`bootstrap.v1.schema.json`](../../catalog/schema/bootstrap.v1.schema.json),
+  [`bootstrap.v2.schema.json`](../../catalog/schema/bootstrap.v2.schema.json)
+- Version 2 example: [fleet match](../../catalog/tests/fixtures/bootstrap-v2/fleet-match.json).
+  Its identifiers are made up.
 - Examples: [side-by-side keep](../../catalog/tests/fixtures/bootstrap/side-by-side-keep.json),
   [replace](../../catalog/tests/fixtures/bootstrap/replace.json),
   [unattended fleet](../../catalog/tests/fixtures/bootstrap/unattended-fleet.json),
   [PXE-delivered](../../catalog/tests/fixtures/bootstrap/pxe-delivered.json)
 
-No move from these files is proven, because version 1 cannot start one.
+No move from these files is proven, because the engine cannot start one.
 Two of them, side-by-side keep and unattended fleet, use `switch-keep`, which is
 unproven (see [the modes](#fields)).
 The unattended fleet example does not run unattended yet.
 
 PXE and HTTP Boot delivery do not exist yet.
 [ADR 0005](../../docs/adr/0005-bootstrap-config-delivery-and-trust.md) proposes
-the delivery options, signing and machine matching. Nothing in it is built.
+the delivery options, signing and machine matching. Of these, only the `match`
+check is built.
 The PXE-delivered example shows only the file.
 It names a custom image that does not exist. Use your own image and repository.
 
@@ -36,7 +41,7 @@ Group Policy limits win over the file.
 
 | Field | Value |
 |---|---|
-| `schemaVersion` | Required. `1`. |
+| `schemaVersion` | Required. `1` or `2`. |
 | `image` | Required. A catalog ID, a listing or an image reference. See [Image rules](#image-rules). |
 | `signedBy` | `owner/name[@branch]`, the GitHub repository that must sign the image. `assess` shows it and does not check the signature. |
 | `mode` | Required. `try`, `switch-keep` or `switch-replace`. `switch-keep` is unproven: no VM run has shown that Linux becomes the default. A config file cannot use `switch-replace` in this release. |
@@ -45,6 +50,8 @@ Group Policy limits win over the file.
 | `diskSizeGB` | 20 to 2048. Without it, the engine uses its default. |
 | `account.username` | Required. The Linux user name. |
 | `account.hostname` | The Linux host name: lowercase letters, digits and single `-`, at most 63. Empty means the brand default. |
+
+| `match` | Version 2 only. See [Match a computer](#match-a-computer). |
 
 A default applies only when the key is absent.
 `null` is refused, and so is an empty value, except for `account.hostname`.
@@ -56,6 +63,37 @@ The modes:
   Unproven (unit tests only): no VM run has shown that Linux becomes the default.
 - `switch-replace`: Linux is to be the default, and Windows is to be removed.
   `assess --config` refuses this mode.
+
+## Match a computer
+
+`match` names the computers that a version 2 file is for:
+
+```json
+"match": {"serialNumbers": ["EXAMPLE-SN-0001"], "hostnames": ["lab-*"]}
+```
+
+| Key | Compared with |
+|---|---|
+| `serialNumbers` | The BIOS serial number. |
+| `assetTags` | The SMBIOS asset tag. |
+| `hostnames` | The current Windows computer name. `*` is the only wildcard. |
+| `macAddresses` | The MAC addresses of the physical network adapters, with `:` or `-`. |
+
+Each key is a list that is not empty. Every key that you give must match.
+Inside one key, one value is enough. The case of letters does not matter.
+
+The plan has the outcome of each key: `match`, `mismatch` or `unreadable`.
+A value that cannot be read, is empty, is all zeros or is a known firmware
+placeholder (for example `Default string`) is `unreadable`.
+The result never shows the serial number, asset tag or MAC address that the
+engine read.
+
+An `unattended` version 2 file must have `serialNumbers` or `assetTags`.
+
+Matching prevents mistakes. It is not a security check: a person can change a
+hostname or a MAC address. Only unit tests cover it. It is unproven on real
+hardware, and the Windows queries that read the computer were not run.
+`install` still does not accept `--config`.
 
 ## Image rules
 
@@ -86,7 +124,7 @@ The engine refuses a file that it does not fully understand. The exit code is 30
 |---|---|
 | `config-unreadable` | The engine cannot read the file, or it is larger than 64 KiB. |
 | `config-not-json` | The file is not one JSON object. |
-| `config-schema-unsupported` | `schemaVersion` is not `1`. |
+| `config-schema-unsupported` | `schemaVersion` is not `1` or `2`. |
 | `config-unknown-key` | A key is unknown. Names are case-sensitive. |
 | `config-duplicate-key` | A key is in one object two times. |
 | `config-password-inline` | A key name contains `password`. |
@@ -102,3 +140,6 @@ The exit code is then 20 and the result has a plan.
 | `config-mode-unavailable` | The mode is `switch-replace`. |
 | `config-signer-required` | The image needs a signer, and the file or the reference does not name one. |
 | `config-custom-image-refused` | This installer does not offer custom images, or it cannot check this reference. |
+| `config-match-mismatch` | A key in `match` has no value for this computer. |
+| `config-match-unreadable` | This computer gives no usable value for a key in `match`. |
+| `config-match-required` | A version 2 file is `unattended` and has no `serialNumbers` or `assetTags`. |

@@ -109,6 +109,8 @@ type managedDeps struct {
 	systemInfo func() SystemInfo
 	account    func() (string, error)
 	checkSpace func(context.Context, InstallConfig) error
+	// identity reads what a bootstrap config's `match` compares with.
+	identity func(context.Context) computerIdentity
 	// bundle is the offline image bundle on this computer; nil means none.
 	bundle       func() *BundleInfo
 	stdin        io.Reader
@@ -125,6 +127,7 @@ var headlessManagedDeps = func() managedDeps {
 		systemInfo:   headlessSystemInfo,
 		account:      installerAccountCheck,
 		checkSpace:   checkInstallSpace,
+		identity:     readComputerIdentity,
 		bundle:       readBundleInfo,
 		stdin:        os.Stdin,
 		passwordFile: readProtectedPasswordFile,
@@ -218,6 +221,9 @@ func runAssess(args []string, d managedDeps, stdout, stderr io.Writer) int {
 		if p := report.Plan; p != nil {
 			fmt.Fprintf(stdout, "Plan (nothing was changed): mode %s, image %s, %d GB, user %s on %s, backup %s, %s.\n",
 				p.Mode, p.ImageRef, p.DiskSizeGB, p.Username, p.Hostname, p.Backup, p.Interaction)
+			for _, m := range p.Match {
+				fmt.Fprintf(stdout, "Match %s: %s.\n", m.Kind, m.Outcome)
+			}
 			if p.SignedBy != "" {
 				fmt.Fprintf(stdout, "Required signer: %s. The image signature was not checked.\n", p.SignedBy)
 			}
@@ -324,6 +330,16 @@ func assess(ctx context.Context, d managedDeps, imageFlag string, config *Bootst
 		if config.Mode == modeSwitchReplace {
 			machine = append(machine, AssessReason{Code: reasonConfigModeUnavailable,
 				Message: "This release cannot replace Windows from a config file."})
+		}
+		if config.Match != nil {
+			report.Plan.Match = evaluateMatch(*config.Match, d.identity(ctx))
+			machine = append(machine, matchReasons(report.Plan.Match)...)
+		}
+		// A hostname or a MAC address is never the only identity.
+		if config.SchemaVersion == 2 && config.Interaction == "unattended" &&
+			(config.Match == nil || len(config.Match.SerialNumbers) == 0 && len(config.Match.AssetTags) == 0) {
+			machine = append(machine, AssessReason{Code: reasonConfigMatchRequired,
+				Message: "An unattended file must match the computer by serialNumbers or assetTags."})
 		}
 	}
 	report.Reasons = append(append(report.Reasons, policyReasons...), machine...)

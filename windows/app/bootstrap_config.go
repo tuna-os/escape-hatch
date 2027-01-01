@@ -16,8 +16,9 @@ import (
 
 // ── Bootstrap config (docs/bootstrap-config.md) ──────────────────────────────
 // One file that describes a migration. The published schema is
-// catalog/schema/bootstrap.v1.schema.json. Only `assess --config` reads it, so
-// a file cannot start an install. The parser refuses what it does not know.
+// catalog/schema/bootstrap.v1.schema.json, and version 2 adds `match`
+// (bootstrap.v2.schema.json). Only `assess --config` reads it, so a file cannot
+// start an install. The parser refuses what it does not know.
 
 const (
 	reasonConfigUnreadable        = "config-unreadable"
@@ -36,7 +37,7 @@ const (
 
 const maxBootstrapConfigBytes = 64 << 10
 
-// The modes of a version 1 file. The Windows engine cannot yet do the last one.
+// The modes of a file. The Windows engine cannot yet do the last one.
 const (
 	modeTry           = "try"
 	modeSwitchKeep    = "switch-keep"
@@ -71,7 +72,7 @@ func bootstrapImageGates(cfg InstallConfig, sources imageSources, support Suppor
 	return signed, nil
 }
 
-// BootstrapConfig is a version 1 file. It has no field for a secret.
+// BootstrapConfig is a file. It has no field for a secret.
 type BootstrapConfig struct {
 	SchemaVersion int    `json:"schemaVersion"`
 	Image         string `json:"image"`
@@ -84,12 +85,14 @@ type BootstrapConfig struct {
 		Username string `json:"username"`
 		Hostname string `json:"hostname"`
 	} `json:"account"`
+	// Match is nil without `match`, which only a version 2 file can have.
+	Match *BootstrapMatch `json:"match"`
 }
 
 // ConfigPlan is what a file would do on this computer.
 type ConfigPlan struct {
 	ConfigSHA256 string `json:"configSha256"`
-	// Signed is always false: version 1 has no signature.
+	// Signed is always false: no version has a signature.
 	Signed      bool   `json:"signed"`
 	Mode        string `json:"mode"`
 	Interaction string `json:"interaction"`
@@ -99,6 +102,8 @@ type ConfigPlan struct {
 	DiskSizeGB  int    `json:"diskSizeGB"`
 	Username    string `json:"username"`
 	Hostname    string `json:"hostname"`
+	// Match is the outcome of each kind in `match`, never an identifier.
+	Match []MatchResult `json:"match,omitempty"`
 }
 
 // parseBootstrapConfig returns the file with its defaults, or a reason code.
@@ -114,21 +119,29 @@ func parseBootstrapConfig(data []byte) (BootstrapConfig, string, error) {
 		return fail(reasonConfigNotJSON, "the file is not one JSON object")
 	}
 	// First, because a newer file can have keys that this version lacks.
-	if doc["schemaVersion"] != float64(1) {
-		return fail(reasonConfigSchemaUnsupported, "this version reads only schemaVersion 1")
+	version := doc["schemaVersion"]
+	if version != float64(1) && version != float64(2) {
+		return fail(reasonConfigSchemaUnsupported, "this version reads only schemaVersion 1 and 2")
 	}
 	if key := duplicateJSONKey(data); key != "" {
 		return fail(reasonConfigDuplicateKey, "the key %q is in the file two times", key)
 	}
 	// encoding/json ignores the case of a key, so compare the exact names.
 	account, _ := doc["account"].(map[string]any)
+	match, _ := doc["match"].(map[string]any)
+	known := []string{"schemaVersion", "image", "signedBy", "mode", "interaction", "backup", "diskSizeGB", "account"}
+	matchKinds := []string{"serialNumbers", "assetTags", "hostnames", "macAddresses"}
+	if version == float64(2) {
+		known = append(known, "match")
+	}
 	for _, object := range []struct {
 		prefix string
 		values map[string]any
 		known  []string
 	}{
-		{"", doc, []string{"schemaVersion", "image", "signedBy", "mode", "interaction", "backup", "diskSizeGB", "account"}},
+		{"", doc, known},
 		{"account.", account, []string{"username", "hostname"}},
+		{"match.", match, matchKinds},
 	} {
 		keys := slices.Sorted(maps.Keys(object.values))
 		for _, key := range keys {
@@ -153,6 +166,18 @@ func parseBootstrapConfig(data []byte) (BootstrapConfig, string, error) {
 	}
 	if err != nil {
 		return fail(reasonConfigValueInvalid, "a value has the wrong type: %v", err)
+	}
+	if c.Match != nil {
+		if len(match) == 0 {
+			return fail(reasonConfigValueInvalid, "match is empty: give a value or remove the key")
+		}
+		for _, kind := range matchKinds {
+			// A null element is read as "".
+			values, ok := match[kind].([]any)
+			if ok && (len(values) == 0 || slices.Contains(values, any("")) || slices.Contains(values, nil)) {
+				return fail(reasonConfigValueInvalid, "match.%s must be a list of values that are not empty", kind)
+			}
+		}
 	}
 	// A default applies only to an absent key, never to an empty value.
 	has := func(key string) bool { _, ok := doc[key]; return ok }
