@@ -165,10 +165,20 @@ func fakeEngine(t *testing.T) string {
 	}
 	t.Setenv(engine.EnvEngine, exe)
 	saved := engine.SpaceCheck
-	engine.SpaceCheck = func(string, string, int64, int64) error { return nil }
+	engine.SpaceCheck = func(string, string, int64, int64, int64) error { return nil }
 	savedPin := pinOverlay
 	pinOverlay = func(_ context.Context, _ string, doc []byte) ([]byte, buildreq.OverlayPin, error) {
-		return doc, buildreq.OverlayPin{}, nil
+		// The installer's live image has a published overlay.
+		if !strings.Contains(string(doc), "tuna-os/bonito") {
+			return doc, buildreq.OverlayPin{}, nil
+		}
+		var m map[string]any
+		_ = json.Unmarshal(doc, &m)
+		ri, _ := m["resolvedInputs"].(map[string]any)
+		ri["liveOverlayDigest"] = "sha256:" + strings.Repeat("a", 64)
+		ri["liveOverlayBaseDigest"] = "sha256:" + strings.Repeat("b", 64)
+		b, err := json.Marshal(m)
+		return b, buildreq.OverlayPin{}, err
 	}
 	savedVerify := catalogVerify
 	catalogVerify = func(_ context.Context, _, digest, _ string, _ imagesig.Signer) (string, error) {

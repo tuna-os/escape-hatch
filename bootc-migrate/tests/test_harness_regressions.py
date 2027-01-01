@@ -814,6 +814,60 @@ class LivedInFingerprints(unittest.TestCase):
         self.assertRegex(check, r"(?m)^    assert_fingerprint$")
 
 
+class LivedInPasswordLogin(unittest.TestCase):
+    """#1132: after the move, the lived-in fixture types the password into su."""
+
+    def run_check(self, accepts, setup=":"):
+        # The real functions of lived-in.sh, with a stand-in su that prompts on
+        # the pty and runs the command only when `accepts` holds.
+        script = (ROOT / "tests/lived-in.sh").read_text()
+        functions = script[script.index("fail() {") : script.index('case "$MODE" in')]
+        with tempfile.TemporaryDirectory() as directory:
+            su = Path(directory) / "su"
+            su.write_text(
+                "#!/bin/bash\n"
+                "read -rsp 'Password: ' password\n"
+                f"{accepts} || {{ echo 'su: Authentication failure'; exit 1; }}\n"
+                'exec /bin/bash -c "$4"\n'
+            )
+            su.chmod(0o755)
+            return subprocess.run(
+                ["bash", "-c", "set -euo pipefail\n" + functions
+                 # The account switch needs root; the login itself does not.
+                 + 'as_admin() { "$@"; }\n' + setup + "\nassert_password_login\n"],
+                env={**os.environ, "ADMIN": "e2eadmin",
+                     "ADMIN_PASSWORD": "right-password",
+                     "PATH": f"{directory}:{os.environ['PATH']}"},
+                capture_output=True, text=True, check=False, timeout=200,
+            )
+
+    def assert_fails(self, result):
+        self.assertIn("FAIL:", result.stdout, result.stderr)
+        self.assertNotIn("OK:", result.stdout)
+
+    def test_only_the_seeded_password_logging_in_passes(self):
+        result = self.run_check('[ "$password" = right-password ]')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.count("OK:"), 1, result.stdout)
+        self.assertNotIn("FAIL:", result.stdout)
+
+    def test_a_refused_login_fails(self):
+        self.assert_fails(self.run_check("false"))
+
+    def test_an_accepted_wrong_password_fails(self):
+        self.assert_fails(self.run_check("true"))
+
+    def test_a_missing_python3_fails(self):
+        result = self.run_check('[ "$password" = right-password ]', setup="PATH=")
+        self.assert_fails(result)
+        self.assertIn("python3", result.stdout)
+
+    def test_the_assert_mode_runs_the_login(self):
+        script = (ROOT / "tests/lived-in.sh").read_text()
+        check = script[script.index("\nassert_lived_in() {") : script.index('case "$MODE" in')]
+        self.assertRegex(check, r"(?m)^    assert_password_login$")
+
+
 class KnownFlakeSignature(unittest.TestCase):
     """tests/e2e-known-flake.sh decides the one e2e retry (#368)."""
 

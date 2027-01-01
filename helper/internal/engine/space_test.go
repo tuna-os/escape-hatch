@@ -27,9 +27,9 @@ func storageError(t *testing.T, err error) *protocol.Error {
 
 func TestCheckSpaceRefusesWhenTheDiskIsTooSmall(t *testing.T) {
 	dir := t.TempDir()
-	work, out := Requirement(hugeImage)
+	work, out := Requirement(hugeImage, 0)
 
-	pe := storageError(t, CheckSpace(dir, dir, hugeImage, 0))
+	pe := storageError(t, CheckSpace(dir, dir, hugeImage, 0, 0))
 
 	// The work dir and the ISO share a disk here, so both add up.
 	if got := pe.Extra["requiredBytes"]; got != work+out {
@@ -48,16 +48,16 @@ func TestCheckSpaceRefusesWhenTheDiskIsTooSmall(t *testing.T) {
 
 func TestCheckSpaceSubtractsDownloadsKeptFromAFailedTry(t *testing.T) {
 	dir := t.TempDir()
-	work, out := Requirement(hugeImage)
+	work, out := Requirement(hugeImage, 0)
 
 	// Kept downloads already sit in the work dir, so only the ISO is left.
-	pe := storageError(t, CheckSpace(dir, dir, hugeImage, work))
+	pe := storageError(t, CheckSpace(dir, dir, hugeImage, 0, work))
 	if got := pe.Extra["requiredBytes"]; got != out {
 		t.Errorf("requiredBytes %v, want the ISO share %d", got, out)
 	}
 
 	// More cached bytes than the work dir needs must not drive the need negative.
-	pe = storageError(t, CheckSpace(dir, dir, hugeImage, work*2))
+	pe = storageError(t, CheckSpace(dir, dir, hugeImage, 0, work*2))
 	if got := pe.Extra["requiredBytes"]; got != out {
 		t.Errorf("requiredBytes with oversized cache %v, want %d", got, out)
 	}
@@ -65,7 +65,7 @@ func TestCheckSpaceSubtractsDownloadsKeptFromAFailedTry(t *testing.T) {
 
 func TestCheckSpaceDoesNotRefuseWhenFreeSpaceIsUnknown(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing")
-	if err := CheckSpace(missing, missing, hugeImage, 0); err != nil {
+	if err := CheckSpace(missing, missing, hugeImage, 0, 0); err != nil {
 		t.Fatalf("an unreadable location must let the build try, got %v", err)
 	}
 }

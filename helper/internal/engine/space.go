@@ -53,13 +53,16 @@ const (
 	slackOut          = int64(256) << 20
 )
 
+// A payload image (the system of a custom image's stick) is not unpacked: its
+// compressed layers are kept in the work dir and copied onto the ISO.
+
 // Requirement returns the bytes needed in the work dir and for the ISO.
-func Requirement(compressed int64) (work, out int64) {
+func Requirement(compressed, payload int64) (work, out int64) {
 	if compressed <= 0 {
 		compressed = UnknownCompressed
 	}
 	iso := isoSize(compressed)
-	return iso + slackWork, iso + slackOut
+	return iso + payload + slackWork, iso + payload + slackOut
 }
 
 // isoSize is the estimated size of the ISO, on the high side.
@@ -75,8 +78,8 @@ var SpaceCheck = CheckSpace
 // CheckSpace fails with a `storage` error when the work and output
 // locations cannot hold the build. cached is the bytes of downloads kept in
 // the work dir from an earlier try.
-func CheckSpace(workDir, outDir string, compressed, cached int64) error {
-	work, out := Requirement(compressed)
+func CheckSpace(workDir, outDir string, compressed, payload, cached int64) error {
+	work, out := Requirement(compressed, payload)
 	work = max(work-cached, 0)
 	if sameVolume(workDir, outDir) {
 		return CheckFree(workDir, work+out)

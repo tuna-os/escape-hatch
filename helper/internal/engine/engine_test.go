@@ -489,11 +489,11 @@ func TestScanLinesSplitsCarriageReturns(t *testing.T) {
 }
 
 func TestRequirement(t *testing.T) {
-	w, o := Requirement(1 << 30)
+	w, o := Requirement(1<<30, 0)
 	if w != 8<<30+1<<30 || o != 8<<30+256<<20 {
 		t.Fatalf("work %d out %d", w, o)
 	}
-	if w2, _ := Requirement(0); w2 <= 0 {
+	if w2, _ := Requirement(0, 0); w2 <= 0 {
 		t.Fatal("unknown size must still require space")
 	}
 	// Each case is a measured build (see space.go): the requirement must stay
@@ -510,7 +510,7 @@ func TestRequirement(t *testing.T) {
 		{"kinoite-main-hardened", 4517782217, 31168122880, 55},
 		{"blue95", 5351284262, 39963602944, 62},
 	} {
-		w, o := Requirement(c.compressed)
+		w, o := Requirement(c.compressed, 0)
 		if w+o < c.peak {
 			t.Errorf("%s: asks for %d bytes, the measured peak is %d", c.image, w+o, c.peak)
 		}

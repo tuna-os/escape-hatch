@@ -129,8 +129,8 @@ repository must sign it, on the `main` branch unless you name another one. The
 image comes from its builder, not from TunaOS. The signature shows only who
 built it, not that it is safe or that it starts.
 
-- The Linux app makes a USB stick from it that starts the system to try it,
-  and that may have no installer: "Use Your Own Image…" in the menu of the
+- The Linux app makes a USB stick from it that starts the system with the
+  TunaOS installer added, to try it and to install it: "Use Your Own Image…" in the menu of the
   first USB step ([`linux/README.md`](linux/README.md#your-own-image)).
 - The helper builds an ISO from it on the command line
   ([`helper/README.md`](helper/README.md)).

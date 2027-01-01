@@ -1525,6 +1525,26 @@ class MigratePages:
         self.hardware_group.add(self.hardware_accept)
         box.append(self.hardware_group)
 
+        # What the computer check read; see _render_computer().
+        self.computer_group = Adw.PreferencesGroup(title=strings.MIGRATE_COMPUTER_TITLE)
+        self.refusal_row = Adw.ActionRow(title=strings.MIGRATE_COMPUTER_REFUSALS)
+        self.refusal_row.add_prefix(Gtk.Image(icon_name="dialog-error-symbolic"))
+        self.warning_row = Adw.ActionRow(title=strings.MIGRATE_COMPUTER_WARNINGS)
+        self.warning_row.add_prefix(Gtk.Image(icon_name="dialog-warning-symbolic"))
+        self.unread_row = Adw.ActionRow(title=strings.MIGRATE_COMPUTER_UNREAD,
+                                        subtitle=strings.MIGRATE_COMPUTER_UNREAD_BODY)
+        self.unread_row.add_prefix(Gtk.Image(icon_name="dialog-information-symbolic"))
+        for row in (self.refusal_row, self.warning_row, self.unread_row):
+            self.computer_group.add(row)
+        self.computer_rows: list[Adw.ActionRow] = []
+        for title in (strings.MIGRATE_COMPUTER_DISTRO, strings.MIGRATE_COMPUTER_HOST,
+                      strings.MIGRATE_COMPUTER_ROOT_FS, strings.MIGRATE_COMPUTER_LUKS,
+                      strings.MIGRATE_COMPUTER_LVM, strings.MIGRATE_COMPUTER_ESP):
+            row = Adw.ActionRow(title=title)
+            self.computer_group.add(row)
+            self.computer_rows.append(row)
+        box.append(self.computer_group)
+
         self.summary_group = Adw.PreferencesGroup(title=strings.MIGRATE_PLAN_TITLE)
         self.summary_rows: list[Adw.ActionRow] = []
         for icon in ("folder-symbolic", "view-app-grid-symbolic", "system-reboot-symbolic", "edit-undo-symbolic"):
@@ -1842,6 +1862,12 @@ class MigratePages:
             self.verdict_row.set_subtitle(GLib.markup_escape_text(
                 "\n".join((strings.MIGRATE_INCOMPATIBLE_BODY.format(name=name), *scan.reasons))))
             self.verdict_icon.set_from_icon_name("dialog-warning-symbolic")
+        if flow.refused and scan.compatible:
+            self.verdict_row.set_title(strings.MIGRATE_REFUSED)
+            self.verdict_row.set_subtitle(strings.MIGRATE_REFUSED_BODY)
+            self.verdict_icon.set_from_icon_name("dialog-warning-symbolic")
+        self._render_computer()
+        technical.append(flow.preflight_error)
         self.review_usb_button.set_visible(scan.compatible is False)
         warning = flow.gpu_warning(flow.selected) if flow.selected else ""
         self.gpu_row.set_subtitle(GLib.markup_escape_text(warning))
@@ -1851,8 +1877,9 @@ class MigratePages:
         # when the move can go ahead.
         for row, text in zip(self.summary_rows, flow.summary):
             row.set_title(GLib.markup_escape_text(text.format(name=name)))
-        self.summary_group.set_visible(scan.compatible is True and plan.ok)
-        self._render_differences(scan.compatible is True and plan.ok)
+        can_move = scan.compatible is True and plan.ok and not flow.refused
+        self.summary_group.set_visible(can_move)
+        self._render_differences(can_move)
         self.plan_error.set_label(plan.error if scan.compatible is True else "")
         self.plan_error.set_visible(bool(self.plan_error.get_label()))
         technical.extend(line for line in (plan.text, plan.detail) if line)
@@ -1860,6 +1887,37 @@ class MigratePages:
         self.technical.set_visible(bool(self.technical_label.get_label()))
         self.review_continue.set_sensitive(flow.can_continue)
         self.review_stack.set_visible_child_name("review")
+
+    def _render_computer(self) -> None:
+        """The computer check of a bootc host; a value that could not be read
+        shows as unknown."""
+        report, error = self.flow.preflight, self.flow.preflight_error
+        self.computer_group.set_visible(report is not None or bool(error))
+        self.unread_row.set_visible(report is None and bool(error))
+        for row, texts in ((self.refusal_row, report.refusals if report else ()),
+                           (self.warning_row, report.warnings if report else ())):
+            row.set_subtitle(GLib.markup_escape_text("\n".join(texts)))
+            row.set_visible(bool(texts))
+        for row in self.computer_rows:
+            row.set_visible(report is not None)
+        if report is None:
+            return
+
+        def known(value: str) -> str:
+            return strings.MIGRATE_UNKNOWN if value == "unknown" else value
+
+        flags = {True: strings.MIGRATE_YES, False: strings.MIGRATE_NO, None: strings.MIGRATE_UNKNOWN}
+        values = (
+            known(report.distro),
+            strings.MIGRATE_COMPUTER_HOSTS.get(report.host, strings.MIGRATE_UNKNOWN),
+            known(report.root_fs),
+            flags[report.luks],
+            flags[report.lvm],
+            strings.MIGRATE_UNKNOWN if report.esp == "unknown"
+            else strings.MIGRATE_COMPUTER_ESP_AT.format(path=report.esp),
+        )
+        for row, value in zip(self.computer_rows, values):
+            row.set_subtitle(GLib.markup_escape_text(value))
 
     def _render_differences(self, visible: bool) -> None:
         flow = self.flow
