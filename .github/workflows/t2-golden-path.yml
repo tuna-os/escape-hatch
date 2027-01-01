@@ -63,9 +63,10 @@ jobs:
   record:
     needs: [plan, e2e]
     # A cancelled or skipped run says nothing about the image. Neither does a
-    # run with a flake verdict, one that failed outside the harness step, or one
-    # whose harness failed only on infrastructure. `t2_matrix.py record` decides
-    # that, and then it writes no result.
+    # run with a flake verdict, one that failed outside the harness step, one
+    # that failed before Windows staged the handoff, or one that failed on the
+    # host or the harness. `t2_matrix.py record` decides that, and then it writes
+    # no result.
     if: >-
       ${{ always() && needs.plan.result == 'success' &&
       (needs.e2e.result == 'success' || needs.e2e.result == 'failure') }}

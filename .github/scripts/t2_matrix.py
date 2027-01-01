@@ -17,6 +17,7 @@ artifact of the E2E job.
 """
 
 import json
+import re
 import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -28,6 +29,23 @@ MAX_AGE = timedelta(days=7)
 CHECK_MAX_AGE_DAYS = 2
 # The start of the name of the windows-e2e-hosted.yml step that runs the harness.
 HARNESS_STEP = "Run the E2E"
+# The assertion run-e2e.sh records when Windows has staged the handoff. Before
+# it, nothing has used the image.
+HANDOFF = "layer-windows-oem"
+# The starts of untyped run-e2e.sh failures after the handoff that come from the
+# host, the harness or the Windows fixture. A run with one says nothing.
+NOT_THE_IMAGE = (
+    "Runner disk is FULL",
+    "Windows OEM setup failed",
+    "QEMU PTY not found",
+    "Could not read serial output",
+    "Could not persist observed firstboot phase",
+    "Could not read wootc BCD GUID",
+    "BCD bootsequence was not set",
+    "No-BitLocker case:",
+)
+# The row wootc_report_abort writes when the harness script itself stops.
+ABORT = re.compile(r"\(exit \d+\) during: ")
 
 
 def confirmed_digest(check, now):
@@ -78,9 +96,11 @@ def verdict(e2e_result, jobs, flake, ledger):
     """True or False for the image, or None when the run says nothing about it.
 
     A job also fails for a native build, a download, KVM or an upload, so a
-    failure counts only when the harness step failed. The harness step also
-    fails for its own infrastructure: a known flake, or only infrastructure
-    failures in its result ledger. An untyped failure has the domain "runner".
+    failure counts only when the harness step failed, without a known flake.
+    In its result ledger a product failure counts. An untyped failure (domain
+    "runner", for example "did not boot") counts only after the handoff, with
+    no infrastructure failure, and when it is not one of NOT_THE_IMAGE or a
+    crash of the harness.
     """
     harness = [step["conclusion"] for job in jobs["jobs"] for step in job.get("steps") or []
                if step["name"].startswith(HARNESS_STEP)]
@@ -88,8 +108,18 @@ def verdict(e2e_result, jobs, flake, ledger):
         return None
     if e2e_result == "success":
         return True
-    domains = {row["domain"] for row in ledger if row.get("kind") == "failure"}
-    return False if e2e_result == "failure" and ("product" in domains or domains == {"runner"}) else None
+    if e2e_result != "failure":
+        return None
+    failures = [row for row in ledger if row.get("kind") == "failure"]
+    if any(row["domain"] == "product" for row in failures):
+        return False
+    handoff = any(row.get("kind") == "assertion" and row.get("assertionId") == HANDOFF for row in ledger)
+    messages = [row.get("message", "") for row in failures]
+    if (not handoff or any(row["domain"] != "runner" for row in failures)
+            or any(message.startswith(NOT_THE_IMAGE) for message in messages)
+            or all(ABORT.search(message) for message in messages)):
+        return None
+    return False
 
 
 def read_ledger(evidence_dir):

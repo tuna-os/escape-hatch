@@ -118,7 +118,8 @@ class Record(unittest.TestCase):
                 (root / "r1").mkdir()
                 (root / "r1" / "results.jsonl").write_text("".join(json.dumps(r) + "\n" for r in ledger(*domains)))
                 return subprocess.run([sys.executable, m.__file__, "record", DIGEST, DIGEST, after, e2e, flake,
-                                       str(root / "jobs.json"), directory], capture_output=True, text=True)
+                                       str(root / "jobs.json"), directory],
+                                      capture_output=True, text=True, check=False)
 
         for done, passed in ((run("success", "success"), True), (run("failure", "failure", "product"), False)):
             self.assertEqual(0, done.returncode, done.stderr)
@@ -136,13 +137,27 @@ def api_jobs(conclusion):
     return {"jobs": [{"name": "plan", "steps": []}, {"name": "e2e / e2e", "steps": steps}]}
 
 
-def ledger(*domains):
-    return [{"kind": "started"}, *({"kind": "failure", "domain": d} for d in domains), {"kind": "terminal"}]
+def assertion(name, domain):
+    return {"kind": "assertion", "domain": domain, "assertionId": name, "status": "passed"}
+
+
+# Windows staged the handoff: the run reached the point where the image is used.
+HANDOFF = assertion("layer-windows-oem", "product")
+RESET = assertion("layer-fixture-reset", "infrastructure")
+
+
+def failure(domain, message="Phase 2 Linux system did not boot"):
+    return {"kind": "failure", "domain": domain, "message": message}
+
+
+def ledger(*failures, reached=(RESET, HANDOFF)):
+    rows = [failure(f) if f in ("product", "runner", "infrastructure") else f for f in failures]
+    return [{"kind": "started"}, *reached, *rows, {"kind": "terminal"}]
 
 
 class Verdict(unittest.TestCase):
-    def verdict(self, e2e, step, *domains, flake=""):
-        return m.verdict(e2e, api_jobs(step), flake, ledger(*domains))
+    def verdict(self, e2e, step, *failures, flake="", **run):
+        return m.verdict(e2e, api_jobs(step), flake, ledger(*failures, **run))
 
     def test_pass(self):
         self.assertIs(True, self.verdict("success", "success"))
@@ -151,6 +166,23 @@ class Verdict(unittest.TestCase):
         # "runner" is the domain of an untyped fail, for example "did not boot".
         for domains in (("product",), ("runner",), ("infrastructure", "product")):
             self.assertIs(False, self.verdict("failure", "failure", *domains), domains)
+
+    def test_an_untyped_failure_before_the_handoff_says_nothing(self):
+        # For example QEMU did not start, or Windows setup did not complete.
+        for reached in ((), (RESET,)):
+            self.assertIsNone(self.verdict("failure", "failure", "runner", reached=reached), reached)
+
+    def test_a_failure_of_the_host_or_of_windows_after_the_handoff_says_nothing(self):
+        for marker in m.NOT_THE_IMAGE:
+            rows = failure("runner", marker + ": detail"), failure("runner", "a second line of the reason")
+            self.assertIsNone(self.verdict("failure", "failure", *rows), marker)
+            self.assertIs(False, self.verdict("failure", "failure", "product", *rows), marker)
+
+    def test_a_crash_of_the_harness_says_nothing(self):
+        # wootc_report_abort in lib/result-runner.sh writes this form.
+        crash = failure("runner", 'qga_powershell "$x" (exit 1) during: Schedule Phase 2')
+        self.assertIsNone(self.verdict("failure", "failure", crash))
+        self.assertIs(False, self.verdict("failure", "failure", "runner", crash))
 
     def test_a_flake_says_nothing(self):
         for flake in ("qga-channel-lost", "serial-feed-lost"):
@@ -180,6 +212,17 @@ class Wiring(unittest.TestCase):
 
     def test_the_harness_step_exists(self):
         self.assertEqual(1, self.read("windows-e2e-hosted.yml").count("- name: " + m.HARNESS_STEP))
+
+    def test_the_harness_writes_what_the_script_reads(self):
+        harness = Path(__file__).parents[2] / "windows" / "tests" / "e2e"
+        source = (harness / "run-e2e.sh").read_text(encoding="utf-8")
+        for marker in m.NOT_THE_IMAGE:
+            self.assertIn('fail "' + marker, source)
+        self.assertIn("wootc_layer_oem ", source)
+        layers = (harness / "lib" / "layer-evidence.sh").read_text(encoding="utf-8")
+        self.assertIn("assertion product " + m.HANDOFF.removeprefix("layer-"), layers)
+        runner = (harness / "lib" / "result-runner.sh").read_text(encoding="utf-8")
+        self.assertIn('"$cmd (exit $rc) during: $where"', runner)
 
     def test_the_record_job_reads_the_flake_verdict(self):
         source = self.read("t2-golden-path.yml")
