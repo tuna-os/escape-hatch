@@ -434,7 +434,7 @@ jobs:
       # attaches about an hour later, and releases/latest/download/... would
       # 404 for that hour (v0.1.0-alpha.2). winui-preview.yml marks the
       # release latest after the upload and then dispatches winget.
-      - uses: softprops/action-gh-release@v3.1.0 # zizmor: ignore[superfluous-actions] replacing the release action would change how releases publish
+      - uses: softprops/action-gh-release@v3.1.1 # zizmor: ignore[superfluous-actions] replacing the release action would change how releases publish
         with:
           tag_name: ${{ steps.chan.outputs.tag }}
           target_commitish: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || (github.ref_type != 'tag' && github.sha || '') }}

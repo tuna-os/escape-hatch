@@ -20,7 +20,7 @@ workflows:
         - 'embarkstudios/cargo-deny-action@v2.1.5'
         - 'extractions/setup-just@v4.0.0'
         - 'swatinem/rust-cache@v2.9.3'
-        - 'taiki-e/install-action@v2.91.7'
+        - 'taiki-e/install-action@v2.91.8'
     '.github/workflows/bootc-migrate-e2e-single.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/upload-artifact@v7.0.2'
@@ -148,10 +148,10 @@ workflows:
     '.github/workflows/windows-custom-image.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-go@v7.1.0'
+    '.github/workflows/windows-e2e-gui-games.yml': []
     '.github/workflows/windows-e2e-gui.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/download-artifact@v8.0.2'
-    '.github/workflows/windows-e2e-gui-games.yml': []
     '.github/workflows/windows-e2e-hosted.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
@@ -219,7 +219,7 @@ workflows:
         - 'actions/setup-go@v7.1.0'
         - 'actions/setup-node@v7.2.0'
         - 'azure/login@v3.1.1'
-        - 'softprops/action-gh-release@v3.1.0'
+        - 'softprops/action-gh-release@v3.1.1'
     '.github/workflows/windows-soak-ledger.yml':
         - 'actions/checkout@v7.0.1'
     '.github/workflows/windows-vm-first-hosted.yml':
@@ -394,9 +394,9 @@ dependencies:
         commit: 'sha1-33d7b85da1a04171e211befe2c739303b9a4c066'
         owner_id: 9919
         repo_id: 259445878
-    'softprops/action-gh-release@v3.1.0':
-        ref: 'v3.1.0'
-        commit: 'sha1-b8fc24e13ab96efed5a0dd7ec0e96411a26065e3'
+    'softprops/action-gh-release@v3.1.1':
+        ref: 'v3.1.1'
+        commit: 'sha1-4b16ca36ffa01f3b44351ceb81325d21f48602d5'
         owner_id: 2242
         repo_id: 204253808
     'swatinem/rust-cache@v2.9.3':
@@ -404,9 +404,9 @@ dependencies:
         commit: 'sha1-d1527c8f67ef9af357290475d4af4b0fab8f12e0'
         owner_id: 580492
         repo_id: 298565987
-    'taiki-e/install-action@v2.91.7':
-        ref: 'v2.91.7'
-        commit: 'sha1-4fead11d320dd82fe0017341561c0da863a5896b'
+    'taiki-e/install-action@v2.91.8':
+        ref: 'v2.91.8'
+        commit: 'sha1-f3a5dec8ce3745cc672898b7480dc5425573cb87'
         owner_id: 43724913
         repo_id: 442947557
     'ublue-os/remove-unwanted-software@v9':
