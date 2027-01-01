@@ -3,7 +3,8 @@
 
 Prints one line per check, then the mismatches with what the harness knows.
 Report-only: the exit status is 0 whatever the result. Wi-Fi and sound are
-reported as observed, because a VM can lack both.
+reported as observed, because a VM can lack both. After "Remove Windows" the
+tool reports neither windows-entry nor go-back, and that is not a mismatch.
 
 usage: first_boot_check_report.py RESULT.json [--bitlocker on|off]
 """
@@ -43,14 +44,19 @@ def judge(result, bitlocker=False):
                 mismatches.append(f"{identifier} is {status} without a recovery step (recovery id: {rid or 'none'})")
     if not bitlocker and by_id.get("files") != "ok":
         mismatches.append(f"files is {by_id.get('files', 'absent')}, expected ok with BitLocker off")
-    if by_id.get("windows-entry") != "ok":
-        mismatches.append(f"windows-entry is {by_id.get('windows-entry', 'absent')}, expected ok beside Windows")
     always = result.get("always")
     if not isinstance(always, list):
         always = []
-    for key in ("go-back", "linux-does-not-start"):
-        if key not in always:
-            mismatches.append(f"always lacks {key}")
+    # Once Windows is removed, the tool drops the windows-entry check and the
+    # go-back entry point together. One without the other is a mismatch.
+    removed = "windows-entry" not in by_id and "go-back" not in always
+    if not removed:
+        if by_id.get("windows-entry") != "ok":
+            mismatches.append(f"windows-entry is {by_id.get('windows-entry', 'absent')}, expected ok beside Windows")
+        if "go-back" not in always:
+            mismatches.append("always lacks go-back")
+    if "linux-does-not-start" not in always:
+        mismatches.append("always lacks linux-does-not-start")
     return lines, mismatches
 
 

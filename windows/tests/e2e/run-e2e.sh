@@ -2866,10 +2866,11 @@ demo_check_login_keyring() {
 # Phase 2 and keep the result (#1133). Report-only: never a failure, never an
 # abort. Dakota has no runuser, so fall back to setpriv, then to the user bus.
 first_boot_check_observe() {
-    local rc=0 report
+    local rc=0 report mismatches
     local json="$ARTIFACT_DIR/first-boot-check.json" err="$ARTIFACT_DIR/first-boot-check.stderr"
     # shellcheck disable=SC2016  # expanded in the guest
     WOOTC_QGA_CALL_TIMEOUT=90 qga_call exec /bin/sh -c '
+        rm -f /tmp/first-boot-check.err
         uid=$(id -u wootc) || { echo "no user wootc" >&2; exit 125; }
         home=$(getent passwd wootc | cut -d: -f6)
         tool=/var/usrlocal/bin/wootc-first-boot-check
@@ -2884,7 +2885,11 @@ first_boot_check_observe() {
         fi' > "$json" 2>"$err" || rc=$?
     WOOTC_QGA_CALL_TIMEOUT=30 qga_call exec /bin/sh -c 'cat /tmp/first-boot-check.err 2>/dev/null; true' >> "$err" 2>/dev/null || true
     if [ "$rc" -ne 0 ]; then
-        info "Arrival check: not run (exit $rc): $(grep -v '^[[:space:]]*$' "$err" 2>/dev/null | tail -n 1 | tr -d '\r' | cut -c1-200)"
+        # Say what happened, and keep no half-written result next to it.
+        report="not run: exit $rc: $(grep -v '^[[:space:]]*$' "$err" 2>/dev/null | tail -n 1 | tr -d '\r' | cut -c1-200 || true)"
+        rm -f "$json"
+        printf '%s\n' "$report" > "$ARTIFACT_DIR/first-boot-check-report.txt"
+        info "Arrival check: $report"
         return 0
     fi
     report=$(python3 "$SCRIPT_DIR/lib/first_boot_check_report.py" "$json" --bitlocker "${WOOTC_E2E_BITLOCKER:-off}" 2>&1) || report="not run: the report helper failed"
@@ -2894,8 +2899,9 @@ first_boot_check_observe() {
         *)
             info "Arrival check (observed, report-only):"
             printf '%s\n' "$report" | sed 's/^/    /'
-            if printf '%s\n' "$report" | grep -q '^mismatch:'; then
-                printf '::warning title=Arrival check::%s\n' "$(printf '%s' "$report" | grep '^mismatch:' | tr '\n' ';' | cut -c1-500)"
+            mismatches=$(printf '%s\n' "$report" | grep '^mismatch:' || true)
+            if [ -n "$mismatches" ]; then
+                printf '::warning title=Arrival check::%s\n' "$(printf '%s' "$mismatches" | tr '\n' ';' | cut -c1-500)"
             fi
             ;;
     esac

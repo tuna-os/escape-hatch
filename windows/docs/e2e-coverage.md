@@ -121,5 +121,10 @@ passed, with 0 failures.
 Phase 2 is up, and saves `first-boot-check.json`, `first-boot-check.stderr` and
 `first-boot-check-report.txt` in the run's artifacts. `tests/e2e/lib/first_boot_check_report.py`
 lists each check and any mismatch with what the harness knows. It is
-report-only: it never fails the run, and a missing command, a timeout or bad
-JSON is reported as "not run". Unproven until a VM run id is cited here.
+report-only: it never fails the run. A missing command, a timeout, a failed
+guest call or bad JSON is written to `first-boot-check-report.txt` as "not run"
+with the reason. After "Remove Windows" the tool reports no `windows-entry`
+check and no `go-back`, and the helper does not count that as a mismatch. The
+helper and the function are covered by `tests/unit/test_first_boot_check_report.py`
+and `tests/unit/test_first_boot_check_observe.py`. Unproven until a VM run id is
+cited here.
