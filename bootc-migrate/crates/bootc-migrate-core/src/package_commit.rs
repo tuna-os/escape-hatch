@@ -14,14 +14,15 @@
 //! - It runs only on a booted OSTree deployment that has the package
 //!   rollback snapshot, which proves that the package route installed it.
 
-use std::fs;
+use std::fs::{self, File};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
 use crate::firmware_name::{self, Removal};
-use crate::ostree_install_commit::{format_bytes, remount_command, tree_usage};
+use crate::ostree_install_commit::{format_bytes, remount_command, tmp_beside, tree_usage};
 use crate::package_rollback::{self, ROLLBACK_DIR, ROLLBACK_ENTRY, ROLLBACK_ENTRY_ID};
 
 /// Top-level names below the physical root that belong to the old system.
@@ -257,12 +258,76 @@ pub struct Outcome {
     pub reclaimed_bytes: u64,
 }
 
-/// Delete the plan's targets, then the "Previous system" entry, its kernel
+/// Replace `path` so that a power cut or a full disk leaves the old or the
+/// new content, never a part: write beside it, sync, rename over it.
+fn replace_file(path: &Path, content: &str) -> std::io::Result<()> {
+    let path = fs::canonicalize(path)?;
+    let tmp = tmp_beside(&path);
+    let mut file = File::create(&tmp)?;
+    file.set_permissions(fs::metadata(&path)?.permissions())?;
+    file.write_all(content.as_bytes())?;
+    file.sync_all()?;
+    fs::rename(&tmp, &path)?;
+    path.parent()
+        .map_or(Ok(()), |dir| File::open(dir)?.sync_all())
+}
+
+/// Take the "Previous system" entry out of the boot menu.
+fn remove_menu_entries(layout: &Layout) -> Result<()> {
+    let entry = layout.boot_root.join("loader/entries").join(ROLLBACK_ENTRY);
+    if entry.is_file() {
+        fs::remove_file(&entry).with_context(|| format!("deleting {}", entry.display()))?;
+        println!("[commit] deleted {}", entry.display());
+    }
+    for custom in [
+        layout.boot_root.join("grub2/custom.cfg"),
+        layout.boot_root.join("grub/custom.cfg"),
+    ] {
+        if let Ok(content) = fs::read_to_string(&custom)
+            && content.contains(ROLLBACK_ENTRY_ID)
+        {
+            replace_file(&custom, &without_rollback_menuentry(&content))
+                .with_context(|| format!("rewriting {}", custom.display()))?;
+            println!(
+                "[commit] removed the Previous system entry from {}",
+                custom.display()
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Delete the rollback state, the snapshot last: [`applies`] needs it, so a
+/// run that stops part way can be run again.
+fn forget_state(state_dir: &Path) -> std::io::Result<()> {
+    if !state_dir.is_dir() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(state_dir)? {
+        let entry = entry?;
+        if entry.file_name() == package_rollback::SNAPSHOT_FILE {
+            continue;
+        }
+        if entry.file_type()?.is_dir() {
+            fs::remove_dir_all(entry.path())?;
+        } else {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    fs::remove_dir_all(state_dir)
+}
+
+/// Delete the "Previous system" entry, the plan's targets, the entry's kernel
 /// copies and the rollback state (so the app stops offering the way back).
-pub fn execute(layout: &Layout, plan: &Plan) -> Result<Outcome> {
+/// `remove_firmware` runs while a second run is still possible.
+pub fn execute(layout: &Layout, plan: &Plan, remove_firmware: impl FnOnce()) -> Result<Outcome> {
     if let Some(why) = &plan.refusal {
         bail!("commit refused: {why}");
     }
+    // First, so that a stop cannot leave an entry that boots a half-deleted
+    // system. A full disk can block the rewrite until the deletes below
+    // free space, so an error counts only on the second try.
+    let _ = remove_menu_entries(layout);
     let mut outcome = Outcome::default();
     for target in &plan.targets {
         // Checked again right before the delete: only a known plain name.
@@ -288,36 +353,16 @@ pub fn execute(layout: &Layout, plan: &Plan) -> Result<Outcome> {
         outcome.reclaimed_bytes += target.bytes;
     }
 
-    let entry = layout.boot_root.join("loader/entries").join(ROLLBACK_ENTRY);
-    if entry.is_file() {
-        fs::remove_file(&entry).with_context(|| format!("deleting {}", entry.display()))?;
-        println!("[commit] deleted {}", entry.display());
-    }
-    for custom in [
-        layout.boot_root.join("grub2/custom.cfg"),
-        layout.boot_root.join("grub/custom.cfg"),
-    ] {
-        if let Ok(content) = fs::read_to_string(&custom)
-            && content.contains(ROLLBACK_ENTRY_ID)
-        {
-            fs::write(&custom, without_rollback_menuentry(&content))
-                .with_context(|| format!("rewriting {}", custom.display()))?;
-            println!(
-                "[commit] removed the Previous system entry from {}",
-                custom.display()
-            );
-        }
-    }
+    remove_menu_entries(layout)?;
     let artifacts = layout.boot_root.join(ROLLBACK_DIR);
     if artifacts.is_dir() {
         fs::remove_dir_all(&artifacts)
             .with_context(|| format!("deleting {}", artifacts.display()))?;
         println!("[commit] deleted {}", artifacts.display());
     }
-    if layout.state_dir.is_dir() {
-        fs::remove_dir_all(&layout.state_dir)
-            .with_context(|| format!("deleting {}", layout.state_dir.display()))?;
-    }
+    remove_firmware();
+    forget_state(&layout.state_dir)
+        .with_context(|| format!("deleting {}", layout.state_dir.display()))?;
     Ok(outcome)
 }
 
@@ -405,14 +450,15 @@ pub fn run_host(apply: bool, confirm: &dyn Fn(&str) -> Result<bool>) -> Result<(
     // /boot is read-only on some OSTree systems; a failure here shows up as
     // a failed delete below.
     let _ = run(&remount_command("/boot", false));
-    let result = execute(&layout, &plan);
+    let result = execute(&layout, &plan, || {
+        if let Ok(removal) = &firmware
+            && let Err(e) = firmware_name::remove_entries(removal, &now, &mut run)
+        {
+            eprintln!("Warning: the old system's firmware entry may remain: {e:#}");
+        }
+    });
     let _ = run(&remount_command(&physical, true));
     let outcome = result?;
-    if let Ok(removal) = &firmware
-        && let Err(e) = firmware_name::remove_entries(removal, &now, &mut run)
-    {
-        eprintln!("Warning: the old system's firmware entry may remain: {e:#}");
-    }
     println!(
         "Commit complete: {} old-system path(s) deleted, {} reclaimed. The previous system \
          is gone, and this system is the only one installed.",
@@ -537,7 +583,7 @@ mod tests {
         fs::remove_dir_all(&layout.state_dir).unwrap();
         let refused = plan(&layout, OSTREE_CMDLINE, &info).unwrap();
         assert!(refused.refusal.is_some() && refused.targets.is_empty());
-        assert!(execute(&layout, &refused).is_err());
+        assert!(execute(&layout, &refused, || {}).is_err());
     }
 
     #[test]
@@ -552,7 +598,7 @@ mod tests {
         fs::write(layout.boot_root.join(ROLLBACK_DIR).join("vmlinuz"), "k").unwrap();
 
         let plan = plan(&layout, OSTREE_CMDLINE, &mountinfo(&layout)).unwrap();
-        let outcome = execute(&layout, &plan).unwrap();
+        let outcome = execute(&layout, &plan, || {}).unwrap();
         assert_eq!(outcome.deleted, ["bin", "usr", "etc", "var"]);
         let sysroot = &layout.physical_root;
         for gone in ["bin", "usr", "etc", "var"] {
@@ -583,5 +629,127 @@ mod tests {
         assert!(out.contains("--id mine") && out.contains("linux /a"));
         assert!(out.contains("### BEGIN bootc-rebase entry selection ###"));
         assert!(!out.contains("linux /b"));
+    }
+
+    /// Plan and run again, as "Remove" does after a stop.
+    fn remove_again(layout: &Layout) {
+        let plan = plan(layout, OSTREE_CMDLINE, &mountinfo(layout)).unwrap();
+        execute(layout, &plan, || {}).unwrap();
+        assert!(fs::symlink_metadata(layout.physical_root.join("usr")).is_err());
+        assert!(!layout.state_dir.exists());
+    }
+
+    fn with_boot_entries(layout: &Layout) -> (PathBuf, PathBuf) {
+        let entry = layout.boot_root.join("loader/entries").join(ROLLBACK_ENTRY);
+        let custom = layout.boot_root.join("grub2/custom.cfg");
+        for path in [&entry, &custom] {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+        }
+        fs::write(&entry, "title Previous system\n").unwrap();
+        let menu = format!("menuentry 'Old' --id {ROLLBACK_ENTRY_ID} {{\n}}\n# mine\n");
+        fs::write(&custom, menu).unwrap();
+        (entry, custom)
+    }
+
+    #[test]
+    fn a_second_run_finishes_after_a_stop_at_each_boundary() {
+        type Stop = fn(&Layout);
+        let stops: [Stop; 4] = [
+            // Some directories gone, one partly deleted.
+            |l| {
+                fs::remove_file(l.physical_root.join("bin")).unwrap();
+                fs::remove_file(l.physical_root.join("usr/bin/bash")).unwrap();
+            },
+            // All directories gone.
+            |l| {
+                for name in ["usr", "etc", "var"] {
+                    fs::remove_dir_all(l.physical_root.join(name)).unwrap();
+                }
+            },
+            // The boot entry gone too.
+            |l| fs::remove_file(l.boot_root.join("loader/entries").join(ROLLBACK_ENTRY)).unwrap(),
+            // The state directory partly deleted: the snapshot goes last.
+            |l| fs::remove_dir_all(l.state_dir.join("artifacts")).unwrap(),
+        ];
+        for stop in stops {
+            let tmp = tempdir().unwrap();
+            let layout = old_system(tmp.path());
+            with_boot_entries(&layout);
+            fs::create_dir_all(layout.state_dir.join("artifacts")).unwrap();
+            stop(&layout);
+            remove_again(&layout);
+        }
+    }
+
+    #[test]
+    fn the_boot_menu_drops_the_old_system_before_its_files_go() {
+        let tmp = tempdir().unwrap();
+        let layout = old_system(tmp.path());
+        let (entry, custom) = with_boot_entries(&layout);
+        let mut plan = plan(&layout, OSTREE_CMDLINE, &mountinfo(&layout)).unwrap();
+        // Stop the run at the first old-system delete.
+        plan.targets.insert(
+            0,
+            Target {
+                name: "home".into(),
+                bytes: 0,
+            },
+        );
+        assert!(execute(&layout, &plan, || {}).is_err());
+        assert!(layout.physical_root.join("usr/bin/bash").is_file());
+        assert!(!entry.exists());
+        assert_eq!(fs::read_to_string(custom).unwrap(), "# mine\n");
+    }
+
+    #[test]
+    fn firmware_entries_go_while_a_second_run_is_still_possible() {
+        let tmp = tempdir().unwrap();
+        let layout = old_system(tmp.path());
+        let plan = plan(&layout, OSTREE_CMDLINE, &mountinfo(&layout)).unwrap();
+        let mut could_run_again = false;
+        execute(&layout, &plan, || could_run_again = applies(&layout)).unwrap();
+        assert!(could_run_again && !applies(&layout));
+    }
+
+    #[test]
+    fn the_snapshot_outlives_a_failed_state_delete() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempdir().unwrap();
+        let layout = old_system(tmp.path());
+        let locked = layout.state_dir.join("artifacts");
+        fs::create_dir(&locked).unwrap();
+        fs::write(locked.join("vmlinuz"), "k").unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).unwrap();
+        // Root ignores the mode, and then the delete just succeeds.
+        if forget_state(&layout.state_dir).is_err() {
+            assert!(applies(&layout));
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_failed_grub_rewrite_leaves_the_old_file_and_a_second_run_works() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempdir().unwrap();
+        let layout = old_system(tmp.path());
+        let (_, custom) = with_boot_entries(&layout);
+        fs::set_permissions(&custom, fs::Permissions::from_mode(0o700)).unwrap();
+        let before = fs::read_to_string(&custom).unwrap();
+        // The temporary file cannot be written, as on a full disk.
+        let blocker = custom.with_extension("cfg.tmp");
+        fs::create_dir(&blocker).unwrap();
+        let plan = plan(&layout, OSTREE_CMDLINE, &mountinfo(&layout)).unwrap();
+        assert!(execute(&layout, &plan, || {}).is_err());
+        assert_eq!(fs::read_to_string(&custom).unwrap(), before);
+        assert!(applies(&layout));
+
+        fs::remove_dir(&blocker).unwrap();
+        // A half-written temporary file from a power cut does not block.
+        fs::write(&blocker, "half").unwrap();
+        remove_again(&layout);
+        assert_eq!(fs::read_to_string(&custom).unwrap(), "# mine\n");
+        let mode = fs::metadata(&custom).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        assert!(!blocker.exists());
     }
 }

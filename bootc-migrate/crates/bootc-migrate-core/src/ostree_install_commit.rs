@@ -805,6 +805,13 @@ pub struct CommitOutcome {
     pub forced: bool,
 }
 
+/// `path` with `.tmp` added to its name.
+pub(crate) fn tmp_beside(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".tmp");
+    name.into()
+}
+
 /// Mirror the old `/var/lib/bootc-rebase` into the live one, never
 /// overwriting a path that exists live. Returns the relative paths copied.
 pub fn mirror_forensics(layout: &Layout) -> Result<Vec<String>> {
@@ -832,7 +839,12 @@ pub fn mirror_forensics(layout: &Layout) -> Result<Vec<String>> {
             if ty.is_symlink() {
                 std::os::unix::fs::symlink(fs::read_link(entry.path())?, &to)?;
             } else if ty.is_file() {
-                fs::copy(entry.path(), &to)
+                // Renamed into place when complete: a part copy under the
+                // final name would be skipped by the next run.
+                let tmp = tmp_beside(&to);
+                fs::copy(entry.path(), &tmp)
+                    .and_then(|_| fs::File::open(&tmp)?.sync_all())
+                    .and_then(|()| fs::rename(&tmp, &to))
                     .with_context(|| format!("copying {}", entry.path().display()))?;
             } else {
                 continue;
@@ -1522,5 +1534,40 @@ mod tests {
         plan.targets[0].path = layout.sysroot.join("ostree");
         assert!(execute(&layout, &plan, "", false).is_err());
         assert!(layout.sysroot.join("ostree/repo/config").is_file());
+    }
+
+    #[test]
+    fn a_second_run_finishes_a_half_deleted_composefs_side() {
+        let (_d, layout) = fixture("cafe.0");
+        // A stop after the report was mirrored, part way through the deletes.
+        mirror_forensics(&layout).unwrap();
+        fs::remove_dir_all(layout.old_var().join("lib")).unwrap();
+        fs::remove_dir_all(layout.sysroot.join("composefs/objects")).unwrap();
+
+        let plan = plan(&layout, &facts()).unwrap();
+        assert!(plan.blocking(false).is_empty());
+        execute(&layout, &plan, "", false).unwrap();
+        assert!(!layout.old_var().exists());
+        assert!(!layout.sysroot.join("composefs").exists());
+        assert!(layout.sysroot.join("ostree/repo/config").is_file());
+    }
+
+    #[test]
+    fn a_failed_forensics_copy_is_copied_again() {
+        let (_d, layout) = fixture("cafe.0");
+        let report = Layout::state_dir_in(&layout.live_var).join(REPORT_FILE);
+        // The temporary file cannot be written, as on a full disk.
+        let blocker = tmp_beside(&report);
+        fs::create_dir_all(&blocker).unwrap();
+        let plan = plan(&layout, &facts()).unwrap();
+        assert!(execute(&layout, &plan, "", false).is_err());
+        assert!(!report.exists());
+        assert!(layout.old_var().exists(), "nothing deleted");
+
+        fs::remove_dir(&blocker).unwrap();
+        fs::write(&blocker, "half").unwrap();
+        execute(&layout, &plan, "", false).unwrap();
+        assert!(find_report(&layout).is_some());
+        assert!(!blocker.exists());
     }
 }

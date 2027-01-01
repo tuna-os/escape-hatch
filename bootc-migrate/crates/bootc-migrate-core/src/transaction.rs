@@ -1240,4 +1240,35 @@ mod tests {
         assert!(boot.join("loader").is_symlink());
         assert!(entries.join("custom-kernel.conf").exists());
     }
+
+    #[test]
+    fn a_second_commit_finishes_a_stopped_cleanup() {
+        let temp = tempdir().unwrap();
+        let esp = temp.path().join("esp");
+        let entries = esp.join("loader/entries");
+        let fallback_dir = esp.join("EFI/Linux/ostree-fallback");
+        std::fs::create_dir_all(&entries).unwrap();
+        std::fs::create_dir_all(&fallback_dir).unwrap();
+        // Stopped after the entry was removed, with loader.conf cut short.
+        std::fs::write(esp.join("loader/loader.conf"), "def").unwrap();
+        finalize_systemd_boot_commit(&esp, &entries, "bootc_target", false).unwrap();
+        assert!(!fallback_dir.exists());
+        assert!(
+            std::fs::read_to_string(esp.join("loader/loader.conf"))
+                .unwrap()
+                .starts_with("default bootc_target\n")
+        );
+
+        // Stopped with the repo gone and the deployments half deleted.
+        let ostree = temp.path().join("ostree");
+        std::fs::create_dir_all(ostree.join("bootc/storage")).unwrap();
+        std::fs::create_dir_all(ostree.join("deploy/default")).unwrap();
+        remove_legacy_ostree_content(&ostree, "legacy", false).unwrap();
+        assert!(!has_legacy_ostree_content(&ostree).unwrap());
+        assert_eq!(
+            remove_legacy_ostree_content(&ostree, "legacy", false).unwrap(),
+            0
+        );
+        assert!(ostree.join("bootc/storage").is_dir());
+    }
 }
