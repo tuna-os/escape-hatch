@@ -69,6 +69,8 @@ Ask for help in the
 The [Windows start guide](windows/docs/getting-started.md) shows each
 step in more detail.
 
+If something goes wrong, [get help](docs/support.md).
+
 All releases, with checksums and signatures, are on the
 [releases page](https://github.com/tuna-os/escape-hatch/releases). To make install media with no app, use the browser builder at
 [iso.tunaos.org](https://iso.tunaos.org).
