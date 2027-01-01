@@ -19,7 +19,7 @@ from .catalog import Target, host_platform
 from .controller import Controller, DriveChoice
 from .custom_image import default_signer
 from .flow import DriveDestination, FileDestination, Flow, Notice, Part, Source, Stage, Step, error_text, load_request
-from .migrate import RUN_STAGE_COUNT, MigrateFlow, MigrateStep, Offer, Unavailable
+from .migrate import RUN_STAGE_COUNT, BackupState, MigrateFlow, MigrateStep, Offer, Unavailable
 from .migrate_controller import MigrateController
 from .modes import Mode, Modes
 
@@ -1383,6 +1383,7 @@ class MigratePages:
         self.flow = flow
         self.controller = controller
         self._rendered_step: MigrateStep | None = None
+        self._showing_backup = False  # the backup widgets are being filled
         self._rendered_offers: list[Offer] | None = None
         self._rendered_gpus: tuple[int, ...] = ()  # the graphics cards the rows warn about
         self._rendered_link: Offer | None = None  # the linked offer the rows were marked for
@@ -1523,6 +1524,26 @@ class MigratePages:
         self.hardware_group.add(self.hardware_accept)
         box.append(self.hardware_group)
 
+        # What the computer check read; see _render_computer().
+        self.computer_group = Adw.PreferencesGroup(title=strings.MIGRATE_COMPUTER_TITLE)
+        self.refusal_row = Adw.ActionRow(title=strings.MIGRATE_COMPUTER_REFUSALS)
+        self.refusal_row.add_prefix(Gtk.Image(icon_name="dialog-error-symbolic"))
+        self.warning_row = Adw.ActionRow(title=strings.MIGRATE_COMPUTER_WARNINGS)
+        self.warning_row.add_prefix(Gtk.Image(icon_name="dialog-warning-symbolic"))
+        self.unread_row = Adw.ActionRow(title=strings.MIGRATE_COMPUTER_UNREAD,
+                                        subtitle=strings.MIGRATE_COMPUTER_UNREAD_BODY)
+        self.unread_row.add_prefix(Gtk.Image(icon_name="dialog-information-symbolic"))
+        for row in (self.refusal_row, self.warning_row, self.unread_row):
+            self.computer_group.add(row)
+        self.computer_rows: list[Adw.ActionRow] = []
+        for title in (strings.MIGRATE_COMPUTER_DISTRO, strings.MIGRATE_COMPUTER_HOST,
+                      strings.MIGRATE_COMPUTER_ROOT_FS, strings.MIGRATE_COMPUTER_LUKS,
+                      strings.MIGRATE_COMPUTER_LVM, strings.MIGRATE_COMPUTER_ESP):
+            row = Adw.ActionRow(title=title)
+            self.computer_group.add(row)
+            self.computer_rows.append(row)
+        box.append(self.computer_group)
+
         self.summary_group = Adw.PreferencesGroup(title=strings.MIGRATE_PLAN_TITLE)
         self.summary_rows: list[Adw.ActionRow] = []
         for icon in ("folder-symbolic", "view-app-grid-symbolic", "system-reboot-symbolic", "edit-undo-symbolic"):
@@ -1570,6 +1591,7 @@ class MigratePages:
         box.append(self.picked_logos[1])
         self.confirm_body = _label("")
         box.append(self.confirm_body)
+        box.append(self._build_backup())
         group = Adw.PreferencesGroup()
         self.confirm_entry = Adw.EntryRow(title=strings.MIGRATE_CONFIRM_ENTRY)
         self.confirm_entry.connect("changed", lambda *_: self._update_confirm())
@@ -1588,6 +1610,43 @@ class MigratePages:
         box.append(self.start_button)
         page, _header = _page("m-confirm", strings.MIGRATE_CONFIRM_TITLE, _scrolled(box))
         return page
+
+    def _build_backup(self) -> Gtk.Widget:
+        """The power-loss warning and the backup question of the confirm page."""
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
+        power = Adw.PreferencesGroup()
+        row = Adw.ActionRow(title=strings.POWER_LOSS_TITLE, subtitle=strings.POWER_LOSS_BODY)
+        row.add_prefix(Gtk.Image(icon_name="dialog-warning-symbolic"))
+        power.add(row)
+        box.append(power)
+
+        checklist = Adw.PreferencesGroup(title=strings.BACKUP_TITLE, description=strings.BACKUP_WARNING)
+        for number, (title, detail) in enumerate(strings.BACKUP_STEPS, 1):
+            row = Adw.ActionRow(title=title, subtitle=detail)
+            row.add_prefix(_label(str(number), "numeric", "dim-label"))
+            checklist.add(row)
+        box.append(checklist)
+
+        answer = Adw.PreferencesGroup()
+        self.backup_have, self.backup_waive = Gtk.CheckButton(), Gtk.CheckButton()
+        self.backup_waive.set_group(self.backup_have)  # one of the two, and neither at first
+        for check, title, subtitle in ((self.backup_have, strings.BACKUP_HAVE, ""),
+                                       (self.backup_waive, strings.BACKUP_WAIVE, strings.BACKUP_CONSEQUENCE)):
+            check.set_valign(Gtk.Align.CENTER)
+            check.update_property([Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION],
+                                  [title, subtitle])
+            check.connect("toggled", self._on_backup)
+            row = Adw.ActionRow(title=title, subtitle=subtitle, activatable_widget=check)
+            row.add_prefix(check)
+            answer.add(row)
+        self.backup_where = Adw.EntryRow(title=strings.BACKUP_WHERE)
+        self.backup_where.connect("changed", self._on_backup)
+        self.backup_opened = Adw.SwitchRow(title=strings.BACKUP_OPENED)
+        self.backup_opened.connect("notify::active", self._on_backup)
+        answer.add(self.backup_where)
+        answer.add(self.backup_opened)
+        box.append(answer)
+        return box
 
     def _build_running(self) -> Adw.NavigationPage:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_start=24, margin_end=24,
@@ -1718,10 +1777,12 @@ class MigratePages:
             if entering:
                 self.technical.set_expanded(False)
             self._render_review()
-        elif step is MigrateStep.CONFIRM and entering:
-            self.confirm_body.set_label(strings.MIGRATE_CONFIRM_BODY.format(name=name, word=name))
-            self.start_button.set_label(strings.MIGRATE_START.format(name=name))
-            self.confirm_entry.set_text("")
+        elif step is MigrateStep.CONFIRM:
+            if entering:
+                self.confirm_body.set_label(strings.MIGRATE_CONFIRM_BODY.format(name=name, word=name))
+                self.start_button.set_label(strings.MIGRATE_START.format(name=name))
+                self.confirm_entry.set_text("")
+                self._show_backup()
             self._update_confirm()
         elif step is MigrateStep.RUNNING:
             if entering:
@@ -1840,6 +1901,12 @@ class MigratePages:
             self.verdict_row.set_subtitle(GLib.markup_escape_text(
                 "\n".join((strings.MIGRATE_INCOMPATIBLE_BODY.format(name=name), *scan.reasons))))
             self.verdict_icon.set_from_icon_name("dialog-warning-symbolic")
+        if flow.refused and scan.compatible:
+            self.verdict_row.set_title(strings.MIGRATE_REFUSED)
+            self.verdict_row.set_subtitle(strings.MIGRATE_REFUSED_BODY)
+            self.verdict_icon.set_from_icon_name("dialog-warning-symbolic")
+        self._render_computer()
+        technical.append(flow.preflight_error)
         self.review_usb_button.set_visible(scan.compatible is False)
         warning = flow.gpu_warning(flow.selected) if flow.selected else ""
         self.gpu_row.set_subtitle(GLib.markup_escape_text(warning))
@@ -1849,8 +1916,9 @@ class MigratePages:
         # when the move can go ahead.
         for row, text in zip(self.summary_rows, flow.summary):
             row.set_title(GLib.markup_escape_text(text.format(name=name)))
-        self.summary_group.set_visible(scan.compatible is True and plan.ok)
-        self._render_differences(scan.compatible is True and plan.ok)
+        can_move = scan.compatible is True and plan.ok and not flow.refused
+        self.summary_group.set_visible(can_move)
+        self._render_differences(can_move)
         self.plan_error.set_label(plan.error if scan.compatible is True else "")
         self.plan_error.set_visible(bool(self.plan_error.get_label()))
         technical.extend(line for line in (plan.text, plan.detail) if line)
@@ -1858,6 +1926,37 @@ class MigratePages:
         self.technical.set_visible(bool(self.technical_label.get_label()))
         self.review_continue.set_sensitive(flow.can_continue)
         self.review_stack.set_visible_child_name("review")
+
+    def _render_computer(self) -> None:
+        """The computer check of a bootc host; a value that could not be read
+        shows as unknown."""
+        report, error = self.flow.preflight, self.flow.preflight_error
+        self.computer_group.set_visible(report is not None or bool(error))
+        self.unread_row.set_visible(report is None and bool(error))
+        for row, texts in ((self.refusal_row, report.refusals if report else ()),
+                           (self.warning_row, report.warnings if report else ())):
+            row.set_subtitle(GLib.markup_escape_text("\n".join(texts)))
+            row.set_visible(bool(texts))
+        for row in self.computer_rows:
+            row.set_visible(report is not None)
+        if report is None:
+            return
+
+        def known(value: str) -> str:
+            return strings.MIGRATE_UNKNOWN if value == "unknown" else value
+
+        flags = {True: strings.MIGRATE_YES, False: strings.MIGRATE_NO, None: strings.MIGRATE_UNKNOWN}
+        values = (
+            known(report.distro),
+            strings.MIGRATE_COMPUTER_HOSTS.get(report.host, strings.MIGRATE_UNKNOWN),
+            known(report.root_fs),
+            flags[report.luks],
+            flags[report.lvm],
+            strings.MIGRATE_UNKNOWN if report.esp == "unknown"
+            else strings.MIGRATE_COMPUTER_ESP_AT.format(path=report.esp),
+        )
+        for row, value in zip(self.computer_rows, values):
+            row.set_subtitle(GLib.markup_escape_text(value))
 
     def _render_differences(self, visible: bool) -> None:
         flow = self.flow
@@ -1885,8 +1984,36 @@ class MigratePages:
         if self.flow.step is MigrateStep.REVIEW and row.get_active() != self.flow.accept_hardware:
             self.flow.set_accept_hardware(row.get_active())
 
+    def _show_backup(self) -> None:
+        """The widgets take the flow's answer: none for a newly picked system."""
+        state = self.flow.backup_state
+        where, opened = self.flow.backup_where, self.flow.backup_opened
+        self._showing_backup = True
+        self.backup_have.set_active(state is BackupState.CONFIRMED)
+        self.backup_waive.set_active(state is BackupState.WAIVED)
+        self.backup_where.set_text(where)
+        self.backup_opened.set_active(opened)
+        self._showing_backup = False
+
+    def _on_backup(self, *_args) -> None:
+        if self._showing_backup or self.flow.step is not MigrateStep.CONFIRM:
+            return
+        state = BackupState.NOT_ANSWERED
+        if self.backup_have.get_active():
+            state = BackupState.CONFIRMED
+        elif self.backup_waive.get_active():
+            state = BackupState.WAIVED
+        self.flow.set_backup(state, self.backup_where.get_text(), self.backup_opened.get_active())
+
+    def _can_start(self) -> bool:
+        return (self.flow.step is MigrateStep.CONFIRM and self.flow.backup_answered
+                and self.flow.confirmation_matches(self.confirm_entry.get_text()))
+
     def _update_confirm(self) -> None:
-        self.start_button.set_sensitive(self.flow.confirmation_matches(self.confirm_entry.get_text()))
+        copy = self.flow.backup_state is BackupState.CONFIRMED
+        self.backup_where.set_visible(copy)
+        self.backup_opened.set_visible(copy)
+        self.start_button.set_sensitive(self._can_start())
 
     def _append_log(self, line: str) -> None:
         self.log_buffer.insert(self.log_buffer.get_end_iter(), line + "\n")
@@ -1964,7 +2091,7 @@ class MigratePages:
         dialog.present(self.window)
 
     def start(self) -> None:
-        if self.flow.step is MigrateStep.CONFIRM and self.flow.confirmation_matches(self.confirm_entry.get_text()):
+        if self._can_start():
             self.controller.start(self.confirm_entry.get_text())
 
 

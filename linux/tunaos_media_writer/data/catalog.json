@@ -829,6 +829,32 @@
           "imageRef": "ghcr.io/razorfinos-org/razorfin-dx:stable"
         }
       }
+    },
+    {
+      "id": "bluefin-dx",
+      "listing": "ublue-os/bluefin-dx",
+      "name": "Bluefin Classic (Developer)",
+      "description": "Bluefin Classic with developer tools built in: containers, VS Code, virtual machines and more.",
+      "emoji": "🐧",
+      "base": "Fedora",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bluefin-dx:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue",
+          "minDiskGiB": 50
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/bluefin-dx:stable"
+        }
+      },
+      "logo": "https://raw.githubusercontent.com/projectbluefin/common/cc74c4edd754ab269c6be49e6265a42f690e30e7/system_files/bluefin/usr/share/pixmaps/fedora-logo-icon.png",
+      "color": "#3550ec"
     }
   ]
 }

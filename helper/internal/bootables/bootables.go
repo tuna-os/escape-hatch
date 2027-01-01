@@ -93,6 +93,9 @@ type Entry struct {
 	// Name and Variant are the listing's display name, with control
 	// characters removed and cut to a short length.
 	Name, Variant string
+	// Desktop is an id such as "kde", "none" for a server or base image, and
+	// "" when the listing does not say.
+	Desktop string
 	// Image is HOST/OWNER/NAME:TAG, the tag that the installed system
 	// follows for its updates.
 	Image string
@@ -371,7 +374,7 @@ func (match *rawEntry) entry(l Listing, arch string) (*Entry, error) {
 	if name == "" {
 		name = l.ID
 	}
-	return &Entry{Listing: l, Name: name, Variant: cleanText(match.Variant), Image: image, Digest: digest, Signer: signer}, nil
+	return &Entry{Listing: l, Name: name, Variant: cleanText(match.Variant), Desktop: cleanText(match.Desktop), Image: image, Digest: digest, Signer: signer}, nil
 }
 
 // parseSigner reads exactly one of keyless, or key with keySha256.

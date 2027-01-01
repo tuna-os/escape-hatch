@@ -69,6 +69,15 @@ class Unavailable(enum.Enum):
     PERMISSION = "permission"
 
 
+class BackupState(enum.Enum):
+    """The answer to the backup question, as in the preflight result
+    (catalog/schema/preflight.v1.schema.json, docs/adr/0003)."""
+
+    NOT_ANSWERED = "not-answered"
+    CONFIRMED = "confirmed"  # the person has a copy
+    WAIVED = "waived"  # they continue without one
+
+
 class InvalidTransition(RuntimeError):
     pass
 
@@ -296,6 +305,23 @@ class PlanResult:
     route: tuple[str, str] | None = None  # plan_route()
 
 
+@dataclass(frozen=True)
+class HostReport:
+    """`bootc-rebase preflight --json`: what this computer starts from
+    (bootc-migrate-core's host_report.rs). "unknown" and None are values
+    that could not be read."""
+
+    host: str  # "ostree", "composefs", "package" or "unknown"
+    distro: str
+    root_fs: str
+    luks: bool | None
+    lvm: bool | None
+    esp: str  # where the EFI system partition is mounted
+    decision: str  # "ready", "warning" or "refused"
+    refusals: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
+
+
 # -- parsers ---------------------------------------------------------
 def load_offers(path: str = CATALOG_PATH) -> list[Offer]:
     """Every catalog entry that has a `linux` platform block and is not
@@ -446,6 +472,32 @@ def stages_another_system(status_json: str) -> bool:
     image = image.get("image") if isinstance(image, dict) else None
     ref = image.get("image") if isinstance(image, dict) else None
     return ref != booted_image(status_json)
+
+
+def parse_host_report(stdout: str) -> HostReport | None:
+    """The report of `bootc-rebase preflight --json`, or None when it has no
+    decision that the app knows."""
+    try:
+        data = json.loads(stdout)
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or data.get("decision") not in ("ready", "warning", "refused"):
+        return None
+
+    def text(key: str) -> str:
+        value = data.get(key)
+        return value if isinstance(value, str) and value else "unknown"
+
+    def flag(key: str) -> bool | None:
+        value = data.get(key)
+        return value if isinstance(value, bool) else None
+
+    def texts(key: str) -> tuple[str, ...]:
+        value = data.get(key)
+        return tuple(str(item) for item in value) if isinstance(value, list) else ()
+
+    return HostReport(text("host"), text("distro"), text("root_fs"), flag("luks"), flag("lvm"), text("esp"),
+                      data["decision"], texts("refusals"), texts("warnings"))
 
 
 def parse_scan(stdout: str) -> ScanResult:
@@ -647,11 +699,16 @@ class MigrateFlow:
         self.selected: Offer | None = None
         self.scan: ScanResult | None = None
         self.plan: PlanResult | None = None
+        # The computer check of a bootc host; see preflight_started().
+        self.preflight: HostReport | None = None
+        self.preflight_error = ""  # why there is no report
+        self._preflight_running = False
         self.log: list[str] = []
         self.run_stage = 0  # index into strings.MIGRATE_STAGES while running
         self.scan_percent: int | None = None  # how much of the image the tool has read
         self.accept_hardware = False  # the user accepts that some hardware stops working
         self.reset_desktop = False  # put the old desktop's settings aside
+        self._reset_backup()  # the backup answer, see set_backup()
         self.error = ""  # the raw reason of a failure (failure_reason())
         self.failure: Failure | None = None
         self.way_back_to: WayBack | None = None  # the old system this computer can go back to
@@ -877,8 +934,13 @@ class MigrateFlow:
 
     @property
     def can_continue(self) -> bool:
-        return (self.step is MigrateStep.REVIEW and self.scan is not None and self.scan.compatible is True
+        return (self.step is MigrateStep.REVIEW and not self.refused and self.scan is not None and self.scan.compatible is True
                 and self.plan is not None and self.plan.ok and (self.accept_hardware or not self.scan.hardware))
+
+    @property
+    def refused(self) -> bool:
+        """The computer check says that this computer must not move."""
+        return self.preflight is not None and self.preflight.decision == "refused"
 
     @property
     def busy(self) -> bool:
@@ -907,6 +969,7 @@ class MigrateFlow:
         else:
             self.host_kind = HostKind.PACKAGE if booted is None else HostKind.BOOTC
             self.booted = booted or ""
+            self._reset_backup()
             self.offers = self._bundled_offers = offers
             self._apply_listed()
             self.way_back_to = way_back if booted is not None else None
@@ -1022,9 +1085,13 @@ class MigrateFlow:
         self.selected = offer
         self.scan = None
         self.plan = None
+        self.preflight = None
+        self.preflight_error = ""
+        self._preflight_running = False
         self.scan_percent = None
         self.accept_hardware = False
         self.reset_desktop = False
+        self._reset_backup()
         self.step = MigrateStep.CHECKING
         self._changed()
         return True
@@ -1056,8 +1123,22 @@ class MigrateFlow:
         self.plan = result
         self._checked()
 
+    def preflight_started(self) -> None:
+        """The computer check runs too: the review waits for it."""
+        self._require(MigrateStep.CHECKING)
+        self._preflight_running = True
+
+    def preflighted(self, report: HostReport | None, error: str = "") -> None:
+        """A report that cannot be read blocks nothing: the engine runs its
+        own checks at the move."""
+        self._require(MigrateStep.CHECKING)
+        self.preflight = report
+        self.preflight_error = error
+        self._preflight_running = False
+        self._checked()
+
     def _checked(self) -> None:
-        if self.scan is not None and self.plan is not None:
+        if self.scan is not None and self.plan is not None and not self._preflight_running:
             self.step = MigrateStep.REVIEW
         self._changed()
 
@@ -1067,6 +1148,35 @@ class MigrateFlow:
             raise InvalidTransition("the selected system is not ready to migrate to")
         self.step = MigrateStep.CONFIRM
         self._changed()
+
+    def _reset_backup(self) -> None:
+        self.backup_state = BackupState.NOT_ANSWERED
+        self.backup_where = ""  # where the copy is, in the person's words
+        self.backup_opened = False  # they opened a file from the copy
+
+    def set_backup(self, state: BackupState, where: str = "", opened: bool = False) -> None:
+        """A copy is recommended and never required: WAIVED needs nothing else."""
+        self._require(MigrateStep.CONFIRM)
+        self.backup_state, self.backup_where, self.backup_opened = state, where.strip(), opened
+        self._changed()
+
+    @property
+    def backup_answered(self) -> bool:
+        """The move may start: no copy is wanted, or the person says where it
+        is and that a file from it opens."""
+        if self.backup_state is BackupState.CONFIRMED:
+            return bool(self.backup_where) and self.backup_opened
+        return self.backup_state is BackupState.WAIVED
+
+    def backup(self) -> dict:
+        """The `backup` object of the preflight result. An incomplete copy is
+        not an answer."""
+        if not self.backup_answered:
+            return {"state": BackupState.NOT_ANSWERED.value}
+        if self.backup_state is BackupState.WAIVED:
+            return {"state": self.backup_state.value, "consequence": strings.BACKUP_CONSEQUENCE}
+        return {"state": self.backup_state.value, "what": list(strings.BACKUP_WHAT), "where": self.backup_where,
+                "verification": strings.BACKUP_VERIFICATION}
 
     def confirmation_matches(self, text: str) -> bool:
         if self.selected is None:
@@ -1085,6 +1195,8 @@ class MigrateFlow:
         if refused:
             self.notify(refused)
             return False
+        if not self.backup_answered:
+            raise InvalidTransition("the backup question is not answered")
         self.log = []
         self.run_stage = 0
         self.scan_percent = None

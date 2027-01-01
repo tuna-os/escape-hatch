@@ -15,6 +15,5 @@ func vmProcessEnvironment(runtimeDir, tempDir string) []string {
 	if err != nil {
 		return []string{"PATH=" + runtimeDir, "TEMP=" + tempDir, "TMP=" + tempDir}
 	}
-	root := filepath.Dir(system)
-	return []string{"SystemRoot=" + root, "WINDIR=" + root, "PATH=" + runtimeDir + ";" + system, "TEMP=" + tempDir, "TMP=" + tempDir, "HOME=" + tempDir, "USERPROFILE=" + tempDir, "APPDATA=" + tempDir, "LOCALAPPDATA=" + tempDir}
+	return vmEnvironment(filepath.VolumeName(system), filepath.Dir(system), system, runtimeDir, tempDir)
 }

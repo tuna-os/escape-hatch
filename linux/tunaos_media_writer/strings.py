@@ -356,6 +356,29 @@ MIGRATE_INCOMPATIBLE_BODY = _("{name} cannot replace the system on this computer
 MIGRATE_UNCHECKED = _("Could Not Check This System")
 MIGRATE_UNCHECKED_BODY = _("Check your internet connection, then go back and try again.")
 MIGRATE_CHECK_FAILED = _("The check stopped unexpectedly.")
+# The computer check (`bootc-rebase preflight`) on the review page.
+MIGRATE_COMPUTER_TITLE = _("This Computer")
+MIGRATE_COMPUTER_DISTRO = _("Distribution")
+MIGRATE_COMPUTER_HOST = _("System type")
+MIGRATE_COMPUTER_HOSTS = {
+    "ostree": _("bootc system (OSTree)"),
+    "composefs": _("bootc system (composefs)"),
+    "package": _("Package-managed system, not bootc"),
+}
+MIGRATE_COMPUTER_ROOT_FS = _("Root filesystem")
+MIGRATE_COMPUTER_LUKS = _("Disk encryption (LUKS)")
+MIGRATE_COMPUTER_LVM = _("Logical volumes (LVM)")
+MIGRATE_COMPUTER_ESP = _("EFI system partition")
+MIGRATE_COMPUTER_ESP_AT = _("Mounted at {path}")
+MIGRATE_YES = _("Yes")
+MIGRATE_NO = _("No")
+MIGRATE_UNKNOWN = _("Unknown")
+MIGRATE_COMPUTER_WARNINGS = _("Warnings")
+MIGRATE_COMPUTER_REFUSALS = _("Why this computer cannot move now")
+MIGRATE_COMPUTER_UNREAD = _("Could not read the computer check")
+MIGRATE_COMPUTER_UNREAD_BODY = _("The move still checks this computer before it changes anything.")
+MIGRATE_REFUSED = _("This Computer Cannot Move Yet")
+MIGRATE_REFUSED_BODY = _("See the reasons under “This Computer”.")
 MIGRATE_PLAN_TITLE = _("What Will Happen")
 MIGRATE_SUMMARY = (
     _("Your files and settings stay"),
@@ -390,6 +413,24 @@ MIGRATE_CONFIRM_TITLE = _("Confirm the Move")
 MIGRATE_CONFIRM_BODY = _("This computer will switch to {name}. Type “{word}” or “migrate” to continue. You will be asked for your password.")
 MIGRATE_CONFIRM_ENTRY = _("Type here")
 MIGRATE_START = _("Move to {name}")
+BACKUP_TITLE = _("Back Up Your Files")
+BACKUP_WARNING = _("If the move goes wrong, this computer may not start, and you could lose the files on it. A backup is highly recommended, but not required.")
+# The checklist, as (title, detail).
+BACKUP_STEPS = (
+    (_("Copy what you cannot replace"), _("Documents, pictures, music, videos and other work, also in Downloads and on the desktop.")),
+    (_("Put the copy somewhere else"), _("Use another drive or another device, not this computer’s own disk.")),
+    (_("Check the copy"), _("Open one file from the copy, not the original.")),
+)
+BACKUP_HAVE = _("I have a copy")
+BACKUP_WHERE = _("Where is the copy?")
+BACKUP_OPENED = _("I opened a file from the copy")
+BACKUP_WAIVE = _("Continue without a backup")
+BACKUP_CONSEQUENCE = _("If the move goes wrong, files that exist only on this computer may be lost for good.")
+# What the preflight result records for a confirmed copy.
+BACKUP_WHAT = (_("Documents, pictures and other personal files"),)
+BACKUP_VERIFICATION = _("The person says they opened a file from the copy.")
+POWER_LOSS_TITLE = _("If the power fails during the move")
+POWER_LOSS_BODY = _("We have not proven that this computer still starts after that, with the old system or the new one. Keep it on and plugged in.")
 MIGRATE_RUNNING = _("Moving to {name}")
 MIGRATE_RUNNING_HINT = WARNING_KEEP_COMPUTER_ON
 # The stages of a running move, in order.

@@ -209,8 +209,11 @@ Error kinds with extra fields:
      8 × the catalog's `compressedSize` for the first 2 GiB and 4 × the rest.
      The work folder needs the ISO size plus 1 GiB, and the ISO folder needs
      the ISO size plus 256 MiB. When both are on the same disk, the sum
-     applies. Downloads kept from an earlier try are already on the disk, so
-     the helper subtracts them. The website shows the same number.
+     applies. A stick of a custom image or a listing adds the installer,
+     3 GiB, once to each folder. When it starts the TunaOS live system,
+     `compressedSize` in the formula is that system and the image is the
+     addition. Downloads kept from an earlier try are already on the disk,
+     so the helper subtracts them. The website shows the same number.
 
    `--image REF [SIGNER]` builds a custom image, one that is not in the
    catalog. `REF` and `SIGNER` are as for `check-image` (item 7). First the
@@ -218,28 +221,41 @@ Error kinds with extra fields:
    event. Then it logs an `info` line that says that the image does not
    come from TunaOS, and names the repository.
 
-   Then the helper builds a `customImage` request for `linux/amd64`, or
-   for the processor type of `--platform` (item 7). With `--platform`, the
-   engine gets the same `--platform`. `--platform` goes only with `--image`
-   and `--bootables`.
-   The request sets `resolvedInputs.platformManifestDigest` to the digest
-   that the helper checked, and `indexDigest` for an index. The engine
-   fetches that manifest by digest and does not read the tag again.
-   `--flatpaks default` adds no Flatpaks to a custom image. A custom image
-   has no live overlay and no qualification. The request's `registry` is
-   the registry of `REF`, `https://ghcr.io` or `https://quay.io`.
-   The live overlay carries the installer. Thus the result starts the system
-   to try it, and has an installer only if the image has its own. The
-   `signature` event says this with `"installer":false`, and the `bootables`
-   event of a listing says it with the same field. `installer` is true only
-   when the helper adds the installer to such an image. An app must call the
+   The stick starts the custom image's own desktop, with the TunaOS
+   installer added to it, and installs that same image with no network. The
+   installed computer gets its updates from `REF`. A TunaOS image is
+   refused with a `usage` error: pick its catalog target instead.
+
+   The request is a `customImage` request with an `installerKit`: `source`
+   (the catalog's standard GNOME image), `overlayDigest` and `baseDigest`
+   of its published live overlay, and `name` (what the installer shows).
+   The helper checks the signature of that base first, as for a catalog
+   target. `platformManifestDigest` and `indexDigest` are the digests that
+   the helper checked; the engine fetches that manifest by digest and does
+   not read the tag again. The engine takes only the installer's Flatpak
+   installation and polkit files from the overlay.
+
+   A system with no desktop has nothing to try from the stick. This is a
+   listing whose desktop is `none`, or an image in which the engine finds no
+   desktop or no flatpak, or that ships a Flatpak installation of its own.
+   Its stick starts the TunaOS live system with the TunaOS installer and
+   carries the image: a catalog request with a `payload` (`image`, `name`,
+   `platformManifestDigest`, `indexDigest`).
+   `--platform linux/arm64` builds an ARM stick (item 7). `--platform` goes
+   only with `--image` and `--bootables`. TunaOS publishes no installer for
+   ARM yet. Thus an ARM stick starts the system to try it, its request has
+   no `installerKit` and no `payload`, and it has an installer only if the
+   image has its own.
+   The `signature` event and the `bootables` event of a listing say with
+   `"installer":true` that the stick gets the installer, and with
+   `"installer":false` that it does not (an ARM stick). An app must call the
    result an installer only when the field is true. A false or missing field
-   means that the app must not (#1000). The Linux, macOS and Windows apps
-   read the field.
+   means that the app must not (#1000).
 
    `--bootables OWNER/ID` builds the image of a Bootables listing (item 8).
    The helper emits the `bootables` event, and then does the same steps as
-   for `--image`, with the image and the signer that the catalog names.
+   for `--image`, with the image and the signer that the catalog names. The
+   installer shows the listing's `displayName`.
    The helper builds the digest that the catalog names, not the digest
    that the tag names now. The request keeps the tag, so the installed
    system gets its updates from that tag.
@@ -332,7 +348,7 @@ Error kinds with extra fields:
    ```
    {"event":"signature","image":"ghcr.io/owner/name:latest","signedBy":"owner/name",
     "signedByUrl":"https://github.com/owner/name","branch":"main","method":"keyless",
-    "signedDigest":"sha256:...","platformDigest":"sha256:...","installer":false}
+    "signedDigest":"sha256:...","platformDigest":"sha256:...","installer":true}
    ```
 
    `installer` is explained under `build --image` (item 3).
@@ -343,7 +359,7 @@ Error kinds with extra fields:
    {"event":"signature","image":"ghcr.io/ublue-os/bluefin:stable","signedBy":"ublue-os/bluefin",
     "signedByUrl":"https://github.com/ublue-os/bluefin","branch":"main","method":"key",
     "keyPath":"cosign.pub","keyUrl":"https://raw.githubusercontent.com/ublue-os/bluefin/refs/heads/main/cosign.pub",
-    "keySha256":"...","signedDigest":"sha256:...","platformDigest":"sha256:...","installer":false}
+    "keySha256":"...","signedDigest":"sha256:...","platformDigest":"sha256:...","installer":true}
    ```
 
    Show `signedBy` as the repository that signed the image. For a key,
@@ -483,7 +499,7 @@ Error kinds with extra fields:
    ```
    {"event":"bootables","listing":"ublue-os/bazzite","name":"Bazzite","variant":"GNOME",
     "displayName":"Bazzite GNOME","image":"ghcr.io/ublue-os/bazzite:stable","digest":"sha256:...",
-    "installer":false}
+    "installer":true}
    ```
 
    `image` is the entry's `image` and `tag`. `digest` is the digest in

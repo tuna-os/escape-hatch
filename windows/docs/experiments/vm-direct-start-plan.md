@@ -1,7 +1,7 @@
 # Plan: direct start of the VM-prepared disk (#953)
 
 Goal: a file made in the VM is still there after a direct start of the same
-disk. Status on 2026-12-31: **not run**. This plan comes from reading the source.
+disk. Status on 2027-01-01: **not run**. This plan comes from reading the source.
 [status.md](../status.md#phase-1-linux-inside-windows) has the VM results.
 
 ## What a direct start needs
@@ -21,11 +21,11 @@ disk. Status on 2026-12-31: **not run**. This plan comes from reading the source
 | Need | Source | State |
 |---|---|---|
 | Export of the kernel, the generic initramfs, the boot entry and a native initramfs, from a read-only disk | `payload/builder/wootc-export.sh`, operation `export-boot` | Unit tests cover its refusals and its choice of the kernel version. Not run on a disk |
-| Host side of the export: clean stop required, disk released, space check, journal `promotion.json` | `app/vm_promotion_windows.go` (`prepareVMNativeExport`) | The `windows-prepare` job calls it. No run read yet |
+| Host side of the export: clean stop required, disk released, space check, journal `promotion.json` | `app/vm_promotion_windows.go` (`prepareVMNativeExport`) | The `windows-prepare` job calls it. Run `53070015906`: `failed` at the runtime check, before the helper VM |
 | Check of the export and the native entry `native-entry.conf` | `app/vm_promotion.go` (`unpackVMBootExport`, `vmNativeBootEntry`) | Unit tests only |
 | Attach of `root.disk` in the initramfs | `platform/dracut/99wootc-boot` | Used by the deployer path. Not run with a VM-prepared disk |
 | Boot entry transaction in Windows | `app/boot_txn.go` | Used for the deployer path. Not connected to the export |
-| A file that survives a second VM boot | `app/vm_prepare_marker_test.go` | Run `53007585997` |
+| A file that survives a second VM boot | `app/vm_prepare_marker_test.go` | Runs `53007585997` and `53070015906` |
 
 `InstallPreviewForReal` (`app/vm_windows.go`) runs the export and then refuses.
 It changes no ESP and no firmware entry.
@@ -36,8 +36,11 @@ It changes no ESP and no firmware entry.
   from the `version` line of the boot entry, where ostree writes a sort number
   ([`ostree-sysroot-deploy.c`, v2025.7](https://github.com/ostreedev/ostree/blob/v2025.7/src/libostree/ostree-sysroot-deploy.c#L2074-L2076)).
   It now takes the version from the one module directory whose `vmlinuz` is the
-  kernel of the entry. The export on a real prepared disk is **not run**, and no
-  entry from such a disk has been read.
+  kernel of the entry. The export of a real prepared disk is **unproven**, and
+  no entry from such a disk has been read. Run `53070015906` stopped at the
+  runtime check: `%SystemDrive%/…/cversions.2.db` was in the runtime folder.
+  QEMU now gets `SystemDrive`; that this is the cause is unproven until a run.
+  Step A waits for a `passed` export.
 - Nothing puts `native-entry.conf`, the kernel or the native initramfs on the ESP.
 - No decision for the Secure Boot chain of the installed kernel on this path.
 - No preflight of the ESP space, BitLocker, Fast Startup or the volume state for
@@ -66,7 +69,8 @@ second done-when item of #953.
 
 ## First code slice
 
-Done in the source. No CI receipt of it has been read.
+Done in the source. The receipt of run `53070015906` has
+`export_outcome: failed` (see above).
 
 1. `payload/builder/wootc-export.sh` takes the kernel version from the module
    directory whose `vmlinuz` has the same content as the kernel of the entry. It
