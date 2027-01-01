@@ -609,7 +609,18 @@ def scenario(app: Application, out: str):
         yield lambda: migrate.flow.step is MigrateStep.CONFIRM
         assert not migrate.start_button.get_sensitive()
         migrate.confirm_entry.set_text("Bluefin")
+        # Neither choice is made for the person, and the word alone is not enough.
+        assert not migrate.backup_have.get_active() and not migrate.backup_waive.get_active()
+        assert not migrate.start_button.get_sensitive()
+        migrate.backup_have.set_active(True)
+        assert migrate.backup_where.get_visible() and migrate.backup_opened.get_visible()
+        assert not migrate.start_button.get_sensitive()
+        migrate.backup_where.set_text("USB drive")
+        assert not migrate.start_button.get_sensitive()
+        migrate.backup_opened.set_active(True)
         assert migrate.start_button.get_sensitive()
+        migrate.backup_waive.set_active(True)
+        assert not migrate.backup_where.get_visible() and migrate.start_button.get_sensitive()
 
     migrate.offer_rows[dakota].emit("activated")
     yield lambda: migrate.flow.step is MigrateStep.REVIEW
@@ -620,6 +631,25 @@ def scenario(app: Application, out: str):
     migrate.technical.set_expanded(True)
     yield None
     shot("7-migrate-review-details")
+    migrate.nav.pop()
+    yield lambda: migrate.flow.step is MigrateStep.CHOOSE
+    migrate.offer_rows[dakota].emit("activated")
+    yield lambda: migrate.flow.step is MigrateStep.REVIEW
+    migrate.review_continue.emit("clicked")
+    yield lambda: migrate.flow.step is MigrateStep.CONFIRM
+    assert not migrate.start_button.get_sensitive()
+    scroll = migrate.start_button.get_ancestor(Gtk.ScrolledWindow).get_vadjustment()
+    scroll.set_value(10000)  # the choices and the start button
+    yield None
+    shot("7-migrate-confirm-unanswered")
+    migrate.confirm_entry.set_text("Bluefin")
+    migrate.backup_waive.set_active(True)
+    assert migrate.start_button.get_sensitive()
+    scroll.set_value(10000)
+    yield None
+    shot("7-migrate-confirm-waived")
+    migrate.nav.pop()
+    yield lambda: migrate.flow.step is MigrateStep.REVIEW
     migrate.nav.pop()
     yield lambda: migrate.flow.step is MigrateStep.CHOOSE
     # The computer check: warnings and unread values do not block, a refusal
@@ -765,6 +795,7 @@ def main() -> int:
                 "7-migrate-incompatible",
                 "7-migrate-computer-warning", "7-migrate-computer-refused", "7-migrate-computer-failed",
                 "7-migrate-review", "7-migrate-review-details", "7-migrate-confirm", "7-migrate-failed",
+                "7-migrate-confirm-unanswered", "7-migrate-confirm-waived",
                 "7-migrate-failed-unchanged",
                 "7-migrate-running", "7-migrate-running-details", "7-migrate-quit-confirm", "7-migrate-done",
                 "8-migrate-usb-only", "8-usb-preselected"}

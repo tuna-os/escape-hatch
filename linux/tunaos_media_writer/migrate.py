@@ -69,6 +69,15 @@ class Unavailable(enum.Enum):
     PERMISSION = "permission"
 
 
+class BackupState(enum.Enum):
+    """The answer to the backup question, as in the preflight result
+    (catalog/schema/preflight.v1.schema.json, docs/adr/0003)."""
+
+    NOT_ANSWERED = "not-answered"
+    CONFIRMED = "confirmed"  # the person has a copy
+    WAIVED = "waived"  # they continue without one
+
+
 class InvalidTransition(RuntimeError):
     pass
 
@@ -699,6 +708,7 @@ class MigrateFlow:
         self.scan_percent: int | None = None  # how much of the image the tool has read
         self.accept_hardware = False  # the user accepts that some hardware stops working
         self.reset_desktop = False  # put the old desktop's settings aside
+        self._reset_backup()  # the backup answer, see set_backup()
         self.error = ""  # the raw reason of a failure (failure_reason())
         self.failure: Failure | None = None
         self.way_back_to: WayBack | None = None  # the old system this computer can go back to
@@ -959,6 +969,7 @@ class MigrateFlow:
         else:
             self.host_kind = HostKind.PACKAGE if booted is None else HostKind.BOOTC
             self.booted = booted or ""
+            self._reset_backup()
             self.offers = self._bundled_offers = offers
             self._apply_listed()
             self.way_back_to = way_back if booted is not None else None
@@ -1080,6 +1091,7 @@ class MigrateFlow:
         self.scan_percent = None
         self.accept_hardware = False
         self.reset_desktop = False
+        self._reset_backup()
         self.step = MigrateStep.CHECKING
         self._changed()
         return True
@@ -1137,6 +1149,35 @@ class MigrateFlow:
         self.step = MigrateStep.CONFIRM
         self._changed()
 
+    def _reset_backup(self) -> None:
+        self.backup_state = BackupState.NOT_ANSWERED
+        self.backup_where = ""  # where the copy is, in the person's words
+        self.backup_opened = False  # they opened a file from the copy
+
+    def set_backup(self, state: BackupState, where: str = "", opened: bool = False) -> None:
+        """A copy is recommended and never required: WAIVED needs nothing else."""
+        self._require(MigrateStep.CONFIRM)
+        self.backup_state, self.backup_where, self.backup_opened = state, where.strip(), opened
+        self._changed()
+
+    @property
+    def backup_answered(self) -> bool:
+        """The move may start: no copy is wanted, or the person says where it
+        is and that a file from it opens."""
+        if self.backup_state is BackupState.CONFIRMED:
+            return bool(self.backup_where) and self.backup_opened
+        return self.backup_state is BackupState.WAIVED
+
+    def backup(self) -> dict:
+        """The `backup` object of the preflight result. An incomplete copy is
+        not an answer."""
+        if not self.backup_answered:
+            return {"state": BackupState.NOT_ANSWERED.value}
+        if self.backup_state is BackupState.WAIVED:
+            return {"state": self.backup_state.value, "consequence": strings.BACKUP_CONSEQUENCE}
+        return {"state": self.backup_state.value, "what": list(strings.BACKUP_WHAT), "where": self.backup_where,
+                "verification": strings.BACKUP_VERIFICATION}
+
     def confirmation_matches(self, text: str) -> bool:
         if self.selected is None:
             return False
@@ -1154,6 +1195,8 @@ class MigrateFlow:
         if refused:
             self.notify(refused)
             return False
+        if not self.backup_answered:
+            raise InvalidTransition("the backup question is not answered")
         self.log = []
         self.run_stage = 0
         self.scan_percent = None
