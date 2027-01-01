@@ -43,6 +43,7 @@ has the newest set from `main`.
 | `tunaos_media_writer/controller.py` | runs helper subcommands and udisks2 calls, feeds the flow |
 | `tunaos_media_writer/modes.py` | the start page's choice: write or migrate |
 | `tunaos_media_writer/migrate.py` | the migrate flow as a pure state machine, catalog offers, `bootc status`/`scan`/`--plan` parsers |
+| `tunaos_media_writer/help_request.py` | the "Get Help" draft of a failed move and the link to the GitHub issue form |
 | `tunaos_media_writer/host.py` | host command lines: `flatpak-spawn --host`, `pkexec`, the bundled `bootc-rebase` path |
 | `tunaos_media_writer/diagnostics.py` | the scrubbed diagnostic report that the person previews and saves |
 | `tunaos_media_writer/policy.py` | reads an organization's settings from the root-owned `/etc/tunaos-media-writer/policy.json` on the host ([`docs/managed-preferences.md`](docs/managed-preferences.md)) |
@@ -161,6 +162,21 @@ Beside the report, say:
 - what you wanted to do, and what happened instead;
 - the computer model, and for a USB stick its make and size;
 - whether the failure repeats.
+
+## Get Help
+
+The page of a failed move has **Get Help**. It shows a draft of a GitHub issue:
+where the move stopped, the app's own failure sentence, what it knows about the
+old system, and the old and new system. **Open on GitHub** opens the
+[issue form](../.github/ISSUE_TEMPLATE/newcomer-help.yml) with these fields
+filled in; nothing is published until the person submits it. **Save Draft…**
+writes the draft to a file, to send later or from another device. The dialog
+also says how to make a GitHub account.
+
+The draft holds no log, error text, computer or user name, path or image
+reference. A system that is not in the catalog is "a custom image". The person
+can attach or paste the Technical Details after removing private information;
+the app does not attach them or the diagnostic report. No newcomer has used it.
 
 ## How moving this computer works
 

@@ -14,7 +14,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
-from . import APP_ID, diagnostics, go_back_sheet, listing as systems, logos, protocol, strings
+from . import APP_ID, diagnostics, go_back_sheet, help_request, listing as systems, logos, protocol, strings
 from .catalog import Target, host_platform
 from .controller import Controller, DriveChoice
 from .custom_image import default_signer
@@ -1703,7 +1703,10 @@ class MigratePages:
         other.connect("clicked", lambda *_: self.controller.back())
         details = _pill(strings.SHOW_DETAILS)
         details.connect("clicked", lambda *_: self.window.show_details(self.controller.details))
-        for widget in (self.failed_retry, other, details):
+        self.help_button = _pill(strings.HELP_BUTTON)
+        self.help_button.connect("clicked", lambda *_: self.show_help())
+        self.help_dialog: Adw.Dialog | None = None
+        for widget in (self.failed_retry, other, details, self.help_button):
             box.append(widget)
         self.failed_reason = _label("", "monospace", "caption")
         self.failed_reason.set_selectable(True)
@@ -2032,20 +2035,25 @@ class MigratePages:
             self.controller.back()
 
     # -- actions -----------------------------------------------------
-    def save_sheet(self) -> None:
-        """Ask where to save the go-back sheet (the portal's file chooser)."""
-        dialog = Gtk.FileDialog(title=strings.SHEET_SAVE_DIALOG, modal=True, initial_name=strings.SHEET_FILE_NAME)
+    def _ask_where(self, title: str, name: str, write, toasts: Adw.ToastOverlay) -> None:
+        """Ask where to save a file (the portal's file chooser). An error shows
+        in `toasts`: the overlay that the person can see."""
+        dialog = Gtk.FileDialog(title=title, modal=True, initial_name=name)
 
         def saved(dlg, res):
             try:
                 gfile = dlg.save_finish(res)
             except GLib.Error as error:
                 if not error.matches(Gtk.DialogError.quark(), Gtk.DialogError.DISMISSED):
-                    self.window.toasts.add_toast(Adw.Toast(title=strings.SHEET_SAVE_FAILED))
+                    toasts.add_toast(Adw.Toast(title=strings.SHEET_SAVE_FAILED))
                 return
-            self.write_sheet(gfile)
+            write(gfile)
 
         dialog.save(self.window, None, saved)
+
+    def save_sheet(self) -> None:
+        """Ask where to save the go-back sheet."""
+        self._ask_where(strings.SHEET_SAVE_DIALOG, strings.SHEET_FILE_NAME, self.write_sheet, self.window.toasts)
 
     def write_sheet(self, gfile: Gio.File) -> None:
         flow = self.flow
@@ -2057,6 +2065,64 @@ class MigratePages:
         except GLib.Error:
             message = strings.SHEET_SAVE_FAILED
         self.window.toasts.add_toast(Adw.Toast(title=message))
+
+    def show_help(self) -> None:
+        """Preview the draft of a GitHub issue; the person opens or saves it."""
+        if self.flow.step is not MigrateStep.FAILED:
+            return
+        draft = help_request.build(self.flow)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_start=12, margin_end=12,
+                      margin_top=12, margin_bottom=12)
+        box.append(_label(strings.HELP_INTRO))
+        account = _label(strings.HELP_NO_ACCOUNT, xalign=0)
+        account.set_selectable(True)
+        account.set_can_focus(False)  # else it takes the focus and selects all
+        box.append(account)
+        box.append(_label(strings.HELP_SEND_LATER, xalign=0))
+        self.help_text = Gtk.TextView(buffer=Gtk.TextBuffer(text=draft.text), editable=False,
+                                      wrap_mode=Gtk.WrapMode.WORD_CHAR, top_margin=12, bottom_margin=12,
+                                      left_margin=12, right_margin=12)
+        self.help_text.add_css_class("card")
+        box.append(self.help_text)
+        buttons = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER, margin_top=12, margin_bottom=12)
+        # The dialog covers the window's toasts: its messages need their own.
+        self.help_toasts = toasts = Adw.ToastOverlay()
+        self.help_open = _pill(strings.HELP_OPEN, "suggested-action")
+        self.help_open.connect("clicked", lambda *_: self._open_issue(draft.url, toasts))
+        self.help_save = _pill(strings.HELP_SAVE)
+        self.help_save.connect("clicked", lambda *_: self._ask_where(
+            strings.HELP_SAVE_DIALOG, strings.HELP_FILE_NAME,
+            lambda gfile: self.write_draft(gfile, draft, toasts), toasts))
+        buttons.append(self.help_save)
+        buttons.append(self.help_open)
+        toolbar = Adw.ToolbarView(content=_scrolled(box))
+        toolbar.add_top_bar(Adw.HeaderBar())
+        toolbar.add_bottom_bar(buttons)
+        toasts.set_child(toolbar)
+        dialog = Adw.Dialog(title=strings.HELP_TITLE, child=toasts, content_width=640, content_height=600)
+        dialog.connect("closed", lambda *_: setattr(self, "help_dialog", None))
+        self.help_dialog = dialog
+        dialog.present(self.window)
+
+    def _open_issue(self, url: str, toasts: Adw.ToastOverlay) -> None:
+        launcher = Gtk.UriLauncher(uri=url)
+
+        def opened(source, res):
+            try:
+                source.launch_finish(res)
+            except GLib.Error as error:
+                if not error.matches(Gtk.DialogError.quark(), Gtk.DialogError.DISMISSED):
+                    toasts.add_toast(Adw.Toast(title=strings.HELP_OPEN_FAILED))
+
+        launcher.launch(self.window, None, opened)
+
+    def write_draft(self, gfile: Gio.File, draft: help_request.Draft, toasts: Adw.ToastOverlay) -> None:
+        try:
+            gfile.replace_contents(draft.file_text.encode(), None, False, Gio.FileCreateFlags.NONE, None)
+            message = strings.HELP_SAVED
+        except GLib.Error:
+            message = strings.HELP_SAVE_FAILED
+        toasts.add_toast(Adw.Toast(title=message))
 
     def confirm_go_back(self) -> None:
         """Ask before going back: it restarts the computer."""
