@@ -178,7 +178,7 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   VM with no network, installs with `--autoinstall` and the recipe that the
   installer's own code makes, and boots the installed disk
   (`e2e/install-proof.sh`). It does not click through the installer's pages.
-  It passed in run 52903814382 on 2026-12-31 for Silverblue, Kinoite,
+  It passed in run 53077997863 on 2027-01-01 for Silverblue, Kinoite,
   AlmaLinux Atomic GNOME, Debian bootc and the plain Bonito GNOME stick.
   Encrypted installs and real hardware are unproven. The helper
   tells the apps whether the stick has the installer (`installer`,

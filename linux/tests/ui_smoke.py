@@ -288,6 +288,10 @@ def scenario(app: Application, out: str):
     win.show_details()
     yield None
     shot("5-error-details")
+    win.show_report(win.controller.details)  # what "Make a Report" does
+    yield None
+    shot("5-error-report")
+    win.report_dialog.force_close()
     win.details_dialog.force_close()
 
     # "Try again" then save the ISO file only.
@@ -732,7 +736,7 @@ def main() -> int:
                 "6-bootables-page",
                 "2-destination-untested", "2-confirm-erase-untested", "2-destination", "2-confirm-erase", "3-progress-downloading",
                 "3-progress-building", "3-quit-confirm", "3-progress-writing",
-                "4-done-usb", "5-error-storage", "5-error-image-mismatch", "5-error", "5-error-details",
+                "4-done-usb", "5-error-storage", "5-error-image-mismatch", "5-error", "5-error-details", "5-error-report",
                 "4-done-file", "6-link-forwarded", "6-link-rejected",
                 "6-own-image", "6-own-image-refused", "6-own-image-destination", "6-own-image-erase",
                 "6-own-image-changed", "6-own-image-done",

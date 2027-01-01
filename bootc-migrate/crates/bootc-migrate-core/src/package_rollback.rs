@@ -1004,6 +1004,20 @@ pub fn run_undo(state_dir: &Path, boot_root: &Path, dry_run: bool, reboot: bool)
             boot_root.display()
         );
     }
+    // A removal of the old system that stopped part way can leave the entry
+    // without what it boots. Do not make that the default.
+    let copies = boot_root.join(ROLLBACK_DIR);
+    if let Some(gone) = std::iter::once(&snapshot.linux)
+        .chain(&snapshot.initrds)
+        .chain(&snapshot.devicetree)
+        .map(|artifact| copies.join(&artifact.stored_name))
+        .find(|path| !path.is_file())
+    {
+        bail!(
+            "the previous system cannot start: {} is missing",
+            gone.display()
+        );
+    }
     let bootloader = detect_bootloader(boot_root).ok_or_else(|| {
         anyhow::anyhow!(
             "could not identify the target bootloader below {}",
@@ -1442,6 +1456,27 @@ mod tests {
         assert_eq!(entry, snapshot.render_bls_entry());
         assert!(entry.contains("devicetree /bootc-migrate-rollback/dtb-x13s.dtb"));
         assert!(boot.join("loader/entries").join(ROLLBACK_ENTRY).is_file());
+    }
+
+    #[test]
+    fn undo_refuses_an_entry_whose_kernel_copies_are_gone() {
+        let root = tempdir().unwrap();
+        let boot = root.path().join("boot");
+        let state = root.path().join("state");
+        fs::create_dir_all(boot.join("loader/entries")).unwrap();
+        fs::write(boot.join("vmlinuz"), "k").unwrap();
+        fs::write(boot.join("initramfs"), "i").unwrap();
+        fs::write(
+            boot.join("loader/entries/old.conf"),
+            "title Old\nversion 1\nlinux /vmlinuz\ninitrd /initramfs\noptions rw\n",
+        )
+        .unwrap();
+        snapshot_source_boot(&boot, &state, pmos_source(), "rw", None).unwrap();
+        stage_rollback(&state, &boot, true).unwrap();
+        assert!(run_undo(&state, &boot, true, false).is_ok());
+        // A removal that stopped after it freed the space on /boot.
+        fs::remove_dir_all(boot.join(ROLLBACK_DIR)).unwrap();
+        assert!(run_undo(&state, &boot, true, false).is_err());
     }
 
     /// A staged entry the undo command cannot name is a rollback that

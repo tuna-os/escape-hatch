@@ -343,6 +343,9 @@ class Flow:
         self.catalog: Catalog | None = None
         self.source: Source | None = None
         self.destination: Destination | None = None
+        # Paths and drive serials that the person picked since the app
+        # started: the diagnostic report removes them exactly.
+        self.picked: set[str] = set()
         self.stage = Stage.PREPARING
         self.part = Part.DOWNLOAD  # the listed stage that is running (kept while cancelling)
         self.progress: protocol.Progress | None = None
@@ -775,6 +778,8 @@ class Flow:
 
     def choose(self, source: Source) -> None:
         self._require(Step.CHOOSE)
+        if source.request_path:
+            self.remember_request(source.request_path, source.save_name)
         refused = self.refusal(source)
         if refused is not None:
             self._refuse(source, refused)
@@ -784,6 +789,11 @@ class Flow:
         self.source = source
         self.step = Step.DESTINATION
         self._changed()
+
+    def remember_request(self, path: str, save_name: str = "") -> None:
+        """A request file that was picked, also one that could not be
+        loaded. The image's file name can come from its name."""
+        self.picked.update(value for value in (path, os.path.basename(path), save_name) if value)
 
     def back(self) -> None:
         self._require(Step.DESTINATION)
@@ -800,6 +810,10 @@ class Flow:
             self._refuse(self.source, refused)
             return False
         self.destination = destination
+        if isinstance(destination, FileDestination):
+            self.picked.add(destination.path)
+        else:
+            self.picked.update(destination.drive.id.split("|", 2)[2:])  # path|size|serial
         self.step = Step.PROGRESS
         self._set_stage(Stage.PREPARING)
         self._download_mark = None
