@@ -52,7 +52,8 @@ stays disabled until the check ends. The page shows:
   that the part works;
 - what you can do instead, if an install beside macOS is not possible.
 
-No real Mac has proven these results.
+No real Mac has proven these results. The
+[test record](#test-record) shows what was checked.
 
 The same page, **What Will Happen**, also lists the steps. macOS stays installed.
 The system you choose downloads on first start-up, not now. The final step
@@ -169,3 +170,62 @@ If it stops with an error:
    passwords, by design.
 3. Open an issue with the reason string and, if you have it, the log from the
    **Show Details** pane.
+
+---
+
+## Test record
+
+### Picture review, 2027-01-01
+
+These pictures are from the `mac-move-screens` artifact of `macos-move` run
+53075836843 (commit `9f803f5a`). They show test profiles, not real Macs. "OK"
+means that the verdicts, steps and hardware lines agree with the check and with
+[MIGRATION.md](MIGRATION.md), and that no text is cut off or overlaps. "Not
+possible" and "Not tested" are the app's verdicts.
+
+| Picture | USB stick / beside macOS | Result |
+|---|---|---|
+| `check-intel-no-t2` | Not tested / Not possible | OK, except the subtitle (see below). Wi-Fi can need a driver. |
+| `check-intel-t2` | Not tested / Not possible | OK, except the subtitle (see below). FileVault, Startup Security, external media and Option key steps. Wi-Fi, trackpad and audio need more. |
+| `check-apple-m1` | Not possible / no check stops it | OK. FileVault and recovery steps. Hardware not tested. |
+| `check-apple-m1-no-backend` | Not possible / Not possible | OK. No install steps. The subtitle repeats the reason. |
+| `check-apple-m2` | Not possible / no check stops it | OK. Recovery step. Hardware not tested. |
+| `check-apple-m3` | Not possible / Not possible | OK. The graphics driver is not finished. |
+| `check-apple-m4` | Not possible / Not possible | OK. |
+| `check-probe-failed` | Not possible / Not possible | OK, except the subtitle (see below). |
+| `move-apple-m1` | Test mode screen | Open: it says that Linux gets disk encryption. The install does not apply it (see "Set up your account"). |
+| `move-apple-m3-refused` | Test mode screen | OK. Refused, with only **Quit**. |
+| `move-intel-no-t2` | Test mode screen | Open: it says that the Mac can move. The check page refuses an install on Intel. |
+| `move-intel-t2` | Test mode screen | Open: the same as `move-intel-no-t2`. |
+| `move-virtual-drive-mode` | Test mode screen | OK. It says that this is test mode. |
+
+The subtitle on the three pictures marked "see below" says that this Mac is not
+a supported one. The app does not show that text on an Intel Mac. It says that
+it installs only on a Mac with Apple silicon. The capture test gave these pages
+the wrong hardware result. The test is fixed. These pages are not yet captured
+again.
+
+A review of the code, not of a picture, found two more defects. The check called
+an unread chip unsupported, and an unread model not listed. Both are fixed. No
+picture shows them.
+
+Also seen:
+
+- No refused check page shows install steps or an install button. On the two
+  pages that can install, **Continue** is disabled before the caution is read.
+- On each refused check page, the label of **Write a USB Installer** is hard to
+  read (white on light gray). This is probably the inactive look of the capture
+  window. A real Mac has not confirmed that.
+- The M1 and M2 pages ask for the Wi-Fi password for the first start, while
+  Wi-Fi is **Not tested**. This is still open.
+- The `move-*` screens open only in test mode (`BOOTSAHI_E2E_DRIVE`).
+
+### Runs on real Macs
+
+An Apple silicon Mac cannot start from a PC USB installer. The app says so.
+Record that no-go result in the USB stick column.
+
+| Mac | Model | USB stick start | Install | First boot | Wi-Fi | Trackpad | Audio |
+|---|---|---|---|---|---|---|---|
+| Intel | not run | not run | not run | not run | not run | not run | not run |
+| Apple silicon | not run | not run | not run | not run | not run | not run | not run |

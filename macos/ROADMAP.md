@@ -145,8 +145,11 @@ The code is in [`macos-app/MacMove`](macos-app/MacMove), and the
 ## Later: "Try first" in a window
 
 [ADR 0004](docs/adr/0004-try-first-vm.md) proposes a Linux VM on macOS 13 or
-later ([#1160](https://github.com/tuna-os/escape-hatch/issues/1160)). Nothing
-of it is built. It does not change the Alpha gates above.
+later ([#1160](https://github.com/tuna-os/escape-hatch/issues/1160)). The
+"Can this Mac try?" check and its fallback offers are in `MacMoveCore`
+(`TryVMEligibility`), tested with fixtures only. No app screen calls it. No VM
+is built, and nothing has run on a real Mac. It does not change the Alpha gates
+above.
 
 ## Catalog currency contract
 

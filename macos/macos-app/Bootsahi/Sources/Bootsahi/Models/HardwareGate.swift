@@ -76,6 +76,18 @@ enum HardwareGate {
                             reason: String(localized: "This app can install a new system only on supported Macs with an M1 or M2 chip, and this Mac isn't one of them."))
     }
 
+    /// The gate for one Mac, from what was read of it. `arch` is "arm64" or
+    /// "x86_64". `model` is empty when `hw.model` could not be read.
+    static func status(arch: String, model: String, in list: SupportedModels?) -> Status {
+        guard arch == "arm64" else {
+            return .unsupported(model: intelModel, reason: String(localized: "This app can install a new system only on a Mac with Apple silicon."))
+        }
+        guard !model.isEmpty else {
+            return .unsupported(model: "unknown", reason: String(localized: "This app couldn't tell which Mac this is, so it can't install a new system on it."))
+        }
+        return classify(model: model, in: list)
+    }
+
     /// Whether the welcome screen may continue: only on a listed model, and
     /// only after the user has acknowledged that model's caution.
     static func canContinue(_ status: Status, acknowledged: Bool) -> Bool {
@@ -88,25 +100,28 @@ enum HardwareGate {
         var arm64 = Int32(0)
         var arm64Size = MemoryLayout<Int32>.size
         guard sysctlbyname("hw.optional.arm64", &arm64, &arm64Size, nil, 0) == 0, arm64 != 0 else {
-            return .unsupported(model: intelModel, reason: String(localized: "This app can install a new system only on a Mac with Apple silicon."))
+            return status(arch: "x86_64", model: "", in: models)
         }
-        var size = 0
-        guard sysctlbyname("hw.model", nil, &size, nil, 0) == 0, size > 1 else {
-            return .unsupported(model: "unknown", reason: String(localized: "This app couldn't tell which Mac this is, so it can't install a new system on it."))
-        }
-        var bytes = [UInt8](repeating: 0, count: size)
-        let result = bytes.withUnsafeMutableBytes { buffer in
-            sysctlbyname("hw.model", buffer.baseAddress, &size, nil, 0)
-        }
-        guard result == 0 else {
-            return .unsupported(model: "unknown", reason: String(localized: "This app couldn't tell which Mac this is, so it can't install a new system on it."))
-        }
-        let end = bytes.firstIndex(of: 0) ?? bytes.endIndex
-        return classify(model: String(decoding: bytes[..<end], as: UTF8.self), in: models)
+        return status(arch: "arm64", model: hardwareModel(), in: models)
         #else
         return .unsupported(model: "non-macOS", reason: String(localized: "This app can install a new system only on a Mac with Apple silicon."))
         #endif
     }
+
+    #if os(macOS)
+    /// `hw.model`, or "" when it could not be read.
+    private static func hardwareModel() -> String {
+        var size = 0
+        guard sysctlbyname("hw.model", nil, &size, nil, 0) == 0, size > 1 else { return "" }
+        var bytes = [UInt8](repeating: 0, count: size)
+        let result = bytes.withUnsafeMutableBytes { buffer in
+            sysctlbyname("hw.model", buffer.baseAddress, &size, nil, 0)
+        }
+        guard result == 0 else { return "" }
+        let end = bytes.firstIndex(of: 0) ?? bytes.endIndex
+        return String(decoding: bytes[..<end], as: UTF8.self)
+    }
+    #endif
 }
 
 private struct HardwareKey: EnvironmentKey {
