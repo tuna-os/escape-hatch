@@ -14,6 +14,8 @@
 #                backend=bootc — WOOTC_E2E_BACKEND, adds wootc.backend=bootc
 #                              (docs/adr/0001); script path only, and no
 #                              evidence for the default path
+#                luks=on       — pass --luks-passphrase (#604); on the script
+#                              path only with backend=bootc
 #                phase3=on     — pass --phase3 (rung-3 graduate onto blank disk)
 #                firmware_db=2011|2023|both|none — WOOTC_E2E_FIRMWARE_DB, the
 #                              Secure Boot db cell (#322); none forces GUI mode
@@ -56,6 +58,7 @@ smoke	fedora-gnome-win11pro-btrfs	ghcr.io/tuna-os/bonito:gnome	11	pro	W269N-WFGW
 smoke	el10-gnome-win11pro-bootc-backend	ghcr.io/tuna-os/yellowfin:gnome	11	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX	backend=bootc
 smoke	fedora-gnome-win11pro-btrfs-bootc-backend	ghcr.io/tuna-os/bonito:gnome	11	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX	filesystem=btrfs,backend=bootc
 smoke	bluefin-dakota-win11pro-bootc-backend	ghcr.io/projectbluefin/dakota:stable	11	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX	backend=bootc
+smoke	el10-gnome-win11pro-luks-bootc-backend	ghcr.io/tuna-os/yellowfin:gnome	11	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX	luks=on,backend=bootc
 smoke	el10-gnome-win10pro	ghcr.io/tuna-os/yellowfin:gnome	10	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX
 # ── backend axis — the three deployment flavors × Windows versions ──
 # ostree backend (yellowfin/bonito/bluefin — bluefin has a sealed rootfs,
