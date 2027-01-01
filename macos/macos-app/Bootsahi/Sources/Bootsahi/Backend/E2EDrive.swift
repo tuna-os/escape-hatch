@@ -38,11 +38,14 @@ enum E2EDrive {
         case setEncryption(type: String)
         case setFilesystem(String)
         case startBackend
+        case setBackup(BackupAnswer)
         case advance
         case answerAsk(JSONValue?)
 
         private enum CodingKeys: String, CodingKey {
             case action, imgref, value, username, fullname, password, ssid, type
+            case state, opened
+            case location = "where"
         }
 
         init(from decoder: Decoder) throws {
@@ -65,6 +68,11 @@ enum E2EDrive {
                 self = .setFilesystem(try c.decode(String.self, forKey: .value))
             case "startBackend":
                 self = .startBackend
+            case "setBackup":
+                self = .setBackup(BackupAnswer(
+                    state: try c.decode(BackupAnswer.State.self, forKey: .state),
+                    location: try c.decodeIfPresent(String.self, forKey: .location) ?? "",
+                    opened: try c.decodeIfPresent(Bool.self, forKey: .opened) ?? false))
             case "advance":
                 self = .advance
             case "answerAsk":
