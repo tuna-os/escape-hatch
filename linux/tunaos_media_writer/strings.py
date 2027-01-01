@@ -16,7 +16,7 @@ from typing import NamedTuple
 from .switch_strings import (  # noqa: F401
     MODE_MIGRATE, MODE_WRITE, NOT_TESTED, PREVIEW, START_TITLE, SWITCH_MODE_TEXT,
     WARNING_ERASE_BODY, WARNING_ERASE_DRIVES, WARNING_KEEP_COMPUTER_ON, WARNING_KEEP_STICK_IN,
-    WARNING_UNTESTED,
+    WARNING_PATH_UNTESTED, WARNING_UNTESTED,
 )
 
 _translation = gettext.translation("tunaos-media-writer", fallback=True)

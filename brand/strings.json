@@ -25,6 +25,7 @@
   },
   "warnings": {
     "untested": "This system is not tested. It may not install or start.",
+    "pathUntested": "This way of moving to a new system has not passed a test on a real computer yet.",
     "eraseBody": "Everything on it will be deleted.",
     "eraseDrives": "Everything on the USB stick you pick will be erased",
     "keepStickIn": "Keep the USB stick plugged in until this finishes",

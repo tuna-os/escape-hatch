@@ -15,6 +15,7 @@ public enum SwitchStrings {
     public static let notTested = String(localized: "Not tested")
     public static let preview = String(localized: "Preview")
     public static let untestedWarning = String(localized: "This system is not tested. It may not install or start.")
+    public static let pathUntestedWarning = String(localized: "This way of moving to a new system has not passed a test on a real computer yet.")
     public static let eraseBodyWarning = String(localized: "Everything on it will be deleted.")
     public static let eraseDrivesWarning = String(localized: "Everything on the USB stick you pick will be erased")
     public static let keepStickInWarning = String(localized: "Keep the USB stick plugged in until this finishes")

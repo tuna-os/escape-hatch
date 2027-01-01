@@ -37,6 +37,10 @@ param(
     # Who installs (docs/adr/0001), test only: "bootc" adds wootc.backend=bootc.
     [ValidateSet("bootc", "auto")]
     [string]$Backend = "auto",
+    # Disk passphrase on the script path, test only: run-e2e.sh sets it for
+    # --luks-passphrase with the bootc backend. The vault written below has no
+    # luks_passphrase, so the deployer keeps this one.
+    [string]$LuksPassphrase = "",
     # MOK axis (#248): adds wootc.mok=enroll, the flag the app sets for
     # catalog entries with mokEnroll, so the deployer queues the image's
     # Secure Boot key exactly as it does on the GUI path.
@@ -202,6 +206,7 @@ $WootcKargs = "wootc.bootloader=$Bootloader"
 if ($ComposeFs) { $WootcKargs += " wootc.composefs=1" }
 if ($Filesystem -ne "auto") { $WootcKargs += " wootc.filesystem=$Filesystem" }
 if ($Backend -eq "bootc") { $WootcKargs += " wootc.backend=bootc" }
+if ($LuksPassphrase) { $WootcKargs += " wootc.luks=luks-passphrase wootc.luks-passphrase=$LuksPassphrase" }
 if ($MokEnroll) { $WootcKargs += " wootc.mok=enroll" }
 if ($SwitchKeep) { $WootcKargs += " wootc.switch=keep" }
 if ($Stage1Sha256) { $WootcKargs += " wootc.stage1_sha256=$Stage1Sha256" }

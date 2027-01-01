@@ -1,20 +1,25 @@
 # shellcheck shell=bash
 # The fisherman-free install path of the deployer: `bootc install
 # to-filesystem` (docs/adr/0001). Off unless wootc.backend=bootc, which nothing
-# in the product sets. Passed, each on a PR head and not on main, ostree, grub2,
-# no LUKS: run 52993141789 with the default root filesystem, and run 53021473291
-# (f3997238, bonito:gnome) with a btrfs root.
+# in the product sets. Passed, each on a PR head and not on main: ostree, grub2,
+# no LUKS (run 52993141789 with the default root filesystem, and run 53021473291,
+# f3997238, bonito:gnome, with a btrfs root), and composefs, systemd-boot, no
+# LUKS (run 53048587827, 5fb076b8, dakota:stable).
 #
-# Two cases, both without LUKS: ostree with grub2 on an xfs, ext4 or btrfs root,
-# and composefs with systemd-boot on an ext4 or btrfs root. Composefs is
-# UNPROVEN until the PR cell bluefin-dakota-win11pro-bootc-backend passes. The
-# ostree sequence follows fisherman at the revision of the windows/fisherman
-# submodule. The composefs one follows bootsahi-agent-bootc.sh.
+# Two cases: ostree with grub2 on an xfs, ext4 or btrfs root, and composefs with
+# systemd-boot on an ext4 or btrfs root. The ostree case also takes a disk
+# passphrase (LUKS_TYPE=luks-passphrase), UNPROVEN until the PR cell
+# el10-gnome-win11pro-luks-bootc-backend passes. The ostree sequence follows
+# fisherman at the revision of the windows/fisherman submodule. The composefs
+# one follows bootsahi-agent-bootc.sh.
 #
 # Sourced by deploy.sh, which defines log(), err() and acquire_image() and
 # sets the variables that the recipe is written from.
 
 BOOTC_MOUNTED=0
+# The mapper of an encrypted root while this path writes it.
+BOOTC_CRYPT=wootc-bootc-root
+BOOTC_CRYPT_OPEN=0
 
 # bootc_check_backend <value of wootc.backend>
 bootc_check_backend() {
@@ -37,8 +42,10 @@ bootc_preflight() {
         why="the bootloader '$BOOTLOADER' with composefs"
     elif [[ "$COMPOSEFS" != 0 && "${WOOTC_OFFLINE:-0}" == 1 ]]; then
         why="composefs from an offline bundle"
-    elif [[ "$LUKS_TYPE" != none ]]; then
+    elif [[ "$LUKS_TYPE" != none && "$LUKS_TYPE" != luks-passphrase ]]; then
         why="disk encryption ($LUKS_TYPE)"
+    elif [[ "$LUKS_TYPE" != none && "$COMPOSEFS" != 0 ]]; then
+        why="disk encryption with composefs"
     elif [[ "$FILESYSTEM" != xfs && "$FILESYSTEM" != ext4 && "$FILESYSTEM" != btrfs ]]; then
         why="the filesystem '$FILESYSTEM'"
     elif [[ "$COMPOSEFS" != 0 && "$FILESYSTEM" == xfs ]]; then
@@ -60,6 +67,34 @@ bootc_root_partition() {
     fi
 }
 
+# Where the root filesystem is: on the mapper when it is encrypted.
+bootc_root_device() {
+    if [[ "$LUKS_TYPE" != none ]]; then
+        printf '/dev/mapper/%s\n' "$BOOTC_CRYPT"
+    else
+        bootc_root_partition
+    fi
+}
+
+# LUKS2 on the root partition, opened. The passphrase goes on stdin, so that it
+# is in no argv and no log. As in fisherman, the header keeps the discard flag.
+bootc_encrypt_root() {
+    local part
+    part=$(bootc_root_partition)
+    printf '%s' "$LUKS_PASSPHRASE" |
+        cryptsetup luksFormat --batch-mode --type=luks2 --key-file=- "$part"
+    printf '%s' "$LUKS_PASSPHRASE" |
+        cryptsetup open --key-file=- --allow-discards --persistent "$part" "$BOOTC_CRYPT"
+    BOOTC_CRYPT_OPEN=1
+}
+
+# Safe to call twice. deploy.sh opens the partition again to verify it.
+bootc_close_root() {
+    [[ "$BOOTC_CRYPT_OPEN" == 1 ]] || return 0
+    cryptsetup close "$BOOTC_CRYPT" || return 1
+    BOOTC_CRYPT_OPEN=0
+}
+
 # The layouts of fisherman. grub2: p1 ESP, p2 /boot, p3 root. Composefs with
 # systemd-boot: p1 ESP, p2 root, with the x86-64 root type.
 bootc_partition() {
@@ -73,7 +108,8 @@ bootc_partition() {
 
     mkfs.fat -F32 -n EFI-SYSTEM "${LOOP_DEV}p1"
     [[ "$COMPOSEFS" == 1 ]] || mkfs.ext4 -F -L boot "${LOOP_DEV}p2"
-    root=$(bootc_root_partition)
+    [[ "$LUKS_TYPE" == none ]] || bootc_encrypt_root
+    root=$(bootc_root_device)
     case "$FILESYSTEM" in
         xfs) mkfs.xfs -f -L root "$root" ;;
         ext4) mkfs.ext4 -F -L root -O verity "$root" ;;
@@ -93,7 +129,7 @@ bootc_label_boot() {  # <path>
 # xfs root for ext4.
 bootc_mount() {  # <target>
     mkdir -p "$1"
-    mount -t "$FILESYSTEM" "$(bootc_root_partition)" "$1"
+    mount -t "$FILESYSTEM" "$(bootc_root_device)" "$1"
     BOOTC_MOUNTED=1
     mkdir -p "$1/boot"
     # Composefs has no /boot partition: the kernels are on the ESP.
@@ -135,6 +171,17 @@ bootc_run_install() {  # <target> [OCI layout, for composefs]
     [[ "$GENERIC_IMAGE" != 1 ]] || args+=(--generic-image)
     if [[ "$COMPOSEFS" == 1 ]]; then
         args+=(--composefs-backend --source-imgref "oci:$2" --bootloader systemd)
+    fi
+    if [[ "$LUKS_TYPE" != none ]]; then
+        # bootc sees only the open mapper, so it writes no unlock argument. The
+        # name "root" is fisherman's; root=UUID stays bootc's default.
+        local uuid
+        uuid=$(cryptsetup luksUUID "$(bootc_root_partition)")
+        if [[ -z "$uuid" ]]; then
+            err "  [FAIL] the LUKS container has no UUID"
+            return 1
+        fi
+        args+=(--karg "rd.luks.name=$uuid=root")
     fi
     args+=(--skip-finalize /target)
     timeout "${WOOTC_BOOTC_INSTALL_TIMEOUT:-3600}" podman "${run[@]}" "$IMAGE" bootc "${args[@]}"
@@ -340,7 +387,7 @@ bootc_install() {
     # replacing the trap of deploy.sh.
     (
         oci=""
-        trap 'bootc_unmount "$target"; [[ -z "$oci" ]] || rm -rf "$oci"' EXIT
+        trap 'bootc_unmount "$target"; bootc_close_root || err "  [WARN] could not close $BOOTC_CRYPT"; [[ -z "$oci" ]] || rm -rf "$oci"' EXIT
         # Before the disk is written, so that a full scratch leaves it alone.
         if [[ "$COMPOSEFS" == 1 ]]; then
             oci=$(mktemp -d "${WOOTC_BOOTC_SCRATCH_PARENT:-/var/tmp}/wootc-bootc-oci.XXXXXX")
@@ -353,5 +400,6 @@ bootc_install() {
         fstrim "$target" || err "  [WARN] fstrim failed"
         umount -R "$target"
         BOOTC_MOUNTED=0
+        bootc_close_root
     )
 }
