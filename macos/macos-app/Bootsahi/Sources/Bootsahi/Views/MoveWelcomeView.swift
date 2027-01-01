@@ -4,7 +4,9 @@ import SwiftUI
 /// The first screen of "move this Mac to Linux" (macos/docs/MIGRATION.md,
 /// "The flow, screen by screen", step 1). It reads only the Mac profile and
 /// says, in one sentence, what the app can do on this Mac. Then it lists the
-/// steps that Apple forces, all in one place, or the reasons it refuses.
+/// steps that Apple forces, all in one place, or the reasons it refuses. An
+/// eligible Intel Mac gets neither, because the app can't install on it yet.
+/// The notes that follow are `shownNotes`.
 ///
 /// Today only Drive mode shows it (`MoveLaunch`). The next screens (the
 /// category list and the space slider) come in later changes.
@@ -20,21 +22,23 @@ struct MoveWelcomeView: View {
         ) {
             VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
                 summary
-                if eligibility.isEligible {
+                if eligibility.canContinue {
                     steps
-                } else {
+                } else if !eligibility.isEligible {
                     section(String(localized: "Why not"),
                             symbol: "xmark.octagon",
                             lines: eligibility.refusals.map(MoveCopy.refusal))
                 }
-                let notes = eligibility.notes.compactMap(MoveCopy.note)
+                let notes = eligibility.shownNotes.compactMap {
+                    MoveCopy.note($0, generation: eligibility.macClass.generation)
+                }
                 if !notes.isEmpty {
                     section(String(localized: "Good to know"), symbol: "info.circle", lines: notes)
                 }
             }
             .frame(maxWidth: 560, alignment: .leading)
         } actions: {
-            if eligibility.isEligible {
+            if eligibility.canContinue {
                 Button(String(localized: "Continue")) { onContinue() }
                     .primaryAction()
             } else {

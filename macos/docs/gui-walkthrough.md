@@ -240,6 +240,12 @@ A review of the code, not of a picture, found two more defects. The check called
 an unread chip unsupported, and an unread model not listed. Both are fixed. No
 picture shows them.
 
+The three open results above (`move-apple-m1`, `move-intel-no-t2` and
+`move-intel-t2`) are the record of run 53129572332. These defects are now fixed
+in code and not yet captured again. `move-virtual-drive-mode` also needs a new
+capture. It is an Intel profile, so it now has the Intel headline, no steps and
+only **Quit**.
+
 Also seen:
 
 - No refused check page shows install steps or an install button. On the two
