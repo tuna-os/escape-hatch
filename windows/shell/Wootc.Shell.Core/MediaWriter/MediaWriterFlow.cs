@@ -14,7 +14,8 @@ public sealed record WriterImage(string TargetId, string Label, CatalogTarget Ta
 }
 // A Bootables listing that check-image --bootables accepted: the image the
 // signed Bootables catalog names, and the repository that signed it.
-public sealed record WriterBootables(string Listing, string Image, string Digest, string SignedBy, bool Installer = false);
+// Platform is the --platform of its check, "" for the helper's default.
+public sealed record WriterBootables(string Listing, string Image, string Digest, string SignedBy, bool Installer = false, string Platform = "");
 public sealed record WriterDrive(string Id, string Label, HelperDrive Drive);
 
 // The "Write a USB Installer" mode: pick an image and a USB stick, confirm
@@ -41,6 +42,8 @@ public sealed class MediaWriterFlow
     private string? waitingPage;
     // The running link check is to open its page when it passes.
     private bool pageWanted;
+    // The kind of computer picked on the open page; "" when not picked.
+    private string pickedPlatform = "";
     private readonly string bootablesRefusal;
     private readonly string systemsRefusal;
     private bool loadingCatalog;
@@ -163,10 +166,8 @@ public sealed class MediaWriterFlow
     // failure leaves the TunaOS images to choose from.
     private async Task LoadListingsAsync()
     {
-        // This writer passes no --platform to check-image or build yet, so it
-        // could make only an Intel or AMD stick from a listing (#946).
-        if (bootablesRefusal.Length != 0 || hostPlatform == "linux/arm64") return;
-        var outcome = await helper.RunAsync(["listings"], false, _ => { }, CancellationToken.None);
+        if (bootablesRefusal.Length != 0) return;
+        var outcome = await helper.RunAsync(["listings", "--all-platforms"], false, _ => { }, CancellationToken.None);
         if (!outcome.Succeeded || outcome.Result is not HelperListings received) return;
         Listings = received.Listings;
         // Only while the link's system is still the selected one.
@@ -179,6 +180,7 @@ public sealed class MediaWriterFlow
     private void OpenLinkPage(string listing)
     {
         ListingProblem = "";
+        pickedPlatform = "";
         PickedListing = Listings.FirstOrDefault(candidate => candidate.Id == listing);
         pageFromLink = PickedListing is not null;
     }
@@ -193,8 +195,26 @@ public sealed class MediaWriterFlow
     {
         pageFromLink = false;
         PickedListing = null;
+        pickedPlatform = "";
         ListingProblem = "";
     }
+
+    // The kind of computer that a stick of this system is for: the one picked
+    // on its page, else Intel or AMD when the system has it. This PC's own
+    // processor says nothing about the other computer.
+    public string PlatformOf(Listing listing) => listing.Platforms.Contains(pickedPlatform) ? pickedPlatform : listing.Platforms[0];
+
+    // Picks it on the open page. Like another version, it is a newer choice
+    // than a check still running.
+    public void SelectPlatform(string platform)
+    {
+        if (Screen != WriterScreen.Choose || PickedListing is not { } listing || !listing.Platforms.Contains(platform) || platform == PlatformOf(listing)) return;
+        pickedPlatform = platform;
+        SelectListing(listing.Id);
+    }
+
+    // The kind of computer that the selected image starts.
+    public string StickPlatform => SelectedImage?.Target.Platform ?? hostPlatform;
 
     // Opens a system's page, changes its version, or goes back to the list
     // (null). This is a newer choice than any check still running.
@@ -211,6 +231,8 @@ public sealed class MediaWriterFlow
         }
         ListingProblem = "";
         PickedListing = Listings.FirstOrDefault(listing => listing.Id == id);
+        // Another version keeps the kind of computer only if it has that build.
+        if (PickedListing?.Platforms.Contains(pickedPlatform) != true) pickedPlatform = "";
         pageFromLink = false;
         Raise();
     }
@@ -221,7 +243,7 @@ public sealed class MediaWriterFlow
     {
         if (Screen != WriterScreen.Choose || PickedListing is not { } listing || CheckingListing) return Task.CompletedTask;
         StopBootablesCheck();
-        return LinkCheck = CheckBootablesAsync(listing.Id, picked: true);
+        return LinkCheck = CheckBootablesAsync(listing.Id, PlatformOf(listing), picked: true);
     }
 
     private void DropListingCheck()
@@ -250,7 +272,6 @@ public sealed class MediaWriterFlow
         if (Screen == WriterScreen.Working) { Refuse("A write is running, so the link was not opened."); return; }
         if (link.Request is not { } request) { Refuse(link.Refusal ?? LaunchLink.NotABuildLink); return; }
         if (request.Bootables.Length != 0 && bootablesRefusal.Length != 0) { Refuse(bootablesRefusal); return; }
-        if (request.Bootables.Length != 0 && hostPlatform == "linux/arm64") { Refuse(MediaWriterText.BootablesNotOnArm); return; }
         if (request.System.Length != 0 && systemsRefusal.Length != 0) { Refuse(systemsRefusal); return; }
         if (catalog is null)
         {
@@ -298,7 +319,14 @@ public sealed class MediaWriterFlow
         // The newest link wins: a listing still being checked is dropped.
         StopBootablesCheck();
         CloseLinkPage();
-        if (request.Bootables.Length != 0) { LinkCheck = CheckBootablesAsync(request.Bootables); return; }
+        if (request.Bootables.Length != 0)
+        {
+            // A link names no kind of computer, so its page's default holds.
+            // Before the list is here that is the helper's own, Intel or AMD.
+            var listing = Listings.FirstOrDefault(candidate => candidate.Id == request.Bootables);
+            LinkCheck = CheckBootablesAsync(request.Bootables, listing?.Platforms[0] ?? "");
+            return;
+        }
         if (request.System.Length != 0) { LinkCheck = CheckSystemAsync(request.System); return; }
         if (catalog!.Withheld.FirstOrDefault(candidate => candidate.Id == request.TargetId) is { } withheld)
         {
@@ -327,7 +355,7 @@ public sealed class MediaWriterFlow
     // The helper reads the signed Bootables catalog, finds the listing and
     // checks the image's signature against the signer the catalog names.
     // Only then is the listing offered; it is selected, never written.
-    private async Task CheckBootablesAsync(string listing, bool picked = false)
+    private async Task CheckBootablesAsync(string listing, string platform, bool picked = false)
     {
         int generation = ++bootablesGeneration;
         using var cancel = new CancellationTokenSource();
@@ -343,7 +371,7 @@ public sealed class MediaWriterFlow
         HelperOutcome outcome;
         try
         {
-            outcome = await helper.RunAsync(["check-image", "--bootables", listing], false,
+            outcome = await helper.RunAsync(["check-image", "--bootables", listing, .. PlatformArguments(platform)], false,
                 update => { if (update is HelperBootables received) listed = received; }, cancel.Token);
         }
         finally
@@ -364,8 +392,11 @@ public sealed class MediaWriterFlow
         }
         string id = "bootables:" + listing;
         string name = listed.DisplayName.Length != 0 ? listed.DisplayName : listing;
-        var target = new CatalogTarget(id, "", "", "linux/amd64", "bootables", "generic", listed.Image, 0);
-        var image = new WriterImage(id, name, target, new WriterBootables(listing, listed.Image, listed.Digest, signature.SignedBy, listed.Installer));
+        var target = new CatalogTarget(id, "", "", platform.Length != 0 ? platform : "linux/amd64", "bootables", "generic", listed.Image, 0);
+        // Every screen from here on names the image, and so the computer
+        // where it is not the usual one.
+        if (target.Platform != "linux/amd64" || hostPlatform != "linux/amd64") name = $"{name} · {MediaWriterText.PlatformLabel(target.Platform)}";
+        var image = new WriterImage(id, name, target, new WriterBootables(listing, listed.Image, listed.Digest, signature.SignedBy, listed.Installer, platform));
         Images = [.. Images.Where(candidate => candidate.TargetId != id), image];
         SelectedImage = image;
         // The system page stands alone: a pass from it goes back to the stick
@@ -414,6 +445,8 @@ public sealed class MediaWriterFlow
         ReturnToChoose();
         Raise();
     }
+
+    private static string[] PlatformArguments(string platform) => platform.Length == 0 ? [] : ["--platform", platform];
 
     private void StopBootablesCheck()
     {
@@ -542,7 +575,7 @@ public sealed class MediaWriterFlow
             // builds the digest the catalog names, and checks its signature.
             string[] staging = cell.Length != 0 ? ["medium", "--cell", cell, "--out", staged]
                 : image.System is { } system ? ["system", "--id", system.Id, "--out", staged]
-                : image.Bootables is { } listed ? ["build", "--bootables", listed.Listing, "--out", staged]
+                : image.Bootables is { } listed ? ["build", "--bootables", listed.Listing, "--out", staged, .. PlatformArguments(listed.Platform)]
                 : ["build", "--target", image.TargetId, "--out", staged];
             var stagedOutcome = await helper.RunAsync(staging, false, update =>
             {
@@ -683,7 +716,9 @@ public static class MediaWriterText
     public const string ForOtherComputer = "For a Different Computer";
     public const string OtherComputerDetail = "Put a system on a USB stick for a different computer.";
     public const string MoveInstead = "Move This Computer";
-    public static string StickRunsOn(string platform) => platform == "linux/arm64"
+    public static string StickRunsOn(string platform, string thisComputer) => platform != thisComputer
+        ? $"The stick starts an {PlatformLabel(platform)}, not this one."
+        : platform == "linux/arm64"
         ? "The stick starts an ARM computer of the same kind as this one, this one included."
         : "The stick starts an Intel or AMD PC, this one included.";
     public const string WriteModeDetail = "Make a USB stick that installs a new system on a PC";
@@ -732,7 +767,6 @@ public static class MediaWriterText
     public const string UntestedWarning = SwitchStrings.UntestedWarning;
 
     public const string BootablesNotChecked = "This link cannot be opened. The app could not check the Bootables listing.";
-    public const string BootablesNotOnArm = "This link cannot be opened. This app cannot yet make a USB stick from a Bootables system for an ARM PC.";
 
     public static string BootablesSigner(WriterBootables listed) => $"{listed.SignedBy} built and signed this system. The signature shows who built it, not that it is safe or that it starts.";
 
@@ -764,11 +798,20 @@ public static class MediaWriterText
     public const string CheckingSignature = "Checking who signed it…";
     public const string ComputerTypeLabel = "Computer type";
     public const string IntelOrAmdComputer = "Intel or AMD PC";
+    public const string ArmComputer = "ARM PC";
 
-    // The labelled facts of a system's page, in the Mac app's order. This
-    // writer makes only Intel or AMD sticks from a listing (#946).
+    public static string PlatformLabel(string platform) => platform switch
+    {
+        "linux/amd64" => IntelOrAmdComputer,
+        "linux/arm64" => ArmComputer,
+        _ => platform,
+    };
+
+    // The labelled facts of a system's page, in the Mac app's order. A system
+    // with both builds has a choice in place of the first one.
     public static IReadOnlyList<(string Label, string Value)> PageFacts(Listing listing) =>
-        [(ComputerTypeLabel, IntelOrAmdComputer), (DesktopLabel, listing.DesktopName), (BaseLabel, listing.Base)];
+        [.. listing.Platforms.Count > 1 ? Array.Empty<(string, string)>() : [(ComputerTypeLabel, PlatformLabel(listing.Platforms[0]))],
+            (DesktopLabel, listing.DesktopName), (BaseLabel, listing.Base)];
 
     // "" for a system that is neither suggested nor a preview.
     public static string ListingTag(Listing listing) => listing.Recommended ? GoodFirstDesktop : listing.Experimental ? Experimental : "";

@@ -33,7 +33,7 @@ public sealed class GalleryMediaHelper : IMediaHelper
     private static readonly HelperListings Listed = new(
     [
         new("ublue-os/bazzite", "Bazzite", "", "Bazzite", "A desktop for games.", "", "kde", "KDE Plasma", "Fedora",
-            "universal-blue", "Universal Blue", "Images built on Fedora.", false, true, "", "", "#6841ea"),
+            "universal-blue", "Universal Blue", "Images built on Fedora.", false, true, "", "", "#6841ea", ["amd64", "arm64"]),
         new("ublue-os/bluefin", "Bluefin", "", "Bluefin", "A desktop for daily work and for developers.", "", "gnome", "GNOME", "Fedora",
             "universal-blue", "Universal Blue", "Images built on Fedora.", false, false, "", "", ""),
         new("tuna-os/yellowfin-gnome", "Yellowfin", "GNOME", "Yellowfin GNOME", "Modern GNOME desktop with long-term support.", "", "gnome", "GNOME", "AlmaLinux Kitten 10",

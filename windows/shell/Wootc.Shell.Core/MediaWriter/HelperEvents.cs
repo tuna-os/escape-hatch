@@ -119,7 +119,9 @@ public static class HelperEventParser
     private static Listing ListedSystem(JsonElement listing) => new(Text(listing, "listing"), Text(listing, "name"), Text(listing, "variant"),
         Text(listing, "displayName"), Text(listing, "summary"), Text(listing, "variantNote"), Text(listing, "desktop"), Text(listing, "desktopName"),
         Text(listing, "base"), Text(listing, "family"), Text(listing, "familyName"), Text(listing, "familySummary"),
-        Flag(listing, "experimental"), Flag(listing, "recommended"), Text(listing, "logo"), Text(listing, "logoDark"), Text(listing, "color"));
+        Flag(listing, "experimental"), Flag(listing, "recommended"), Text(listing, "logo"), Text(listing, "logoDark"), Text(listing, "color"),
+        listing.TryGetProperty("architectures", out var found) && found.ValueKind == JsonValueKind.Array
+            ? found.EnumerateArray().Where(item => item.ValueKind == JsonValueKind.String).Select(item => item.GetString()!).ToArray() : null);
 
     private static CatalogLabel Label(JsonElement label) => new(Text(label, "id"), Text(label, "label"));
 

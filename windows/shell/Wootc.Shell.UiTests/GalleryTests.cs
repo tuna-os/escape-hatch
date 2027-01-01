@@ -325,7 +325,7 @@ public sealed class GalleryTests
                     Assert.Null(usb.Maybe(hidden));
                 // The page's own Back is the only one.
                 Assert.Null(usb.Maybe("ModeBack"));
-                await Capture(usb, "usb-system", "WriterSystemContinue", await usb.Reach("WriterSystemBack", "WriterSystemScreenshots", "WriterSystemContinue"));
+                await Capture(usb, "usb-system", "WriterSystemContinue", await usb.Reach("WriterSystemBack", "WriterComputerChoice", "WriterSystemScreenshots", "WriterSystemContinue"));
                 await usb.Press("WriterSystemBack");
                 await usb.WaitFor("WriterSystemSearch");
                 await usb.Press("WriterContinue");

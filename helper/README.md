@@ -169,8 +169,8 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   on main signed it. Then it checks the image signature as for `--image`
   (`internal/bootables`, `PROTOCOL.md` item 8, tuna-os/escape-hatch#226).
   `--platform linux/arm64` builds the ARM version of a listing or of a
-  `--image` image (`PROTOCOL.md` item 7, tuna-os/escape-hatch#946). The macOS
-  app passes it for a listing. The Linux and Windows apps do not yet. The
+  `--image` image (`PROTOCOL.md` item 7, tuna-os/escape-hatch#946). The
+  three apps pass it for a listing. The
   ARM boot evidence is under `arm-listing-smoke` above.
 
 - **Other image-based systems.** `systems` and `system --id ID` read the

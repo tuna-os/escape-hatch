@@ -72,6 +72,14 @@
                 <TextBlock x:Name="WriterVersionLabel" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                 <ComboBox x:Name="WriterVersionChoice" Grid.Column="1" HorizontalAlignment="Right" DisplayMemberPath="Label" SelectionChanged="VersionChoice_SelectionChanged" AutomationProperties.AutomationId="WriterVersionChoice" />
               </Grid>
+              <Grid x:Name="WriterComputerRow" ColumnSpacing="12" Padding="0,4">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="WriterComputerLabel" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+                <ComboBox x:Name="WriterComputerChoice" Grid.Column="1" HorizontalAlignment="Right" DisplayMemberPath="Label" SelectionChanged="ComputerChoice_SelectionChanged" AutomationProperties.AutomationId="WriterComputerChoice" />
+              </Grid>
               <StackPanel x:Name="WriterSystemFacts" />
             </StackPanel>
           </Border>

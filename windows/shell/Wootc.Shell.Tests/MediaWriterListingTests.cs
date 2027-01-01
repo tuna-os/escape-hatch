@@ -204,44 +204,102 @@ public sealed class MediaWriterListingTests : IDisposable
         Assert.Null(SystemList.RowOf("a/x", Sample, SystemList.Shown(Sample, "", "no such words")));
     }
 
-    // The writer passes no --platform yet, so it could make only an Intel or
-    // AMD stick from a listing (#946).
-    [Fact]
-    public async Task AnArmPcReadsNoList()
+    private const string ArmListings = """{"event":"listings","listings":[{"listing":"ublue-os/bazzite","name":"Bazzite","desktop":"kde","family":"ublue","architectures":["amd64","arm64"]},{"listing":"ublue-os/bazzite-nvidia","name":"Bazzite","variant":"NVIDIA","desktop":"kde","family":"ublue","architectures":["amd64"]},{"listing":"a/arm","name":"Arm","desktop":"gnome","family":"a","architectures":["arm64"]}]}""";
+
+    private static FakeHelperLauncher ArmHelper() => Helper(run =>
     {
-        var launcher = Helper();
-        var flow = Flow(launcher, platform: "linux/arm64");
+        if (run.Subcommand[0] != "listings") return Task.FromResult<int?>(null);
+        run.Emit(ArmListings);
+        return Task.FromResult<int?>(0);
+    });
+
+    // The stick is for a different computer, so this PC's own processor
+    // neither hides a system nor picks its build (#946).
+    [Theory]
+    [InlineData("linux/amd64")]
+    [InlineData("linux/arm64")]
+    public async Task TheListAndItsDefaultDoNotDependOnThisPc(string computer)
+    {
+        var launcher = ArmHelper();
+        var flow = Flow(launcher, platform: computer);
         await flow.LoadAsync();
-        Assert.Empty(flow.Listings);
-        Assert.DoesNotContain(launcher.Runs, run => run.Subcommand[0] == "listings");
+        Assert.Contains("--all-platforms", launcher.Runs.Single(run => run.Subcommand[0] == "listings").Subcommand);
+        Assert.Equal(["linux/amd64", "linux/amd64", "linux/arm64"], flow.Listings.Select(flow.PlatformOf));
     }
 
-    // A link must not prepare an Intel or AMD stick on an ARM PC either,
-    // whether it arrives before the catalog or after it.
+    [Theory]
+    [InlineData("linux/amd64")]
+    [InlineData("linux/arm64")]
+    public async Task ThePickedComputerTypeIsCheckedAndBuilt(string platform)
+    {
+        var launcher = ArmHelper();
+        var flow = Flow(launcher);
+        await flow.LoadAsync();
+        flow.SelectListing("ublue-os/bazzite");
+        flow.SelectPlatform(platform);
+        await flow.OpenListingAsync();
+        Assert.Equal(platform, flow.StickPlatform);
+        Assert.Equal(platform == "linux/arm64", flow.SelectedImage!.Label.Contains(MediaWriterText.ArmComputer, StringComparison.Ordinal));
+        flow.SelectDrive("usb-1");
+        flow.Continue();
+        await flow.WriteAsync();
+        Assert.True(flow.Screen == WriterScreen.Done, flow.Outcome?.Message);
+        foreach (string command in new[] { "check-image", "build" })
+        {
+            var arguments = launcher.Runs.Single(run => run.Subcommand[0] == command).Subcommand.ToList();
+            Assert.Equal(platform, arguments[arguments.IndexOf("--platform") + 1]);
+        }
+    }
+
+    [Fact]
+    public async Task ThePickedComputerTypeStaysOnlyWhereItExists()
+    {
+        var flow = Flow(ArmHelper());
+        await flow.LoadAsync();
+        string Shown() => flow.PlatformOf(flow.PickedListing!);
+        flow.SelectListing("ublue-os/bazzite");
+        flow.SelectPlatform("linux/arm64");
+        Assert.Equal("linux/arm64", Shown());
+        flow.SelectListing("ublue-os/bazzite-nvidia");
+        flow.SelectPlatform("linux/arm64"); // no such build
+        Assert.Equal("linux/amd64", Shown());
+        flow.SelectListing("ublue-os/bazzite");
+        Assert.Equal("linux/amd64", Shown());
+        flow.SelectPlatform("linux/arm64");
+        flow.SelectListing(null);
+        flow.SelectListing("ublue-os/bazzite");
+        Assert.Equal("linux/amd64", Shown());
+    }
+
+    // A link names no kind of computer. On an ARM PC too it selects the Intel
+    // or AMD build, says so, and opens the page where that can be changed.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task AnArmPcRefusesABootablesLink(bool beforeLoad)
+    public async Task ALinkOnAnArmPcOpensThePageAndNamesTheComputer(bool beforeLoad)
     {
-        const string ArmTarget = """{"id":"yellowfin:gnome:linux/arm64","base":"yellowfin","desktop":"gnome","platform":"linux/arm64","edition":"standard","hardware":"generic","image":"ghcr.io/tuna-os/yellowfin:gnome","compressedSize":1}""";
-        var launcher = Helper(run =>
-        {
-            if (run.Subcommand[0] != "catalog") return Task.FromResult<int?>(null);
-            run.Emit(Catalog.Replace("\"targets\":[", $"\"targets\":[{ArmTarget},"));
-            return Task.FromResult<int?>(0);
-        });
         var refusals = ChoiceRefusals.For(OrganizationPolicy.None, Brand("tunaos"));
-        var flow = Flow(launcher, refusals.Bootables, "linux/arm64", refusals.Systems);
+        var flow = Flow(ArmHelper(), refusals.Bootables, "linux/arm64", refusals.Systems);
         var link = LaunchLink.Parse("tunaos-media-writer://build?bootables=ublue-os%2Fbazzite");
         if (beforeLoad) flow.OpenLink(link);
         await flow.LoadAsync();
         if (!beforeLoad) flow.OpenLink(link);
         await flow.LinkCheck;
-        Assert.True(flow.LinkRefused);
-        Assert.Equal(MediaWriterText.BootablesNotOnArm, flow.LinkMessage);
-        Assert.DoesNotContain(flow.Images, image => image.Bootables is not null);
-        Assert.Equal("yellowfin:gnome:linux/arm64", flow.SelectedImage!.TargetId);
-        Assert.DoesNotContain(launcher.Runs, run => run.Subcommand[0] == "check-image");
+        Assert.False(flow.LinkRefused, flow.LinkMessage);
+        Assert.Equal("ublue-os/bazzite", flow.PickedListing?.Id);
+        Assert.Contains(MediaWriterText.IntelOrAmdComputer, flow.SelectedImage!.Label, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ALinkToAnArmOnlySystemChecksItsArmBuild()
+    {
+        var launcher = ArmHelper();
+        var flow = Flow(launcher);
+        await flow.LoadAsync();
+        flow.OpenLink(LaunchLink.Parse("tunaos-media-writer://build?bootables=a%2Farm"));
+        await flow.LinkCheck;
+        Assert.Equal("linux/arm64", flow.StickPlatform);
+        Assert.Contains("linux/arm64", launcher.Runs.Single(run => run.Subcommand[0] == "check-image").Subcommand);
     }
 
     [Theory]

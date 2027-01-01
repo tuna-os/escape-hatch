@@ -299,7 +299,12 @@ page still to come does not open after **Continue** on the stick step.
 The page has the content and words of the Mac page: the project, the
 logo, the name, the summary, **For a Different Computer**, the tag, the version,
 the computer type, the desktop, the base, the variant note and the link to the
-screenshots. The computer type is always **Intel or AMD PC** (#946). The
+screenshots. The computer type is a choice when the system has an Intel or AMD
+build and an ARM build, and plain text when it has one. The default is Intel or
+AMD when the system has it, on every PC. The choice goes as `--platform` to
+`check-image` and `build`, and the name of the selected image says **ARM PC**.
+A `bootables` link opened before the list has loaded checks the Intel or AMD
+build, so it refuses a system with only an ARM build (#946). The
 system's colour from its listing is on **Continue**, on the screenshots link and
 on the tile behind the letter (`ImageLook.PageLook`). In light and dark, the
 button label and the letter read at 4.5:1 on their shade. The link reads at 4.5:1
@@ -309,10 +314,7 @@ the page keeps the window's colours and has no tile. Each row of the list has
 the same tile behind its letter. **Good First Desktop** is green and **Preview**
 is in the caution colour, as on the Mac. The page's **Back** is the only one:
 the window's **Back** is hidden while the page is open. **Continue** checks who signed it, and only then makes it the installer
-image. An organization or a brand that limits the systems gets no list. An ARM
-PC gets no list either and refuses a `bootables` link. Some of these systems
-have an `arm64` build, but the Windows writer cannot make a stick from it yet
-(#946).
+image. An organization or a brand that limits the systems gets no list.
 If the Windows writer pictures in the tuna-os/docs install guide change, take
 them again from the CI screenshots.
 

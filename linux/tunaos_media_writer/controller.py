@@ -15,7 +15,7 @@ from gi.repository import Gio, GLib
 from . import protocol, strings
 from .catalog import Catalog
 from .custom_image import full_reference, signer_repository, valid_image, valid_signer
-from .flow import DriveDestination, FileDestination, Flow, Source, Stage, Step
+from .flow import ARM, DriveDestination, FileDestination, Flow, Source, Stage, Step
 from .helper import DEVICE_FD, HelperProcess
 from .udisks import BlockInfo, UDisks
 
@@ -232,31 +232,35 @@ class Controller:
 
     def check_listing(self, listing: str) -> None:
         """Continue on a system's page."""
-        self.open_bootables(listing, self.flow.listing_checking)
+        item = self.flow.listed
+        if item is not None and item.listing == listing:
+            self.open_bootables(listing, self.flow.listing_checking, self.flow.platform_of(item))
 
-    def _platform_args(self) -> list[str]:
-        """An ARM computer makes a stick for an ARM computer."""
-        return ["--platform", "linux/arm64"] if self.flow.rules.platform == "linux/arm64" else []
-
-    def open_bootables(self, listing: str, checking: Callable[[], None] | None = None) -> None:
+    def open_bootables(self, listing: str, checking: Callable[[], None] | None = None, platform: str = "") -> None:
         """A Bootables listing: the helper
         reads the listing from the signed Bootables catalog and checks the
         image signature (`check-image --bootables`). Only then does the flow
         show step 2. Nothing is built or written here; a refusal selects
-        nothing. A newer link replaces a check that still runs."""
+        nothing. A newer link replaces a check that still runs.
+
+        `platform` is the kind of computer picked on the system's page. A
+        link that opens no page cannot ask: an ARM computer then gets a stick
+        for an ARM computer, any other the helper's default."""
         if self.flow.rules.write_off:
             self.flow.turned_off()
             return
+        if not platform and self.flow.rules.platform == ARM:
+            platform = ARM
 
         def checked(state) -> Source | None:
             listed, signed = state.get(protocol.Bootables), state.get(protocol.Signature)
             if (listed is not None and signed is not None
                     and listed.listing == listing and signed.image == listed.image and signed.signed_by):
-                return Source.from_bootables(listed, signed, *platform[1:])
+                return Source.from_bootables(listed, signed, platform)
             return None
 
-        platform = self._platform_args()
-        self._check_link(["check-image", "--bootables", listing, *platform], checked, checking)
+        args = ["check-image", "--bootables", listing, *(["--platform", platform] if platform else [])]
+        self._check_link(args, checked, checking)
 
     def open_system(self, system_id: str) -> None:
         """A tunaos-media-writer://build?system=ID link: the helper reads the

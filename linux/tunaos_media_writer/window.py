@@ -18,7 +18,7 @@ from . import APP_ID, diagnostics, go_back_sheet, listing as systems, logos, pro
 from .catalog import Target, host_platform
 from .controller import Controller, DriveChoice
 from .custom_image import default_signer
-from .flow import DriveDestination, FileDestination, Flow, Notice, Part, Source, Stage, Step, error_text, load_request
+from .flow import ARM, DriveDestination, FileDestination, Flow, Notice, Part, Source, Stage, Step, error_text, load_request
 from .migrate import RUN_STAGE_COUNT, MigrateFlow, MigrateStep, Offer, Unavailable
 from .migrate_controller import MigrateController
 from .modes import Mode, Modes
@@ -183,6 +183,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._rendered_listing = ""  # the system page that was rendered last
         self._filter_ids: list[str] = [""]
         self._version_ids: list[str] = []
+        self._platforms: tuple[str, ...] = ()
         self._filling = False  # the widgets change by code, not by the person
         self.listing_rows: list[tuple[str, Adw.ActionRow]] = []
         self._listing_logos: list[LogoTile] = []
@@ -313,9 +314,8 @@ class MainWindow(Adw.ApplicationWindow):
         self.move_row.connect("activated", lambda *_: self.modes.set(Mode.MIGRATE))
         this_computer.add(self.move_row)
         box.append(this_computer)
-        box.append(Adw.PreferencesGroup(
-            title=strings.FOR_OTHER_COMPUTER,
-            description=strings.OTHER_COMPUTER_ARM if self.platform == "linux/arm64" else strings.OTHER_COMPUTER_PC))
+        self.other_computer = Adw.PreferencesGroup(title=strings.FOR_OTHER_COMPUTER)
+        box.append(self.other_computer)
 
         self.desktop_flow = Gtk.FlowBox(
             selection_mode=Gtk.SelectionMode.SINGLE, homogeneous=True, min_children_per_line=2,
@@ -380,11 +380,17 @@ class MainWindow(Adw.ApplicationWindow):
         self.version_row.connect("notify::selected", self._on_version_selected)
         self.system_facts.add(self.version_row)
         self.fact_values: dict[str, Gtk.Label] = {}
+        # A choice when the system has both builds, else plain text.
+        self.platform_row = Adw.ComboRow(title=strings.COMPUTER_TYPE_LABEL, model=Gtk.StringList())
+        self.platform_row.connect("notify::selected", self._on_platform_selected)
+        self.system_facts.add(self.platform_row)
+        self.fact_rows: dict[str, Adw.ActionRow] = {}
         for key, title in (("platform", strings.COMPUTER_TYPE_LABEL), ("desktop", strings.PICK_DESKTOP),
                            ("base", strings.BASE_ROW)):
             row = Adw.ActionRow(title=title)
             self.fact_values[key] = _label("", "dim-label", wrap=False)
             row.add_suffix(self.fact_values[key])
+            self.fact_rows[key] = row
             self.system_facts.add(row)
         box.append(self.system_facts)
         self.variant_note = _label("", "dim-label")
@@ -612,6 +618,11 @@ class MainWindow(Adw.ApplicationWindow):
         listed = bool(self.flow.offered_listings)
         self.choose_title.set_label(strings.PICK_TITLE if listed else strings.CHOOSE_TITLE)
         self.choose_description.set_label(strings.PICK_SUBTITLE if listed else strings.CHOOSE_DESCRIPTION)
+        # The cards are this computer's own kind; a system of the list says
+        # on its page which kinds it has.
+        self.other_computer.set_description(
+            strings.OTHER_COMPUTER_LISTED if listed
+            else strings.OTHER_COMPUTER_ARM if self.platform == ARM else strings.OTHER_COMPUTER_PC)
         for widget in (self.filter_box, self.results_box, self.source_link):
             widget.set_visible(listed)
         for widget in (self.desktop_flow, self.base_group):
@@ -718,7 +729,7 @@ class MainWindow(Adw.ApplicationWindow):
             self.flow.select_listing(listing)
 
     def _render_system(self, item: protocol.Listing) -> None:
-        versions = systems.versions(item.listing, self.flow.platform_listings)
+        versions = systems.versions(item.listing, self.flow.listings or ())
         names = [v.variant or strings.VERSION_STANDARD for v in versions]
         self._filling = True
         self._version_ids = [v.listing for v in versions]
@@ -738,9 +749,16 @@ class MainWindow(Adw.ApplicationWindow):
             self.system_tag.add_css_class("good")
         else:
             self.system_tag.remove_css_class("good")
-        # The list has only the systems with a build for this computer's kind.
-        platform = self.flow.rules.platform
-        self.fact_values["platform"].set_label(strings.PLATFORM_LABELS.get(platform, platform))
+        platform = self.flow.platform_of(item)
+        self._filling = True
+        if self._platforms != item.platforms:
+            self._platforms = item.platforms
+            self.platform_row.set_model(Gtk.StringList.new([strings.PLATFORM_LABELS[p] for p in item.platforms]))
+        self.platform_row.set_selected(item.platforms.index(platform))
+        self._filling = False
+        self.platform_row.set_visible(len(item.platforms) > 1)
+        self.fact_rows["platform"].set_visible(len(item.platforms) == 1)
+        self.fact_values["platform"].set_label(strings.PLATFORM_LABELS[platform])
         self.fact_values["desktop"].set_label(item.desktop_name)
         self.fact_values["base"].set_label(item.base)
         self.variant_note.set_label(item.variant_note)
@@ -755,6 +773,11 @@ class MainWindow(Adw.ApplicationWindow):
         index = self.version_row.get_selected()
         if not self._filling and index < len(self._version_ids) and self.flow.step is Step.CHOOSE:
             self.flow.select_listing(self._version_ids[index])
+
+    def _on_platform_selected(self, *_args) -> None:
+        index = self.platform_row.get_selected()
+        if not self._filling and index < len(self._platforms) and self.flow.step is Step.CHOOSE:
+            self.flow.select_platform(self._platforms[index])
 
     def _close_dialogs(self) -> None:
         if self.systems_dialog is not None:
@@ -773,7 +796,7 @@ class MainWindow(Adw.ApplicationWindow):
         picked = flow.selected_listing
         if flow.step is not Step.CHOOSE and flow.source is not None:
             picked = flow.source.bootables or flow.source.page
-        item = next((i for i in flow.platform_listings if i.listing == picked), None)
+        item = next((i for i in flow.listings or () if i.listing == picked), None)
         brand = ""
         if item is not None and self.modes.mode is Mode.WRITE and not style.get_high_contrast():
             brand = logos.accent_css(item.color, style.get_dark())
