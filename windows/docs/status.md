@@ -616,7 +616,9 @@ refuses it for real users. The design is in
   Thus the NVIDIA driver of a composefs image may not load (#717). The installer
   warns about this before the installation. The native app also shows the
   warning on the review page and in the confirmation, before the person starts
-  the install. This has unit tests only, and no Windows run. With Secure Boot off and the GRUB
+  the install. If Windows does not give the device list in 10 seconds, the
+  warning says that the graphics card was not checked. This has unit tests only,
+  and no Windows run. With Secure Boot off and the GRUB
   chain, the warning says that the system is set to start the image's own kernel
   (the next item), and when it uses the deployer kernel instead. No run on an
   NVIDIA PC exists (not run).

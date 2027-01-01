@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 )
@@ -10,6 +11,12 @@ import (
 // readHostHardware asks Windows for devices that are present and working, then
 // translates their PnP IDs into the modalias form used by Linux modules.alias.
 func readHostHardware() HostHardware {
+	return readHostHardwareContext(context.Background())
+}
+
+// readHostHardwareContext is readHostHardware for a caller with a deadline:
+// ctx ends the PowerShell process.
+func readHostHardwareContext(ctx context.Context) HostHardware {
 	const script = `$devices = @(Get-CimInstance -ClassName Win32_PnPEntity -ErrorAction Stop | ForEach-Object {
   [pscustomobject]@{
     pnpDeviceId = [string]$_.PNPDeviceID
@@ -24,7 +31,7 @@ func readHostHardware() HostHardware {
   }
 })
 ConvertTo-Json -InputObject $devices -Compress -Depth 4`
-	output, err := runPowerShellOutput(script)
+	output, err := runPowerShellContext(ctx, script)
 	if err != nil {
 		return hostHardwareFromPnP(nil, false, fmt.Sprintf("Windows could not list Plug and Play devices: %v", err))
 	}

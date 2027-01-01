@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
+	"time"
 )
 
 // The image step of the install starts at imageStepPercent, the download takes
@@ -150,11 +152,39 @@ func enforceHardwareCompatibility(report HardwareReport, step string, percent fl
 	return report.blockingError()
 }
 
+// graphicsReadLimit bounds the device read of graphicsWarnings, which runs
+// inside the shell's deadline for the plan check. Its time on Windows is not
+// measured.
+const graphicsReadLimit = 10 * time.Second
+
 // graphicsWarnings is the GPU part of the staged hardware report for the
 // install grant, which the review page shows before the install starts (#717).
-// It needs no image. The result is a list, empty when there is no warning.
-func graphicsWarnings(cfg InstallConfig, readHost func() HostHardware, secureBoot func() (bool, bool)) []string {
-	findings := gpuSteeringFindings(readHost(), cfg.ImageRef, plansOwnKernelWith(cfg, secureBoot))
+// It needs no image. The result is a list, empty when there is no warning. It
+// reads the devices only for an image with a GPU rule, and it does not wait
+// longer than limit or ctx for them: a read that does not give the whole list
+// is a warning, never a refusal or a silent pass.
+func graphicsWarnings(ctx context.Context, cfg InstallConfig, readHost func(context.Context) HostHardware, secureBootOn, secureBootKnown bool, limit time.Duration) []string {
+	if !hasGPURule(cfg.ImageRef) {
+		return []string{}
+	}
+	readCtx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	result := make(chan HostHardware, 1)
+	go func() { result <- readHost(readCtx) }()
+	var host HostHardware
+	select {
+	case host = <-result:
+	case <-readCtx.Done():
+		host.IncompleteWhy = fmt.Sprintf("the device list was not read in time: %v", readCtx.Err())
+	}
+	ownKernel := isComposefsNvidiaImage(cfg.ImageRef) && startsOwnKernel(cfg.Bootloader, secureBootOn, secureBootKnown)
+	findings := gpuSteeringFindings(host, cfg.ImageRef, ownKernel)
+	if !host.Complete && len(findings) == 0 {
+		// The engine log keeps the cause.
+		fmt.Fprintf(os.Stderr, "native-install: graphics card not checked: %s\n", host.IncompleteWhy)
+		findings = []HardwareFinding{{Severity: HardwareWarning, Subject: "graphics card not checked",
+			Detail: "Windows did not give the list of devices. Confirm that the image supports this PC's graphics card before you install."}}
+	}
 	return append([]string{}, HardwareReport{Findings: findings}.warningMessages()...)
 }
 
@@ -162,13 +192,9 @@ func graphicsWarnings(cfg InstallConfig, readHost func() HostHardware, secureBoo
 // Secure Boot state, which costs a PowerShell start, only for the images whose
 // warning depends on it.
 func plansOwnKernel(cfg InstallConfig) bool {
-	return plansOwnKernelWith(cfg, secureBootState)
-}
-
-func plansOwnKernelWith(cfg InstallConfig, secureBoot func() (bool, bool)) bool {
 	if !isComposefsNvidiaImage(cfg.ImageRef) {
 		return false
 	}
-	on, known := secureBoot()
+	on, known := secureBootState()
 	return startsOwnKernel(cfg.Bootloader, on, known)
 }

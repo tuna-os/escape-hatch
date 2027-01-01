@@ -3,10 +3,12 @@
 package main
 
 import (
+	"context"
 	"os/exec"
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 )
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -33,6 +35,17 @@ func runPowerShellReporting(script string) (string, error) {
 func runPowerShellOutput(script string) (string, error) {
 	return runCmd("powershell", "-NoProfile", "-NonInteractive",
 		"-ExecutionPolicy", "Bypass", "-Command", script)
+}
+
+// runPowerShellContext is runPowerShellOutput with a process that ctx ends.
+func runPowerShellContext(ctx context.Context, script string) (string, error) {
+	cmd := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive",
+		"-ExecutionPolicy", "Bypass", "-Command", script)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	// A child of PowerShell can keep the output open after the process ends.
+	cmd.WaitDelay = time.Second
+	out, err := cmd.CombinedOutput()
+	return string(out), err
 }
 
 func restrictFileACL(path string) error {
