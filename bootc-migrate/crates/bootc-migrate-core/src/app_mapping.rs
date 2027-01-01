@@ -96,7 +96,7 @@ impl ApplicationCatalog {
         })
     }
 
-    /// Return the longest case-insensitive substring match for a Windows display name.
+    /// Return the longest case-insensitive whole-word match for a Windows display name.
     ///
     /// Longest-match selection is deterministic when aliases overlap, unlike the
     /// associative-array iteration used by wootc's legacy detector.
@@ -107,7 +107,7 @@ impl ApplicationCatalog {
                 app.matches
                     .windows_display_name
                     .iter()
-                    .filter(move |alias| contains_ascii_case_insensitive(display_name, alias))
+                    .filter(move |alias| contains_word_ascii_case_insensitive(display_name, alias))
                     .map(move |alias| (alias.len(), app))
             })
             .max_by_key(|(length, _)| *length)
@@ -192,14 +192,20 @@ pub fn bundled() -> &'static ApplicationCatalog {
     &CATALOG
 }
 
-fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
+/// Whether `needle` is in `haystack` with no ASCII letter or digit directly
+/// before or after it.
+fn contains_word_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
+    let bytes = haystack.as_bytes();
+    let boundary = |at: Option<&u8>| at.is_none_or(|b| !b.is_ascii_alphanumeric());
     !needle.is_empty()
-        && haystack.as_bytes().windows(needle.len()).any(|candidate| {
-            candidate
-                .iter()
-                .zip(needle.bytes())
-                .all(|(left, right)| left.eq_ignore_ascii_case(&right))
-        })
+        && bytes
+            .windows(needle.len())
+            .enumerate()
+            .any(|(start, candidate)| {
+                candidate.eq_ignore_ascii_case(needle.as_bytes())
+                    && boundary(start.checked_sub(1).and_then(|before| bytes.get(before)))
+                    && boundary(bytes.get(start + needle.len()))
+            })
 }
 
 fn valid_flatpak_id(id: &str) -> bool {
@@ -300,6 +306,33 @@ mod tests {
             .find_windows_display_name("Microsoft Visual Studio Code (User)")
             .unwrap();
         assert_eq!(app.id, "vscode");
+    }
+
+    #[test]
+    fn windows_matching_needs_whole_words() {
+        let catalog = bundled();
+        for (display_name, expected_id) in [
+            ("TeamSpeak", None),
+            ("Adobe Photoshop Elements", None),
+            ("Logitech Options", None),
+            ("2Zoom", None),
+            ("Microsoft Teams", Some("teams")),
+            ("Element", Some("element")),
+            ("Git", Some("git")),
+            ("Git_2.47", Some("git")),
+            ("7-Zip 23.01 (x64)", Some("7zip")),
+            ("Notepad++ (64-bit x64)", Some("notepad++")),
+            ("Steamworks for Steam", Some("steam")),
+            ("éSteam", Some("steam")),
+        ] {
+            assert_eq!(
+                catalog
+                    .find_windows_display_name(display_name)
+                    .map(|app| app.id.as_str()),
+                expected_id,
+                "{display_name}"
+            );
+        }
     }
 
     #[test]

@@ -14,6 +14,7 @@ on:
       - iso-builder/safedrives/**
       - bootc-migrate/**
       - catalog/**
+      - docs/data-contract.json
       - brand/**
       - .github/workflows/linux.yml
   workflow_dispatch:
