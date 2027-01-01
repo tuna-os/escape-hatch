@@ -1,8 +1,9 @@
 # Move beside the old system (package host to composefs)
 
 Status: design. Only the [VM prototype](testing.md#side-by-side-prototype-e2e_modeside-by-side-prototype-889)
-and the check (`bootc-rebase side-by-side-check`) exist. The check is not run on
-an X13s. Moving, the way back and the app are not built.
+and the check (`bootc-rebase side-by-side-check`) exist, and a resume planner
+for step 3 that nothing calls yet. The check is not run on an X13s. Moving, the
+way back and the app are not built.
 
 ## Why
 
@@ -43,11 +44,26 @@ The smallest filesystem size is an estimate: the used space, or the share of the
 root that the used inodes need, whichever is larger. It is not compared with
 `resize2fs` yet, so step 3 must ask `resize2fs -P` before it shrinks.
 
+## Resume after a stop in step 3
+
+`side_by_side_resume` in `bootc-migrate-core` takes the plan saved before the
+first change and what is on the computer now. It gives the next action, "done"
+or a refusal: shrink the filesystem, the LUKS mapping and the partition, add
+the new ESP, add the new root, install. It resizes a reopened mapping again, and
+an install that is not recorded as complete starts again at the format of the
+two new partitions.
+
+It is unit-tested on made-up states. It covers a stop **between** actions only.
+A power loss inside `resize2fs` or a partition table write is **unproven**. The
+setup environment, the code that reads the state and runs the actions, the
+start-once entry and the app are not built.
+
 ## Open questions
 
 - A second ESP or an XBOOTLDR partition, and what `bootc` supports.
 - How the setup environment gets the passphrase, keyboard and display on a
   devicetree machine.
 - How each boot entry gets its `devicetree` line, also after an update.
-- How the shrink survives a power loss in each step.
+- How the shrink survives a power loss inside `resize2fs` or a partition table
+  write.
 - How step 5 adds space that lies before the new root.
