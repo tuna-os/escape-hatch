@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -212,5 +213,33 @@ func TestBuildBootablesPinsTheCatalogDigest(t *testing.T) {
 	req := readStick(t, seen)
 	if ri := req.ResolvedInputs; req.Image != listingImage+":stable" || ri.IndexDigest != index || ri.PlatformManifestDigest != amd64 || req.InstallerKit.Name == "" {
 		t.Fatalf("request %+v", req)
+	}
+}
+
+// A listing of a TunaOS image is built as its catalog target, with the target's
+// live session, digests and apps. The app's list offers these listings.
+func TestBuildBootablesOfATunaOSImageBuildsItsTarget(t *testing.T) {
+	seen := fakeEngine(t)
+	ca, reg, _ := fakeCustomRegistry(t)
+	index, _ := reg.PushIndex("xfce")
+	fakeBootables(t, ca, bootablestest.Entry("tuna-os", "flounder-xfce", "ghcr.io/tuna-os/flounder", "xfce", index, keyless("tuna-os/tunaOS")))
+
+	request := func(args ...string) string {
+		t.Helper()
+		dir := t.TempDir()
+		args = append([]string{"build", "--out", filepath.Join(dir, "x.iso"), "--workdir", dir, "--base-url", offline}, args...)
+		code, evs := call(t, args...)
+		if code != 0 || last(evs)["event"] != "done" {
+			t.Fatalf("%v: %d %v", args, code, evs)
+		}
+		b, err := os.ReadFile(seen)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	target := request("--target", "flounder:xfce:linux/amd64")
+	if listing := request("--bootables", "tuna-os/flounder-xfce"); listing != target {
+		t.Fatalf("the listing built\n%s\nthe target builds\n%s", listing, target)
 	}
 }

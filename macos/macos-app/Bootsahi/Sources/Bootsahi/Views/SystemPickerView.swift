@@ -10,17 +10,21 @@ struct SystemPickerView: View {
     @EnvironmentObject private var writer: FlowController
     @EnvironmentObject private var flow: InstallFlowViewModel
     @Environment(\.hardware) private var hardware
-    @State private var search = ""
-    @State private var desktop = ""
     @State private var showingSystems = false
 
     private var state: FlowState { writer.state }
+    private var search: String { app.listPlace.search }
+    private var desktop: String { app.listPlace.desktop }
 
     var body: some View {
         if let picked = state.listings.first(where: { $0.id == state.selectedListing }) {
             SystemPage(listing: picked)
         } else if !state.listings.isEmpty {
-            list
+            ScrollViewReader { page in
+                list.onAppear {
+                    if let opened = app.listPlace.opened { page.scrollTo(opened, anchor: .center) }
+                }
+            }
         } else if let failure = state.listingsError ?? (state.loadingCatalog ? nil : state.catalogError) {
             StatusPage(symbol: "wifi.exclamationmark", title: Text(Strings.catalogFailedTitle),
                        message: Text(failure.message), back: back) {
@@ -80,10 +84,10 @@ struct SystemPickerView: View {
                 flow.loadCatalog(from: url)
             }
         }
-        .searchable(text: $search, prompt: Text(Strings.pickSearch))
+        .searchable(text: $app.listPlace.search, prompt: Text(Strings.pickSearch))
         .toolbar {
             ToolbarItem {
-                Picker(Strings.pickDesktop, selection: $desktop) {
+                Picker(Strings.pickDesktop, selection: $app.listPlace.desktop) {
                     Text(Strings.pickAnyDesktop).tag("")
                     Divider()
                     ForEach(SystemList.desktops(state.listings), id: \.id) { Text($0.name).tag($0.id) }
@@ -145,12 +149,16 @@ struct SystemPickerView: View {
         let first = system.first
         return NavigationRow(title: Text(first.name).fontWeight(.medium),
                              lines: [first.summary, Strings.systemFacts(first)],
-                             action: { writer.send(.selectListing(first.id)) }) {
+                             action: {
+                                 app.listPlace.opened = system.id
+                                 writer.send(.selectListing(first.id))
+                             }) {
             SystemLogo(name: first.name, listing: first)
         } badge: {
             if first.recommended { Tag(text: Text(Strings.goodFirstDesktop), tint: .green) }
             if first.experimental { Tag(text: Text(Strings.experimental), tint: .orange) }
         }
+        .id(system.id)
     }
 
     private var more: some View {

@@ -717,7 +717,9 @@ jobs:
   arm-listing-smoke:
     name: ARM stick boot (Bootables listing)
     if: github.event_name == 'workflow_dispatch' && inputs.arm_listing_smoke
-    runs-on: ubuntu-26.04-arm
+    # Not 26.04: its QEMU 10.2.1 and UEFI 2025.11 stop after the firmware banner
+    # with this stick (run 53067572454). 24.04 boots it (run 52869109083).
+    runs-on: ubuntu-24.04-arm
     # No p95 yet: no hosted run so far.
     timeout-minutes: 180
     env:
