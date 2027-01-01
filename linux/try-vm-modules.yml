@@ -78,6 +78,8 @@ modules:
         - --share=network
       env:
         CARGO_HOME: /run/build/virtiofsd/.cargo
+        # rust-lld ignores LIBRARY_PATH, so libcap-ng in /app/lib needs a search path.
+        RUSTFLAGS: -L native=/app/lib
     build-commands:
       - for component in rustc cargo rust-std-gnu; do (cd "$component" && ./install.sh --prefix=/run/build/virtiofsd/rust --disable-ldconfig) || exit 1; done
       - |
