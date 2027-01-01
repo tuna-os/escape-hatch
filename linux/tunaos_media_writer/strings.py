@@ -381,8 +381,8 @@ MIGRATE_REFUSED = _("This Computer Cannot Move Yet")
 MIGRATE_REFUSED_BODY = _("See the reasons under “This Computer”.")
 MIGRATE_PLAN_TITLE = _("What Will Happen")
 MIGRATE_SUMMARY = (
-    _("Your files and settings stay"),
-    _("Apps that you installed from Flathub stay"),
+    _("“What Is Kept” below lists your files, settings and accounts"),
+    _("Check “What Is Kept” before you count on an app"),
     _("{name} downloads now. Then you restart the computer to finish."),
     _("Your current system stays in the boot menu, so you can go back to it"),
 )
@@ -391,11 +391,39 @@ MIGRATE_SUMMARY_COMPOSEFS = (*MIGRATE_SUMMARY[:3], _("Your current system stays 
 # The same four lines for a package host (Fedora, Ubuntu, Arch), which
 # switches directly and keeps its old system as "Previous system".
 MIGRATE_SUMMARY_PACKAGE = (
-    _("Your files, accounts and settings stay"),
-    _("Apps from Flathub stay. Programs from the package manager of this system do not move over."),
+    MIGRATE_SUMMARY[0],
+    _("Programs from the package manager of this system do not move over."),
     _("{name} downloads now. Then you restart the computer to finish."),
     _("Your current system stays in the boot menu as “Previous system”, so you can go back to it"),
 )
+# What the move keeps, by the classes of docs/data-contract.json.
+MIGRATE_KEEP_TITLE = _("What Is Kept")
+MIGRATE_KEEP_TESTED = _("A recorded test in a virtual machine checked what is listed as kept. No result comes from real hardware.")
+MIGRATE_KEEP_UNTESTED = _("This app has no recorded result for what is kept in this case. Back up your files first. No result comes from real hardware.")
+MIGRATE_KEEP_CARRIED = _("Kept (checked in a virtual machine)")
+MIGRATE_KEEP_NOT_CARRIED = _("Not Kept")
+MIGRATE_KEEP_UNPROVEN = _("Not Proven (keep your own copy)")
+MIGRATE_KEEP_LAYERED = _("Packages that you added with rpm-ostree")
+MIGRATE_KEEP_PACKAGES = _("Programs from the package manager of this system")
+MIGRATE_KEEP_CLASSES = {
+    "files": _("Files in your home folder"),
+    "account": _("Your user account"),
+    "password": _("Your old password"),
+    "wifi": _("Saved Wi-Fi networks"),
+    "wallpaper": _("Wallpaper"),
+    "browser": _("Browser data"),
+    "apps": _("Apps"),
+    "dotfiles": _("Settings files in your home folder"),
+    "ssh": _("SSH keys"),
+}
+# How far the test of a kept class went.
+MIGRATE_KEEP_LIMITS = {
+    "files": _("one file was checked"),
+    "account": _("a second administrator account was checked"),
+    "password": _("no login with it was tried"),
+    "wifi": _("no connection was tried"),
+    "dotfiles": _("only .config and .local were checked"),
+}
 # The review rows that depend on this computer and the picked system.
 MIGRATE_DIFFERENCES_TITLE = _("What Is Different")
 MIGRATE_BASE_CHANGE = _("This system has a different base")
