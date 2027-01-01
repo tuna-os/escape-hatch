@@ -274,6 +274,19 @@ final class ScreenshotCaptureTests: XCTestCase {
                     .environmentObject(InstallFlowViewModel.fixture(
                         step: .options, config: configured)))),
 
+            Shot(name: "03b-backup",
+                 caption: "Back up first, or continue without a backup.",
+                 view: AnyView(InstallProgressView()
+                    .environmentObject(InstallFlowViewModel.fixture(
+                        step: .diskSlider, config: configured)))),
+
+            Shot(name: "03c-backup-copy",
+                 caption: "Where the copy is, and that a file from it opened.",
+                 view: AnyView(InstallProgressView()
+                    .environmentObject(InstallFlowViewModel.fixture(
+                        step: .diskSlider, config: configured,
+                        backup: BackupAnswer(state: .confirmed, location: "My USB drive", opened: true))))),
+
             Shot(name: "04-disk-space",
                  caption: "Choose the split. macOS keeps the rest.",
                  view: AnyView(InstallProgressView()

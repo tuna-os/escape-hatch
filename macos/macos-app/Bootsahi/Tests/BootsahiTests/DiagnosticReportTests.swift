@@ -54,6 +54,7 @@ final class DiagnosticReportTests: XCTestCase {
             encryption: .init(type: Fake.password),
             user: .init(username: Fake.user, fullname: Fake.email, password: Fake.password, groups: [Fake.serial]),
             wifi: .init(ssid: Fake.wifi), cosignIdentity: Fake.email, cosignIssuer: Fake.path)
+        flow.backup = BackupAnswer(state: .confirmed, location: Fake.joined, opened: true)
         flow.open(migrate: .init(image: "ghcr.io/\(Fake.user)/x:\(Fake.serial)", switchMode: Fake.password))
     }
 
@@ -292,6 +293,7 @@ final class DiagnosticReportTests: XCTestCase {
         ]
         for (backend, user, code) in cases {
             let flow = InstallFlowViewModel.fixture(step: .diskSlider)
+            flow.backup = BackupAnswer(state: .waived)
             flow.start(backend, environment: [:], effectiveUserID: user)
             XCTAssertEqual(flow.failureCode, code)
         }
