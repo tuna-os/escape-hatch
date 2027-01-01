@@ -44,28 +44,52 @@ RW_EXIT_REFUSED = 3
 RW_OFFER = os.environ.get("WOOTC_RW_OFFER", "/run/wootc/remove-windows-offer.json")
 
 
+# The folders wootc-graduate copies before it deletes Windows (userFolders in
+# removewin.go): these, in a Linux home, while connected from Windows.
+RW_COPIED = re.compile(r"^(?:/var)?/home/([^/]+)/(Documents|Pictures|Downloads|Music|Videos|Desktop)$")
+
+
 def remove_windows_text(status):
-    """What the confirmation says: what goes and what stays. Pure, so the
-    wording can be checked without a display."""
-    goes = [_("Windows and every program installed in it"),
-            _("Windows settings and accounts"),
-            _("The copy of Linux on the Windows drive, which is the way back to Windows")]
-    stays = [_("Your files: they are copied into Linux before anything is removed")]
-    folders = status.get("bridged") or []
-    if folders:
-        stays.append(_("Folders still on Windows, copied first: {list}").format(
-            list=", ".join(os.path.basename(f) for f in folders)))
-    stays.append(_("Linux, with all the space Windows used"))
-    body = (_("This cannot be undone.") + "\n\n" + _("Removed:") + "\n" +
-            "\n".join("• " + g for g in goes) + "\n\n" + _("Kept:") + "\n" +
-            "\n".join("• " + s for s in stays) + "\n\n" +
-            _("The computer restarts twice. Keep it plugged in."))
+    """What the confirmation says: what is lost and what is copied. Pure, so
+    it can be checked without a display."""
+    lost = [_("Windows itself"),
+            _("Every program installed in Windows"),
+            _("Your Windows settings and accounts"),
+            _("The way back to Windows, including the copy of Linux on the Windows drive"),
+            _("Every file on the Windows drive that is not copied as listed below")]
+    copied = ["{} ({})".format(m.group(2), m.group(1))
+              for m in map(RW_COPIED.match, status.get("bridged") or []) if m]
+    if copied:
+        copies = (_("Only these Windows folders are copied into Linux first:") + "\n" +
+                  "\n".join("• " + c for c in copied))
+    else:
+        copies = _("No Windows folder is connected to Linux now, so no connected folder is copied.")
+    body = "\n\n".join([
+        _("This cannot be undone."),
+        _("Deleted for good:") + "\n" + "\n".join("• " + item for item in lost),
+        copies,
+        _("If the Windows drive uses BitLocker and Linux made a copy of your Documents, "
+          "new or changed Documents files are copied too."),
+        _("Back up the files you want to keep first. This is recommended."),
+        _("The computer restarts twice. Keep it plugged in."),
+    ])
     return {
         "heading": _("Remove Windows?"),
+        "lost": lost,
+        "copied": copied,
         "body": body,
-        "acknowledge": _("I understand Windows and its programs will be removed for good"),
+        "acknowledgements": [
+            _("Delete Windows and every file that is not copied, for good"),
+            _("I have a backup, or I go on without one and accept that files "
+              "not copied cannot be recovered"),
+        ],
         "remove": _("Remove Windows"),
     }
+
+
+def remove_windows_ready(ticked):
+    """The destructive button is on only with both acknowledgements ticked."""
+    return len(ticked) == 2 and all(ticked)
 
 
 def remove_windows_progress(status):
@@ -389,27 +413,41 @@ def build_gui(open_remove_windows=False):
 
         # ── stage 4: remove Windows ──────────────────────────────────────────
         # One AdwAlertDialog, as the HIG asks for an irreversible action: it
-        # lists what goes and what stays, and its destructive button stays
-        # off until the person ticks the acknowledgement (#35 decision 2; no
-        # typed word, which breaks in other languages and screen readers).
+        # itemises what is lost and what is copied, and its destructive button
+        # stays off until the person ticks both acknowledgements (#35
+        # decision 2, #949; no typed word, which breaks in other languages
+        # and screen readers). A backup is never checked or required.
         def confirm_remove_windows(self, rw):
             text = remove_windows_text(rw)
             dlg = Adw.AlertDialog(heading=text["heading"], body=text["body"])
-            check = Gtk.CheckButton(label=text["acknowledge"])
-            dlg.set_extra_child(check)
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+            checks = []
+            for label in text["acknowledgements"]:
+                check = Gtk.CheckButton()
+                check.set_child(Gtk.Label(label=label, xalign=0, wrap=True))
+                check.update_property([Gtk.AccessibleProperty.LABEL], [label])
+                box.append(check)
+                checks.append(check)
+
+            def ready():
+                return remove_windows_ready([c.get_active() for c in checks])
+
+            for check in checks:
+                check.connect("toggled", lambda _c: dlg.set_response_enabled("remove", ready()))
+            dlg.set_extra_child(box)
             dlg.add_response("cancel", _("Cancel"))
             dlg.add_response("remove", text["remove"])
             dlg.set_response_appearance("remove", Adw.ResponseAppearance.DESTRUCTIVE)
             dlg.set_response_enabled("remove", False)
             dlg.set_default_response("cancel")
             dlg.set_close_response("cancel")
-            check.connect("toggled", lambda c: dlg.set_response_enabled("remove", c.get_active()))
-            dlg.connect("response", lambda _d, r: r == "remove" and check.get_active() and self.run_remove_windows())
+            dlg.connect("response", lambda _d, r: r == "remove" and ready() and self.run_remove_windows())
             dlg.present(self)
 
         def run_remove_windows(self):
             p = self._page(_("Removing Windows…"),
-                           _("Your files are copied to Linux first. The computer restarts twice. "
+                           _("The connected Windows folders are copied to Linux first. "
+                             "The computer restarts twice. "
                              "Keep it plugged in."))
             p.append(Adw.Spinner(height_request=32))
             self._swap("run", p)
