@@ -41,7 +41,8 @@ It changes no ESP and no firmware entry.
   runtime check (`%SystemDrive%/…/cversions.2.db` was in the runtime folder).
   Run `53101491067` passed that check and stopped in the helper: the image has
   no `ntfs3` module and no `ntfs-3g`. The helper now adds its own `ntfs-3g`;
-  unproven until a run. Step A waits for a `passed` export.
+  unproven until a run. Step A needed a `passed` export, which run `53171617429` gave; Step A is in the
+  fixture and not run.
 - Nothing puts `native-entry.conf`, the kernel or the native initramfs on the ESP.
 - No decision for the Secure Boot chain of the installed kernel on this path.
 - No preflight of the ESP space, BitLocker, Fast Startup or the volume state for
@@ -81,6 +82,24 @@ Done in the source. The receipts of runs `53070015906` and `53101491067` have
 | `export_outcome` | `failed` |
 | `export_detail` | `builder failed: installed kernel and userspace have no NTFS driver` |
 
+Run `53171617429` (main at `8232e342`, with the NTFS driver fix), read from
+its receipt, logs and pictures. The fixture image is the `yellowfin` digest
+`c979412420c8…`; the guest CPU is the host's AMD EPYC 9V74 under
+`whpx,kernel-irqchip=off`.
+
+| Field | Value |
+|---|---|
+| `outcome` (preparation) | `passed`, 576 seconds |
+| `marker_first_boot`, `marker_second_boot` | `written`, `present` (both boots ended with a clean shutdown) |
+| `window_outcome`, `window_detail` | `opened`, `gdkWindowToplevel, 1296x839` |
+| `export_outcome`, `export_detail` | `passed`, empty |
+
+The pictures show the GNOME overview (tuna wallpaper, dock, clock) in the guest
+screens of the first boot, the second boot and the window boot. A picture of the
+Windows screen shows a QEMU window titled "TunaOS (VM)" with that desktop. The
+export is therefore proven for this image on a hosted runner. It is not a direct
+start.
+
 1. `payload/builder/wootc-export.sh` takes the kernel version from the module
    directory whose `vmlinuz` has the same content as the kernel of the entry. It
    stops before the overlay mount if no directory or more than one matches
@@ -97,7 +116,23 @@ Done in the source. The receipts of runs `53070015906` and `53101491067` have
      change;
    - records `not run` if the disk is not in the `stopped` state.
 
-The job's `go test` limit is 110m and its `timeout-minutes` is 135, for the 20
-minutes of the export.
+3. Step A, report only, runs last in the same test
+   (`app/vm_prepare_native_windows_test.go`, `reportNativeDisk`). It makes a
+   VHD with DiskPart, formats an NTFS volume, copies `root.disk` (sparse) to
+   `\wootc\disks\`, detaches the VHD and boots QEMU with the published
+   export's `kernel` and `native-initramfs`, the options of `native-entry.conf`
+   with the host volume replaced by the new volume's serial number (plus
+   `console=ttyS0` if the entry has none), and the VHD as the only disk. The
+   receipt gets `native_disk_outcome` (`passed` only if the marker is
+   `present`), `native_disk_detail`, `marker_native_disk`,
+   `native_disk_elapsed_seconds`, `native_disk_pictures` and
+   `native_disk_shutdown`; the serial log and pictures are in the artifact as
+   `*-native-boot-*`. It is **not run** until a run of this change. **Step A is
+   not a direct start**: no ESP, firmware entry, Secure Boot or BCD is involved,
+   and nothing of the runner is written beyond the temporary VHD. Unproven: that
+   QEMU's VHD reader and the sparse copy behave as expected.
+
+The job's `go test` limit is 140m and its `timeout-minutes` is 165, for the 20
+minutes of the export and up to 20 more for Step A.
 
 Neither part changes the ESP, the firmware or a screen.

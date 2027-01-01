@@ -68,8 +68,8 @@ real BitLocker/TPM, signed setup, firmware mutation or VM promotion of the same 
 | Gate | Status | Evidence as of 2026-12-31 |
 |---|:--:|---|
 | Windows-hosted VM readiness | 🟡 | Experimental helper preflight passed under nested WHPX: both disks, DHCP, scratch mounts, and matching serial/IPC marker. That preflight installed no target; the next row has the fixture desktop. The app's own path to a desktop is unproven |
-| Persistent target preparation and first desktop | 🟡 | Fixture only, on a hosted Windows runner: runs `53007585997`, `53070015906` and `53101491067` prepared the disk and showed its desktop in a QEMU window. The app's own launch path and the "Try first" screen are unproven |
-| Guest work survives VM restart and native promotion | 🟡 | Runs `53007585997`, `53070015906` and `53101491067`: a marker file of the first boot is there in a second VM boot. The native boot export of a real prepared disk failed in `53070015906` (before its helper VM) and in `53101491067` (no NTFS driver in the image), so the export is unproven. A direct start of that disk is not run ([plan](experiments/vm-direct-start-plan.md)). Migration acceptance remains open |
+| Persistent target preparation and first desktop | 🟡 | Fixture only, on a hosted Windows runner: runs `53007585997`, `53070015906`, `53101491067` and `53171617429` prepared the disk and showed its desktop in a QEMU window. The app's own launch path and the "Try first" screen are unproven |
+| Guest work survives VM restart and native promotion | 🟡 | Runs `53007585997`, `53070015906` and `53101491067`: a marker file of the first boot is there in a second VM boot. The native boot export of a real prepared disk failed in `53070015906` (before its helper VM) and in `53101491067` (no NTFS driver in the image), and passed in `53171617429` (`export_outcome: passed`; the same run has both marker boots `written`/`present` and the window opened, with the desktop in the pictures). The test now also boots a copy of the disk from a temporary NTFS VHD with the exported kernel and initramfs (not run yet; not a direct start). A direct start of that disk is not run ([plan](experiments/vm-direct-start-plan.md)). Migration acceptance remains open |
 
 On the review page of a first installation, the opt-in panel
 (`WOOTC_EXPERIMENTAL_VM=1`) has the heading "Try first". There, a PC that
@@ -370,6 +370,21 @@ The helper now carries its own `ntfs-3g` with its loader and libraries, and adds
 it to the native initramfs of such an image. That the export then passes is
 unproven (unit tests, and a local start of the driver from Alpine 3.21; no
 Windows run). That the driver mounts the volume is not run.
+
+Run `53171617429` (attempt 1, main at `8232e342`, with the NTFS driver fix):
+
+| Observable | Result |
+|---|---|
+| Preparation | `passed`, 576 seconds; detail empty; peak use target 6,092,488,704 and scratch 9,622,519,808 bytes |
+| First boot | `captured`, 600 seconds; marker `written`; shutdown `clean`; 20 guest pictures |
+| Second boot | `captured`, 300 seconds; marker `present`; shutdown `clean`; 10 guest pictures. The last one shows the GNOME overview |
+| Window boot | `opened` (`gdkWindowToplevel, 1296x839`), 180 seconds; shutdown `clean`. The window `QEMU (TunaOS (VM))` on the Windows screen holds the GNOME overview, cut off at the screen edges; guest picture 6 shows the full overview |
+| Native boot export | `passed`; `export_detail` empty |
+
+The export passes, so the NTFS driver fix works for this image. A boot of the
+exported kernel and native initramfs on a copy of the disk is in the test now
+([plan](experiments/vm-direct-start-plan.md), Step A) and has not run. Both
+that boot and the direct start stay unproven.
 
 In run `52884018335`, that job stopped with a harness error: QEMU exited before
 the guest started. The helper's arguments used `-drive serial=`, which QEMU no
