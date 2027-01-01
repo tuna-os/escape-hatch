@@ -1577,7 +1577,9 @@ class MigratePages:
             self.computer_rows.append(row)
         box.append(self.computer_group)
 
-        self.summary_group = Adw.PreferencesGroup(title=strings.MIGRATE_PLAN_TITLE)
+        # The one switch choice this app does, under the shared name (#948).
+        self.summary_group = Adw.PreferencesGroup(title=strings.MIGRATE_PLAN_TITLE,
+                                                  description=strings.SWITCH_MODE_TEXT["keep"][0])
         self.summary_rows: list[Adw.ActionRow] = []
         for icon in ("folder-symbolic", "view-app-grid-symbolic", "system-reboot-symbolic", "edit-undo-symbolic"):
             row = Adw.ActionRow()
