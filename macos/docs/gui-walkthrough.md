@@ -177,33 +177,28 @@ If it stops with an error:
 
 ### Picture review, 2027-01-01
 
-These pictures are from the `mac-move-screens` artifact of `macos-move` run
-53075836843 (commit `9f803f5a`). They show test profiles, not real Macs. "OK"
-means that the verdicts, steps and hardware lines agree with the check and with
-[MIGRATION.md](MIGRATION.md), and that no text is cut off or overlaps. "Not
-possible" and "Not tested" are the app's verdicts.
+These 13 pictures are from the `mac-move-screens` artifact of `macos-move` run
+53129572332. They show test profiles, not real Macs. "OK" means that the
+verdicts, steps and hardware lines agree with the check and with
+[MIGRATION.md](MIGRATION.md), and that no text is cut off or overlaps, except
+for the button label noted below. "Not possible" and "Not tested" are the app's
+verdicts.
 
 | Picture | USB stick / beside macOS | Result |
 |---|---|---|
-| `check-intel-no-t2` | Not tested / Not possible | OK, except the subtitle (see below). Wi-Fi can need a driver. |
-| `check-intel-t2` | Not tested / Not possible | OK, except the subtitle (see below). FileVault, Startup Security, external media and Option key steps. Wi-Fi, trackpad and audio need more. |
+| `check-intel-no-t2` | Not tested / Not possible | OK. The subtitle says that the app installs only on a Mac with Apple silicon. Option key step. Wi-Fi can need a driver. |
+| `check-intel-t2` | Not tested / Not possible | OK. The same subtitle. FileVault, Startup Security, external media and Option key steps. Wi-Fi needs firmware. Trackpad and audio need a driver. |
 | `check-apple-m1` | Not possible / no check stops it | OK. FileVault and recovery steps. Hardware not tested. |
 | `check-apple-m1-no-backend` | Not possible / Not possible | OK. No install steps. The subtitle repeats the reason. |
 | `check-apple-m2` | Not possible / no check stops it | OK. Recovery step. Hardware not tested. |
 | `check-apple-m3` | Not possible / Not possible | OK. The graphics driver is not finished. |
-| `check-apple-m4` | Not possible / Not possible | OK. |
-| `check-probe-failed` | Not possible / Not possible | OK, except the subtitle (see below). |
+| `check-apple-m4` | Not possible / Not possible | OK. Hardware not tested. |
+| `check-probe-failed` | Not possible / Not possible | OK. The rows say what the app cannot read. The subtitle is the Intel one and does not call the Mac unsupported. |
 | `move-apple-m1` | Test mode screen | Open: it says that Linux gets disk encryption. The install does not apply it (see "Set up your account"). |
 | `move-apple-m3-refused` | Test mode screen | OK. Refused, with only **Quit**. |
 | `move-intel-no-t2` | Test mode screen | Open: it says that the Mac can move. The check page refuses an install on Intel. |
-| `move-intel-t2` | Test mode screen | Open: the same as `move-intel-no-t2`. |
+| `move-intel-t2` | Test mode screen | Open: it says that the Mac can move, and that Linux gets disk encryption. Its Wi-Fi note names a driver, and the check page names firmware. |
 | `move-virtual-drive-mode` | Test mode screen | OK. It says that this is test mode. |
-
-The subtitle on the three pictures marked "see below" says that this Mac is not
-a supported one. The app does not show that text on an Intel Mac. It says that
-it installs only on a Mac with Apple silicon. The capture test gave these pages
-the wrong hardware result. The test is fixed. These pages are not yet captured
-again.
 
 A review of the code, not of a picture, found two more defects. The check called
 an unread chip unsupported, and an unread model not listed. Both are fixed. No
