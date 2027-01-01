@@ -63,12 +63,15 @@ REQUIRED = {
 # switch-keep-default and switch-keep-restart: Linux is the default start with
 # Windows kept, and a restart proves it (lib/switch-keep.sh,
 # WOOTC_E2E_SWITCH_KEEP=1, #948).
+# bitlocker-stale-key: after the second BitLocker boot the C: recovery protector
+# is replaced; Linux skips the unlock and Windows starts again
+# (lib/bitlocker-stale-key.sh, run-e2e.sh --bitlocker-stale-key, #1129).
 # luks-unlock-prompt and luks-root: an install with a disk passphrase asks for
 # it at boot and runs from a root on LUKS (lib/luks-passphrase.sh,
 # run-e2e.sh --luks-passphrase, #604).
 OPTIONAL = {'gui-install', 'native-shell', 'native-shell-unelevated', 'native-engine-elevated',
             'user-data-second-boot', 'own-kernel-boot', 'native-own-kernel-boot', 'stage1-boot',
-            'switch-keep-default', 'switch-keep-restart', 'stage1-changed-file',
+            'switch-keep-default', 'switch-keep-restart', 'stage1-changed-file', 'bitlocker-stale-key',
             'linux-room-made', 'linux-room-returned',
             'linux-graduated', 'linux-graduated-windows-return', 'linux-native-boot', 'linux-room-kept',
             'linux-uninstall-kept',

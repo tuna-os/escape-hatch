@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Use one tracker for the five-person cohort in [the alpha adopter program](https://github.com/tuna-os/wootc/blob/main/docs/alpha-adopter-program.md).
+        Use one tracker for the five-person cohort in [the alpha adopter program](https://github.com/tuna-os/escape-hatch/blob/main/windows/docs/alpha-adopter-program.md).
         This form does not launch recruitment. A maintainer must approve the completed brief first.
         Publish aggregates only, never participant aliases, handles, contact details, recovery keys or unreviewed logs.
         Link this tracker from #302 and #210. Unknown counts must say unknown, not zero.

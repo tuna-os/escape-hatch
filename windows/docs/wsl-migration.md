@@ -112,7 +112,7 @@ The exclusion of private-key files does not make every copied configuration non-
 A missing WSL category, wrong source, empty folder, unexpected prompt or broken
 return to Windows is a problem to report. Do not force-mount disks or delete
 the original. Stop and submit a sanitized
-[field report](https://github.com/tuna-os/wootc/issues/new?template=manual-test-report.yml).
+[field report](https://github.com/tuna-os/escape-hatch/issues/new?template=manual-test-report.yml).
 Include the build, WSL1/WSL2, checkpoint and whether you needed help.
 
 Never attach an export, `.vhdx`, recovery key, raw home directory or configuration

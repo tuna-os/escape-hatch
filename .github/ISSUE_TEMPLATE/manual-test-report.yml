@@ -10,7 +10,7 @@ body:
         Thanks for testing wootc on a real machine. This GitHub report is public,
         not anonymous; do not attach account names, serial numbers, passwords,
         recovery keys, private keys or unreviewed logs. See
-        [manual testing](https://github.com/tuna-os/wootc/blob/main/docs/manual-testing.md)
+        [manual testing](https://github.com/tuna-os/escape-hatch/blob/main/windows/docs/manual-testing.md)
         for preparation and log collection. External cohort participation is
         optional: ask the named intake owner to file a consented sanitized
         summary if you do not want to post publicly. Stop on a documentation

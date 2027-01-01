@@ -1,0 +1,227 @@
+# shellcheck shell=bash
+# Source-only: opt-in fixture "the saved BitLocker key no longer opens the
+# drive" (#1129), run-e2e.sh --bitlocker-stale-key with WOOTC_E2E_BITLOCKER=on.
+#
+# After the normal second Phase-2 boot has read the Windows file through the
+# unlocked drive, the run returns to Windows and, in the throwaway VM only,
+# replaces C:'s recovery password protector. The key the installed system
+# saved is now stale. Linux must still start, must not mount C:, must log the
+# failed unlock and must leave the saved key file alone, and Windows must
+# start again. No recovery password, old or new, is read, printed or kept:
+# only protector IDs, which are not secrets, leave the guest.
+#
+# Callers provide the run's QGA helpers, the result API, RUN_ID, ARTIFACT_DIR,
+# deadline_in, past_deadline and step/info.
+
+BITLOCKER_STALE_KEY_TOKEN='bitlkOpen failed'
+
+# bitlocker_stale_key_options_valid — the fixture needs the BitLocker axis.
+bitlocker_stale_key_options_valid() {
+    [ "${BITLOCKER_STALE_KEY:-false}" = true ] || return 0
+    if [ "${WOOTC_E2E_BITLOCKER:-off}" != on ]; then
+        echo "[FAIL] --bitlocker-stale-key needs the BitLocker axis on (WOOTC_E2E_BITLOCKER=on)" >&2
+        return 1
+    fi
+}
+
+# bitlocker_stale_key_verdict <observations> — judges the fixture. The
+# observations are lines of key=value, each value yes|no|unknown (key-hash:
+# unchanged|changed|unknown; mount: absent|present|unknown):
+#   protector-changed  the C: recovery protector ID was replaced
+#   protected          C: is still protected after the replacement
+#   linux-boot         Linux reached boot on the next start
+#   mount              the unlocked Windows mount
+#   journal-token      the passthrough journal shows the failed unlock
+#   key-hash           the saved key file(s) in /etc/wootc, by hash
+#   windows-boot       Windows started again
+# Prints the reason. Returns 0 for a pass, 1 for a product failure, 2 when
+# the fixture could not be set up or observed: never a pass.
+bitlocker_stale_key_verdict() {
+    local obs="$1" key value want
+    local -A obsmap=()
+    while IFS='=' read -r key value; do
+        [ -n "$key" ] || continue
+        obsmap[$key]="$value"
+    done <<< "$obs"
+    for key in protector-changed protected; do
+        if [ "${obsmap[$key]:-unknown}" != yes ]; then
+            echo "fixture not set up: $key=${obsmap[$key]:-unknown}"
+            return 2
+        fi
+    done
+    for key in linux-boot mount journal-token key-hash windows-boot; do
+        if [ "${obsmap[$key]:-unknown}" = unknown ]; then
+            echo "not observed: $key"
+            return 2
+        fi
+    done
+    for key in linux-boot mount journal-token key-hash windows-boot; do
+        case "$key" in
+            mount) want=absent ;;
+            key-hash) want=unchanged ;;
+            *) want=yes ;;
+        esac
+        if [ "${obsmap[$key]}" != "$want" ]; then
+            echo "$key=${obsmap[$key]}, expected $want"
+            return 1
+        fi
+    done
+    echo "stale key handled: Linux booted without the Windows mount, logged the failed unlock, kept the key file, and Windows started again"
+    return 0
+}
+
+# bitlocker_stale_key_key_hash — run in the Linux guest: one hash over the
+# saved key file(s). Prints "none" when there is no file.
+bitlocker_stale_key_key_hash() {
+    # shellcheck disable=SC2016 # Runs in the guest.
+    qga_call exec /bin/sh -c 'n=0; for f in /etc/wootc/bitlocker-key*; do [ -f "$f" ] && n=$((n+1)); done; if [ "$n" -eq 0 ]; then echo none; else for f in /etc/wootc/bitlocker-key*; do [ -f "$f" ] && sha256sum "$f"; done | sha256sum | cut -d" " -f1; fi' 2>/dev/null | tr -d '\r' | tail -1
+}
+
+# bitlocker_stale_key_baseline — while the second Phase-2 boot is up.
+BITLOCKER_STALE_KEY_HASH_BEFORE=""
+bitlocker_stale_key_baseline() {
+    BITLOCKER_STALE_KEY_HASH_BEFORE=$(bitlocker_stale_key_key_hash || true)
+    case "$BITLOCKER_STALE_KEY_HASH_BEFORE" in
+        [0-9a-f]*) [ "${#BITLOCKER_STALE_KEY_HASH_BEFORE}" -eq 64 ] || BITLOCKER_STALE_KEY_HASH_BEFORE="" ;;
+        *) BITLOCKER_STALE_KEY_HASH_BEFORE="" ;;
+    esac
+    if [ -n "$BITLOCKER_STALE_KEY_HASH_BEFORE" ]; then
+        info "BitLocker stale key: saved key file hash recorded before the change"
+    else
+        info "BitLocker stale key: no saved key file found to hash"
+    fi
+}
+
+# bitlocker_stale_key_replace — in Windows: replace the recovery password
+# protector of C:. Prints key=value lines; the new password is discarded in
+# the guest and never reaches the output.
+bitlocker_stale_key_replace() {
+    local out old new oldset changed=no prot=unknown id
+    # shellcheck disable=SC2016 # PowerShell variables.
+    out=$(qga_powershell '$ErrorActionPreference="Stop"
+try {
+  $ids = { (Get-BitLockerVolume -MountPoint "C:").KeyProtector | Where-Object { $_.KeyProtectorType -eq "RecoveryPassword" } | ForEach-Object { $_.KeyProtectorId } }
+  $old = @(& $ids)
+  if ($old.Count -eq 0) { "stale-key error=no-recovery-protector" } else {
+    foreach ($i in $old) { Remove-BitLockerKeyProtector -MountPoint "C:" -KeyProtectorId $i | Out-Null }
+    Add-BitLockerKeyProtector -MountPoint "C:" -RecoveryPasswordProtector | Out-Null
+    $new = @(& $ids)
+    "old=" + ($old -join ";")
+    "new=" + ($new -join ";")
+    "protection=" + (Get-BitLockerVolume -MountPoint "C:").ProtectionStatus
+  }
+} catch { "stale-key error=replace-failed" }' 2>/dev/null | tr -d '\r') || out=""
+    old=$(printf '%s\n' "$out" | sed -n 's/^old=//p' | head -1)
+    new=$(printf '%s\n' "$out" | sed -n 's/^new=//p' | head -1)
+    prot=$(printf '%s\n' "$out" | sed -n 's/^protection=//p' | head -1)
+    oldset=";$old;"
+    if [ -n "$old" ] && [ -n "$new" ]; then
+        changed=yes
+        for id in ${new//;/ }; do
+            [[ "$id" =~ ^\{?[0-9A-Fa-f-]{36}\}?$ ]] || { changed=no; break; }
+            case "$oldset" in *";$id;"*) changed=no; break ;; esac
+        done
+    fi
+    printf 'protector-changed=%s\n' "$changed"
+    case "$prot" in
+        On|1) echo protected=yes ;;
+        Off|0) echo protected=no ;;
+        *) echo protected=unknown ;;
+    esac
+}
+
+# bitlocker_stale_key_boot_linux <bcd-guid> — one Linux start. Prints
+# linux-boot=yes|no|unknown.
+bitlocker_stale_key_boot_linux() {
+    local guid="$1" seen="" deadline
+    qga_powershell "bcdedit --% /set {fwbootmgr} bootsequence $guid /addfirst" >/dev/null 2>&1 || true
+    if ! qga_powershell "bcdedit --% /enum {fwbootmgr}" 2>/dev/null | tr -d '\r' | grep -qiF "$guid"; then
+        echo linux-boot=unknown
+        return 0
+    fi
+    qga_powershell 'cmd.exe /c "shutdown.exe /a >NUL 2>&1 & shutdown.exe /r /t 1 /f >NUL 2>&1"' >/dev/null 2>&1 || true
+    qga_wait_down "stale-key Linux boot" 300 >/dev/null 2>&1 || { echo linux-boot=unknown; return 0; }
+    deadline=$(deadline_in 600)
+    while ! past_deadline "$deadline"; do
+        if qga_linux_probe; then seen=linux; break; fi
+        if qga_windows_probe; then seen=windows; break; fi
+        sleep 10
+    done
+    case "$seen" in
+        linux) echo linux-boot=yes ;;
+        windows) echo linux-boot=no ;;
+        *) echo linux-boot=unknown ;;
+    esac
+}
+
+# bitlocker_stale_key_observe_linux — in the Linux guest.
+bitlocker_stale_key_observe_linux() {
+    local mount journal after
+    # shellcheck disable=SC2016 # Runs in the guest.
+    mount=$(qga_call exec /bin/sh -c 'if findmnt -n /run/wootc/bitlk-tmp >/dev/null 2>&1 || ls /dev/mapper/wootc-bitlk-* >/dev/null 2>&1 || findmnt -n -o SOURCE /home/wootc/Documents 2>/dev/null | grep -q "^/dev/mapper/wootc-bitlk-"; then echo mount=present; else echo mount=absent; fi; echo MOUNT_READ=complete' 2>/dev/null | tr -d '\r') || mount=""
+    if printf '%s\n' "$mount" | grep -qx 'MOUNT_READ=complete'; then
+        printf '%s\n' "$mount" | grep -E '^mount=(absent|present)$' | head -1
+    else
+        echo mount=unknown
+    fi
+    journal=$(qga_call exec /bin/sh -c "if journalctl -b -u wootc-passthrough --no-pager 2>/dev/null | grep -qF '$BITLOCKER_STALE_KEY_TOKEN'; then echo journal-token=yes; else echo journal-token=no; fi; journalctl -b -u wootc-passthrough --no-pager >/dev/null 2>&1 && echo JOURNAL_READ=complete" 2>/dev/null | tr -d '\r') || journal=""
+    if printf '%s\n' "$journal" | grep -qx 'JOURNAL_READ=complete'; then
+        printf '%s\n' "$journal" | grep -E '^journal-token=(yes|no)$' | head -1
+    else
+        echo journal-token=unknown
+    fi
+    after=$(bitlocker_stale_key_key_hash || true)
+    if [ -z "$BITLOCKER_STALE_KEY_HASH_BEFORE" ] || [ "${#after}" -ne 64 ]; then
+        echo key-hash=unknown
+    elif [ "$after" = "$BITLOCKER_STALE_KEY_HASH_BEFORE" ]; then
+        echo key-hash=unchanged
+    else
+        echo key-hash=changed
+    fi
+}
+
+# bitlocker_stale_key_run <bcd-guid> <reset-command> — Windows is up after the
+# second Phase-2 boot. Records the bitlocker-stale-key assertion; returns
+# non-zero when the run cannot go on.
+bitlocker_stale_key_run() {
+    local guid="$1" reset="$2" obs="" replaced booted verdict rc=0
+    step "BitLocker stale key: replacing C:'s recovery password protector (throwaway VM only) (#1129)"
+    if ! qga_windows_probe; then
+        infra_fail "BitLocker stale key: Windows is not answering; the protector was not replaced"
+        return 1
+    fi
+    replaced=$(bitlocker_stale_key_replace)
+    obs="$replaced"
+    if ! printf '%s\n' "$replaced" | grep -qx 'protector-changed=yes' ||
+        ! printf '%s\n' "$replaced" | grep -qx 'protected=yes'; then
+        verdict=$(bitlocker_stale_key_verdict "$obs") || rc=$?
+        infra_fail "BitLocker stale key: $verdict"
+        return 1
+    fi
+    info "BitLocker stale key: protector ID changed and C: is still protected"
+
+    booted=$(bitlocker_stale_key_boot_linux "$guid")
+    obs="$obs"$'\n'"$booted"
+    if [ "$booted" = linux-boot=yes ]; then
+        obs="$obs"$'\n'"$(bitlocker_stale_key_observe_linux)"
+        WOOTC_QGA_CALL_TIMEOUT=5 qga_call exec /bin/sh -c 'systemctl reboot || systemctl reboot -ff' 2>/dev/null || true
+        case "$(p2_reboot_observe)" in
+            linux) "$reset" || true ;;
+            *) ;;
+        esac
+    elif [ "$booted" = linux-boot=no ]; then
+        info "BitLocker stale key: Windows answered instead of Linux"
+    fi
+    if qga_wait_windows 600; then
+        obs="$obs"$'\n'"windows-boot=yes"
+    else
+        obs="$obs"$'\n'"windows-boot=no"
+    fi
+    verdict=$(bitlocker_stale_key_verdict "$obs") || rc=$?
+    case "$rc" in
+        0) product_pass bitlocker-stale-key "BitLocker stale key: $verdict" ;;
+        1) product_fail "BitLocker stale key: $verdict" ;;
+        *) infra_fail "BitLocker stale key: $verdict (inconclusive, not a pass)" ;;
+    esac
+    return 0
+}

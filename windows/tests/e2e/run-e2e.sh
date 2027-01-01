@@ -173,6 +173,13 @@ case "${WOOTC_E2E_SWITCH_KEEP:-0}" in
     1) SWITCH_KEEP=true ;;
     *) echo "[FAIL] WOOTC_E2E_SWITCH_KEEP must be 0 or 1 (got '$WOOTC_E2E_SWITCH_KEEP')" >&2; exit 2 ;;
 esac
+# Opt-in: the saved BitLocker key no longer opens the drive (#1129): see
+# lib/bitlocker-stale-key.sh. Needs the BitLocker axis.
+case "${WOOTC_E2E_BITLOCKER_STALE_KEY:-0}" in
+    0) BITLOCKER_STALE_KEY=false ;;
+    1) BITLOCKER_STALE_KEY=true ;;
+    *) echo "[FAIL] WOOTC_E2E_BITLOCKER_STALE_KEY must be 0 or 1 (got '$WOOTC_E2E_BITLOCKER_STALE_KEY')" >&2; exit 2 ;;
+esac
 # Your Games Case A GUI acceptance gate (issue #842): see lib/gui-games.sh.
 case "${WOOTC_E2E_GUI_GAMES:-0}" in
     0) GUI_GAMES=false ;;
@@ -196,6 +203,7 @@ for arg in "$@"; do
         --msix-usb-write) MSIX_USB_WRITE=true ;;  # checklist item 6 on a virtual USB disk; needs --msix-package
         --standard-user) STANDARD_USER=true ;;  # install from a standard account; type the admin password at UAC
         --luks-passphrase) LUKS_INSTALL=true ;;  # #604: install with a disk passphrase; type it at Phase 2's prompt
+        --bitlocker-stale-key) BITLOCKER_STALE_KEY=true ;;  # #1129: with BitLocker on: replace C:'s recovery protector after the second boot; Linux must skip the unlock and Windows must start
         --small-esp-refusal) SMALL_ESP_REFUSAL=true ;;  # #715: with --gui-install: a 200 MiB ESP must refuse Bluefin; no restart
         --fault-inject=*) FAULT_INJECT="${arg#--fault-inject=}" ; RECOVERY_CHECK=true ;;
         --recovery-check) RECOVERY_CHECK=true ;;
@@ -222,6 +230,9 @@ gui_games_options_valid || exit 2
 # shellcheck source=tests/e2e/lib/switch-keep.sh
 source "$SCRIPT_DIR/lib/switch-keep.sh"
 switch_keep_options_valid || exit 2
+# shellcheck source=tests/e2e/lib/bitlocker-stale-key.sh
+source "$SCRIPT_DIR/lib/bitlocker-stale-key.sh"
+bitlocker_stale_key_options_valid || exit 2
 if [ "$OWN_KERNEL" = true ] || [ "$STAGE1" = true ]; then
     # The ESP mount (and, for the own kernel, the size of the ESP).
     # shellcheck source=tests/e2e/lib/engine-install.sh
@@ -578,6 +589,14 @@ if [ "$RESULT_SCENARIO" = full-cycle ] && [ "${WOOTC_E2E_BITLOCKER:-off}" = on ]
         RESULT_REQUIRED="$RESULT_REQUIRED,user-data-second-boot"
     else
         RESULT_REQUIRED="user-data-second-boot"
+    fi
+fi
+# The stale-key fixture's verdict is the point of the run (#1129).
+if [ "${BITLOCKER_STALE_KEY:-false}" = true ]; then
+    if [ -n "$RESULT_REQUIRED" ]; then
+        RESULT_REQUIRED="$RESULT_REQUIRED,bitlocker-stale-key"
+    else
+        RESULT_REQUIRED="bitlocker-stale-key"
     fi
 fi
 # The own-kernel boot (#717) is what this run exists for: a skipped one must
@@ -1140,6 +1159,9 @@ bitlocker_documents_second_boot() {
     fi
     if [ "${GUI_GAMES:-false}" = true ]; then
         gui_games_second_boot || exit 1
+    fi
+    if [ "${BITLOCKER_STALE_KEY:-false}" = true ]; then
+        bitlocker_stale_key_baseline
     fi
 }
 wootc_gui_configure "$SCRIPT_DIR" qga_powershell qga_windows_probe qga_restart_windows
@@ -6469,6 +6491,10 @@ else
                 "$USERDATA_PATH" bitlocker_documents_second_boot || true
             if [ "${GUI_GAMES:-false}" = true ]; then
                 migration_check_windows_intact
+            fi
+            if [ "${BITLOCKER_STALE_KEY:-false}" = true ]; then
+                bitlocker_stale_key_run "$PHASE2_GUID" phase2_monitor_reset \
+                    || { capture_vm_diagnostics; exit 1; }
             fi
         else
             infra_fail "Second Phase 2 boot: cannot find the unique storage volume holding \\wootc: $(guest_wootc_root_reason)"
