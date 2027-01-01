@@ -14,12 +14,26 @@
 # deadline_in, past_deadline and step/info.
 
 BITLOCKER_STALE_KEY_TOKEN='bitlkOpen failed'
+# Stable fragments of the next steps wootc-mount-user-dirs logs with it.
+BITLOCKER_STALE_KEY_INTACT_TOKEN='still on the Windows drive'
+BITLOCKER_STALE_KEY_NEXT_TOKEN='current 48-digit BitLocker recovery key'
 
 # bitlocker_stale_key_options_valid — the fixture needs the BitLocker axis.
 bitlocker_stale_key_options_valid() {
     [ "${BITLOCKER_STALE_KEY:-false}" = true ] || return 0
     if [ "${WOOTC_E2E_BITLOCKER:-off}" != on ]; then
         echo "[FAIL] --bitlocker-stale-key needs the BitLocker axis on (WOOTC_E2E_BITLOCKER=on)" >&2
+        return 1
+    fi
+}
+
+# bitlocker_stale_key_scenario_valid <scenario> — only the full-cycle run
+# reaches the second Phase-2 boot where the fixture runs; any other scenario
+# ends earlier and could never emit the required assertion.
+bitlocker_stale_key_scenario_valid() {
+    [ "${BITLOCKER_STALE_KEY:-false}" = true ] || return 0
+    if [ "${1:-}" != full-cycle ]; then
+        echo "[FAIL] --bitlocker-stale-key only runs in the full-cycle scenario (this run is ${1:-unknown}); drop the flag or the other scenario option" >&2
         return 1
     fi
 }
@@ -32,6 +46,7 @@ bitlocker_stale_key_options_valid() {
 #   linux-boot         Linux reached boot on the next start
 #   mount              the unlocked Windows mount
 #   journal-token      the passthrough journal shows the failed unlock
+#   journal-guidance   and the next steps: files intact, save the current key
 #   key-hash           the saved key file(s) in /etc/wootc, by hash
 #   windows-boot       Windows started again
 # Prints the reason. Returns 0 for a pass, 1 for a product failure, 2 when
@@ -49,13 +64,13 @@ bitlocker_stale_key_verdict() {
             return 2
         fi
     done
-    for key in linux-boot mount journal-token key-hash windows-boot; do
+    for key in linux-boot mount journal-token journal-guidance key-hash windows-boot; do
         if [ "${obsmap[$key]:-unknown}" = unknown ]; then
             echo "not observed: $key"
             return 2
         fi
     done
-    for key in linux-boot mount journal-token key-hash windows-boot; do
+    for key in linux-boot mount journal-token journal-guidance key-hash windows-boot; do
         case "$key" in
             mount) want=absent ;;
             key-hash) want=unchanged ;;
@@ -164,11 +179,12 @@ bitlocker_stale_key_observe_linux() {
     else
         echo mount=unknown
     fi
-    journal=$(qga_call exec /bin/sh -c "if journalctl -b -u wootc-passthrough --no-pager 2>/dev/null | grep -qF '$BITLOCKER_STALE_KEY_TOKEN'; then echo journal-token=yes; else echo journal-token=no; fi; journalctl -b -u wootc-passthrough --no-pager >/dev/null 2>&1 && echo JOURNAL_READ=complete" 2>/dev/null | tr -d '\r') || journal=""
+    journal=$(qga_call exec /bin/sh -c "if journalctl -b -u wootc-passthrough --no-pager 2>/dev/null | grep -qF '$BITLOCKER_STALE_KEY_TOKEN'; then echo journal-token=yes; else echo journal-token=no; fi; if journalctl -b -u wootc-passthrough --no-pager 2>/dev/null | grep -qF '$BITLOCKER_STALE_KEY_INTACT_TOKEN' && journalctl -b -u wootc-passthrough --no-pager 2>/dev/null | grep -qF '$BITLOCKER_STALE_KEY_NEXT_TOKEN'; then echo journal-guidance=yes; else echo journal-guidance=no; fi; journalctl -b -u wootc-passthrough --no-pager >/dev/null 2>&1 && echo JOURNAL_READ=complete" 2>/dev/null | tr -d '\r') || journal=""
     if printf '%s\n' "$journal" | grep -qx 'JOURNAL_READ=complete'; then
-        printf '%s\n' "$journal" | grep -E '^journal-token=(yes|no)$' | head -1
+        printf '%s\n' "$journal" | grep -E '^journal-(token|guidance)=(yes|no)$'
     else
         echo journal-token=unknown
+        echo journal-guidance=unknown
     fi
     after=$(bitlocker_stale_key_key_hash || true)
     if [ -z "$BITLOCKER_STALE_KEY_HASH_BEFORE" ] || [ "${#after}" -ne 64 ]; then

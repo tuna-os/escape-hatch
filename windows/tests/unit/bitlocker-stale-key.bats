@@ -9,6 +9,7 @@ protected=yes
 linux-boot=yes
 mount=absent
 journal-token=yes
+journal-guidance=yes
 key-hash=unchanged
 windows-boot=yes'
 }
@@ -37,6 +38,16 @@ with() {
 @test "a missing failed-unlock line in the journal is a product failure" {
     verdict "$(with journal-token=no)"
     [ "$status" -eq 1 ]
+}
+
+@test "a failed unlock logged without the next steps is a product failure" {
+    verdict "$(with journal-guidance=no)"
+    [ "$status" -eq 1 ]
+}
+
+@test "unread next steps are inconclusive, never a pass" {
+    verdict "$(printf '%s\n' "$GOOD" | grep -v '^journal-guidance=')"
+    [ "$status" -eq 2 ]
 }
 
 @test "a changed saved key file is a product failure" {
@@ -79,5 +90,16 @@ with() {
     run bash -c 'source "$1"; BITLOCKER_STALE_KEY=true WOOTC_E2E_BITLOCKER=on bitlocker_stale_key_options_valid' _ "$LIB"
     [ "$status" -eq 0 ]
     run bash -c 'source "$1"; BITLOCKER_STALE_KEY=false WOOTC_E2E_BITLOCKER=off bitlocker_stale_key_options_valid' _ "$LIB"
+    [ "$status" -eq 0 ]
+}
+
+@test "the fixture refuses a scenario that ends before the second boot" {
+    for s in small-esp-refusal secure-boot-refusal recovery snapshot-prime native-cycle; do
+        run bash -c 'source "$1"; BITLOCKER_STALE_KEY=true bitlocker_stale_key_scenario_valid "$2"' _ "$LIB" "$s"
+        [ "$status" -eq 1 ]
+    done
+    run bash -c 'source "$1"; BITLOCKER_STALE_KEY=true bitlocker_stale_key_scenario_valid full-cycle' _ "$LIB"
+    [ "$status" -eq 0 ]
+    run bash -c 'source "$1"; BITLOCKER_STALE_KEY=false bitlocker_stale_key_scenario_valid recovery' _ "$LIB"
     [ "$status" -eq 0 ]
 }
