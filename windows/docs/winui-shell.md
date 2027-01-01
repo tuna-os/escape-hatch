@@ -156,7 +156,8 @@ runas handle, the session and the protected engine path; the engine checks
 its own elevation. After the install, the startup task (SYSTEM) writes
 `install\logon-status.json`. Only that account may read it, and nothing but
 SYSTEM and Administrators may change it. It holds the verdict word, Continue,
-the time and the app to open. The logon task that runs the engine cannot run in
+whether the key request still waits for the blue screen, the time and the app
+to open. The logon task that runs the engine cannot run in
 a standard account, so the install registers one more task, `wootc-logon-open`.
 It starts the installed app at that person's logon, as that person, without
 elevation and with the argument `--logon-continue`. The app reads the status

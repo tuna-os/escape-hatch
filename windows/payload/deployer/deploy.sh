@@ -449,10 +449,17 @@ fi
 # Windows remains the default, keeping the done screen's contract ("Windows
 # stays your default until Linux has proven it works"). The E2E harness
 # manages its own re-arm from Windows between deploy and Phase 2 (VDL
-# extension, snapshot), so observed runs never self-arm.
+# extension, snapshot), so observed runs never self-arm. Neither does an
+# install with a queued MOK enrollment: the blue screen waits about 10
+# seconds for a key, so it must not follow a long unattended install. Windows
+# starts first, and Continue there starts it while the person is at the PC.
 WOOTC_REARMED=""
 rearm_bootnext() {
     [[ -n "$WOOTC_OBSERVED" ]] && return 0
+    if [[ "${MOK_QUEUED:-0}" == 1 ]]; then
+        log "  MOK enrollment queued: no BootNext; Windows starts next, and Continue there shows the blue screen"
+        return 0
+    fi
     if ! command -v efibootmgr >/dev/null 2>&1; then
         err "  [WARN] efibootmgr missing from the initramfs; next boot returns to Windows — the wootc app can start Linux"
         return 0
@@ -4295,16 +4302,22 @@ log "deployer requested reboot"
 # Close the loop the splash is about to promise: without a re-arm the
 # one-shot was consumed booting THIS deployer, and "Starting your new Linux
 # system..." would be followed by Windows — the journey's happy ending
-# looking exactly like its failure. Observed (E2E) runs skip this; the
-# harness re-arms from Windows between deploy and Phase 2.
+# looking exactly like its failure. Observed (E2E) runs skip this (the
+# harness re-arms from Windows between deploy and Phase 2), and so does an
+# install with a queued MOK enrollment (Windows starts first).
 rearm_bootnext
 # Let the final splash sit for a beat so the reboot doesn't yank a
 # mid-progress screen away from the user — and say only what is true: the
 # "starting your new Linux system" line belongs to a boot we actually armed.
 if [[ "$MOK_QUEUED" == 1 ]]; then
-    # The next boot shows firmware's blue "MOK management" screen — scary if
-    # unannounced, routine if explained. Hold this screen long enough to read.
-    MOK_STEPS="One more one-time step: a blue 'MOK management' screen appears next. Choose Enroll MOK, then Continue, then Yes, and type the password: ${MOK_PASSWORD}"
+    # Firmware's blue "MOK management" screen is scary if unannounced, routine
+    # if explained. Hold this screen long enough to read. On a real PC Windows
+    # starts first (rearm_bootnext); an observed run is re-armed by the harness.
+    if [[ -n "$WOOTC_OBSERVED" ]]; then
+        MOK_STEPS="One more one-time step: a blue 'MOK management' screen appears next. Choose Enroll MOK, then Continue, then Yes, and type the password: ${MOK_PASSWORD}"
+    else
+        MOK_STEPS="Restarting into Windows. Open the installer there and click Continue. After that restart, a blue 'MOK management' screen appears: press any key, choose Enroll MOK, then Continue, then Yes, and type the password: ${MOK_PASSWORD}"
+    fi
     splash_set "$MOK_STEPS"
     # A debug run has no splash, and nothing else shows these steps.
     [[ "${DEBUG:-}" != 1 ]] || log "$MOK_STEPS"
