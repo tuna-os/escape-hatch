@@ -29,7 +29,8 @@ def test_a_sheet_names_the_move_and_where_to_ask(route):
 
 def test_each_route_has_its_own_steps():
     assert len({sheet(route) for route in Route}) == len(Route)
-    # Only these names of boot entries are documented.
+    # The names of boot entries that the repo documents.
+    assert "Linux Boot Manager" in sheet(Route.OSTREE) and "Previous system" not in sheet(Route.OSTREE)
     assert "Previous system" in sheet(Route.PACKAGE)
     assert "Fedora" in sheet(Route.COMPOSEFS) and "Previous system" not in sheet(Route.COMPOSEFS)
     assert "Fedora" not in sheet(Route.OTHER) and "Previous system" not in sheet(Route.OTHER)
@@ -49,10 +50,16 @@ def confirming(booted=BLUEFIN, route=None):
     (None, None, Route.PACKAGE),
     (BLUEFIN, ("ostree", "composefs"), Route.COMPOSEFS),
     (BLUEFIN, ("ostree", "ostree"), Route.OTHER),
-    (BLUEFIN, ("composefs", "ostree"), Route.OTHER),
+    (BLUEFIN, ("composefs", "ostree"), Route.OSTREE),
+    (None, ("composefs", "ostree"), Route.PACKAGE),
 ])
 def test_the_flow_picks_the_route_of_its_way_back(booted, plan, route):
     assert confirming(booted, plan).route is route
+
+
+def test_the_way_back_from_composefs_to_ostree_names_the_firmware_entry():
+    assert "Linux Boot Manager" in confirming(BLUEFIN, ("composefs", "ostree")).way_back
+    assert "Linux Boot Manager" not in confirming(BLUEFIN, ("ostree", "ostree")).way_back
 
 
 def saving(path):

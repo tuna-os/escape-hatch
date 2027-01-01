@@ -60,6 +60,7 @@ class Route(enum.Enum):
 
     PACKAGE = "package"  # a package host: "Previous system" in the boot menu
     COMPOSEFS = "composefs"  # ostree to composefs: the firmware starts the old one
+    OSTREE = "ostree"  # composefs to ostree: the new system starts once (BootNext)
     OTHER = "other"  # the previous entry of the boot menu
 
 
@@ -811,12 +812,15 @@ class MigrateFlow:
             return Route.PACKAGE
         if self.plan is not None and self.plan.route == ("ostree", "composefs"):
             return Route.COMPOSEFS
+        if self.plan is not None and self.plan.route == ("composefs", "ostree"):
+            return Route.OSTREE
         return Route.OTHER
 
     @property
     def way_back(self) -> str:
         return {Route.PACKAGE: strings.MIGRATE_WAY_BACK_PACKAGE,
                 Route.COMPOSEFS: strings.MIGRATE_WAY_BACK_COMPOSEFS,
+                Route.OSTREE: strings.MIGRATE_WAY_BACK_OSTREE,
                 Route.OTHER: strings.MIGRATE_WAY_BACK}[self.route]
 
     @property

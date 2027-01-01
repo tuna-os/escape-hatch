@@ -1,6 +1,8 @@
 """The go-back sheet: plain text that the user saves before a move, to print
 or to keep on another device. No GTK. The recovery steps come from
-linux/README.md and "Rollback / recovery" in bootc-migrate/README.md."""
+linux/README.md, "Rollback / recovery" in bootc-migrate/README.md and, for
+composefs to ostree, bootc-migrate/docs/testing.md and the closing messages of
+ostree_install.rs."""
 
 from __future__ import annotations
 
@@ -32,6 +34,7 @@ def sheet_text(route: Route, current: str, target: str, day: date) -> str:
     starts, fails = {
         Route.PACKAGE: (strings.SHEET_STARTS_PACKAGE, strings.SHEET_FAILS_PACKAGE),
         Route.COMPOSEFS: (strings.SHEET_STARTS_COMPOSEFS, strings.SHEET_FAILS_COMPOSEFS),
+        Route.OSTREE: (strings.SHEET_STARTS_OSTREE, strings.SHEET_FAILS_OSTREE),
         Route.OTHER: (strings.SHEET_STARTS_OTHER, strings.SHEET_FAILS_OTHER),
     }[route]
 
@@ -39,6 +42,8 @@ def sheet_text(route: Route, current: str, target: str, day: date) -> str:
         return "\n".join(f"{n}. {step.format(ask=strings.SHEET_ASK)}" for n, step in enumerate(steps, 1))
 
     never = strings.SHEET_NEVER
+    if route is Route.OSTREE:
+        never = (*never, strings.SHEET_NEVER_OSTREE)
     if route is Route.OTHER:
         never = (*never, strings.SHEET_NEVER_OTHER)
     sections = (

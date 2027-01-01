@@ -388,6 +388,10 @@ MIGRATE_DONE_BODY = _("{name} starts the next time this computer restarts.")
 MIGRATE_WAY_BACK = _("Your current system stays in the boot menu as the previous entry. Pick it there to go back.")
 # From ostree to composefs, the old system starts through the firmware.
 MIGRATE_WAY_BACK_COMPOSEFS = _("Your current system stays on this computer. To go back, open this app in the new system and choose “Go Back”.")
+# From composefs to ostree, the new system starts once until the move is committed.
+MIGRATE_WAY_BACK_OSTREE = _("Your current system stays on this computer. To go back after the new system has started, "
+                            "restart the computer. If your current system does not start, pick “Linux Boot Manager” "
+                            "in the firmware boot menu.")
 MIGRATE_WAY_BACK_PACKAGE = _("Your current system stays in the boot menu as “Previous system”. Pick it there to go back.")
 # The go-back sheet (go_back_sheet.py): read without this app, often on paper.
 SUPPORT_URL = "https://github.com/tuna-os/escape-hatch/blob/main/docs/support.md"
@@ -437,9 +441,22 @@ SHEET_FAILS_COMPOSEFS = (
     _("A second menu can show your old system. Start it."),
     _("If you find no such entry, or it does not start, stop. {ask}"),
 )
+SHEET_STARTS_OSTREE = (
+    _("The app has no “Go Back” button for this kind of move."),
+    _("To go back, follow the next section."),
+)
+SHEET_FAILS_OSTREE = (
+    _("Turn the computer off and on again. Until the move is committed, your old system should start. "
+      "If a menu lists several systems, pick the old one."),
+    _("If your old system does not start, turn the computer off again."),
+    SHEET_FIRMWARE_KEY,
+    _("Pick “Linux Boot Manager”. If a menu then lists several systems, pick the old one."),
+    _("If you find no such entry, or your old system does not start, stop. {ask}"),
+)
 SHEET_STARTS_OTHER = (
     _("The app has no “Go Back” button for this kind of move."),
     _("Restart the computer. In the boot menu, pick the previous entry, which is your old system."),
+    _("If you see no boot menu, or no previous entry, follow the next section."),
 )
 SHEET_FAILS_OTHER = (
     _("Restart the computer. In the boot menu, pick the previous entry, which is your old system."),
@@ -454,6 +471,7 @@ SHEET_NEVER = (
     _("Do not remove the old system, in this app or with another tool."),
     _("Do not erase, format or repartition the drive, and do not install another system on it."),
 )
+SHEET_NEVER_OSTREE = _("Do not run a “commit” or cleanup step in the new system before you decide to stay.")
 # The boot menu keeps one previous system.
 SHEET_NEVER_OTHER = _("Do not update the new system or move again before you decide to stay. "
                       "That can replace the previous entry.")

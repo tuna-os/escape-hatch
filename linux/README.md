@@ -209,8 +209,11 @@ host's polkit agent asks for the administrator password.
    Before the move, the confirm page offers **Save Go-Back Instructions…**. It
    writes a plain-text sheet through the file chooser portal, to print or to copy
    to another device; saving is not required. `go_back_sheet.py` makes the text
-   for the same three routes as the way back on the last page: a package host,
-   ostree to composefs, and every other move. The sheet links
+   for the same four routes as the way back on the last page: a package host,
+   ostree to composefs, composefs to ostree, and every other move. From
+   composefs to ostree, the new system starts once (`BootNext`) and "Linux Boot
+   Manager" stays first until the move is committed, so the sheet says to turn
+   the computer off and on again. The sheet links
    [`docs/support.md`](../docs/support.md). It is unproven with a real user, and
    no run has followed its steps for a new system that does not start.
 5. **Migrate**: `pkexec bootc-rebase rebase --target-image IMAGE
