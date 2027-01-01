@@ -66,8 +66,11 @@ run_check() {
     [ "$status" -eq 0 ]
 }
 
-receipt() { # receipt <requested JSON list>
-    printf '{"schemaVersion":1,"requested":%s,"installed":[],"failed":[]}' "$1" > "$WOOTC_FLATPAK_RECEIPT"
+# As flatpak-install.sh writes it: each requested id is installed or failed.
+receipt() { # receipt <requested JSON list> [failed id JSON list]
+    jq -nc --argjson requested "$1" --argjson failed "${2:-[]}" '{schemaVersion: 1,
+        requested: $requested, installed: ($requested - $failed),
+        failed: [$failed[] | {id: ., error: "x"}]}' > "$WOOTC_FLATPAK_RECEIPT"
 }
 
 # ids <python expression over report> — sorted ids, space separated
@@ -77,7 +80,8 @@ report = json.loads(sys.argv[1])
 print(" ".join(sorted(eval(sys.argv[2]))))' "$output" "$1"
 }
 
-arrival() { ids '[c["id"] for c in report["arrival"]]'; }
+# A report without "arrival" must not read as "nothing was claimed".
+arrival() { ids '[c["id"] for c in report["arrival"]]' || echo "no arrival"; }
 
 @test "all good: every check is ok and needs no recovery step" {
     receipt '["org.gimp.GIMP"]'
@@ -110,8 +114,32 @@ arrival() { ids '[c["id"] for c in report["arrival"]]'; }
     [ "$(arrival)" = "files windows" ]
 }
 
+# flatpak-install.sh records an app without SELinux labels as failed: flatpak
+# finds it, but it cannot run.
+@test "an app that the installer recorded as failed is not ok and is not claimed" {
+    receipt '["org.gimp.GIMP"]' '["org.gimp.GIMP"]'
+    run_check
+    [ "$(result apps)" = "unknown apps-unknown" ]
+    [[ "$(detail apps)" == *GIMP* ]]
+    [ "$(arrival)" = "files windows" ]
+}
+
+@test "a missing app is a problem that also names a present app recorded as failed" {
+    receipt '["org.gimp.GIMP","org.audacityteam.Audacity"]' \
+        '["org.gimp.GIMP","org.audacityteam.Audacity"]'
+    run_check
+    [ "$(result apps)" = "problem apps-missing" ]
+    [[ "$(detail apps)" == *Audacity* ]]
+    [[ "$(detail apps)" == *GIMP* ]]
+    [ "$(arrival)" = "files windows" ]
+}
+
 @test "an unreadable app receipt or no usable flatpak is unknown" {
-    for body in 'not json' '[]' '{"requested":"org.gimp.GIMP"}' '{"requested":[1]}'; do
+    local asked='{"requested":["org.gimp.GIMP"]'
+    for body in 'not json' '[]' '{"requested":"org.gimp.GIMP","failed":[]}' \
+        '{"requested":[1],"failed":[]}' "$asked}" "$asked,\"failed\":\"x\"}" \
+        "$asked,\"failed\":{}}" "$asked,\"failed\":[1]}" "$asked,\"failed\":[{}]}" \
+        "$asked,\"failed\":[{\"id\":[]}]}"; do
         printf '%s' "$body" > "$WOOTC_FLATPAK_RECEIPT"
         run_check
         [ "$(result apps)" = "unknown apps-unknown" ]
@@ -127,7 +155,8 @@ arrival() { ids '[c["id"] for c in report["arrival"]]'; }
     for make in true "receipt []"; do
         $make
         run_check
-        [ "$(ids '[c["id"] for c in report["checks"] if c["id"] == "apps"]')" = "" ]
+        [ "$(ids '[c["id"] for c in report["checks"]]')" = \
+            "files network sound updates windows-entry" ]
         [ "$(arrival)" = "files windows" ]
     done
 }
@@ -152,6 +181,26 @@ uupd.service) printf "LoadState=loaded\nActiveState=inactive\nResult=success\nEx
 esac'
     run_check
     [ "$(result updates)" = "pending -" ]
+}
+
+@test "an update run that is going on now is pending" {
+    fake systemctl 'case "${!#}" in
+uupd.timer) echo ActiveState=active ;;
+uupd.service) printf "LoadState=loaded\nActiveState=activating\nResult=success\nExecMainStartTimestamp=x\n" ;;
+*.timer) echo ActiveState=inactive ;;
+*) echo LoadState=not-found ;;
+esac'
+    run_check
+    [ "$(result updates)" = "pending -" ]
+    # Waiting to be restarted after a failure is not a run that is going on.
+    fake systemctl 'case "${!#}" in
+uupd.timer) echo ActiveState=active ;;
+uupd.service) printf "LoadState=loaded\nActiveState=activating\nResult=exit-code\nExecMainStartTimestamp=x\n" ;;
+*.timer) echo ActiveState=inactive ;;
+*) echo LoadState=not-found ;;
+esac'
+    run_check
+    [ "$(result updates)" = "unknown updates-unknown" ]
 }
 
 @test "every recovery id that a result names has steps, and going back is always there" {

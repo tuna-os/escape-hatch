@@ -227,8 +227,9 @@ It works without the internet, keeps its result on your PC and sends nothing.
   Then open the file manager, choose **Windows drive** and look in **Users**.
   If you do not see **Windows drive** or **Users**, for example with BitLocker, start Windows to see your files.
   A folder that you turned off in **Bring Over From Windows** is not connected, and that is expected.
-- **An app is missing:** connect to the internet, open **Software** or **Discover**,
-  search for the app and install it.
+- **An app is missing or does not open:** connect to the internet and open **Software** or
+  **Discover**. Search for the app and install it. If it is listed but does not open,
+  remove it there, then install it again.
 - **No sound:** check that the speakers or headphones are plugged in and turned on.
   Open **Settings**, then **Sound**, and look at the output devices. Restart once.
   If there is still no output, try USB headphones or speakers, and ask for help.

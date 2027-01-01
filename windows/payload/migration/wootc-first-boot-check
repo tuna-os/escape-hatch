@@ -8,7 +8,7 @@
 #
 # A check is ok only from what it observed. A probe that cannot be read, or
 # that does not cover the whole claim, is unknown. "pending" is only for an
-# updater that has not run yet since boot.
+# updater whose first run since boot has not started, or one that is running.
 #
 #   wootc-first-boot-check          the window
 #   wootc-first-boot-check --json   the same result as JSON
@@ -48,6 +48,9 @@ def recovery_steps(users_visible, windows_removed=False):
     """
     def entry(title, *steps):
         return {"title": title, "steps": list(steps)}
+
+    reinstall = _("If an app is listed but does not open, remove it in the app that installs "
+                  "software, then install it again.")
 
     # Windows stays the firmware default after the one-time boot into Linux,
     # unless the install asked to keep Linux first. So a restart can end in
@@ -145,13 +148,15 @@ def recovery_steps(users_visible, windows_removed=False):
             _("Connect to the internet and open the app that installs software (Software or "
               "Discover)."),
             _("Search for each missing app by its name and install it."),
+            reinstall,
             _("If an app does not install, you can keep using Linux. Ask for help and say which "
               "app.")),
         "apps-unknown": entry(
             _("Look for your apps yourself"),
-            _("Open the list of apps and look for the apps that you chose."),
+            _("Open the list of apps, then open each app that you chose."),
             _("If one is missing, open the app that installs software (Software or Discover) and "
-              "install it.")),
+              "install it."),
+            reinstall),
         "sound-none": entry(
             _("Get sound working"),
             _("Check that your speakers or headphones are plugged in and turned on."),
@@ -387,14 +392,17 @@ def apps():
     unknown = result("unknown", _("Your apps could not be checked."), "apps-unknown")
     try:
         with open(os.environ.get("WOOTC_FLATPAK_RECEIPT", RECEIPT), encoding="utf-8") as stream:
-            requested = json.load(stream)["requested"]
+            receipt = json.load(stream)
+        requested, failed = receipt["requested"], receipt["failed"]
+        failed_ids = [entry["id"] for entry in failed]
     except FileNotFoundError:
         return None
     except (OSError, ValueError, KeyError, TypeError):
         return unknown
     # An id that starts with "-" would be an option of flatpak.
-    if not isinstance(requested, list) or not all(
-            isinstance(app, str) and app and not app.startswith("-") for app in requested):
+    if not isinstance(requested, list) or not isinstance(failed, list) or not all(
+            isinstance(app, str) and app and not app.startswith("-") for app in requested) or not all(
+            isinstance(app, str) for app in failed_ids):
         return unknown
     if not requested:
         return None
@@ -404,14 +412,22 @@ def apps():
         return unknown
     missing = [app for app in requested
                if run("WOOTC_FLATPAK_BIN", "flatpak", "info", "--system", app) is None]
+    # The installer can record an app as failed although flatpak finds it: without
+    # SELinux labels it cannot run. It may have been installed again since.
+    doubtful = [app for app in requested if app in failed_ids and app not in missing]
     names = app_names()
 
     def listed(ids):
         return ", ".join(names.get(app, app) for app in ids)
 
+    notes = []
     if missing:
-        return result("problem", _("Not installed: {apps}").format(apps=listed(missing)),
-                      "apps-missing")
+        notes.append(_("Not installed: {apps}.").format(apps=listed(missing)))
+    if doubtful:
+        notes.append(_("The installer reported a failure for: {apps}.").format(apps=listed(doubtful)))
+    if notes:
+        return result("problem" if missing else "unknown", " ".join(notes),
+                      "apps-missing" if missing else "apps-unknown")
     return result("ok", _("The apps that you chose are installed."),
                   arrival=_("These apps are installed for you: {apps}.").format(
                       apps=listed(requested)))
@@ -479,6 +495,10 @@ def updates():
             return result("problem", _("The last automatic update failed."), "updates-failed")
         if timer.get("ActiveState") != "active":
             continue
+        # A run that is going on. After a failure, Result is not "success".
+        if service.get("ActiveState") == "activating" and service.get("Result") == "success":
+            waiting = True
+            continue
         # "success" is also the value of a service that never ran.
         if service.get("Result") != "success" or service.get("ActiveState") != "inactive":
             ran_without_success = True
@@ -491,7 +511,7 @@ def updates():
     if succeeded:
         return result("ok", _("An automatic update run finished since this computer started."))
     if waiting and not ran_without_success:
-        return result("pending", _("No update run has started since this computer started."))
+        return result("pending", _("No update run has finished yet. There is nothing to do."))
     return result("unknown", _("No update run has finished since this computer started."),
                   "updates-unknown")
 
