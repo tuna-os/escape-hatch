@@ -68,6 +68,11 @@ func TestNativeGalleryConfigurationFixture(t *testing.T) {
 	if snapshot.StorageStatus != "observed" || len(snapshot.Storage) != 1 || len(snapshot.Images) == 0 || len(snapshot.Steps) == 0 || snapshot.BrandID != "wootc" || len(snapshot.DetectedApps) == 0 {
 		t.Fatalf("gallery configuration cannot drive the configuration screen: %+v", snapshot.Storage)
 	}
+	// The screenshots show what a person is offered, so outside drive mode.
+	want := supportPolicyFor(snapshot.Policy.Channel, Branding{}, false).ReplaceWindowsOffered
+	if got := snapshot.Policy.ReplaceWindowsOffered; got != want {
+		t.Fatalf("gallery configuration records replaceWindowsOffered=%v, the engine sends %v", got, want)
+	}
 }
 
 // jsonShapeEqual compares the key sets of two decoded JSON values, recursively.
