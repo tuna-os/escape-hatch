@@ -459,6 +459,14 @@ BACKUP_CONSEQUENCE = _("If the move goes wrong, files that exist only on this co
 # What the preflight result records for a confirmed copy.
 BACKUP_WHAT = (_("Documents, pictures and other personal files"),)
 BACKUP_VERIFICATION = _("The person says they opened a file from the copy.")
+# The preflight result (docs/adr/0003): reasons and safe alternatives.
+PREFLIGHT_UNREAD = _("This app does not read this yet.")
+PREFLIGHT_NO_REPORT = _("The check of this computer did not run.")
+PREFLIGHT_ESP_NOT_MEASURED = _("The free space for the startup files is not measured before the move.")
+PREFLIGHT_ENCRYPTED = _("The disk is encrypted. The move keeps it unlocked only in some cases.")
+PREFLIGHT_SCAN_MISSING = _("The hardware of this computer was not compared with the new system.")
+PREFLIGHT_STOP = _("Stop here. Nothing on this computer has changed.")
+PREFLIGHT_USB_TRY = _("Try the system from a USB stick instead. Nothing on this computer changes.")
 POWER_LOSS_TITLE = _("If the power fails during the move")
 POWER_LOSS_BODY = _("We have not proven that this computer still starts after that, with the old system or the new one. Keep it on and plugged in.")
 MIGRATE_RUNNING = _("Moving to {name}")
