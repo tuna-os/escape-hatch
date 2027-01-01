@@ -20,6 +20,11 @@ A first part of P2 exists. [Group Policy and unattended migration](../group-poli
 
 The Windows service, the fleet controller, signed plans and the identity adapters do not exist.
 
+For the bootstrap config,
+[ADR 0005](../../../docs/adr/0005-bootstrap-config-delivery-and-trust.md#relation-to-the-enterprise-proposal)
+(proposed) replaces parts of sections 3 to 5: the file format, the signed bytes,
+the replay rule and the MSI policy file property.
+
 ## 1. Product priority
 
 **Home users come first, even on older hardware.**

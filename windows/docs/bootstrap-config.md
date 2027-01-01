@@ -15,6 +15,8 @@ unproven (see [the modes](#fields)).
 The unattended fleet example does not run unattended yet.
 
 PXE and HTTP Boot delivery do not exist yet.
+[ADR 0005](../../docs/adr/0005-bootstrap-config-delivery-and-trust.md) proposes
+the delivery options, signing and machine matching. Nothing in it is built.
 The PXE-delivered example shows only the file.
 It names a custom image that does not exist. Use your own image and repository.
 

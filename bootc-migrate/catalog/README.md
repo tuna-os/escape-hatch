@@ -48,8 +48,9 @@ apps to `macos/apps.json` in the moving box. A match is exact, and the case of
 the letters does not count. Each bundle ID is unique in the catalog.
 
 Package aliases are exact and unique within their package ecosystem. Windows
-display-name aliases are lowercase substrings; consumers match them
-case-insensitively and choose the longest match. `portability` is `portable`
+display-name aliases are lowercase words or phrases; consumers match them
+case-insensitively on whole words (no ASCII letter or digit directly before or
+after the alias) and choose the longest match. `portability` is `portable`
 when app state can move as files, `signin` when account sign-in restores the
 useful state, and `none` when the Flatpak is a replacement rather than a state
 migration target.
