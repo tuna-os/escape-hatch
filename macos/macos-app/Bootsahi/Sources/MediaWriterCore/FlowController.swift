@@ -39,6 +39,8 @@ public final class FlowController: ObservableObject {
     /// The helper checks a picked system's signature, which takes a moment.
     @Published public private(set) var checkingImage = false
     private var bootablesGeneration = 0
+    /// Why the typed image could not be used; "" otherwise.
+    @Published public private(set) var imageProblem = ""
     /// The last `signature` event of the helper run that just ended.
     private var lastSignature: SignatureEvent?
     private var drivePoll: Task<Void, Never>?
@@ -155,10 +157,48 @@ public final class FlowController: ObservableObject {
         }
     }
 
+    /// An image that the person typed, and the GitHub repository that must
+    /// have signed it. It goes on to step 2 only after the helper checked the
+    /// signature. A field with the wrong form never reaches the helper, and
+    /// no link fills in either field. Mirrors `Controller.open_image`.
+    public func open(image typedImage: String, signer typedSigner: String) {
+        guard offersOtherSystems, state.step == .choose else { return }
+        let image = typedImage.trimmingCharacters(in: .whitespacesAndNewlines)
+        let signer = typedSigner.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard CustomImage.isValidImage(image) else {
+            imageProblem = Strings.imageForm
+            return
+        }
+        guard CustomImage.isValidSigner(signer) else {
+            imageProblem = Strings.imageSignerForm
+            return
+        }
+        imageProblem = ""
+        let seen = LockedValue<SignatureEvent?>(nil)
+        checkLink(["check-image", "--image", image, "--signed-by", signer]) { event in
+            if case .signature(let value) = event { seen.set(value) }
+        } action: {
+            guard let signed = seen.get(), CustomImage.accepts(signed, image: image, signer: signer) else { return nil }
+            return .openImage(.image(reference: signed.image, signer: signer, signedBy: signed.signedBy,
+                                     digest: signed.platformDigest ?? "", installer: signed.installer == true))
+        } refused: { [weak self] message in
+            let signedBy = CustomImage.signerRepository(signer)
+            self?.imageProblem = message.isEmpty ? Strings.imageCheckFailed(signer: signedBy) : message
+        }
+    }
+
+    /// The person closed the fields: nothing may be selected after that.
+    public func closeImage() {
+        if state.step == .choose { cancelCheck() }
+        imageProblem = ""
+    }
+
     /// Runs the helper check of a link; `action` gives what to do once it
-    /// passed, or nil when its events do not agree.
+    /// passed, or nil when its events do not agree. `refused` gets why it did
+    /// not pass ("" = the helper did not say); without it that is an alert.
     private func checkLink(_ arguments: [String], onEvent: @escaping @Sendable (HelperEvent) -> Void,
-                           action: @escaping @MainActor () -> FlowAction?) {
+                           action: @escaping @MainActor () -> FlowAction?,
+                           refused: (@MainActor (String) -> Void)? = nil) {
         guard state.step != .progress else {
             send(.linkBusy)
             return
@@ -176,6 +216,10 @@ public final class FlowController: ObservableObject {
                 self.send(next)
             } else {
                 let message = result.error?.message ?? ""
+                if let refused {
+                    refused(message)
+                    return
+                }
                 self.send(.bootablesRefused(message.isEmpty ? Strings.linkBootablesFailed : message))
             }
         }
@@ -379,6 +423,17 @@ public final class FlowController: ObservableObject {
     /// catalog changed after the link was checked. Reports it and returns
     /// true; the caller writes nothing.
     private func signerChanged(_ source: BuildSource) -> Bool {
+        if case .image(let reference, _, let shown, let digest, _) = source {
+            // The tag can move after the check: this must still be the image
+            // that the person agreed to.
+            guard let signed = lastSignature, signed.image == reference, signed.signedBy == shown,
+                  signed.platformDigest == digest
+            else {
+                send(.finished(.failed(message: Strings.imageChanged)))
+                return true
+            }
+            return false
+        }
         guard case .bootables(_, _, let shown, _, _) = source, lastSignature?.signedBy != shown else { return false }
         send(.finished(.failed(message: Strings.bootablesSignerChanged(signer: shown))))
         return true

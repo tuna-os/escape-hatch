@@ -52,6 +52,8 @@ final class WriterScreenshotTests: XCTestCase {
         system.reduce(.selectListing(Self.picked))
         try await capture(system, "writer-2-system", to: out)
 
+        try await capture(list, "writer-2-own-image", to: out, ownImage: true)
+
         var destination = system
         destination.reduce(.openBootables(listing: Self.picked, displayName: "Bonito GNOME", signedBy: "tuna-os/tunaOS"))
         destination.reduce(.drivesUpdated(drives))
@@ -129,7 +131,7 @@ final class WriterScreenshotTests: XCTestCase {
     }
 
     private func capture(_ state: FlowState, _ name: String, to out: URL, eraseDrive: Drive? = nil,
-                         builder: Bool = false) async throws {
+                         builder: Bool = false, ownImage: Bool = false) async throws {
         let writer = FlowController(client: Fixture.client(), writeMode: .eventsFile,
                                     stagingDirectory: try Fixture.temporaryDirectory(), state: state)
         writer.offersOtherSystems = !builder
@@ -159,6 +161,13 @@ final class WriterScreenshotTests: XCTestCase {
             writer.send(.requestErase)
             await waitUntil("the erase question") { window.attachedSheet != nil }
             try Self.showAppIcon(in: try XCTUnwrap(window.attachedSheet))
+        }
+        if ownImage {
+            let sheet = NSWindow(contentViewController: NSHostingController(
+                rootView: OwnImageSheet().environmentObject(writer)))
+            sheet.isReleasedWhenClosed = false
+            window.beginSheet(sheet)
+            await waitUntil("the image fields") { window.attachedSheet != nil }
         }
         // Lets the crossfade and the sheet's animation end.
         try await Task.sleep(nanoseconds: 1_500_000_000)

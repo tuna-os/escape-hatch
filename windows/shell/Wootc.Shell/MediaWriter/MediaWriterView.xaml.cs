@@ -21,6 +21,8 @@ public sealed partial class MediaWriterView : UserControl
     private IReadOnlyList<Listing>? shownDesktops;
     private Listing? shownListing;
     private bool pageOpen;
+    // What the app itself put in the signer field.
+    private string filledSigner = "";
     private readonly bool highContrast = new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast;
 
     public MediaWriterView()
@@ -39,6 +41,14 @@ public sealed partial class MediaWriterView : UserControl
         WriterNoMatch.Text = MediaWriterText.PickNoMatch;
         WriterPickSource.Content = MediaWriterText.PickSource;
         WriterVersionLabel.Text = MediaWriterText.VersionLabel;
+        WriterOwnImageButton.Content = MediaWriterText.OwnImage;
+        WriterOwnImageIntro.Text = MediaWriterText.OwnImageIntro;
+        WriterOwnImageField.Header = MediaWriterText.OwnImageField;
+        AutomationProperties.SetName(WriterOwnImageField, MediaWriterText.OwnImageField);
+        WriterOwnImageSigner.Header = MediaWriterText.OwnImageSigner;
+        AutomationProperties.SetName(WriterOwnImageSigner, MediaWriterText.OwnImageSigner);
+        WriterOwnImageWarning.Text = MediaWriterText.OwnImageWarning;
+        WriterOwnImageCheck.Content = MediaWriterText.OwnImageCheck;
         WriterComputerLabel.Text = MediaWriterText.ComputerTypeLabel;
         AutomationProperties.SetName(WriterComputerChoice, MediaWriterText.ComputerTypeLabel);
         WriterSystemComputer.Text = MediaWriterText.ForOtherComputer;
@@ -151,6 +161,10 @@ public sealed partial class MediaWriterView : UserControl
             }
             WriterDetails.Text = string.Join(Environment.NewLine, model.Details);
             WriterDetails.Visibility = model.Details.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+
+            WriterOwnImageArea.Visibility = model.OffersOwnImage ? Visibility.Visible : Visibility.Collapsed;
+            WriterOwnImageField.IsEnabled = WriterOwnImageSigner.IsEnabled = WriterOwnImageCheck.IsEnabled = !model.CheckingOwnImage;
+            WriterOwnImageStatus.Text = model.CheckingOwnImage ? MediaWriterText.OwnImageChecking : model.OwnImageProblem;
 
             RenderSystems(model);
 
@@ -426,6 +440,28 @@ public sealed partial class MediaWriterView : UserControl
     private void ImageChoice_SelectionChanged(object sender, SelectionChangedEventArgs args)
     {
         if (!rendering) flow?.SelectImage((WriterImageChoice.SelectedItem as WriterImage)?.TargetId);
+    }
+
+    private void OwnImage_Click(object sender, RoutedEventArgs args)
+    {
+        bool open = WriterOwnImagePanel.Visibility == Visibility.Collapsed;
+        WriterOwnImagePanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        if (!open) { flow?.CloseOwnImage(); return; }
+        WriterOwnImagePanel.UpdateLayout();
+        WriterOwnImageField.Focus(FocusState.Programmatic);
+    }
+
+    // ghcr.io/OWNER/NAME names its repository, until the person says otherwise.
+    private void OwnImageField_TextChanged(object sender, TextChangedEventArgs args)
+    {
+        if (WriterOwnImageSigner.Text != filledSigner) return;
+        filledSigner = CustomImage.DefaultSigner(WriterOwnImageField.Text.Trim());
+        WriterOwnImageSigner.Text = filledSigner;
+    }
+
+    private async void OwnImageCheck_Click(object sender, RoutedEventArgs args)
+    {
+        if (flow is not null) await flow.CheckOwnImageAsync(WriterOwnImageField.Text, WriterOwnImageSigner.Text);
     }
 
     private void DriveChoice_SelectionChanged(object sender, SelectionChangedEventArgs args)

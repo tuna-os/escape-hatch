@@ -14,8 +14,13 @@ public sealed record WriterImage(string TargetId, string Label, CatalogTarget Ta
 }
 // A Bootables listing that check-image --bootables accepted: the image the
 // signed Bootables catalog names, and the repository that signed it.
-// Platform is the --platform of its check, "" for the helper's default.
-public sealed record WriterBootables(string Listing, string Image, string Digest, string SignedBy, bool Installer = false, string Platform = "");
+// Platform is the --platform of its check, "" for the helper's default. An
+// image that the person typed has the same facts, with Listing "" and the
+// Signer they named, OWNER/NAME or OWNER/NAME@BRANCH.
+public sealed record WriterBootables(string Listing, string Image, string Digest, string SignedBy, bool Installer = false, string Platform = "", string Signer = "")
+{
+    public bool Typed => Signer.Length != 0;
+}
 public sealed record WriterDrive(string Id, string Label, HelperDrive Drive);
 
 // The "Write a USB Installer" mode: pick an image and a USB stick, confirm
@@ -36,6 +41,8 @@ public sealed class MediaWriterFlow
     private int bootablesGeneration;
     // The running check was chosen in the list, not opened from a link.
     private bool checkingPicked;
+    // The running check is of an image that the person typed.
+    private bool checkingOwn;
     // The open page is a link's, so a newer choice closes it.
     private bool pageFromLink;
     // A link passed before the list arrived; its page opens with the list.
@@ -92,6 +99,12 @@ public sealed class MediaWriterFlow
     // The system whose page is open, or null for the list.
     public Listing? PickedListing { get; private set; }
     public bool CheckingListing => CheckingLink && checkingPicked;
+    public bool CheckingOwnImage => CheckingLink && checkingOwn;
+    // Why the typed image could not be used; "" otherwise.
+    public string OwnImageProblem { get; private set; } = "";
+    // An organization that limits the systems, and a brand that hides the
+    // custom image field, have no such choice (ChoiceRefusals.Systems).
+    public bool OffersOwnImage => systemsRefusal.Length == 0;
     // The system page is on screen, in place of the rest of the writer.
     public bool PageShown => Screen == WriterScreen.Choose && PickedListing is not null;
     // Why the open system could not be used; "" otherwise.
@@ -246,8 +259,73 @@ public sealed class MediaWriterFlow
         return LinkCheck = CheckBootablesAsync(listing.Id, PlatformOf(listing), picked: true);
     }
 
+    // An image that the person typed, with the GitHub repository that must
+    // have signed it. The helper checks the signature; only then is the image
+    // selected, never written. A field with the wrong form never reaches the
+    // helper, and no link fills in either field.
+    public Task CheckOwnImageAsync(string typedImage, string typedSigner)
+    {
+        if (!OffersOwnImage || Screen != WriterScreen.Choose || CheckingOwnImage) return Task.CompletedTask;
+        string image = typedImage.Trim(), signer = typedSigner.Trim();
+        string problem = !CustomImage.IsValidImage(image) ? MediaWriterText.OwnImageForm
+            : !CustomImage.IsValidSigner(signer) ? MediaWriterText.OwnImageSignerForm : "";
+        if (problem.Length != 0)
+        {
+            OwnImageProblem = problem;
+            Raise();
+            return Task.CompletedTask;
+        }
+        StopBootablesCheck();
+        return LinkCheck = CheckOwnImageSignatureAsync(image, signer);
+    }
+
+    private async Task CheckOwnImageSignatureAsync(string typed, string signer)
+    {
+        int generation = ++bootablesGeneration;
+        using var cancel = new CancellationTokenSource();
+        bootablesCheck = cancel;
+        CheckingLink = true;
+        checkingOwn = true;
+        OwnImageProblem = "";
+        LinkRefused = false;
+        LinkMessage = "";
+        Raise();
+        HelperOutcome outcome;
+        try { outcome = await helper.RunAsync(["check-image", "--image", typed, "--signed-by", signer], false, _ => { }, cancel.Token); }
+        finally
+        {
+            if (generation == bootablesGeneration) { bootablesCheck = null; CheckingLink = false; checkingOwn = false; }
+        }
+        if (generation != bootablesGeneration) return;
+        if (!outcome.Succeeded || outcome.Result is not HelperSignature signature || !CustomImage.Accepts(signature, typed, signer))
+        {
+            OwnImageProblem = outcome.Succeeded || outcome.Message.Length == 0 ? MediaWriterText.OwnImageNotChecked(CustomImage.SignerRepository(signer)) : outcome.Message;
+            Raise();
+            return;
+        }
+        string id = "image:" + signature.Image;
+        var target = new CatalogTarget(id, "", "", "linux/amd64", "custom", "generic", signature.Image, 0);
+        string name = signature.Image[(signature.Image.LastIndexOf('/') + 1)..];
+        var image = new WriterImage(id, name, target, new WriterBootables("", signature.Image, signature.PlatformDigest, signature.SignedBy, signature.Installer, Signer: signer));
+        Images = [.. Images.Where(candidate => candidate.TargetId != id), image];
+        SelectedImage = image;
+        LinkMessage = $"Selected {name}. {MediaWriterText.BootablesSigner(image.Bootables!)}";
+        CloseLinkPage();
+        ReturnToChoose();
+        Raise();
+    }
+
+    // The person closed the fields: nothing may be selected after that.
+    public void CloseOwnImage()
+    {
+        if (CheckingOwnImage) StopBootablesCheck();
+        OwnImageProblem = "";
+        Raise();
+    }
+
     private void DropListingCheck()
     {
+        if (CheckingOwnImage) { StopBootablesCheck(); return; }
         if (!CheckingListing) return;
         StopBootablesCheck();
         LinkMessage = "";
@@ -455,6 +533,7 @@ public sealed class MediaWriterFlow
         bootablesCheck = null;
         CheckingLink = false;
         checkingPicked = false;
+        checkingOwn = false;
     }
 
     private void Refuse(string message)
@@ -575,6 +654,7 @@ public sealed class MediaWriterFlow
             // builds the digest the catalog names, and checks its signature.
             string[] staging = cell.Length != 0 ? ["medium", "--cell", cell, "--out", staged]
                 : image.System is { } system ? ["system", "--id", system.Id, "--out", staged]
+                : image.Bootables is { Typed: true } own ? ["build", "--image", own.Image, "--signed-by", own.Signer, "--out", staged]
                 : image.Bootables is { } listed ? ["build", "--bootables", listed.Listing, "--out", staged, .. PlatformArguments(listed.Platform)]
                 : ["build", "--target", image.TargetId, "--out", staged];
             var stagedOutcome = await helper.RunAsync(staging, false, update =>
@@ -583,11 +663,13 @@ public sealed class MediaWriterFlow
                 Receive(update);
             }, cancel.Token);
             if (!stagedOutcome.Succeeded) { Finish(stagedOutcome); return; }
-            if (image.Bootables is { } shown && (signed is null || signed.SignedBy != shown.SignedBy || signed.Image != shown.Image))
+            if (image.Bootables is { } shown && (signed is null || signed.SignedBy != shown.SignedBy || signed.Image != shown.Image
+                || (shown.Typed && signed.PlatformDigest != shown.Digest)))
             {
-                // The catalog changed since the link was checked: the person
-                // saw one signer, so nothing signed by another is written.
-                Finish(Failure("verify-mismatch", $"The image is no longer the one that the app showed ({shown.SignedBy} signed {shown.Image}). Nothing was written. Open the link or choose the system again."));
+                // The catalog changed since the link was checked, or the tag of
+                // a typed image moved: the person saw one signer and one
+                // image, so nothing else is written.
+                Finish(Failure("verify-mismatch", $"The image is no longer the one that the app showed ({shown.SignedBy} signed {shown.Image}). Nothing was written. {(shown.Typed ? "Check the image again." : "Open the link or choose the system again.")}"));
                 return;
             }
             var done = stagedOutcome.Done!;
@@ -769,6 +851,19 @@ public static class MediaWriterText
     public const string BootablesNotChecked = "This link cannot be opened. The app could not check the Bootables listing.";
 
     public static string BootablesSigner(WriterBootables listed) => $"{listed.SignedBy} built and signed this system. The signature shows who built it, not that it is safe or that it starts.";
+
+    // The fields for an image of the person's own, in the Linux app's words
+    // (linux/tunaos_media_writer/strings.py).
+    public const string OwnImage = "Use Your Own Image";
+    public const string OwnImageIntro = "Write the image as ghcr.io/owner/name:tag or quay.io/owner/name:tag. Then write the GitHub repository that must have signed it, as owner/name or owner/name@branch.";
+    public const string OwnImageWarning = "The signature shows only who built the image, not that it is safe or that it starts.";
+    public const string OwnImageField = "Image";
+    public const string OwnImageSigner = "Signed by GitHub repository";
+    public const string OwnImageCheck = "Check the Image";
+    public const string OwnImageChecking = "Checking who signed the image…";
+    public const string OwnImageForm = "Write the image as ghcr.io/owner/name:tag or quay.io/owner/name:tag, in lowercase and without a digest.";
+    public const string OwnImageSignerForm = "Write the GitHub repository that must have signed the image as owner/name or owner/name@branch.";
+    public static string OwnImageNotChecked(string signer) => $"The app could not confirm that {signer} signed this image.";
 
     public const string NoStickForSystem = "The system you chose is not available as a USB installer here.";
 

@@ -34,8 +34,9 @@ public sealed record HelperCatalog(string SnapshotDigest, string DefaultTarget, 
     IReadOnlyList<WithheldTarget> Withheld, string GeneratedAt) : HelperEvent;
 public sealed record HelperVersion(string Helper, string Engine, int Protocol) : HelperEvent;
 // check-image and build: who signed the image the helper checked. Method is
-// "keyless" or "key"; KeyPath is "" for keyless.
-public sealed record HelperSignature(string Image, string SignedBy, string Method, string KeyPath, string PlatformDigest) : HelperEvent;
+// "keyless" or "key"; KeyPath is "" for keyless. Installer is as for
+// HelperBootables.
+public sealed record HelperSignature(string Image, string SignedBy, string Method, string KeyPath, string PlatformDigest, bool Installer = false) : HelperEvent;
 // check-image --bootables and build --bootables: the listing the signed
 // Bootables catalog offers, before its image is checked. Installer: the helper
 // puts one on the stick; false when the field is missing.
@@ -82,7 +83,7 @@ public static class HelperEventParser
                     Objects(root, "bases").Select(Label).Where(label => label.Id.Length != 0).ToArray(),
                     Objects(root, "targets").Select(Target).Where(target => target.Id.Length != 0).ToArray(),
                     Objects(root, "withheld").Select(target => new WithheldTarget(Text(target, "id"), Text(target, "note"))).ToArray(), Text(root, "generatedAt")),
-                "signature" => new HelperSignature(Text(root, "image"), Text(root, "signedBy"), Text(root, "method"), Text(root, "keyPath"), Text(root, "platformDigest")),
+                "signature" => new HelperSignature(Text(root, "image"), Text(root, "signedBy"), Text(root, "method"), Text(root, "keyPath"), Text(root, "platformDigest"), Flag(root, "installer")),
                 "bootables" => new HelperBootables(Text(root, "listing"), Text(root, "name"), Text(root, "variant"), Text(root, "displayName"), Text(root, "image"), Text(root, "digest"), Flag(root, "installer")),
                 "system" => OtherSystem(root),
                 "systems" => new HelperSystems(Objects(root, "systems").Select(OtherSystem).Where(system => system.Id.Length != 0).ToArray()),

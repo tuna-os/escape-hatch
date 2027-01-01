@@ -204,6 +204,107 @@ public sealed class MediaWriterListingTests : IDisposable
         Assert.Null(SystemList.RowOf("a/x", Sample, SystemList.Shown(Sample, "", "no such words")));
     }
 
+    private const string OwnImage = "ghcr.io/me/my-os";
+    private const string OwnDigest = "sha256:cd";
+
+    private static FakeHelperLauncher OwnHelper(string signedBy = "me/my-os", string builtDigest = OwnDigest) => Helper(run =>
+    {
+        if (run.Subcommand[0] is not ("check-image" or "build")) return Task.FromResult<int?>(null);
+        string digest = run.Subcommand[0] == "build" ? builtDigest : OwnDigest;
+        run.Emit($$"""{"event":"signature","image":"{{OwnImage}}:latest","signedBy":"{{signedBy}}","method":"keyless","platformDigest":"{{digest}}","installer":true}""");
+        if (run.Subcommand[0] == "build") run.Emit("""{"event":"done","path":"staged.iso","bytes":1,"sha256":"ab"}""");
+        return Task.FromResult<int?>(0);
+    });
+
+    [Fact]
+    public async Task AnOwnImageIsCheckedForItsSignerThenBuilt()
+    {
+        var launcher = OwnHelper();
+        var flow = Flow(launcher);
+        await flow.LoadAsync();
+        await flow.CheckOwnImageAsync($" {OwnImage} ", "me/my-os");
+        Assert.Equal("", flow.OwnImageProblem);
+        Assert.Equal(OwnImage + ":latest", flow.SelectedImage!.Target.Image);
+        Assert.False(flow.SelectedImage.MayLackInstaller);
+        Assert.DoesNotContain(launcher.Runs, run => run.Subcommand[0] is "build" or "write");
+        flow.SelectDrive("usb-1");
+        flow.Continue();
+        await flow.WriteAsync();
+        Assert.True(flow.Screen == WriterScreen.Done, flow.Outcome?.Message);
+        Assert.Equal(["check-image", "--image", OwnImage, "--signed-by", "me/my-os"], launcher.Runs.Single(run => run.Subcommand[0] == "check-image").Subcommand);
+        Assert.Equal(["build", "--image", OwnImage + ":latest", "--signed-by", "me/my-os"], launcher.Runs.Single(run => run.Subcommand[0] == "build").Subcommand.Take(5));
+    }
+
+    [Fact]
+    public async Task AnOwnImageOfAnotherSignerSelectsNothing()
+    {
+        var flow = Flow(OwnHelper(signedBy: "someone/else"));
+        await flow.LoadAsync();
+        var before = flow.SelectedImage;
+        await flow.CheckOwnImageAsync(OwnImage, "me/my-os");
+        Assert.NotEqual("", flow.OwnImageProblem);
+        Assert.Same(before, flow.SelectedImage);
+        flow.CloseOwnImage();
+        Assert.Equal("", flow.OwnImageProblem);
+    }
+
+    [Fact]
+    public async Task AnOwnImageThatMovedAfterItsCheckIsNotWritten()
+    {
+        var launcher = OwnHelper(builtDigest: "sha256:ef");
+        var flow = Flow(launcher);
+        await flow.LoadAsync();
+        await flow.CheckOwnImageAsync(OwnImage, "me/my-os");
+        flow.SelectDrive("usb-1");
+        flow.Continue();
+        await flow.WriteAsync();
+        Assert.Equal("verify-mismatch", flow.Outcome?.ErrorKind);
+        Assert.DoesNotContain(launcher.Runs, run => run.Subcommand[0] == "write");
+    }
+
+    [Theory]
+    [InlineData("docker.io/me/my-os", "me/my-os", "")]
+    [InlineData(OwnImage, "not a repository", "")]
+    [InlineData(OwnImage, "me/my-os", "Turned off.")] // a limited choice
+    public async Task AWrongFieldOrALimitedChoiceNeverReachesTheHelper(string image, string signer, string refusal)
+    {
+        var launcher = OwnHelper();
+        var flow = Flow(launcher, systemsRefusal: refusal);
+        await flow.LoadAsync();
+        Assert.Equal(refusal.Length == 0, flow.OffersOwnImage);
+        await flow.CheckOwnImageAsync(image, signer);
+        Assert.DoesNotContain(launcher.Runs, run => run.Subcommand[0] == "check-image");
+        Assert.DoesNotContain(flow.Images, candidate => candidate.Bootables is not null);
+    }
+
+    // The newest choice wins, and closing the fields stops their check.
+    [Theory]
+    [InlineData("close")]
+    [InlineData("image")]
+    [InlineData("listing")]
+    public async Task ANewerChoiceDropsTheCheckOfAnOwnImage(string choice)
+    {
+        var started = new TaskCompletionSource();
+        var flow = Flow(Helper(async run =>
+        {
+            if (run.Subcommand[0] != "check-image") return null;
+            started.TrySetResult();
+            Assert.True(await run.WaitForCancelFileAsync(TimeSpan.FromSeconds(10)));
+            return 130;
+        }));
+        await flow.LoadAsync();
+        var check = flow.CheckOwnImageAsync(OwnImage, "me/my-os");
+        await started.Task;
+        Assert.True(flow.CheckingOwnImage);
+        if (choice == "close") flow.CloseOwnImage();
+        else if (choice == "image") flow.SelectImage("yellowfin:gnome:linux/amd64");
+        else flow.SelectListing("ublue-os/bluefin");
+        Assert.False(flow.CheckingOwnImage);
+        await check;
+        Assert.Equal("", flow.OwnImageProblem);
+        Assert.Equal("yellowfin:gnome:linux/amd64", flow.SelectedImage!.TargetId);
+    }
+
     private const string ArmListings = """{"event":"listings","listings":[{"listing":"ublue-os/bazzite","name":"Bazzite","desktop":"kde","family":"ublue","architectures":["amd64","arm64"]},{"listing":"ublue-os/bazzite-nvidia","name":"Bazzite","variant":"NVIDIA","desktop":"kde","family":"ublue","architectures":["amd64"]},{"listing":"a/arm","name":"Arm","desktop":"gnome","family":"a","architectures":["arm64"]}]}""";
 
     private static FakeHelperLauncher ArmHelper() => Helper(run =>

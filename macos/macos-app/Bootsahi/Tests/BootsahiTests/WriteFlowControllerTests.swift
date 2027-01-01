@@ -258,6 +258,64 @@ final class WriteFlowControllerTests: XCTestCase {
             atPath: directory.appendingPathComponent("staging/staged.img").path))
     }
 
+    // MARK: An image that the person typed
+
+    func testATypedImageIsCheckedForItsSignerThenBuilt() async throws {
+        let controller = makeController()
+        controller.start()
+        await waitUntil("catalog") { controller.state.catalog != nil }
+        controller.open(image: " ghcr.io/me/my-os ", signer: "me/my-os@testing")
+        await waitUntil("destination") { controller.state.step == .destination }
+        XCTAssertEqual(controller.state.source, .image(
+            reference: "ghcr.io/me/my-os:latest", signer: "me/my-os@testing", signedBy: "me/my-os",
+            digest: "sha256:own", installer: false))
+        XCTAssertFalse(invocations().contains { $0.hasPrefix("build") || $0.hasPrefix("write") })
+        let out = directory.appendingPathComponent("own.iso")
+        controller.send(.saveISO(out))
+        await waitUntil("done") { controller.state.step == .done }
+        XCTAssertEqual(controller.state.outcome, .savedISO(out))
+        let build = try XCTUnwrap(invocations().first { $0.hasPrefix("build") })
+        XCTAssertTrue(build.hasPrefix("build --image ghcr.io/me/my-os:latest --signed-by me/my-os@testing"), build)
+    }
+
+    func testATypedImageOfAnotherSignerSelectsNothing() async throws {
+        for env in [["FAKE_HELPER_SIGNED_BY": "someone/else"], ["FAKE_HELPER_FAIL": "check-image"]] {
+            let controller = makeController(env)
+            controller.start()
+            await waitUntil("catalog") { controller.state.catalog != nil }
+            controller.open(image: "ghcr.io/me/my-os", signer: "me/my-os")
+            await waitUntil("refusal") { !controller.imageProblem.isEmpty }
+            XCTAssertEqual(controller.state.step, .choose)
+            XCTAssertNil(controller.state.request)
+            XCTAssertNil(controller.state.linkError)
+        }
+    }
+
+    func testAWrongFieldOrALimitedChoiceNeverReachesTheHelper() async throws {
+        let controller = makeController()
+        controller.open(image: "docker.io/me/my-os", signer: "me/my-os")
+        XCTAssertFalse(controller.imageProblem.isEmpty)
+        controller.open(image: "ghcr.io/me/my-os", signer: "me")
+        XCTAssertFalse(controller.imageProblem.isEmpty)
+        controller.offersOtherSystems = false
+        controller.open(image: "ghcr.io/me/my-os", signer: "me/my-os")
+        XCTAssertFalse(controller.checkingImage)
+        XCTAssertTrue(invocations().isEmpty)
+    }
+
+    func testATypedImageThatMovedAfterItsCheckIsNotKept() async throws {
+        let controller = makeController(["FAKE_HELPER_BUILD_DIGEST": "sha256:moved"])
+        controller.start()
+        await waitUntil("catalog") { controller.state.catalog != nil }
+        controller.open(image: "ghcr.io/me/my-os", signer: "me/my-os")
+        await waitUntil("destination") { controller.state.step == .destination }
+        let out = directory.appendingPathComponent("moved.iso")
+        controller.send(.saveISO(out))
+        await waitUntil("done") { controller.state.step == .done }
+        XCTAssertEqual(controller.state.outcome, .failed(message: Strings.imageChanged))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: out.path))
+    }
+
     // MARK: Bootables links: check-image, then build --bootables, then write
 
     private let bazzite = "tunaos-media-writer://build?bootables=ublue-os%2Fbazzite"

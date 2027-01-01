@@ -404,6 +404,14 @@ them (`system --id ID`). The app downloads the project's own installer with
 `"verified":true`. The window says where the installer comes from. A stick that
 is too small for it cannot be written.
 
+**Use your own image** opens two fields: the image, and the GitHub repository
+that must have signed it. They work as in the Linux app
+([`linux/README.md`](../../linux/README.md#your-own-image)):
+`check-image --image REF --signed-by SIGNER` must pass before the image is
+selected, and `build --image REF --signed-by SIGNER` must report the same signer
+and digest, or nothing is written. No link can fill in either field. A stick
+made this way on a PC is **unproven**: the tests use a fake helper.
+
 Testable logic lives in `Wootc.Shell.Core/MediaWriter`, with tests in
 `Wootc.Shell.Tests` (`MediaHelperClientTests`, `MediaWriterFlowTests`,
 `LaunchLinkTests`); the screens are `Wootc.Shell/MediaWriter/MediaWriterView`.
@@ -423,13 +431,13 @@ changes what the window offers.
 - With `DisableWriteMedia` set, the window refuses a `tunaos-media-writer://`
   link or `--target` with the same text and selects nothing.
 - With `AllowedImages` set, the window refuses a `bootables` or `system`
-  link and selects nothing. The writer shows no Bootables list and none of
-  the other systems.
+  link and selects nothing. The writer shows no Bootables list, none of
+  the other systems and no fields for an image of your own.
 - A brand that names its own `catalog` also has no Bootables list and refuses
   a `bootables` link. A brand without one, such as `tunaos`, has both, also
-  with `hideCustomImage`, except on an ARM PC.
+  with `hideCustomImage`.
 - With `hideCustomImage` in the brand, the window refuses a `system` link and
-  has none of the other systems.
+  has none of the other systems and no fields for an image of your own.
 - The engine's configuration snapshot holds only the images that match
   `AllowedImages`. The shell shows that list and selects `DefaultImage` when
   the list holds it.
@@ -608,7 +616,8 @@ The screens are `startup` (the mode page), `system`, `apps`, `account`, `review`
 `writer` and `writer-untested` (the USB installer, with a tested and an untested
 image), `usb-start`, `usb-choose`, `usb-this-computer`, `usb-systems` (the top of
 the Bootables list), `usb-systems-rows` (its project groups, with a preview),
-`usb-system` (the page of one system), `usb-confirm`, `usb-building`,
+`usb-system` (the page of one system), `usb-own-image` (the fields for an image
+that you name), `usb-confirm`, `usb-building`,
 `usb-writing` and `usb-done` (a whole USB write), `interrupted` (with Details open),
 `manage`, `manage-uninstall-confirm`, `linux-window` (the manage page with
 `WOOTC_EXPERIMENTAL_VM=1`), `recovery` and
