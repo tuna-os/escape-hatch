@@ -441,12 +441,15 @@ class MigrateController:
             elif _denied(code, err):
                 self.flow.removal_planned(None)
                 self.flow.notify(strings.MIGRATE_REMOVE_PERMISSION)
+            # 2 is a usage error: a tool that does not know the flag.
+            elif code not in (0, 2) and (why := failure_reason(err)):
+                answer(None, strings.MIGRATE_REMOVE_REFUSED.format(why=why))
             else:
                 answer(None, strings.MIGRATE_REMOVE_PLAN_UNREADABLE)
 
         argv = self.host.argv(self._rebase("commit", "--plan-json"), privileged=True)
-        if self._run(argv, on_exit) is None:
-            answer(None, strings.MIGRATE_REMOVE_PLAN_UNREADABLE)
+        if self._run(argv, on_exit) is None:  # _run logged why
+            answer(None, strings.MIGRATE_REMOVE_REFUSED.format(why=self.details[-1]))
 
     def remove_previous(self, loss_accepted: bool, backup_answered: bool) -> None:
         """Delete the previous system for good. Only after a plan that was

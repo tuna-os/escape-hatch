@@ -36,7 +36,8 @@ The app runs the real command lines (flatpak-spawn --host pkexec
                        (default) | unnamed (no old system name) | refused
                        (exits 1) | old (a tool without the flag) | garbage |
                        partial (a field is missing) | mistyped | failed
-                       (a full plan, but exit 1)
+                       (a full plan, but exit 1) | error (exits 1 with only
+                       the reason on stderr)
     FAKE_HOST_DELAY    seconds between output lines (default 0)
     FAKE_HOST_LOG      every invocation's argv is appended here as JSON
 """
@@ -191,6 +192,9 @@ def _commit_plan():
     if mode == "old":
         _say(sys.stderr, "error: unexpected argument '--plan-json' found")
         return 2
+    if mode == "error":
+        _say(sys.stderr, "Error: measuring /sysroot/var\n\nCaused by:\n    Input/output error (os error 5)")
+        return 1
     _say(sys.stdout, "Warning: {this line} is not the plan")
     if mode == "garbage":
         _say(sys.stdout, "{not a plan")

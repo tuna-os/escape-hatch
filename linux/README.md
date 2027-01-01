@@ -319,14 +319,15 @@ host's polkit agent asks for the administrator password.
    runs `pkexec bootc-rebase commit --plan-json`, which changes nothing. A
    dialog then shows the old system, each folder that is deleted and its size,
    the space to be freed, the folders that stay and why, and the firmware boot
-   entries. It warns that the apps of the old system and its data outside
-   `/home` (such as `/srv`, `/root`, `/opt` and `/var`) are lost, and that
-   "Go back" ends. "Remove" stays off until the user accepts the loss and
-   either says that they have a backup or skips it. When the tool refuses, or
-   the app cannot read the plan, nothing is deleted. Then the app runs `pkexec
-   bootc-rebase commit --apply --yes`. That command deletes the old system's own folders and its
-   "Previous system" boot entry. It keeps `/home` and every folder that the
-   new system still uses. Then the two rows go away.
+   entries. It warns that the apps of the old system and everything in the
+   deleted folders are lost, also data outside `/home`, and that "Go back"
+   ends. "Remove" stays off until the user accepts the loss and either says
+   that they have a backup or skips it. When the tool refuses or fails, or
+   the app cannot read the plan, nothing is deleted and the dialog says
+   why. Then the app runs `pkexec bootc-rebase commit --apply --yes`. That
+   command deletes the old system's own folders and its "Previous system"
+   boot entry. It keeps `/home` and every folder that the new system still
+   uses. Then the two rows go away.
 
 `bootc-rebase` is bundled as `/app/libexec/bootc-rebase` and run as
 `<app-path>/libexec/bootc-rebase`, `app-path` being the `[Instance]` key of

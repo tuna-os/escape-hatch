@@ -202,10 +202,24 @@ def scenario(app, action: str, out: str, result: dict):
         return
     if action == "remove":
         migrate.remove_row.emit("activated")
-        yield lambda: getattr(migrate, "remove_dialog", None) is not None
+        # The app reads the plan first. No dialog after that: a notice says why.
+        yield lambda: not flow.planning_removal
+        dialog = getattr(migrate, "remove_dialog", None)
+        if dialog is None:
+            result["fail"] = f"no remove dialog: {notices[-1] if notices else 'no notice'}"
+            return
         yield from dialog_shot(win, out, "app-remove-dialog.png")
-        migrate.remove_dialog.emit("response", "remove")
-        migrate.remove_dialog.force_close()
+        if not dialog.has_response("remove"):  # refused, or no plan
+            result["fail"] = f"remove is not offered: {dialog.get_body()}"
+            return
+        accept, have_backup, _skip = migrate.remove_checks
+        accept.set_active(True)
+        have_backup.set_active(True)
+        if not dialog.get_response_enabled("remove"):
+            result["fail"] = "the remove button stays off after both answers"
+            return
+        dialog.emit("response", "remove")
+        dialog.force_close()
         yield lambda: flow.removing or notices
         yield lambda: not flow.removing
         capture(win, os.path.join(out, "app-after-remove.png"))

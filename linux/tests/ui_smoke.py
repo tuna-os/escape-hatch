@@ -15,6 +15,7 @@ Run inside the Flatpak to test the installed code instead of the checkout:
 """
 
 import argparse
+import importlib.util
 import os
 import re
 import subprocess
@@ -105,6 +106,22 @@ def assert_icons_exist() -> None:
         names = set(re.findall(r'"([a-z0-9-]+-symbolic)"', fh.read()))
     theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
     assert names and not [name for name in names if not theme.has_icon(name)], sorted(names)
+
+
+def real_host_remove(app: Application):
+    """The Remove of the real-host proof (bootc-migrate's app E2E, which a pull
+    request does not run) answers this dialog too: run it against the fake host."""
+    path = os.path.join(HERE, "..", "..", "bootc-migrate", "tests", "app-way-back-driver.py")
+    spec = importlib.util.spec_from_file_location("app_way_back_driver", path)
+    driver = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(driver)
+    win = app.window
+    add_toast = win.toasts.add_toast  # the driver wraps it
+    win.migrate.remove_dialog = None
+    result: dict = {}
+    yield from driver.scenario(app, "remove", tempfile.mkdtemp(prefix="mw-smoke-driver-"), result)
+    win.toasts.add_toast = add_toast
+    assert "ok" in result, result
 
 
 def scenario(app: Application, out: str):
@@ -546,7 +563,10 @@ def scenario(app: Application, out: str):
     yield None
     shot("7-migrate-remove-refused")
     migrate.remove_dialog.close()
-    del os.environ["FAKE_HOST_PLAN"], os.environ["FAKE_HOST_WAY_BACK"]
+    del os.environ["FAKE_HOST_PLAN"]
+    yield None
+    yield from real_host_remove(app)
+    del os.environ["FAKE_HOST_WAY_BACK"]
     migrate.flow.way_back_to = None
     migrate.flow._changed()
     # An NVIDIA card (RTX 4090): Ohio, which has no driver for it, says so in

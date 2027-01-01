@@ -1563,7 +1563,33 @@ def test_a_refused_plan_says_why_and_applies_nothing(host, run_until, monkeypatc
     assert_nothing_removed(host, ctl, flow)
 
 
-@pytest.mark.parametrize("mode", ["old", "garbage", "partial", "mistyped", "failed"])
+@pytest.mark.parametrize("mode, reason", [("error", "Input/output error"), ("failed", "commit refused")])
+def test_a_failed_plan_says_the_reason_of_the_tool(host, run_until, monkeypatch, mode, reason):
+    monkeypatch.setenv("FAKE_HOST_PLAN", mode)
+    flow, ctl, _notices = switched(host, run_until, monkeypatch)
+    plan, problem = planned(ctl, run_until)
+    assert plan is None and reason in problem
+    assert_nothing_removed(host, ctl, flow)
+
+
+def test_a_plan_command_that_cannot_start_says_why(host, run_until, monkeypatch):
+    flow, ctl, _notices = switched(host, run_until, monkeypatch)
+    monkeypatch.setattr(ctl.host, "argv", lambda *_args, **_kwargs: ["/nonexistent/flatpak-spawn"])
+    answers = []
+    ctl.plan_removal(lambda plan, problem: answers.append((plan, problem)))
+    assert answers[0][0] is None and "/nonexistent/flatpak-spawn" in answers[0][1]
+    assert_nothing_removed(host, ctl, flow)
+
+
+def test_the_confirmation_names_no_folder_that_the_plan_keeps(host, run_until, monkeypatch):
+    _flow, ctl, _notices = switched(host, run_until, monkeypatch)
+    plan, _problem = planned(ctl, run_until)
+    assert plan.keep
+    for path, _reason in plan.keep:
+        assert path not in strings.MIGRATE_REMOVE_CONFIRM_BODY
+
+
+@pytest.mark.parametrize("mode", ["old", "garbage", "partial", "mistyped"])
 def test_an_unreadable_plan_applies_nothing(host, run_until, monkeypatch, mode):
     monkeypatch.setenv("FAKE_HOST_PLAN", mode)
     flow, ctl, _notices = switched(host, run_until, monkeypatch)
