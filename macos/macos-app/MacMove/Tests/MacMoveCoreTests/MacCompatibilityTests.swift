@@ -129,4 +129,36 @@ final class MacCompatibilityTests: XCTestCase {
         XCTAssertEqual(Set(result.hardware.values), [.notTested])
         XCTAssertEqual(result.alternatives, [.writeForAnotherComputer, .keepMacOS])
     }
+
+    // MARK: What the app itself cannot or may not do
+
+    private func mac(arch: String, brand: String) -> MacProfile {
+        MacProfile(hardware: .init(arch: arch, model: "fixture", cpuBrand: brand, bridge: .none,
+                                   virtualMachine: false),
+                   os: .init(productVersion: "15.1", fileVault: true, sip: .enabled),
+                   disk: .init(filesystem: "apfs"))
+    }
+
+    func testAnAppThatCannotInstallRefusesTheRouteBesideMacOS() {
+        let m1 = mac(arch: "arm64", brand: "Apple M1")
+        for block: MacCompatibility.Reason in [.appCannotInstall, .installTurnedOff] {
+            let result = MacCompatibility.evaluate(m1, modelListed: true, installBlock: block)
+            XCTAssertEqual(result.beside.verdict, .noGo)
+            XCTAssertEqual(result.beside.reasons.first, block)
+            XCTAssertEqual(result.beside.steps, [], "no steps for an install that cannot happen")
+            XCTAssertTrue(result.alternatives.contains(.writeForAnotherComputer))
+            XCTAssertTrue(result.alternatives.contains(.keepMacOS))
+            XCTAssertFalse(result.alternatives.contains(.updateMacOS))
+        }
+    }
+
+    func testWithWritingOffNoStickIsOffered() {
+        for profile in [mac(arch: "x86_64", brand: "Intel(R) Core(TM) i5"), mac(arch: "arm64", brand: "Apple M3")] {
+            let result = MacCompatibility.evaluate(profile, modelListed: true, canWrite: false)
+            XCTAssertEqual(result.usb.verdict, .noGo)
+            XCTAssertTrue(result.usb.reasons.contains(.writeTurnedOff))
+            XCTAssertEqual(result.usb.steps, [])
+            XCTAssertEqual(result.alternatives, [.keepMacOS])
+        }
+    }
 }

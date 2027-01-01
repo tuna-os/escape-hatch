@@ -43,15 +43,28 @@ or an ARM PC, and do not start on a Mac with Apple silicon. When you pick one,
 the window takes the logo and the color of that system. Its page asks which
 kind of computer the stick is for. A system with one build shows that one.
 
-The next page, **What Will Happen**, lists the steps. macOS stays installed.
+The next page first checks this Mac, before any download or write. **Continue**
+stays disabled until the check ends. The page shows:
+
+- one result for a USB stick on this Mac and one for an install beside macOS;
+- the FileVault, Startup Security, external-boot and recovery steps that apply;
+- Wi-Fi, trackpad, audio and graphics in Linux. **Not tested** does not mean
+  that the part works;
+- what you can do instead, if an install beside macOS is not possible.
+
+No real Mac has proven these results.
+
+The same page, **What Will Happen**, also lists the steps. macOS stays installed.
 The system you choose downloads on first start-up, not now. The final step
 happens in Apple's recovery environment after a shutdown.
 
 Below the steps the app shows the name of your Mac model and a caution for
 that model. Read the caution, then turn on **I have read this and want to
 continue**. **Continue** stays disabled until you turn it on. If your Mac is
-not on the list of supported models, the page shows the reason instead, with
-a button to write a USB installer. The list
+not on the list of supported models, the check refuses it, or the app cannot
+install, the page shows the check instead, with no install steps. It has a
+button to write a USB installer, unless your organization turned that off. The
+page then offers no USB installer. The list
 is `macos-app/Bootsahi/Sources/Bootsahi/Resources/supported-models.json`.
 
 ## 2. Choose a system
