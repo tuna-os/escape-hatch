@@ -1313,9 +1313,15 @@ class MsixWiringTests(unittest.TestCase):
         for name in ('msix-item-4', 'msix-item-5', 'msix-item-7'):
             self.assertIn(f"'{name}'", results)
 
-    def test_the_dispatch_entry_point_calls_the_reusable_workflow(self):
+    def test_the_entry_point_calls_the_reusable_workflow(self):
         text = self.CALLER.read_text()
         self.assertIn('workflow_dispatch:', text)
+        # A merge that changes the run or its script starts it once (#927).
+        triggers = text[text.index('\non:\n'):text.index('\npermissions:')]
+        self.assertIn('\n  push:\n    branches: [main]\n    paths:\n'
+                      '      - .github/workflows/windows-e2e-msix.yml\n'
+                      '      - windows/tests/e2e/lib/msix.sh\n', triggers)
+        self.assertEqual(re.findall(r'(?m)^  (\w+):', triggers), ['push', 'workflow_dispatch'])
         self.assertNotIn('schedule:', text)
         self.assertNotIn('pull_request', text)
         self.assertRegex(text, r'uses: \S*/\.github/workflows/windows-e2e-hosted\.yml')
@@ -1476,9 +1482,16 @@ class MsixUpdateWiringTests(unittest.TestCase):
     RUNNER = (ROOT / 'tests/e2e/run-e2e.sh').read_text()
     CALLER = (ROOT.parent / '.github/workflows/windows-e2e-msix.yml').read_text()
 
+    def test_a_push_runs_the_disposable_vm_checks(self):
+        # A push has no inputs, so each value is explicit (#927).
+        for line in ("use_base_image: ${{ github.event_name == 'push' || inputs.use_base_image }}",
+                     "uninstall_check: ${{ github.event_name == 'push' || inputs.uninstall_check }}",
+                     "msix_update: ${{ github.event_name == 'push' || inputs.update_check }}",
+                     'msix_usb_write: ${{ inputs.usb_write || false }}'):
+            self.assertIn(line, self.CALLER)
+
     def test_the_input_is_off_by_default_everywhere(self):
         self.assertRegex(self.CALLER, r'update_check: \{[^\n]*type: boolean, default: false \}')
-        self.assertIn('msix_update: ${{ inputs.update_check }}', self.CALLER)
         self.assertIn('msix_update: { type: boolean, default: false }', WORKFLOW)
         self.assertIn('[ "${{ inputs.msix_update }}" = "true" ] && FLAGS+=(--msix-update)', WORKFLOW)
         self.assertRegex(self.RUNNER, r'(?m)^MSIX_UPDATE=false$')
@@ -2111,7 +2124,7 @@ class MsixUsbWriteTests(unittest.TestCase):
     def test_the_option_is_off_by_default_and_reaches_the_runner(self):
         caller = MsixWiringTests.CALLER.read_text()
         self.assertRegex(caller, r'(?m)^      usb_write: \{.*type: boolean, default: false \}$')
-        self.assertIn('msix_usb_write: ${{ inputs.usb_write }}', caller)
+        self.assertIn('msix_usb_write: ${{ inputs.usb_write || false }}', caller)
         self.assertIn('msix_usb_write: { type: boolean, default: false }', WORKFLOW)
         self.assertIn('[ "${{ inputs.msix_usb_write }}" = "true" ] && FLAGS+=(--msix-usb-write)', WORKFLOW)
         env = {k: v for k, v in os.environ.items() if not k.startswith('WOOTC_E2E_')}

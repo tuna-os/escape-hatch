@@ -142,13 +142,16 @@ checklist item N`.
 Each status below is "proven", "unproven" or "not run". A status is
 "proven" only when a run id shows it.
 
-Items 4, 5, 7 and 8 also have a VM run. The workflow `windows-e2e-msix.yml`
-("E2E MSIX (manual)", `workflow_dispatch` only) calls the hosted KVM E2E
-with `msix_package` and `gui_install`. The guest installs the dev-signed
-MSIX from the same bundle instead of the preview installer, starts the
-shell through its package application id, and the engine elevates by
-itself. The run prints one `PASS`, `FAIL` or `NOT RUN` line for each item,
-with its number. Item 8 runs only when the input `update_check` is on.
+Items 4, 5, 7 and 8 also have a VM run. The workflow
+`windows-e2e-msix.yml` ("E2E MSIX") calls the hosted KVM E2E with
+`msix_package` and `gui_install`. A person can dispatch it. A push to
+`main` that changes the workflow file or `tests/e2e/lib/msix.sh` also
+starts it, with the uninstall and update checks on and the USB write
+off. The guest installs the dev-signed MSIX from the same bundle instead
+of the preview installer, starts the shell through its package
+application id, and the engine elevates by itself. The run prints one
+`PASS`, `FAIL` or `NOT RUN` line for each item, with its number. Item 8
+runs only on such a push, or when the input `update_check` is on.
 In CI, read the results in the small artifact
 `msix-results-<case>-<run id>-<attempt>`. It has `msix-checklist.txt`,
 `msix-checklist-reasons.txt` (the reason of each line, the diagnostics of a
@@ -157,9 +160,11 @@ Settings check that could not be driven, and the recovery tasks of item 8),
 `usb_write`, the USB write evidence and the picture of the screen of the
 second VM (`screen.png`, or `screen.ppm` when the conversion fails).
 The code is `tests/e2e/lib/msix.sh`. The nightly and the
-release gate do not call it. With `usb_write` on, the workflow can also do
-the write of item 6 on a virtual USB disk, and then start a second VM from
-that disk. Run
+Windows release gate do not call it. The run is evidence only: the
+automatic app release ([`RELEASING.md`](../../RELEASING.md)) does not wait
+for it, and a red run does not stop that release. With `usb_write` on,
+the workflow can also do the write of item 6 on a virtual USB disk, and
+then start a second VM from that disk. Run
 [51642490883](https://github.com/tuna-os/escape-hatch/actions/runs/51642490883)
 passed the write and the VM start (see item 6).
 
