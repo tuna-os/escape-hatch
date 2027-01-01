@@ -399,11 +399,12 @@ MIGRATE_SUMMARY_PACKAGE = (
 # What the move keeps, by the classes of docs/data-contract.json.
 MIGRATE_KEEP_TITLE = _("What Is Kept")
 MIGRATE_KEEP_TESTED = _("A recorded test in a virtual machine checked what is listed as kept. No result comes from real hardware.")
-MIGRATE_KEEP_UNTESTED = _("No test covers this computer with this system. Back up your files first. No result comes from real hardware.")
+MIGRATE_KEEP_UNTESTED = _("This app has no recorded result for what is kept in this case. Back up your files first. No result comes from real hardware.")
 MIGRATE_KEEP_CARRIED = _("Kept (checked in a virtual machine)")
 MIGRATE_KEEP_NOT_CARRIED = _("Not Kept")
 MIGRATE_KEEP_UNPROVEN = _("Not Proven (keep your own copy)")
 MIGRATE_KEEP_LAYERED = _("Packages that you added with rpm-ostree")
+MIGRATE_KEEP_PACKAGES = _("Programs from the package manager of this system")
 MIGRATE_KEEP_CLASSES = {
     "files": _("Files in your home folder"),
     "account": _("Your user account"),

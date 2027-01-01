@@ -1742,5 +1742,12 @@ def test_a_package_host_shows_nothing_as_kept():
     all_unproven(flow)
 
 
+def test_the_not_kept_programs_are_those_of_the_kind_of_host():
+    assert kept_review().lost_programs == strings.MIGRATE_KEEP_LAYERED
+    flow = MigrateFlow()
+    flow.probed(None, OFFERS, package_host=True)
+    assert flow.lost_programs == strings.MIGRATE_KEEP_PACKAGES
+
+
 def test_an_unreadable_computer_check_shows_nothing_as_kept():
     all_unproven(kept_review(None))

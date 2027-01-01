@@ -1988,7 +1988,7 @@ class MigratePages:
                 text = f"{text} ({strings.MIGRATE_KEEP_LIMITS[kind]})"
             lines[status].append(text)
         # No class of the contract: the move never carries these.
-        lines["not-carried"].append(strings.MIGRATE_KEEP_LAYERED)
+        lines["not-carried"].append(flow.lost_programs)
         for status, row in self.keep_rows.items():
             row.set_subtitle(GLib.markup_escape_text("\n".join(lines[status])))
             row.set_visible(bool(lines[status]))

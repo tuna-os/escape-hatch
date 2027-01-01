@@ -894,6 +894,13 @@ class MigrateFlow:
         return dict(LINUX_KEEP) if self.keep_proven else dict.fromkeys(LINUX_KEEP, "unproven")
 
     @property
+    def lost_programs(self) -> str:
+        """The programs of this computer that no move carries."""
+        if self.host_kind is HostKind.PACKAGE:
+            return strings.MIGRATE_KEEP_PACKAGES
+        return strings.MIGRATE_KEEP_LAYERED
+
+    @property
     def route(self) -> Route:
         if self.host_kind is HostKind.PACKAGE:
             return Route.PACKAGE

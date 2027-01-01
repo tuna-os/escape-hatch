@@ -226,9 +226,10 @@ host's polkit agent asks for the administrator password.
    Aurora goes the wrong route. The scan reads the whole image, so the page
    shows how much it has read (`[scan] 42%` on stderr).
    The page shows the verdict as a plain sentence. When the move can go
-   ahead, a "What Will Happen" list follows. It tells the user that files,
-   settings and Flathub apps stay. It also tells that a restart finishes the
-   move, and that the current system stays.
+   ahead, a "What Will Happen" list follows. Its first two lines point to
+   "What Is Kept": one for files, settings and accounts, one to check before
+   counting on an app. It also tells that a restart finishes the move, and
+   that the current system stays.
    "What Is Different" shows what the scan found for this computer:
    - `desktop_change`: the desktop changes, for example from GNOME to KDE
      Plasma. A switch puts the settings of the old desktop aside
@@ -254,8 +255,9 @@ host's polkit agent asks for the administrator password.
 
    "What Is Kept" lists each class of data of
    [`docs/data-contract.json`](../docs/data-contract.json) as kept, not kept or
-   not proven, and says that layered rpm-ostree packages are not carried and
-   that no result comes from real hardware. A class shows as kept only in the
+   not proven. Under "not kept" it also names layered rpm-ostree packages or,
+   on a package host, programs from the package manager of that system. It
+   says that no result comes from real hardware. A class shows as kept only in the
    case that the "Linux, keep" evidence covers: Bluefin (not Bluefin LTS) to
    Dakota, starting from ostree, btrfs on LUKS. In every other case (package
    hosts and unread values too) every class is not proven, and the page says to
@@ -269,8 +271,8 @@ host's polkit agent asks for the administrator password.
    IMAGE --target-backend ostree --dry-run --accept-cross-base` takes the
    place of the scan. Its `Package host decision:` line gives the verdict,
    its REFUSED or WARNING lines give the reasons, and its `[BLOCKING]` lines
-   give the hardware. The "What Will Happen" list then adds that programs
-   from the package manager do not move over.
+   give the hardware. The second line of the "What Will Happen" list then
+   says that programs from the package manager do not move over.
 4. **Confirm**: the user types the system's name or `migrate`, and answers the
    backup question. A backup is highly recommended and never required. The page
    warns what can be lost and gives a short checklist. Then the user picks
