@@ -223,9 +223,9 @@ class MigrateController:
     def _probe_package(self) -> None:
         """No booted bootc deployment: ask bootc-rebase whether this is a
         package host. The route check is local; the image only names the
-        target backend, so any ostree offer does."""
+        target backend, so any ostree or composefs offer does."""
         offers = self._load_offers()
-        probe = next((offer for offer in offers if offer.backend == "ostree"), None)
+        probe = next((offer for offer in offers if offer.backend in ("ostree", "composefs")), None)
         if probe is None:
             self._finish_probe(None)
             return

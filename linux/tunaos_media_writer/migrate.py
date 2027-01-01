@@ -239,7 +239,7 @@ class Offer:
     base: str = ""
     proven: frozenset[HostKind] = frozenset()  # see proven_hosts()
     distinguisher: str = ""  # "Fedora" when another TunaOS image has the same desktop
-    backend: str = ""  # "ostree" or "composefs"; a package host can move to ostree only
+    backend: str = ""  # "ostree" or "composefs"; both have a direct package route
     logo: str = ""  # a link; logos.py checks and loads it
     logo_dark: str = ""  # for a dark background, when the logo is dark itself
     color: str = ""  # the brand colour, "#rrggbb"
@@ -820,12 +820,13 @@ class MigrateFlow:
     def visible_offers(self) -> list[Offer]:
         """The offers, minus the image this computer already runs and the
         ones that the organization does not allow, the proven ones first
-        (catalog order within each group). A package host can move to
-        an ostree image only. When Ohio (NVIDIA) fits the graphics card, it
-        comes before Ohio. The organization's DefaultImage comes first."""
+        (catalog order within each group). A package host has a direct route
+        to both ostree and composefs images. When Ohio (NVIDIA) fits the
+        graphics card, it comes before Ohio. The organization's DefaultImage
+        comes first."""
         offers = [offer for offer in self.offers if offer.image_ref != self.booted and self._allows(offer)]
         if self.host_kind is HostKind.PACKAGE:
-            offers = [offer for offer in offers if offer.backend == "ostree"]
+            offers = [offer for offer in offers if offer.backend in ("ostree", "composefs")]
         offers.sort(key=self.experimental)
         repos = [offer.repo for offer in offers]
         if self._ohio_nvidia_fits and OHIO_REPO in repos and OHIO_NVIDIA_REPO in repos:
@@ -1139,8 +1140,7 @@ class MigrateFlow:
     @property
     def usb_only_reason(self) -> str:
         """Why this computer cannot move to usb_only_offer. visible_offers
-        leaves out a system that does not run here for one reason only: a
-        package host moves to an ostree image only."""
+        leaves out a system whose backend has no package-host route."""
         if self.usb_only_offer is None:
             return ""
         return strings.MIGRATE_PACKAGE_OSTREE_ONLY.format(name=self.usb_only_offer.title)

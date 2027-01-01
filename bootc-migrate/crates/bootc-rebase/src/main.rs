@@ -332,8 +332,9 @@ struct Args {
     source_backend: String,
 
     /// Target backend: "auto", "ostree" or "composefs". "auto" is composefs
-    /// from a bootc deployment and ostree from a package-managed host, whose
-    /// only route is to ostree (#370).
+    /// from a bootc deployment and ostree from a package-managed host; pass
+    /// `--target-backend composefs` to install a composefs target directly
+    /// from a package-managed host.
     #[arg(long, default_value = "auto")]
     target_backend: String,
 
@@ -392,6 +393,16 @@ struct Args {
     /// findings refuse the re-base. Not implied by --force.
     #[arg(long)]
     accept_hardware_gaps: bool,
+
+    /// Accept an insecure composefs repository on a package host whose
+    /// running kernel lacks fs-verity (ONLY for the package -> composefs
+    /// route). bootc cannot initialize a strict btrfs/ext4 composefs
+    /// repository without CONFIG_FS_VERITY; this pre-creates insecure
+    /// metadata and writes the composefs.digest=? marker into the target's
+    /// boot entry. The target kernel still has fs-verity, but objects
+    /// installed from this host are not sealed.
+    #[arg(long)]
+    allow_missing_verity: bool,
 
     /// When the target image ships a different desktop environment than this
     /// host, move each human account's outgoing DE config into a stash and
@@ -525,13 +536,6 @@ fn execute_rebase(args: &Args) -> Result<()> {
     };
 
     let Some(r) = route(from, to) else {
-        if from == Backend::Package && to == Backend::Composefs {
-            bail!(
-                "no direct route from package to composefs: migrate to ostree first \
-                 (--target-backend ostree), then run again from the new deployment \
-                 to convert to composefs"
-            );
-        }
         bail!("no route from {from} to {to}");
     };
     let phase_plan = plan(from, to).expect("every route has a phase plan");
@@ -578,7 +582,11 @@ fn execute_rebase(args: &Args) -> Result<()> {
     bootc_migrate_core::image_signature::verify_target(&args.target_image)?;
 
     if from == Backend::Package {
-        return run_package_install_preflight(args);
+        return match r.strategy {
+            Strategy::PackageInstall => run_package_install_preflight(args),
+            Strategy::ComposefsInstall => run_package_composefs_preflight(args),
+            _ => unreachable!("package source has only install strategies"),
+        };
     }
 
     if to == Backend::Composefs
@@ -608,7 +616,9 @@ fn execute_rebase(args: &Args) -> Result<()> {
         Strategy::OstreeDeploy => run_ostree_deploy(args),
         Strategy::ImageSwap => run_image_swap(args),
         Strategy::OstreeInstall => run_ostree_install(args),
-        Strategy::PackageInstall => unreachable!("handled before the dispatch"),
+        Strategy::PackageInstall | Strategy::ComposefsInstall => {
+            unreachable!("handled before the dispatch")
+        }
     }
 }
 
@@ -680,6 +690,77 @@ fn run_package_install_preflight(args: &Args) -> Result<()> {
         force: args.force,
         skip_preflight: args.skip_preflight,
         accept_cross_base: args.accept_cross_base,
+    }
+    .run()
+}
+
+/// package -> composefs: print and enforce the package-host readiness report,
+/// print the software report, run the hardware gate, then run the direct
+/// composefs install with the boot-chain preflight and state carry.
+fn run_package_composefs_preflight(args: &Args) -> Result<()> {
+    use bootc_migrate_core::package_host::{self, Verdict};
+    let image_size = match bootc_migrate_core::registry::image_compressed_size(&args.target_image) {
+        Ok(n) => Some(n),
+        Err(e) => {
+            eprintln!(
+                "Warning: could not read the size of {}: {e:#}",
+                args.target_image
+            );
+            None
+        }
+    };
+    let target = bootc_migrate_core::scan::scan_target_image(&args.target_image)?;
+    let software =
+        bootc_migrate_core::software_report::gather_live(&target.software, &args.target_image)?
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "software report requires a positively detected package-managed source host"
+                )
+            })?;
+    let checks = package_host::assess(&package_host::PackageHostFacts::gather(), image_size);
+    print!("{}", package_host::render(&checks));
+    println!();
+    print!("{}", software.to_markdown());
+    if !args.dry_run {
+        let (json, markdown) = bootc_migrate_core::software_report::write_reports(
+            &software,
+            std::path::Path::new(bootc_migrate_core::software_report::STATE_DIR),
+        )?;
+        println!(
+            "Software reports written to {} and {}",
+            json.display(),
+            markdown.display()
+        );
+    }
+    bootc_migrate_core::hardware::check_and_gate(
+        &args.target_image,
+        args.accept_hardware_gaps,
+        args.dry_run,
+    )?;
+    let decision = package_host::decision(&checks);
+    let verdict = match decision {
+        Verdict::Refused => "refused (see the REFUSED lines above)",
+        Verdict::Warning => "ready, with warnings",
+        Verdict::Ready => "ready",
+    };
+    println!("Package host decision: {verdict}");
+    if decision == Verdict::Refused {
+        if args.dry_run {
+            println!("Dry run: nothing was changed.");
+            return Ok(());
+        }
+        bail!("this system is not ready for the package -> composefs migration (see above)");
+    }
+    if !args.dry_run {
+        check_root_privilege()?;
+    }
+    bootc_migrate_core::package_composefs::PackageComposefsConfig {
+        target_image: &args.target_image,
+        dry_run: args.dry_run,
+        force: args.force,
+        skip_preflight: args.skip_preflight,
+        accept_cross_base: args.accept_cross_base,
+        allow_missing_verity: args.allow_missing_verity,
     }
     .run()
 }

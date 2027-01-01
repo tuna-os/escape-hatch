@@ -58,6 +58,12 @@ pub enum Strategy {
     /// old root bootable as "Previous system", and carry `/etc`, `/var` and
     /// `/home` over (issue #373). package→ostree.
     PackageInstall,
+    /// Install a composefs deployment directly from a package-managed root
+    /// with the target image's `bootc install to-existing-root
+    /// --composefs-backend`, carry `/etc`, `/var` and `/home` into the
+    /// composefs state paths, and make the target's systemd-boot entry the
+    /// only bootable entry. package→composefs.
+    ComposefsInstall,
 }
 
 /// A phase selected by the re-base planner. Keeping this list independent of
@@ -148,12 +154,16 @@ const ROUTES: &[Route] = &[
         strategy: Strategy::OstreeInstall,
         implemented: true,
     },
-    // package→composefs is two steps by design (#370): this route, then
-    // ostree→composefs on the next run. It has no row of its own.
     Route {
         from: Backend::Package,
         to: Backend::Ostree,
         strategy: Strategy::PackageInstall,
+        implemented: true,
+    },
+    Route {
+        from: Backend::Package,
+        to: Backend::Composefs,
+        strategy: Strategy::ComposefsInstall,
         implemented: true,
     },
 ];
@@ -192,7 +202,9 @@ pub fn plan(from: Backend, to: Backend) -> Option<RebasePlan> {
             vec![Phase::Preflight, Phase::Pull, Phase::Deploy],
             BootloaderPolicy::KeepSource,
         ),
-        (Backend::Composefs, Backend::Ostree) | (Backend::Package, Backend::Ostree) => (
+        (Backend::Composefs, Backend::Ostree)
+        | (Backend::Package, Backend::Ostree)
+        | (Backend::Package, Backend::Composefs) => (
             vec![
                 Phase::Preflight,
                 Phase::Pull,
@@ -201,7 +213,7 @@ pub fn plan(from: Backend, to: Backend) -> Option<RebasePlan> {
             ],
             BootloaderPolicy::Target,
         ),
-        (_, Backend::Package) | (Backend::Package, Backend::Composefs) => return None,
+        (_, Backend::Package) => return None,
     };
     Some(RebasePlan {
         route,
@@ -303,17 +315,16 @@ mod tests {
     }
 
     #[test]
-    fn package_is_never_a_target_and_composefs_takes_two_steps() {
+    fn package_is_never_a_target_and_both_package_routes_are_implemented() {
         for from in [Backend::Ostree, Backend::Composefs, Backend::Package] {
             assert!(route(from, Backend::Package).is_none(), "{from} -> package");
             assert!(plan(from, Backend::Package).is_none(), "{from} -> package");
         }
-        assert!(route(Backend::Package, Backend::Composefs).is_none());
-        // The second step exists.
-        assert!(
-            route(Backend::Ostree, Backend::Composefs)
-                .unwrap()
-                .implemented
-        );
+        let r = route(Backend::Package, Backend::Composefs).unwrap();
+        assert!(r.implemented);
+        assert_eq!(r.strategy, Strategy::ComposefsInstall);
+        let p = plan(Backend::Package, Backend::Composefs).unwrap();
+        assert_eq!(p.phase_names(), "preflight -> pull -> deploy -> bootloader");
+        assert_eq!(p.bootloader, BootloaderPolicy::Target);
     }
 }

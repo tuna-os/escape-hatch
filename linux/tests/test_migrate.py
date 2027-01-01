@@ -925,7 +925,7 @@ def test_flow_link_does_not_offer_the_booted_image():
 
 def test_flow_link_to_a_system_this_host_cannot_reach_says_so():
     offers = [Offer("bluefin", "Bluefin", "", BLUEFIN, backend="ostree"),
-              Offer("dakota", "Dakota", "", DAKOTA, backend="composefs")]
+              Offer("dakota", "Dakota", "", DAKOTA, backend="unknown")]
     flow = MigrateFlow()
     flow.set_link("dakota")
     flow.probed(None, offers, package_host=True)
@@ -1380,13 +1380,14 @@ def package_host(host, monkeypatch):
     return host
 
 
-def test_package_host_is_offered_ostree_images_only(package_host, run_until):
+def test_package_host_is_offered_ostree_and_composefs_images(package_host, run_until):
     flow, ctl = probed(package_host, run_until)
     assert flow.step is MigrateStep.CHOOSE, ctl.details
     assert flow.host_kind is HostKind.PACKAGE and flow.booted == ""
     offers = flow.visible_offers
-    assert offers and all(offer.backend == "ostree" for offer in offers)
-    assert DAKOTA not in [offer.image_ref for offer in offers]  # composefs
+    assert offers and all(offer.backend in ("ostree", "composefs") for offer in offers)
+    assert any(offer.backend == "ostree" for offer in offers)
+    assert any(offer.backend == "composefs" for offer in offers)
     # The route check is unprivileged.
     assert any(call[-1] == "--plan-json" for call in package_host.calls())
     assert not any(call[:1] == ["pkexec"] and "--plan-json" in call for call in package_host.calls())
@@ -1662,7 +1663,8 @@ def test_go_back_and_remove_exclude_each_other():
 
 # -- the way to a USB stick ------------------------------------------------
 USB_OFFERS = [Offer("bluefin", "Bluefin", "", BLUEFIN, backend="ostree"),
-              Offer("dakota", "Dakota", "", DAKOTA, backend="composefs")]
+              Offer("dakota", "Dakota", "", DAKOTA, backend="composefs"),
+              Offer("other", "Other", "", "ghcr.io/x/other:stable", backend="unknown")]
 
 
 def refused(image, booted=None, package_host=True):
@@ -1673,9 +1675,9 @@ def refused(image, booted=None, package_host=True):
 
 
 def test_flow_offers_a_usb_stick_for_a_linked_system_this_host_cannot_reach():
-    flow = refused("dakota")
-    assert flow.usb_only_offer is USB_OFFERS[1]
-    assert "Dakota" in flow.usb_only_reason
+    flow = refused("other")
+    assert flow.usb_only_offer is USB_OFFERS[2]
+    assert "Other" in flow.usb_only_reason
 
 
 @pytest.mark.parametrize("image, booted", [("ohio", None), ("bluefin", BLUEFIN), ("bluefin", None)],
@@ -1685,11 +1687,11 @@ def test_flow_offers_no_usb_stick_without_a_usb_only_refusal(image, booted):
 
 
 def test_flow_the_usb_offer_ends_with_the_next_link_or_pick():
-    flow = refused("dakota")
+    flow = refused("other")
     flow.set_link("ohio")
     assert flow.usb_only_offer is None
-    flow.set_link("dakota")
-    assert flow.usb_only_offer is USB_OFFERS[1]
+    flow.set_link("other")
+    assert flow.usb_only_offer is USB_OFFERS[2]
     flow.select(USB_OFFERS[0])
     assert flow.usb_only_offer is None and flow.usb_only_reason == ""
 
