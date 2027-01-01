@@ -230,6 +230,13 @@ public class ManagedPolicy
     [JsonPropertyName("diskSizeGB")]
     public int DiskSizeGB { get; set; }
 
+    /// <summary>
+    /// BootstrapPublicKey is the Ed25519 key, as 64 lowercase hex characters,
+    /// that must have signed a bootstrap config. Empty means no usable key.
+    /// </summary>
+    [JsonPropertyName("bootstrapPublicKey")]
+    public string BootstrapPublicKey { get; set; } = string.Empty;
+
     [JsonPropertyName("managedInstall")]
     public ManagedInstallPolicy ManagedInstall { get; set; } = new();
 

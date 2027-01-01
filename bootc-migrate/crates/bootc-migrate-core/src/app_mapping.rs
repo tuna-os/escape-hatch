@@ -18,7 +18,54 @@ const BUNDLED: &str = include_str!("../../../catalog/apps.json");
 #[serde(deny_unknown_fields)]
 pub struct ApplicationCatalog {
     pub version: u32,
+    /// Host applications with a listed answer but no Flatpak.
+    #[serde(rename = "listedAnswers", default)]
+    pub listed_answers: Vec<ListedAnswer>,
+    /// Host applications with a Flatpak.
     pub applications: Vec<ApplicationMapping>,
+}
+
+/// Whether the Flatpak is the host application itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Relation {
+    /// The Flatpak is the same program as the host application.
+    Same,
+    /// The Flatpak is another program or an unofficial client.
+    Replacement,
+}
+
+/// What the catalog says about an application that has no Flatpak.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ListedKind {
+    /// Use the web version at `url`.
+    Web,
+    /// There is no equivalent.
+    None,
+}
+
+/// One known host application that has a web version or no equivalent.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListedAnswer {
+    pub id: String,
+    pub kind: ListedKind,
+    /// The https address of the web version; present only for `web`.
+    #[serde(default)]
+    pub url: Option<String>,
+    pub note: String,
+    #[serde(rename = "match")]
+    pub matches: ApplicationMatches,
+}
+
+/// The answer of a lookup. `NotKnown` means the catalog does not list the
+/// application; it is not the same as a listed answer of kind `none`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer<'a> {
+    Flatpak(&'a ApplicationMapping),
+    Listed(&'a ListedAnswer),
+    NotKnown,
 }
 
 /// One known desktop application and its Flatpak replacement.
@@ -26,6 +73,7 @@ pub struct ApplicationCatalog {
 #[serde(deny_unknown_fields)]
 pub struct ApplicationMapping {
     pub id: String,
+    pub relation: Relation,
     pub flatpak: String,
     pub portability: Portability,
     pub note: String,
@@ -114,6 +162,62 @@ impl ApplicationCatalog {
             .map(|(_, app)| app)
     }
 
+    /// Look up a package name. Aliases are unique across both lists.
+    pub fn lookup_package(&self, db: PackageDb, package: &str) -> Answer<'_> {
+        if let Some(app) = self.find_package(db, package) {
+            return Answer::Flatpak(app);
+        }
+        match self
+            .listed_answers
+            .iter()
+            .find(|item| item.matches.packages(db).iter().any(|name| name == package))
+        {
+            Some(item) => Answer::Listed(item),
+            None => Answer::NotKnown,
+        }
+    }
+
+    /// Look up a macOS bundle identifier, without regard to ASCII case.
+    pub fn lookup_macos_bundle_id(&self, bundle_id: &str) -> Answer<'_> {
+        if let Some(app) = self.find_macos_bundle_id(bundle_id) {
+            return Answer::Flatpak(app);
+        }
+        match self.listed_answers.iter().find(|item| {
+            item.matches
+                .macos_bundle_id
+                .iter()
+                .any(|id| id.eq_ignore_ascii_case(bundle_id))
+        }) {
+            Some(item) => Answer::Listed(item),
+            None => Answer::NotKnown,
+        }
+    }
+
+    /// Look up a Windows display name. The longest matching alias across
+    /// applications and listed answers wins.
+    pub fn lookup_windows_display_name(&self, display_name: &str) -> Answer<'_> {
+        let matching = |matches: &ApplicationMatches| {
+            matches
+                .windows_display_name
+                .iter()
+                .filter(|alias| contains_word_ascii_case_insensitive(display_name, alias))
+                .map(|alias| alias.len())
+                .max()
+        };
+        let flatpak = self
+            .applications
+            .iter()
+            .filter_map(|app| matching(&app.matches).map(|len| (len, Answer::Flatpak(app))));
+        let listed = self
+            .listed_answers
+            .iter()
+            .filter_map(|item| matching(&item.matches).map(|len| (len, Answer::Listed(item))));
+        flatpak
+            .chain(listed)
+            .max_by_key(|(length, _)| *length)
+            .map_or(Answer::NotKnown, |(_, answer)| answer)
+    }
+
     fn validate(&self) -> Result<(), String> {
         if self.version != 1 {
             return Err(format!(
@@ -124,64 +228,147 @@ impl ApplicationCatalog {
         if self.applications.is_empty() || self.applications.len() > 512 {
             return Err("invalid application count".into());
         }
+        if self.listed_answers.len() > 512 {
+            return Err("invalid listed answer count".into());
+        }
 
-        let mut ids = HashSet::new();
-        let mut windows = HashSet::new();
-        let mut rpm = HashSet::new();
-        let mut deb = HashSet::new();
-        let mut pacman = HashSet::new();
-        let mut apk = HashSet::new();
-        let mut macos = HashSet::new();
+        let mut seen = Seen::default();
         for app in &self.applications {
-            if app.id.is_empty()
-                || !app
-                    .id
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-+".contains(&b))
-                || !ids.insert(app.id.as_str())
-            {
-                return Err(format!("invalid or duplicate application id `{}`", app.id));
-            }
+            seen.id(&app.id)?;
             if !valid_flatpak_id(&app.flatpak) {
                 return Err(format!("invalid Flatpak id `{}`", app.flatpak));
             }
-            if app.note.trim().is_empty()
-                || app.note.len() > 512
-                || app.note.chars().any(char::is_control)
-            {
-                return Err(format!("invalid note for `{}`", app.id));
-            }
-            if app.matches.windows_display_name.is_empty()
-                && app.matches.rpm.is_empty()
-                && app.matches.deb.is_empty()
-                && app.matches.pacman.is_empty()
-                && app.matches.apk.is_empty()
-                && app.matches.macos_bundle_id.is_empty()
-            {
-                return Err(format!("application `{}` has no match aliases", app.id));
-            }
-            validate_aliases(
-                "windowsDisplayName",
-                &app.id,
-                &app.matches.windows_display_name,
-                &mut windows,
-                true,
-            )?;
-            validate_aliases("rpm", &app.id, &app.matches.rpm, &mut rpm, false)?;
-            validate_aliases("deb", &app.id, &app.matches.deb, &mut deb, false)?;
-            validate_aliases("pacman", &app.id, &app.matches.pacman, &mut pacman, false)?;
-            validate_aliases("apk", &app.id, &app.matches.apk, &mut apk, false)?;
-            for id in &app.matches.macos_bundle_id {
-                if !valid_bundle_id(id) || !macos.insert(id.to_ascii_lowercase()) {
+            validate_note(&app.id, &app.note)?;
+            seen.matches(&app.id, &app.matches)?;
+        }
+        for item in &self.listed_answers {
+            seen.id(&item.id)?;
+            match (item.kind, item.url.as_deref()) {
+                (ListedKind::Web, Some(url)) if valid_https_url(url) => {}
+                (ListedKind::Web, _) => {
+                    return Err(format!("`{}` needs an https address", item.id));
+                }
+                (ListedKind::None, None) => {}
+                (ListedKind::None, Some(_)) => {
                     return Err(format!(
-                        "invalid or duplicate macosBundleId alias `{id}` for `{}`",
-                        app.id
+                        "`{}` has no equivalent and must not have an address",
+                        item.id
                     ));
                 }
+            }
+            validate_note(&item.id, &item.note)?;
+            seen.matches(&item.id, &item.matches)?;
+        }
+        Ok(())
+    }
+}
+
+/// Identifiers and aliases already used, across applications and listed answers.
+#[derive(Default)]
+struct Seen<'a> {
+    ids: HashSet<&'a str>,
+    windows: HashSet<&'a str>,
+    rpm: HashSet<&'a str>,
+    deb: HashSet<&'a str>,
+    pacman: HashSet<&'a str>,
+    apk: HashSet<&'a str>,
+    macos: HashSet<String>,
+}
+
+impl<'a> Seen<'a> {
+    fn id(&mut self, id: &'a str) -> Result<(), String> {
+        if id.is_empty()
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-+".contains(&b))
+            || !self.ids.insert(id)
+        {
+            return Err(format!("invalid or duplicate application id `{id}`"));
+        }
+        Ok(())
+    }
+
+    fn matches(&mut self, id: &str, m: &'a ApplicationMatches) -> Result<(), String> {
+        if m.windows_display_name.is_empty()
+            && m.rpm.is_empty()
+            && m.deb.is_empty()
+            && m.pacman.is_empty()
+            && m.apk.is_empty()
+            && m.macos_bundle_id.is_empty()
+        {
+            return Err(format!("application `{id}` has no match aliases"));
+        }
+        validate_aliases(
+            "windowsDisplayName",
+            id,
+            &m.windows_display_name,
+            &mut self.windows,
+            true,
+        )?;
+        validate_aliases("rpm", id, &m.rpm, &mut self.rpm, false)?;
+        validate_aliases("deb", id, &m.deb, &mut self.deb, false)?;
+        validate_aliases("pacman", id, &m.pacman, &mut self.pacman, false)?;
+        validate_aliases("apk", id, &m.apk, &mut self.apk, false)?;
+        for alias in &m.macos_bundle_id {
+            if !valid_bundle_id(alias) || !self.macos.insert(alias.to_ascii_lowercase()) {
+                return Err(format!(
+                    "invalid or duplicate macosBundleId alias `{alias}` for `{id}`"
+                ));
             }
         }
         Ok(())
     }
+}
+
+fn validate_note(id: &str, note: &str) -> Result<(), String> {
+    if note.trim().is_empty() || note.len() > 512 || note.chars().any(char::is_control) {
+        return Err(format!("invalid note for `{id}`"));
+    }
+    Ok(())
+}
+
+/// An `https://` address with a DNS-style host, an optional decimal port and
+/// no userinfo, whitespace or control characters. IP literals (IPv4 and IPv6)
+/// and single-label hosts are refused.
+fn valid_https_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    if url.len() > 512 || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return false;
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let (host, port) = match authority.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (authority, None),
+    };
+    port.is_none_or(valid_port) && valid_host(host)
+}
+
+/// A port is 1 to 5 ASCII digits, from 1 to 65535.
+fn valid_port(port: &str) -> bool {
+    (1..=5).contains(&port.len())
+        && port.bytes().all(|b| b.is_ascii_digit())
+        && port.parse::<u16>().is_ok_and(|n| n != 0)
+}
+
+/// A DNS name of at least two labels whose last label starts with a letter.
+/// The last-label rule refuses every form of IPv4 literal, including dotted
+/// quads, short forms such as `127.1`, and decimal or hex numbers, because
+/// browsers read those as addresses.
+fn valid_host(host: &str) -> bool {
+    let labels: Vec<&str> = host.split('.').collect();
+    host.len() <= 253
+        && labels.len() >= 2
+        && labels
+            .last()
+            .is_some_and(|tld| tld.starts_with(|c: char| c.is_ascii_alphabetic()))
+        && labels.iter().all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
 }
 
 /// The reviewed catalog bundled into the binary for offline consumers.
@@ -293,10 +480,11 @@ mod tests {
         let catalog = ApplicationCatalog::parse(
             r#"{
               "version": 1,
+              "listedAnswers": [],
               "applications": [
-                {"id":"code","flatpak":"org.example.Code","portability":"none","note":"Short match.",
+                {"id":"code","relation":"same","flatpak":"org.example.Code","portability":"none","note":"Short match.",
                  "match":{"windowsDisplayName":["code"],"rpm":[],"deb":[],"pacman":[]}},
-                {"id":"vscode","flatpak":"org.example.VSCode","portability":"portable","note":"Specific match.",
+                {"id":"vscode","relation":"same","flatpak":"org.example.VSCode","portability":"portable","note":"Specific match.",
                  "match":{"windowsDisplayName":["visual studio code"],"rpm":[],"deb":[],"pacman":[]}}
               ]
             }"#,
@@ -340,32 +528,32 @@ mod tests {
         for (label, raw, needle) in [
             (
                 "version",
-                r#"{"version":2,"applications":[{"id":"a","flatpak":"org.example.A","portability":"none","note":"x","match":{"windowsDisplayName":[],"rpm":[],"deb":[],"pacman":[]}}]}"#,
+                r#"{"version":2,"listedAnswers":[],"applications":[{"id":"a","relation":"same","flatpak":"org.example.A","portability":"none","note":"x","match":{"windowsDisplayName":[],"rpm":[],"deb":[],"pacman":[]}}]}"#,
                 "unsupported application catalog version",
             ),
             (
                 "duplicate package alias",
-                r#"{"version":1,"applications":[{"id":"a","flatpak":"org.example.A","portability":"none","note":"x","match":{"windowsDisplayName":[],"rpm":["same"],"deb":[],"pacman":[]}},{"id":"b","flatpak":"org.example.B","portability":"none","note":"x","match":{"windowsDisplayName":[],"rpm":["same"],"deb":[],"pacman":[]}}]}"#,
+                r#"{"version":1,"listedAnswers":[],"applications":[{"id":"a","relation":"same","flatpak":"org.example.A","portability":"none","note":"x","match":{"windowsDisplayName":[],"rpm":["same"],"deb":[],"pacman":[]}},{"id":"b","relation":"same","flatpak":"org.example.B","portability":"none","note":"x","match":{"windowsDisplayName":[],"rpm":["same"],"deb":[],"pacman":[]}}]}"#,
                 "duplicate rpm alias",
             ),
             (
                 "unmatchable application",
-                r#"{"version":1,"applications":[{"id":"a","flatpak":"org.example.A","portability":"none","note":"x","match":{"windowsDisplayName":[],"rpm":[],"deb":[],"pacman":[]}}]}"#,
+                r#"{"version":1,"listedAnswers":[],"applications":[{"id":"a","relation":"same","flatpak":"org.example.A","portability":"none","note":"x","match":{"windowsDisplayName":[],"rpm":[],"deb":[],"pacman":[]}}]}"#,
                 "has no match aliases",
             ),
             (
                 "duplicate apk alias",
-                r#"{"version":1,"applications":[{"id":"a","flatpak":"org.example.A","portability":"none","note":"x","match":{"windowsDisplayName":[],"rpm":[],"deb":[],"pacman":[],"apk":["same"]}},{"id":"b","flatpak":"org.example.B","portability":"none","note":"x","match":{"windowsDisplayName":[],"rpm":[],"deb":[],"pacman":[],"apk":["same"]}}]}"#,
+                r#"{"version":1,"listedAnswers":[],"applications":[{"id":"a","relation":"same","flatpak":"org.example.A","portability":"none","note":"x","match":{"windowsDisplayName":[],"rpm":[],"deb":[],"pacman":[],"apk":["same"]}},{"id":"b","relation":"same","flatpak":"org.example.B","portability":"none","note":"x","match":{"windowsDisplayName":[],"rpm":[],"deb":[],"pacman":[],"apk":["same"]}}]}"#,
                 "duplicate apk alias",
             ),
             (
                 "untrimmed apk alias",
-                r#"{"version":1,"applications":[{"id":"a","flatpak":"org.example.A","portability":"none","note":"x","match":{"windowsDisplayName":[],"rpm":[],"deb":[],"pacman":[],"apk":[" firefox"]}}]}"#,
+                r#"{"version":1,"listedAnswers":[],"applications":[{"id":"a","relation":"same","flatpak":"org.example.A","portability":"none","note":"x","match":{"windowsDisplayName":[],"rpm":[],"deb":[],"pacman":[],"apk":[" firefox"]}}]}"#,
                 "invalid or duplicate apk alias",
             ),
             (
                 "unknown field",
-                r#"{"version":1,"extra":true,"applications":[]}"#,
+                r#"{"version":1,"extra":true,"listedAnswers":[],"applications":[]}"#,
                 "unknown field",
             ),
         ] {
@@ -400,11 +588,11 @@ mod tests {
     fn macos_bundle_ids_are_validated() {
         let app = |id: &str, bundle: &str| {
             format!(
-                r#"{{"id":"{id}","flatpak":"org.example.App","portability":"none","note":"x","match":{{"windowsDisplayName":[],"rpm":[],"deb":[],"pacman":[],"macosBundleId":["{bundle}"]}}}}"#
+                r#"{{"id":"{id}","relation":"same","flatpak":"org.example.App","portability":"none","note":"x","match":{{"windowsDisplayName":[],"rpm":[],"deb":[],"pacman":[],"macosBundleId":["{bundle}"]}}}}"#
             )
         };
         let only = ApplicationCatalog::parse(&format!(
-            r#"{{"version":1,"applications":[{}]}}"#,
+            r#"{{"version":1,"listedAnswers":[],"applications":[{}]}}"#,
             app("a", "org.example.app")
         ))
         .expect("a macOS-only application is matchable");
@@ -435,7 +623,7 @@ mod tests {
             ),
         ] {
             let error = ApplicationCatalog::parse(&format!(
-                r#"{{"version":1,"applications":[{applications}]}}"#
+                r#"{{"version":1,"listedAnswers":[],"applications":[{applications}]}}"#
             ))
             .unwrap_err();
             assert!(error.contains(needle), "{label}: {error}");
@@ -447,8 +635,9 @@ mod tests {
         let catalog = ApplicationCatalog::parse(
             r#"{
               "version": 1,
+              "listedAnswers": [],
               "applications": [
-                {"id":"firefox","flatpak":"org.mozilla.firefox","portability":"signin","note":"Profile moves.",
+                {"id":"firefox","relation":"same","flatpak":"org.mozilla.firefox","portability":"signin","note":"Profile moves.",
                  "match":{"windowsDisplayName":[],"rpm":[],"deb":[],"pacman":[],"apk":["firefox","firefox-esr"]}}
               ]
             }"#,
@@ -461,5 +650,240 @@ mod tests {
             Some("firefox")
         );
         assert!(catalog.find_package(PackageDb::Pacman, "firefox").is_none());
+    }
+
+    const MIXED: &str = r#"{
+      "version": 1,
+      "listedAnswers": [
+        {"id":"whatsapp","kind":"web","url":"https://web.whatsapp.com/","note":"Web version.",
+         "match":{"windowsDisplayName":["whatsapp desktop"],"rpm":[],"deb":["whatsapp-pkg"],"pacman":[],"macosBundleId":["net.whatsapp.WhatsApp"]}},
+        {"id":"photoshop","kind":"none","note":"No equivalent.",
+         "match":{"windowsDisplayName":["adobe photoshop"],"rpm":[],"deb":[],"pacman":[],"macosBundleId":["com.adobe.Photoshop"]}}
+      ],
+      "applications": [
+        {"id":"adobe","relation":"replacement","flatpak":"org.example.Adobe","portability":"none","note":"Other program.",
+         "match":{"windowsDisplayName":["adobe"],"rpm":["adobe-pkg"],"deb":[],"pacman":[]}}
+      ]
+    }"#;
+
+    #[test]
+    fn lookups_return_flatpak_listed_or_not_known() {
+        let catalog = ApplicationCatalog::parse(MIXED).unwrap();
+        assert_eq!(catalog.applications[0].relation, Relation::Replacement);
+        let id = |answer: Answer| match answer {
+            Answer::Flatpak(app) => format!("flatpak:{}", app.id),
+            Answer::Listed(item) => format!("{:?}:{}", item.kind, item.id),
+            Answer::NotKnown => "not-known".to_string(),
+        };
+        assert_eq!(
+            id(catalog.lookup_package(PackageDb::Rpm, "adobe-pkg")),
+            "flatpak:adobe"
+        );
+        assert_eq!(
+            id(catalog.lookup_package(PackageDb::Dpkg, "whatsapp-pkg")),
+            "Web:whatsapp"
+        );
+        assert_eq!(
+            id(catalog.lookup_package(PackageDb::Rpm, "nothing")),
+            "not-known"
+        );
+        assert_eq!(
+            id(catalog.lookup_macos_bundle_id("COM.ADOBE.PHOTOSHOP")),
+            "None:photoshop"
+        );
+        assert_eq!(
+            id(catalog.lookup_macos_bundle_id("com.example.other")),
+            "not-known"
+        );
+        // The longest alias wins across both lists, in either direction.
+        assert_eq!(
+            id(catalog.lookup_windows_display_name("Adobe Photoshop 2025")),
+            "None:photoshop"
+        );
+        assert_eq!(
+            id(catalog.lookup_windows_display_name("Adobe Acrobat")),
+            "flatpak:adobe"
+        );
+        assert_eq!(
+            id(catalog.lookup_windows_display_name("WhatsApp Desktop")),
+            "Web:whatsapp"
+        );
+        assert_eq!(
+            id(catalog.lookup_windows_display_name("Unlisted")),
+            "not-known"
+        );
+    }
+
+    #[test]
+    fn listed_answers_may_be_absent_in_a_version_1_catalog() {
+        let raw = r#"{"version":1,"applications":[{"id":"a","relation":"same","flatpak":"org.example.A","portability":"none","note":"x","match":{"windowsDisplayName":["a"],"rpm":[],"deb":[],"pacman":[]}}]}"#;
+        assert!(
+            ApplicationCatalog::parse(raw)
+                .unwrap()
+                .listed_answers
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn accepts_well_formed_https_addresses() {
+        for url in [
+            "https://example.org",
+            "https://example.org/",
+            "https://web.whatsapp.com/path?q=1#frag",
+            "https://example.org:443/",
+            "https://example.org:8443/app",
+            "https://example.org:65535",
+            "https://xn--bcher-kva.example/",
+        ] {
+            assert!(valid_https_url(url), "{url} should be valid");
+        }
+    }
+
+    #[test]
+    fn rejects_malformed_https_addresses() {
+        for url in [
+            "http://example.org/",
+            "https://",
+            "https://?x",
+            "https://#x",
+            "https://:443/",
+            "https://user@example.org/",
+            "https://exa mple.org/",
+            "https://-bad.example/",
+            "https://example..org/",
+            "https://example.org:/",
+            "https://example.org:65536/",
+            "https://example.org:0/",
+            "https://example.org:443x/",
+            "https://example.org:80:80/",
+            "https://example.org:+443/",
+            "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example/",
+            "https://[::1]:443/",
+            "https://127.0.0.1/",
+            "https://127.0.0.1:8443/",
+            "https://0.0.0.0",
+            "https://255.255.255.255/",
+            "https://127.1/",
+            "https://2130706433/",
+            "https://0x7f.0.0.1/",
+            "https://0x7f000001/",
+            "https://example.123/",
+            "https://localhost/",
+        ] {
+            assert!(!valid_https_url(url), "{url} should be invalid");
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_relation_and_listed_answers() {
+        let with_listed = |listed: &str| {
+            format!(
+                r#"{{"version":1,"listedAnswers":[{listed}],"applications":[{{"id":"a","relation":"same","flatpak":"org.example.A","portability":"none","note":"x","match":{{"windowsDisplayName":["aaa"],"rpm":["a-pkg"],"deb":[],"pacman":[],"macosBundleId":["org.example.a"]}}}}]}}"#
+            )
+        };
+        let item = |id: &str, kind: &str, url: &str, alias: &str| {
+            format!(
+                r#"{{"id":"{id}","kind":"{kind}",{url}"note":"x","match":{{"windowsDisplayName":[],"rpm":[{alias}],"deb":[],"pacman":[]}}}}"#
+            )
+        };
+        let web = r#""url":"https://example.org/","#;
+        for (label, raw, needle) in [
+            (
+                "missing relation",
+                r#"{"version":1,"listedAnswers":[],"applications":[{"id":"a","flatpak":"org.example.A","portability":"none","note":"x","match":{"windowsDisplayName":["a"],"rpm":[],"deb":[],"pacman":[]}}]}"#.to_string(),
+                "relation",
+            ),
+            (
+                "unknown relation",
+                r#"{"version":1,"listedAnswers":[],"applications":[{"id":"a","relation":"clone","flatpak":"org.example.A","portability":"none","note":"x","match":{"windowsDisplayName":["a"],"rpm":[],"deb":[],"pacman":[]}}]}"#.to_string(),
+                "unknown variant",
+            ),
+            (
+                "web without address",
+                with_listed(&item("w", "web", "", r#""w-pkg""#)),
+                "needs an https address",
+            ),
+            (
+                "web with http address",
+                with_listed(&item("w", "web", r#""url":"http://example.org/","#, r#""w-pkg""#)),
+                "needs an https address",
+            ),
+            (
+                "web with malformed port",
+                with_listed(&item("w", "web", r#""url":"https://example.org:bogus/","#, r#""w-pkg""#)),
+                "needs an https address",
+            ),
+            (
+                "none with address",
+                with_listed(&item("n", "none", web, r#""n-pkg""#)),
+                "must not have an address",
+            ),
+            (
+                "unknown kind",
+                with_listed(&item("n", "flatpak", "", r#""n-pkg""#)),
+                "unknown variant",
+            ),
+            (
+                "id shared with an application",
+                with_listed(&item("a", "none", "", r#""n-pkg""#)),
+                "duplicate application id",
+            ),
+            (
+                "alias shared with an application",
+                with_listed(&item("n", "none", "", r#""a-pkg""#)),
+                "duplicate rpm alias",
+            ),
+            (
+                "bundle id shared with an application",
+                with_listed(
+                    r#"{"id":"n","kind":"none","note":"x","match":{"windowsDisplayName":[],"rpm":[],"deb":[],"pacman":[],"macosBundleId":["ORG.EXAMPLE.A"]}}"#,
+                ),
+                "duplicate macosBundleId",
+            ),
+            (
+                "Windows alias shared with an application",
+                with_listed(
+                    r#"{"id":"n","kind":"none","note":"x","match":{"windowsDisplayName":["aaa"],"rpm":[],"deb":[],"pacman":[]}}"#,
+                ),
+                "duplicate windowsDisplayName",
+            ),
+            (
+                "no aliases",
+                with_listed(&item("n", "none", "", "")),
+                "has no match aliases",
+            ),
+        ] {
+            let error = ApplicationCatalog::parse(&raw).unwrap_err();
+            assert!(error.contains(needle), "{label}: {error}");
+        }
+        ApplicationCatalog::parse(&with_listed(&item("w", "web", web, r#""w-pkg""#))).unwrap();
+    }
+
+    #[test]
+    fn bundled_listed_answers_are_typed_and_not_known_stays_distinct() {
+        let catalog = bundled();
+        for item in &catalog.listed_answers {
+            assert_eq!(
+                item.kind == ListedKind::Web,
+                item.url.is_some(),
+                "{}",
+                item.id
+            );
+        }
+        assert!(
+            catalog
+                .applications
+                .iter()
+                .all(|app| matches!(app.relation, Relation::Same | Relation::Replacement))
+        );
+        assert_eq!(
+            catalog.lookup_windows_display_name("Microsoft Edge"),
+            Answer::Flatpak(catalog.find_windows_display_name("Microsoft Edge").unwrap())
+        );
+        assert_eq!(
+            catalog.lookup_package(PackageDb::Rpm, "unmapped-package"),
+            Answer::NotKnown
+        );
     }
 }

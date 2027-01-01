@@ -227,7 +227,15 @@ func runAssess(args []string, d managedDeps, stdout, stderr io.Writer) int {
 			if p.SignedBy != "" {
 				fmt.Fprintf(stdout, "Required signer: %s. The image signature was not checked.\n", p.SignedBy)
 			}
-			fmt.Fprintln(stdout, "The file is not signed. This release cannot install from it.")
+			switch p.Signature {
+			case signatureVerified:
+				fmt.Fprintln(stdout, "The file is signed: the signature matches the key of the policy.")
+			case signatureNoKey:
+				fmt.Fprintln(stdout, "The file is not trusted: it has a signature file, but the policy has no usable "+policyBootstrapKey+".")
+			default:
+				fmt.Fprintln(stdout, "The file is not signed: it has no signature file.")
+			}
+			fmt.Fprintln(stdout, "This release cannot install from it.")
 		}
 	}
 	return code
@@ -241,17 +249,33 @@ func blockedReport() AssessReport {
 // assessBootstrap is `assess --config`. A refused file is a failed
 // assessment (30) and has no plan.
 func assessBootstrap(ctx context.Context, d managedDeps, path string) (AssessReport, int) {
-	config, digest, code, err := loadBootstrapConfig(path)
+	data, digest, code, err := readBootstrapConfigBytes(path)
 	if err != nil {
 		report := blockedReport()
 		report.Reasons = append(report.Reasons, AssessReason{Code: code, Message: err.Error()})
 		return report, exitManagedFailed
 	}
-	report, exit := assess(ctx, d, config.Image, &config)
-	if report.Plan != nil {
-		report.Plan.ConfigSHA256 = digest
+	signature, refusal := verifyBootstrapSignature(data, path, d.policy)
+	if refusal == nil {
+		var config BootstrapConfig
+		if config, code, err = parseBootstrapConfig(data); err != nil {
+			refusal = &AssessReason{Code: code, Message: err.Error()}
+		} else {
+			report, exit := assess(ctx, d, config.Image, &config)
+			if p := report.Plan; p != nil {
+				p.ConfigSHA256 = digest
+				p.Signature, p.Signed = signature, signature == signatureVerified
+				// An unsigned file never runs without a confirmation.
+				if !p.Signed {
+					p.Interaction = "confirm-each"
+				}
+			}
+			return report, exit
+		}
 	}
-	return report, exit
+	report := blockedReport()
+	report.Reasons = append(report.Reasons, *refusal)
+	return report, exitManagedFailed
 }
 
 // assess returns the report and its exit code. Precedence: a failed

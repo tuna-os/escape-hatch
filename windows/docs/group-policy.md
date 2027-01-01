@@ -31,6 +31,7 @@ The engine takes the key from the brand in its own binary.
 | `AllowedImages` | subkey with `REG_SZ` values | Each value is a catalog ID, its Bootables listing (`OWNER/ID`) or an exact image reference. The value names do not matter. The app offers only the matching images and hides the custom image field. It also refuses `tunaos-media-writer://build?bootables=` and `?system=` links. The engine refuses other images with `policy-image-not-allowed`. If no value has the right type, the engine offers no image. |
 | `DefaultImage` | `REG_SZ` | The app selects this catalog ID or listing first. It ignores an image that it does not offer. |
 | `DiskSizeGB` | `REG_DWORD` 20 to 2048 | The app hides the disk size control. The engine uses this size and refuses other sizes with `policy-disk-size`. |
+| `BootstrapPublicKey` | `REG_SZ` | An Ed25519 public key as 64 hex characters. `assess --config` checks the signature file of a bootstrap config against it ([how](bootstrap-config.md#signature)). The engine takes the key only from this machine policy. A value of another type, length or encoding is ignored and listed in `invalid`, and counts as no key. |
 | `ManagedInstall` | subkey | The settings for `install --managed`. See the next table. |
 
 Values in the `ManagedInstall` subkey:

@@ -54,8 +54,9 @@ record. Each proposal below is **unproven** and needs its own change and tests.
 1. **Done (unit tests only):** a `match` block, checked and reported by
    `assess --config`. It writes nothing and needs no key. It has `schemaVersion`
    2, because a version 1 reader refuses unknown keys.
-2. **Next slice:** signature verification, reported by `assess --config`.
-3. `install --config` for `try` with `confirm-each`, on a running Windows.
+2. **Done (unit tests only):** signature verification, reported by
+   `assess --config`. See [Signing](#signing-proposal).
+3. **Next slice:** `install --config` for `try` with `confirm-each`, on a running Windows.
 4. `switch-keep`, after a VM run shows that Linux becomes the default.
 5. Discovery on a USB stick.
 6. `unattended` for `try` and `switch-keep`, with a signed and matched file.
@@ -63,6 +64,14 @@ record. Each proposal below is **unproven** and needs its own change and tests.
 8. `switch-replace`, last.
 
 ### Signing (proposal)
+
+Built, with unit tests only: the detached signature, the `BootstrapPublicKey`
+machine policy anchor, reading the file one time, the three results (`none`,
+`no-key`, `verified`), refusal of a bad signature, and the downgrade of an
+unsigned file to `confirm-each`, all reported by `assess --config`. Not built:
+the image digest in the file, `notBefore`, `expiresAt`, `rolloutId`, replay
+records, a boot runner anchor and key management. Nothing is proven on real
+hardware.
 
 - A detached signature (`bootstrap.json.sig`) covers the exact bytes of the
   file, not a canonical form. The runner reads the file one time, then checks
@@ -86,7 +95,7 @@ record. Each proposal below is **unproven** and needs its own change and tests.
   the file expires, it can then run again.
 - A bad signature or a changed file is refused. It does not become an unsigned
   file.
-- An unsigned file always behaves as `confirm-each`, whatever it says. An
+- An unsigned file is always planned as `confirm-each`, whatever it says. An
   unsigned or tampered file can never run an unattended replace.
 - Key creation, custody, rotation and revocation are not decided. This record
   creates no key.

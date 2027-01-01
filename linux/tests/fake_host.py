@@ -30,7 +30,8 @@ The app runs the real command lines (flatpak-spawn --host pkexec
     FAKE_HOST_STATUS   how `bootc-rebase status` behaves: ok (default) | fail
                        (exits 1) | boot-txn (an unfinished boot transaction on
                        stderr) | boot-txn-settled (a complete one)
-    FAKE_HOST_UNDO     ok (default) | fail
+    FAKE_HOST_UNDO     ok (default) | fail | entry-missing | files-missing
+                       (the two refusals of `undo` before it changes anything)
     FAKE_HOST_COMMIT   ok (default) | fail
     FAKE_HOST_PLAN     what `bootc-rebase commit --plan-json` answers: ok
                        (default) | unnamed (no old system name) | refused
@@ -138,8 +139,15 @@ def bootc_rebase(args):
         if not _root():
             _say(sys.stderr, "Error: This command must be run as root (e.g., using sudo).")
             return 1
-        if os.environ.get("FAKE_HOST_UNDO") == "fail":
-            _say(sys.stderr, "Error: package rollback entry is missing below /boot")
+        undo = os.environ.get("FAKE_HOST_UNDO")
+        if undo == "fail":
+            _say(sys.stderr, "Error: efibootmgr failed")
+            return 1
+        if undo == "entry-missing":
+            _say(sys.stderr, "Error: package rollback entry is missing below /boot; re-run the migration or restore the saved entry")
+            return 1
+        if undo == "files-missing":
+            _say(sys.stderr, "Error: the previous system cannot start: /boot/bootc-migrate-rollback/vmlinuz is missing")
             return 1
         _say(sys.stdout, "Package-host rollback entry is now the default; the bootc deployment was not removed.")
         return 0

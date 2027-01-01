@@ -76,6 +76,16 @@ def strings_for(product):
             'The app hides the size control and uses this size. '
             'The engine refuses an install that asks for another size.\n\n'
             'The engine ignores a value outside the range.'),
+        'BootstrapPublicKey': 'Trust bootstrap configs signed by this key',
+        'BootstrapPublicKey_Help': (
+            'Type an Ed25519 public key as 64 hexadecimal characters. '
+            '"assess --config" checks the signature file beside a bootstrap config against this key. '
+            'A file that is not verified is never trusted: the plan shows it as "confirm-each". '
+            'This release only reports that plan. It cannot install from a bootstrap config yet. '
+            'A signature file that does not match the file is refused.\n\n'
+            'Type only the public key. Never type a private key.\n\n'
+            'If you disable or do not configure this policy, or the value is not 64 hexadecimal characters, '
+            'no signature is trusted.'),
         'ManagedInstall': 'Move this computer to Linux without user input',
         'ManagedInstall_Help': (
             'This policy gives the settings for the "install --managed" command. '
@@ -147,6 +157,9 @@ def build_admx(policy_key):
     sub(sub(size, 'elements'), 'decimal', id='DiskSizeGB', valueName='DiskSizeGB', required='true',
         minValue=MIN_DISK_GB, maxValue=MAX_DISK_GB)
 
+    bootstrap = policy(policies, 'BootstrapPublicKey', key, presentation=True)
+    sub(sub(bootstrap, 'elements'), 'text', id='BootstrapPublicKey', valueName='BootstrapPublicKey', required='true', maxLength=64)
+
     managed_key = key + '\\ManagedInstall'
     managed = policy(policies, 'ManagedInstall', managed_key, 'Enabled', presentation=True)
     on_off(managed)
@@ -176,6 +189,8 @@ def build_adml(product):
     sub(box, 'label').text = 'Image ID or reference'
     sub(sub(presentations, 'presentation', id='DiskSizeGB'), 'decimalTextBox', refId='DiskSizeGB',
         defaultValue=DEFAULT_DISK_GB, spinStep=10).text = 'Linux disk size (GB)'
+    box = sub(sub(presentations, 'presentation', id='BootstrapPublicKey'), 'textBox', refId='BootstrapPublicKey')
+    sub(box, 'label').text = 'Public key (64 hexadecimal characters)'
     managed = sub(presentations, 'presentation', id='ManagedInstall')
     for ref, label in (('Image', 'Image ID or reference'), ('Username', 'User name'),
                        ('Hostname', 'Host name (optional)'), ('PasswordFile', 'Password file (full path)')):
