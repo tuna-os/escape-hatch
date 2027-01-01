@@ -1,0 +1,14 @@
+{
+  "entries": [
+    {
+      "id": "bonito-gnome",
+      "owner": "tuna-os",
+      "check": { "ok": true, "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111" },
+      "gating": [
+        { "startingOS": "windows", "path": "keep", "architecture": "amd64", "gpu": "intel", "secureBoot": true, "newcomerSafe": false },
+        { "startingOS": "windows", "path": "keep", "architecture": "amd64", "gpu": "amd", "secureBoot": true, "newcomerSafe": false },
+        { "startingOS": "linux", "path": "replace", "architecture": "amd64", "gpu": "intel", "secureBoot": true, "newcomerSafe": false }
+      ]
+    }
+  ]
+}
