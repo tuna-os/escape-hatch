@@ -77,9 +77,31 @@ list of shared folders and builds the `virtiofsd` and QEMU command lines. A
 read-only folder gets `virtiofsd --readonly` (read in the 1.15.0 source; the
 bundled `virtiofsd` must have it).
 
-Nothing starts these commands and nothing has booted: unproven. QEMU and
-`virtiofsd` are not in the Flatpak, and there are no screens, no guest image and
-no removal of portal grants. The disk is empty, with no GPT.
+The app starts none of these commands. QEMU and `virtiofsd` are not in the
+Flatpak, and there are no screens, no product guest image and no removal of
+portal grants. The disk that `create_disk` makes is empty, with no GPT.
+
+### The boot check in CI
+
+The `try-vm-boot` job of `linux.yml` runs `linux/tests/try_vm_boot_e2e.py` on a
+hosted x86_64 runner, in a Fedora 44 container with `/dev/kvm` and `CAP_DAC_READ_SEARCH`. It uses
+`create_disk`, `add_share` and `launch_plan`. It writes a Fedora Cloud image to
+the disk, as a test guest only. It replaces `-display gtk` with `-display none`,
+and adds a cloud-init seed and a serial console. It checks that:
+
+- the guest boots and mounts a writable and a read-only folder by tag;
+- the guest reads a host file, and the host reads a guest file;
+- the read-only folder refuses changes, also after the guest remounts it
+  read-write;
+- a host file outside the folders is not reached, also through links in a
+  folder. This uses a normal Linux guest, not a hostile virtiofs client;
+- `remove_share` leaves the host files.
+
+A result counts only with the run id of a job that passed.
+
+The job does not check these, so they stay unproven: QEMU and `virtiofsd` inside
+the Flatpak, portal folders, the GTK window, a person's own host, aarch64 and the
+direct start.
 
 The folder rules compare the paths that the sandbox sees. A document portal
 folder (`/run/user/…/doc/…`) hides its host path, so they cannot tell that it
