@@ -26,6 +26,34 @@ const (
 	exitConfirmationDeclined = 1
 )
 
+// configBlockedResult is blockedResult with a nextAction that fits
+// `install --config`: the managed texts would send the caller to another
+// command, or to a flag that --config refuses.
+func configBlockedResult(code string) ManagedInstallResult {
+	r := blockedResult(code)
+	switch code {
+	case "policy-flag-override", "password-flag-refused":
+		r.NextAction = "Run `install --config FILE` with only --no-reboot and --json; the file sets everything else, and the installer asks for the password."
+	case reasonPolicyDiskSize:
+		r.NextAction = "Set diskSizeGB in the config file to the value of the DiskSizeGB policy, or remove it."
+	case reasonConfigModeUnavailable:
+		r.NextAction = "Use mode try in the config file; `install --config` supports no other mode."
+	case reasonConfigInteractionUnavailable:
+		r.NextAction = "Run `install --config` at the keyboard of a person, with a file whose interaction is confirm-each."
+	case reasonConfirmationDeclined:
+		r.NextAction = "Run the command again and type yes to confirm; nothing was changed."
+	case reasonPasswordMissing:
+		r.NextAction = "Run the command again and type a password for the new Linux user."
+	case "policy-password-missing", "policy-password-file-refused":
+		r.NextAction = "Fix the reported problem on this computer, then run the command again."
+	default:
+		if strings.HasPrefix(code, "policy-managed-") {
+			r.NextAction = "Fix the reported problem on this computer, then run the command again."
+		}
+	}
+	return r
+}
+
 type installConfigOptions struct {
 	path     string
 	noReboot bool
@@ -55,7 +83,7 @@ func refuseConfigFlags(set map[string]bool, asJSON bool, stdout, stderr io.Write
 	}
 	fmt.Fprintf(stderr, "install: %s\n", detail)
 	if asJSON {
-		writeJSONLine(stdout, blockedResult(code))
+		writeJSONLine(stdout, configBlockedResult(code))
 	}
 	return 2, true
 }
@@ -87,7 +115,7 @@ func installConfig(ctx context.Context, d managedDeps, opts installConfigOptions
 		if len(report.Reasons) > 0 {
 			reason = report.Reasons[0]
 		}
-		r := blockedResult(reason.Code)
+		r := configBlockedResult(reason.Code)
 		if code == exitManagedFailed {
 			r.State = "failed"
 		}
@@ -98,11 +126,11 @@ func installConfig(ctx context.Context, d managedDeps, opts installConfigOptions
 		return ManagedInstallResult{SchemaVersion: 1, State: "failed", ReasonCode: "assessment-failed"}, exitManagedFailed, "the assessment made no plan"
 	}
 	if plan.Mode != modeTry {
-		return blockedResult(reasonConfigModeUnavailable), exitManagedNotEligible,
+		return configBlockedResult(reasonConfigModeUnavailable), exitManagedNotEligible,
 			"This release installs from a config file only in mode try."
 	}
 	if plan.Interaction != "confirm-each" {
-		return blockedResult(reasonConfigInteractionUnavailable), exitManagedNotEligible,
+		return configBlockedResult(reasonConfigInteractionUnavailable), exitManagedNotEligible,
 			"This release installs from a config file only with confirm-each, and a person at the keyboard."
 	}
 
@@ -110,15 +138,15 @@ func installConfig(ctx context.Context, d managedDeps, opts installConfigOptions
 	in := bufio.NewReader(io.LimitReader(d.stdin, maxPasswordFileBytes*4))
 	question := "Install " + productName() + " in try mode on this computer? Type yes to continue: "
 	if !confirmed(in, out, question) {
-		return blockedResult(reasonConfirmationDeclined), exitConfirmationDeclined, "nothing was confirmed; nothing was changed"
+		return configBlockedResult(reasonConfirmationDeclined), exitConfirmationDeclined, "nothing was confirmed; nothing was changed"
 	}
 	if plan.Backup == "required" &&
 		!confirmed(in, out, "The file requires a backup of your files. Have you made one? Type yes to continue: ") {
-		return blockedResult(reasonConfirmationDeclined), exitConfirmationDeclined, "the backup was not confirmed; nothing was changed"
+		return configBlockedResult(reasonConfirmationDeclined), exitConfirmationDeclined, "the backup was not confirmed; nothing was changed"
 	}
 	password, err := readConfigPassword(d.stdin, in, out)
 	if err != nil {
-		return blockedResult(reasonPasswordMissing), exitManagedPolicy, err.Error()
+		return configBlockedResult(reasonPasswordMissing), exitManagedPolicy, err.Error()
 	}
 
 	cfg := InstallConfig{ImageRef: plan.ImageRef, SignedBy: plan.SignedBy, DiskSizeGB: plan.DiskSizeGB,

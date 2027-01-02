@@ -1,7 +1,7 @@
 # Bootstrap config
 
 A bootstrap config is one JSON file that describes a move.
-The engine only checks a file and shows the plan. It cannot start a move.
+`assess --config` checks a file and shows the plan. `install --config` can start a move from it only in mode `try` with `confirm-each`.
 Version 2 is version 1 with an optional [`match`](#match-a-computer) block.
 
 - Schema: [`bootstrap.v1.schema.json`](../../catalog/schema/bootstrap.v1.schema.json),
@@ -47,8 +47,8 @@ Group Policy limits win over the file.
 | `image` | Required. A catalog ID, a listing or an image reference. See [Image rules](#image-rules). |
 | `signedBy` | `owner/name[@branch]`, the GitHub repository that must sign the image. `assess` shows it and does not check the image signature. |
 | `mode` | Required. `try`, `switch-keep` or `switch-replace`. `switch-keep` is proven in E2E drive mode (run 53074825523) but not run through a config file. A config file cannot use `switch-replace` in this release. |
-| `interaction` | `confirm-each` (default), `confirm-once` or `unattended`. Nothing acts on it yet. The plan shows `confirm-each` for a file that is not verified, whatever it says. |
-| `backup` | `recommended` (default) or `required`. Nothing acts on it yet. |
+| `interaction` | `confirm-each` (default), `confirm-once` or `unattended`. Only `install --config` acts on it, and only `confirm-each` runs: a verified file with `confirm-once` or `unattended` is refused. The plan shows `confirm-each` for a file that is not verified, whatever it says. |
+| `backup` | `recommended` (default) or `required`. `install --config` asks for a separate confirmation of a backup when it is `required`. |
 | `diskSizeGB` | 20 to 2048. Without it, the engine uses its default. |
 | `account.username` | Required. The Linux user name. |
 | `account.hostname` | The Linux host name: lowercase letters, digits and single `-`, at most 63. Empty means the brand default. |
@@ -127,8 +127,8 @@ It never falls back to unsigned. Without a usable key the engine does not read
 the content of the `.sig` file.
 
 For a file that is not `verified`, `plan.interaction` is always `confirm-each`,
-whatever the file says. This release only reports that plan; it cannot install
-from a config. The `config-match-required` rule still uses the
+whatever the file says. `assess --config` reports that plan, and `install --config`
+prompts for it. The `config-match-required` rule still uses the
 `interaction` in the file.
 
 To make a signature with OpenSSL 3 (this example was not run for this change):
@@ -219,7 +219,8 @@ The exit code is then 20 and the result has a plan.
 
 | Reason code | Cause |
 |---|---|
-| `config-mode-unavailable` | The mode is `switch-replace`. |
+| `config-mode-unavailable` | The mode is `switch-replace`, or, for `install --config`, `switch-keep`. |
+| `config-interaction-unavailable` | `install --config` only: a verified file has `confirm-once` or `unattended`. |
 | `config-signer-required` | The image needs a signer, and the file or the reference does not name one. |
 | `config-custom-image-refused` | This installer does not offer custom images, or it cannot check this reference. |
 | `config-match-mismatch` | A key in `match` has no value for this computer. |

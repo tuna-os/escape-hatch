@@ -172,6 +172,15 @@ func headlessInstall(args []string) int {
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	if set["config"] {
+		// Parsing stops at the first stray argument, so a flag after it
+		// would go unseen.
+		if fs.NArg() != 0 {
+			fmt.Fprintf(os.Stderr, "install: unexpected argument %q; -config takes one file and only -no-reboot and -json\n", fs.Arg(0))
+			if *asJSON {
+				writeJSONLine(os.Stdout, configBlockedResult("policy-flag-override"))
+			}
+			return 2
+		}
 		if code, refused := refuseConfigFlags(set, *asJSON, os.Stdout, os.Stderr); refused {
 			return code
 		}

@@ -1,6 +1,6 @@
 # ADR 0005: delivery and trust for the bootstrap config
 
-- Status: proposed (2027-01-01). The engine only checks a file and shows the plan.
+- Status: proposed (2027-01-01). `assess --config` checks a file and shows the plan. `install --config` starts a move only for `try` with `confirm-each` (unit tests only).
   The `match` check of "Machine matching" is accepted and built (unit tests only).
 - Issue: [#1159](https://github.com/tuna-os/escape-hatch/issues/1159)
 - Schema: [`bootstrap.v1.schema.json`](../../catalog/schema/bootstrap.v1.schema.json)
@@ -10,9 +10,10 @@
 ## Context
 
 An administrator wants to prepare one file and use it to move many Windows
-computers. Today only `wootc-engine.exe assess --config FILE` reads the file
-([`headless_managed.go`](../../windows/app/headless_managed.go)). No path can
-start a move from it. No delivery path and no enterprise use is supported.
+computers. Today `wootc-engine.exe assess --config FILE` and `install --config FILE` read the file
+([`headless_managed.go`](../../windows/app/headless_managed.go),
+[`bootstrap_install.go`](../../windows/app/bootstrap_install.go)). Only `try` with `confirm-each`
+can start a move from it. No other delivery path and no enterprise use is supported.
 
 **Today's engine runs inside Windows.** A boot from a network or a stick, with
 no running Windows, needs a different runner that can read the Windows disk.
@@ -102,9 +103,8 @@ hardware.
 
 ### Machine matching
 
-Only the `match` check in `assess --config` is built. It prevents mistakes, it is
-not a security check, and it is unproven on real hardware. `install` still does
-not accept `--config`. The rules for a move, a replace and timeouts below are
+The `match` check in `assess --config` and `install --config` is built. It prevents mistakes, it is
+not a security check, and it is unproven on real hardware. `install --config` takes only `try` with `confirm-each`. The rules for a move, a replace and timeouts below are
 proposals.
 
 - `match` can list serial numbers, MAC addresses, hostname patterns and asset
@@ -182,10 +182,10 @@ controller that signs a plan for each device can add the stronger binding.
 - A password is never in the file. An unattended install needs one from another
   source. That is not decided for a fleet.
 - Backup is `recommended` by default. `required` is the administrator's choice
-  in the file. Nothing acts on either value yet.
+  in the file. Only `install --config` acts on them, for `try` with `confirm-each`.
 - Domain and Entra ID accounts, identity join, and post-install scripts.
 
 ## Not done
 
-All of the proposals above, except the `match` check. No VM run, no hardware run and no fleet run was made.
+All of the proposals above, except the `match` check and item 3 of the delivery order. No VM run, no hardware run and no fleet run was made.
 [#1159](https://github.com/tuna-os/escape-hatch/issues/1159) stays open.

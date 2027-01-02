@@ -78,6 +78,9 @@ func TestInstallConfigRefusesOtherFlags(t *testing.T) {
 		if !refused || code != 2 || r.ReasonCode != tc.reason {
 			t.Errorf("%s: refused %v, code %d, reason %q, want %q", name, refused, code, r.ReasonCode, tc.reason)
 		}
+		if strings.Contains(r.NextAction, "--managed") || strings.Contains(r.NextAction, "--password-stdin") {
+			t.Errorf("%s: nextAction %q sends the caller to --managed", name, r.NextAction)
+		}
 	}
 	if _, refused := refuseConfigFlags(map[string]bool{"config": true, "no-reboot": true, "json": true}, false, nil, nil); refused {
 		t.Error("-no-reboot and -json must be allowed")
@@ -90,6 +93,79 @@ func TestInstallConfigHeadlessRefusesFlagBeforeReading(t *testing.T) {
 	headlessManagedDeps = func() managedDeps { t.Fatal("deps used before the flags were checked"); return managedDeps{} }
 	if code := headlessInstall([]string{"--config", "missing.json", "--password", "x"}); code != 2 {
 		t.Fatalf("code %d, want 2", code)
+	}
+}
+
+func TestInstallConfigHeadlessRefusesStrayArguments(t *testing.T) {
+	saved := headlessManagedDeps
+	t.Cleanup(func() { headlessManagedDeps = saved })
+	headlessManagedDeps = func() managedDeps { t.Fatal("deps used before the arguments were checked"); return managedDeps{} }
+	for _, args := range [][]string{
+		{"--config", "bootstrap.json", "--no-reboot", "false"},
+		{"--config", "bootstrap.json", "stray", "--password", "x"},
+	} {
+		if code := headlessInstall(args); code != 2 {
+			t.Errorf("%v: code %d, want 2", args, code)
+		}
+	}
+}
+
+func TestConfigBlockedResultNeverPointsAtManaged(t *testing.T) {
+	for _, code := range []string{"policy-flag-override", "password-flag-refused", reasonPolicyDiskSize,
+		reasonConfigModeUnavailable, reasonConfigInteractionUnavailable, reasonConfirmationDeclined, reasonPasswordMissing,
+		"policy-password-missing", "policy-managed-image-missing"} {
+		r := configBlockedResult(code)
+		if r.ReasonCode != code || r.State != "blocked" || r.NextAction == "" ||
+			strings.Contains(r.NextAction, "--managed") || strings.Contains(r.NextAction, "--password-stdin") ||
+			strings.Contains(r.NextAction, "from the command") {
+			t.Errorf("%s: %+v", code, r)
+		}
+	}
+}
+
+func TestInstallConfigUnsignedUnattendedPromptsInsteadOfRefusing(t *testing.T) {
+	pub, _, _ := ed25519.GenerateKey(nil)
+	config := strings.Replace(strings.Replace(bootstrapTry, `"schemaVersion":1`, `"schemaVersion":2`, 1), `"mode"`,
+		`"interaction":"unattended","match":{"serialNumbers":["sn1"]},"mode"`, 1)
+	for name, policy := range map[string]ManagedPolicy{
+		"no-sig-file": {},
+		"no-key":      {BootstrapPublicKey: ""},
+		"keyed":       {BootstrapPublicKey: hex.EncodeToString(pub)},
+	} {
+		var rec installConfigRun
+		r, code, _ := installWithConfig(t, configInstallDeps(policy, "yes\nsecret\n", &rec), config, true)
+		if code != exitManagedOK || r.State != "armed" || len(rec.runs) != 1 {
+			t.Errorf("%s: code %d state %q runs %d reason %q", name, code, r.State, len(rec.runs), r.ReasonCode)
+		}
+		rec = installConfigRun{}
+		if _, code, _ := installWithConfig(t, configInstallDeps(policy, "", &rec), config, true); code == exitManagedOK || len(rec.runs) != 0 {
+			t.Errorf("%s: an unsigned file ran without a confirmation", name)
+		}
+	}
+}
+
+func TestInstallConfigPlainOutput(t *testing.T) {
+	var rec installConfigRun
+	var stdout, stderr bytes.Buffer
+	d := configInstallDeps(ManagedPolicy{}, "yes\nsecret\n", &rec)
+	code := runInstallConfig(d, installConfigOptions{path: writeConfig(t, bootstrapTry), noReboot: true}, &stdout, &stderr)
+	if code != exitManagedOK || len(rec.runs) != 1 {
+		t.Fatalf("code %d, runs %d: %s", code, len(rec.runs), stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "armed") || strings.Contains(stdout.String(), "secret") || strings.Contains(stderr.String(), "secret") {
+		t.Fatalf("stdout %q, stderr %q", stdout.String(), stderr.String())
+	}
+	if json.Valid(stdout.Bytes()) {
+		t.Fatal("plain output is not JSON")
+	}
+
+	rec = installConfigRun{}
+	stdout.Reset()
+	stderr.Reset()
+	d = configInstallDeps(ManagedPolicy{}, "no\n", &rec)
+	code = runInstallConfig(d, installConfigOptions{path: writeConfig(t, bootstrapTry), noReboot: true}, &stdout, &stderr)
+	if code == exitManagedOK || len(rec.runs) != 0 || stderr.Len() == 0 {
+		t.Fatalf("code %d, runs %d, stderr %q", code, len(rec.runs), stderr.String())
 	}
 }
 
@@ -143,6 +219,9 @@ func TestInstallConfigRefusalsNeverRun(t *testing.T) {
 		_ = json.Unmarshal(stdout.Bytes(), &r)
 		if code != tc.code || (tc.reason != "" && r.ReasonCode != tc.reason) {
 			t.Errorf("%s: code %d reason %q, want %d %q", tc.name, code, r.ReasonCode, tc.code, tc.reason)
+		}
+		if strings.Contains(r.NextAction, "--managed") || strings.Contains(r.NextAction, "--password-stdin") {
+			t.Errorf("%s: nextAction %q", tc.name, r.NextAction)
 		}
 		if len(rec.runs) != 0 || rec.reboots != 0 {
 			t.Errorf("%s: the install ran", tc.name)
