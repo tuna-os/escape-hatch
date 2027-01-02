@@ -95,6 +95,7 @@ mod tests {
             root_read_only: false,
             free_root_bytes: None,
             free_boot_bytes: None,
+            esp: None,
             package_managers_running: Vec::new(),
             pacman_lock: false,
             selinux: SelinuxMode::Enforcing,

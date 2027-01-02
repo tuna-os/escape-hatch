@@ -10,6 +10,7 @@
 //! table is tested without a machine. [`PackageHostFacts::gather`] reads the
 //! live system.
 
+use crate::esp_expansion::EspUsage;
 use serde::Serialize;
 use std::path::Path;
 
@@ -92,6 +93,8 @@ pub struct PackageHostFacts {
     pub root_read_only: bool,
     pub free_root_bytes: Option<u64>,
     pub free_boot_bytes: Option<u64>,
+    /// The mounted ESP's size and use; `None` when it is not mounted.
+    pub esp: Option<EspUsage>,
     /// Running package managers, as `name (pid N)`.
     pub package_managers_running: Vec<String>,
     /// pacman's lock file exists (pacman holds no process lock).
@@ -301,6 +304,37 @@ pub fn assess(facts: &PackageHostFacts, compressed_image_bytes: Option<u64>) -> 
                     "free space on /boot could not be read; the target boot set needs \
                      about {} free",
                     size(REQUIRED_BOOT_FREE_BYTES)
+                ),
+            ),
+        });
+    }
+
+    if let Some(esp) = facts.esp {
+        let boot_set = crate::esp_expansion::ESTIMATED_BOOT_SET_BYTES;
+        out.push(match crate::esp_expansion::plan(esp, boot_set, None) {
+            crate::esp_expansion::EspPlan::OperatorIntervention { grow_bytes, .. } => check(
+                "ESP free space",
+                Warning,
+                format!(
+                    "the {} ESP has {} free; the target boot set (about {}) plus one for the \
+                     next update or rollback needs it {} larger. The first boot fits, a later \
+                     `bootc upgrade` may not. Grow the ESP by at least {} with its PARTUUID and \
+                     volume UUID unchanged, for example into an adjacent /boot, before the \
+                     migration. The migration does not resize it yet.",
+                    size(esp.total_bytes),
+                    size(esp.total_bytes.saturating_sub(esp.used_bytes)),
+                    size(boot_set),
+                    size(grow_bytes),
+                    size(grow_bytes)
+                ),
+            ),
+            _ => check(
+                "ESP free space",
+                Ready,
+                format!(
+                    "{} free on the ESP (two boot sets of about {} fit)",
+                    size(esp.total_bytes.saturating_sub(esp.used_bytes)),
+                    size(boot_set)
                 ),
             ),
         });
@@ -642,6 +676,7 @@ impl PackageHostFacts {
             root_read_only: root_line.is_some_and(|m| m.options.split(',').any(|o| o == "ro")),
             free_root_bytes: crate::preflight::system_info::get_free_space("/").ok(),
             free_boot_bytes: crate::preflight::system_info::get_free_space("/boot").ok(),
+            esp: esp_usage(Path::new("/boot/efi")),
             package_managers_running: running_package_managers(Path::new("/proc")),
             pacman_lock: Path::new("/var/lib/pacman/db.lck").exists(),
             selinux,
@@ -654,6 +689,22 @@ impl PackageHostFacts {
             }),
         }
     }
+}
+
+/// Size and use of the ESP mounted at `path`, if something is mounted there.
+fn esp_usage(path: &Path) -> Option<EspUsage> {
+    let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").ok()?;
+    mount_at(&parse_mountinfo(&mountinfo), &path.to_string_lossy())?;
+    let st = rustix::fs::statvfs(path).ok()?;
+    let block = if st.f_frsize > 0 {
+        st.f_frsize
+    } else {
+        st.f_bsize
+    };
+    Some(EspUsage {
+        total_bytes: block * st.f_blocks,
+        used_bytes: block * st.f_blocks.saturating_sub(st.f_bfree),
+    })
 }
 
 fn check_ext4_verity(dev: &str) -> Option<bool> {
@@ -705,6 +756,7 @@ mod tests {
             root_read_only: false,
             free_root_bytes: Some(200 * GIB),
             free_boot_bytes: Some(GIB),
+            esp: None,
             package_managers_running: vec![],
             pacman_lock: false,
             selinux: SelinuxMode::Enforcing,
@@ -997,6 +1049,31 @@ mod tests {
                 .starts_with("50 MiB free on /boot, about 200 MiB needed"),
             "MiB-scale sizes must not collapse into GiB: {:?}",
             c.detail
+        );
+    }
+
+    #[test]
+    fn small_esp_warns_and_names_the_growth() {
+        let mut f = fedora();
+        f.esp = Some(EspUsage {
+            total_bytes: 500 * MIB,
+            used_bytes: 249 * MIB,
+        });
+        let checks = assess(&f, Some(4 * GIB));
+        let c = check_named(&checks, "ESP free space");
+        assert_eq!(c.verdict, Verdict::Warning);
+        assert!(c.detail.contains("173 MiB"), "{:?}", c.detail);
+        f.esp = Some(EspUsage {
+            total_bytes: 1270 * MIB,
+            used_bytes: 249 * MIB,
+        });
+        let checks = assess(&f, Some(4 * GIB));
+        assert_eq!(verdict_of(&checks, "ESP free space"), Verdict::Ready);
+        f.esp = None;
+        assert!(
+            assess(&f, Some(4 * GIB))
+                .iter()
+                .all(|c| c.name != "ESP free space")
         );
     }
 
