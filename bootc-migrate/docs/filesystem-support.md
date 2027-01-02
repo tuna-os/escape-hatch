@@ -208,6 +208,18 @@ allowlisted trees from the live `/var` into the new stateroot, as on a host
 without a dedicated `/var`. The new system then gets the target's own `/var`
 skeleton, with `/var/roothome` and the `/var/home` mount point.
 
+A direct package → composefs migration (`--target-backend composefs`) uses the
+same data policy but target paths from the composefs backend:
+`/state/deploy/<digest>/etc` and `/state/os/default/var`. It keeps `/home`
+canonical at `/home` in the new fstab, drops the old `/`, `/boot`, `/boot/efi`
+and `/var` lines (bootc supplies `/boot` through `systemd.mount-extra`), and
+verifies the ESP systemd-boot entry before reboot. If the running kernel lacks
+`CONFIG_FS_VERITY` (Aurora's current arm64 kernel does), bootc 1.17 cannot
+initialize a strict btrfs composefs repository: the route refuses unless
+`--allow-missing-verity` is given, then pre-creates insecure repository
+metadata and writes a `composefs.digest=?…` boot entry. The target kernel
+still has fs-verity; objects installed from the old kernel are unsealed.
+
 For a direct Btrfs `subvol=/var` layout, the tool reuses the subvolume in place.
 It does not move data to subvolume ID 5.
 

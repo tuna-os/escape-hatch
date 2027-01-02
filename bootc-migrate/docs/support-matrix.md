@@ -61,6 +61,7 @@ Source of truth for the table shape:
 | ostree → ostree | OstreeDeploy | **PROVEN** | `bluefin ostree re-base` green on main 33891928677 (gating) |
 | composefs → ostree | OstreeInstall | **RED** for `dakota -> fedora-bootc`; **UNPROVEN** for `dakota -> bluefin` | `dakota -> fedora-bootc` red on main 33891928677 and on PR 36215098705, untriaged. The matrix has no `dakota -> bluefin` cell; with commit green on branch `test/linux-migration-combined` (signal only): 50983380292 |
 | package → ostree | PackageInstall | **PROVEN** (non-gating) for Fedora Cloud and Ubuntu Cloud to `fedora-bootc:43`, and for Fedora Workstation to Bluefin; **PROVEN** from the Linux app for Fedora Cloud to Bonito with `undo` or `commit` | both `fedora-bootc:43` cells green on main 51069946214 (2026-12-22), 52440730114 and 52616253091 (2026-12-29), and in all 11 `main` runs that ran them from 2026-12-19 to 2026-12-29. The Workstation cell is green on main 52846261707 (2026-12-30), a single-cell dispatch, with mislabels under `/var/home/linuxbrew` allowed (#972); it was red on main 51034481926 (2026-12-22) and 52616253091 (2026-12-29), before that allowance. Fedora Cloud to Bonito, moved from the app, is green on main: then `undo` 52837887212, or `commit` 52837909269 (2026-12-30) |
+| package → composefs | ComposefsInstall | **UNPROVEN** | no E2E cell yet; the unit-tested boot-chain path fixes the live root locator (Aurora's stale `/proc/cmdline` root UUID), checks ESP space and the target kernel DT ABI against the ESP's Stage 2, preserves `m1n1/boot.bin`, verifies the systemd-boot BLS entry and NVRAM BootOrder, and carries `/etc`, `/var` and `/home` into the composefs state. On a host kernel without fs-verity it needs the explicit `--allow-missing-verity` (insecure repository, `composefs.digest=?…` boot entry). |
 
 What RED means for the red pairs: nobody triaged the failure, so
 this file makes no claim about *why*. The image-swap red does not prove
@@ -77,6 +78,7 @@ Route availability by frontend (mechanism fact, not a support claim):
 | OstreeDeploy | no | `-t … --target-backend ostree` on ostree hosts | no |
 | OstreeInstall | no (`--target-backend` does not exist) | `-t … --target-backend ostree` on composefs hosts | no |
 | PackageInstall | no | package hosts run it with `-t …` (auto); `--dry-run` previews | OSTree-only target picker and read-only readiness preview |
+| ComposefsInstall | no | package hosts run it with `-t … --target-backend composefs`; `--dry-run` previews, `--allow-missing-verity` is required when the running kernel lacks fs-verity | Linux app offers both ostree and composefs targets; the Rust TUI is still OSTree-only |
 
 ## Package-based source hosts
 

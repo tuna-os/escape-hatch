@@ -839,7 +839,7 @@ fn advance_transaction(txn: &mut BootTransaction, phase: BootTxnPhase) -> Result
     persist_transaction(txn)
 }
 
-fn read_nvram(target_image: &str) -> Result<String> {
+pub(crate) fn read_nvram(target_image: &str) -> Result<String> {
     let out = efibootmgr(target_image)
         .arg("-v")
         .output()
@@ -2325,7 +2325,7 @@ impl InstallConfig<'_> {
 
 /// The argv prefix that runs the target image's `efibootmgr` with the
 /// host's `/dev` and `/sys`, the way bootupd ran from the same container.
-fn target_efibootmgr_prefix(target_image: &str) -> Vec<String> {
+pub(crate) fn target_efibootmgr_prefix(target_image: &str) -> Vec<String> {
     [
         "podman",
         "run",
@@ -2358,7 +2358,7 @@ fn efibootmgr_prefix(target_image: &str, host_has_efibootmgr: bool) -> Vec<Strin
 }
 
 /// An `efibootmgr` command, from the host or the target image.
-fn efibootmgr(target_image: &str) -> Command {
+pub(crate) fn efibootmgr(target_image: &str) -> Command {
     let argv = efibootmgr_prefix(target_image, which("efibootmgr").is_some());
     let mut cmd = Command::new(&argv[0]);
     cmd.args(&argv[1..]);

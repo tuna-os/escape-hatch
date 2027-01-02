@@ -219,9 +219,10 @@ host's polkit agent asks for the administrator password.
    (bootc or package, `platforms.linux.proven`) come first. Results on Windows
    or macOS do not count. The rest are in a separate group at the end, and
    each one has a "Not tested" tag: no move from this app to it is proven for
-   this kind of computer. A package host sees the
-   entries with `"backend": "ostree"` only: the engine has no direct route
-   from a package host to composefs. On a computer with an NVIDIA card (read
+   this kind of computer. A package host sees both `"backend": "ostree"` and
+   `"backend": "composefs"` entries: the engine has direct package routes to
+   both (composefs needs an explicit `--allow-missing-verity` when the host
+   kernel lacks fs-verity). On a computer with an NVIDIA card (read
    from `/sys/bus/pci/devices`), Ohio has a warning, here and on the next
    page: it has no NVIDIA driver. The warning names Ohio (NVIDIA), and the
    list puts that system before Ohio, only when the app offers it and the card is

@@ -56,23 +56,25 @@ impl HomeLayout {
         }
     }
 
-    /// The deployed fstab line that exposes the source home at `/var/home`.
-    pub fn fstab_entry(&self) -> String {
+    /// The deployed fstab line that exposes the source home at `mountpoint`.
+    pub fn fstab_entry_at(&self, mountpoint: &str) -> String {
         match self {
             // ostree mounts /sysroot read-only, and a bind keeps the source
             // mount's flags; `rw` makes mount(8) remount the bind writable.
-            Self::RootDirectory => {
-                "/sysroot/home /var/home none bind,rw,x-systemd.requires-mounts-for=/sysroot/home 0 0\n"
-                    .to_string()
-            }
+            Self::RootDirectory => format!(
+                "/sysroot/home {mountpoint} none bind,rw,x-systemd.requires-mounts-for=/sysroot/home 0 0\n"
+            ),
             Self::Filesystem {
                 source,
                 fs_type,
                 options,
-            } => format!(
-                "{source} /var/home {fs_type} {options} 0 0\n"
-            ),
+            } => format!("{source} {mountpoint} {fs_type} {options} 0 0\n"),
         }
+    }
+
+    /// The deployed fstab line that exposes the source home at `/var/home`.
+    pub fn fstab_entry(&self) -> String {
+        self.fstab_entry_at("/var/home")
     }
 }
 
