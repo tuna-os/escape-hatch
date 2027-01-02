@@ -68,7 +68,7 @@ use crate::sysroot::{SYSROOT, SysrootWritable};
 use crate::xattr;
 
 pub(crate) mod esp_resident;
-mod uboot_boot;
+pub(crate) mod uboot_boot;
 
 /// The physical root of a composefs host (the block-device filesystem the
 /// composefs store and state live on).
@@ -2501,32 +2501,12 @@ pub fn register_entry_command(target_image: &str, disk: &str, part: &str) -> Vec
 fn ensure_systemd_boot_entry(target_image: &str, esp: &str) -> bool {
     // Read-only efivarfs (U-Boot): `efibootmgr --create` cannot write, so
     // the entry goes into ubootefi.var (#1296).
-    if let Some(var_file) = uboot_boot::host_var_file(esp) {
-        let loader = uboot_boot::systemd_boot_loader(std::env::consts::ARCH);
-        return match uboot_boot::register_entry_in_file(
-            &var_file,
-            uboot_boot::SYSTEMD_BOOT_LABEL,
-            loader,
-            esp_partuuid(esp).as_deref(),
-            false,
-        ) {
-            Ok(id) => {
-                println!(
-                    "[nvram] \"{}\" is Boot{id} in {}",
-                    uboot_boot::SYSTEMD_BOOT_LABEL,
-                    var_file.display()
-                );
-                true
-            }
-            Err(e) => {
-                eprintln!(
-                    "Warning: could not register \"{}\" in {}: {e:#}",
-                    uboot_boot::SYSTEMD_BOOT_LABEL,
-                    var_file.display()
-                );
-                false
-            }
-        };
+    if let Some(ok) = uboot_boot::register_on_host(
+        esp,
+        uboot_boot::SYSTEMD_BOOT_LABEL,
+        uboot_boot::systemd_boot_loader(std::env::consts::ARCH),
+    ) {
+        return ok;
     }
     if which("efibootmgr").is_some() {
         crate::migration::boot::register_systemd_boot_nvram(esp);

@@ -744,7 +744,7 @@ still runs `efibootmgr --bootorder`. The ESP snapshot includes `ubootefi.var`,
 and a restore replaces the new one with a synced temporary file and a rename.
 
 The OSTree-install route (`ostree_install.rs`) uses the file too. When
-`efivarfs` is read-only and the ESP holds `ubootefi.var`, these helpers edit it
+`efivarfs` is read-only and the ESP holds `ubootefi.var`, these helpers and the initial shim and systemd-boot registration in `migration/boot.rs` (`register_shim_nvram`, `register_systemd_boot_nvram`) edit it
 instead of running `efibootmgr --create` or `--bootorder`:
 
 - `ensure_systemd_boot_entry` creates or repoints the "Linux Boot Manager"

@@ -14,16 +14,16 @@ use crate::package_rollback::{uboot_esp_candidates, uboot_var_file_in};
 use crate::uboot_efivars::{VarFile, boot_var_name, loader_on_esp, write_var_file};
 
 /// The description of the systemd-boot entry, as `efibootmgr --label` sets it.
-pub(super) const SYSTEMD_BOOT_LABEL: &str = "Linux Boot Manager";
+pub(crate) const SYSTEMD_BOOT_LABEL: &str = "Linux Boot Manager";
 
 /// The `ubootefi.var` to edit instead of running `efibootmgr`, or `None` to
 /// keep running it: efivarfs is read-only and the ESP at `esp` has the file.
-pub(super) fn var_file_for(proc_mounts: &str, esp: &str) -> Option<PathBuf> {
+pub(crate) fn var_file_for(proc_mounts: &str, esp: &str) -> Option<PathBuf> {
     uboot_var_file_in(proc_mounts, &uboot_esp_candidates(Path::new(esp)))
 }
 
 /// [`var_file_for`] with the mounts of this host.
-pub(super) fn host_var_file(esp: &str) -> Option<PathBuf> {
+pub(crate) fn host_var_file(esp: &str) -> Option<PathBuf> {
     var_file_for(
         &std::fs::read_to_string("/proc/mounts").unwrap_or_default(),
         esp,
@@ -32,12 +32,49 @@ pub(super) fn host_var_file(esp: &str) -> Option<PathBuf> {
 
 /// systemd-boot's loader on the ESP for CPU architecture `arch`
 /// (`std::env::consts::ARCH`).
-pub(super) fn systemd_boot_loader(arch: &str) -> &'static str {
+pub(crate) fn systemd_boot_loader(arch: &str) -> &'static str {
     if arch == "aarch64" {
         "\\EFI\\systemd\\systemd-bootaa64.efi"
     } else {
         "\\EFI\\systemd\\systemd-bootx64.efi"
     }
+}
+
+/// On a U-Boot host, register `loader` as `description`, first in
+/// `BootOrder`, in `var_file` instead of running `efibootmgr --create`.
+/// `None` when there is no file to edit and `efibootmgr` is to run; else
+/// whether the entry exists afterwards.
+pub(crate) fn register_with(
+    var_file: Option<&Path>,
+    esp: &str,
+    description: &str,
+    loader: &str,
+) -> Option<bool> {
+    let var_file = var_file?;
+    let partuuid = super::esp_partuuid(esp);
+    Some(
+        match register_entry_in_file(var_file, description, loader, partuuid.as_deref(), true) {
+            Ok(id) => {
+                println!(
+                    "[nvram] \"{description}\" is Boot{id} in {}",
+                    var_file.display()
+                );
+                true
+            }
+            Err(e) => {
+                eprintln!(
+                    "Warning: could not register \"{description}\" in {}: {e:#}",
+                    var_file.display()
+                );
+                false
+            }
+        },
+    )
+}
+
+/// [`register_with`] on the `ubootefi.var` of this host's ESP at `esp`.
+pub(crate) fn register_on_host(esp: &str, description: &str, loader: &str) -> Option<bool> {
+    register_with(host_var_file(esp).as_deref(), esp, description, loader)
 }
 
 /// `BootOrder` as `efibootmgr` prints it: `0002,0000`.
@@ -52,7 +89,7 @@ fn order_string(file: &VarFile) -> String {
 /// Make the entry `description` on the ESP partition `partuuid` load
 /// `loader`, and return its number. Fails when the loader is not on the ESP
 /// at `esp`, or when no existing entry gives the hard-drive node.
-pub(super) fn register_entry(
+pub(crate) fn register_entry(
     file: &mut VarFile,
     esp: &Path,
     description: &str,
@@ -68,7 +105,7 @@ pub(super) fn register_entry(
 
 /// The `ubootefi.var` bytes with the entry registered and first in
 /// `BootOrder`, when `first` is set, and its number.
-pub(super) fn entry_file_bytes(
+pub(crate) fn entry_file_bytes(
     bytes: &[u8],
     esp: &Path,
     description: &str,
@@ -103,7 +140,7 @@ fn verify_entry(bytes: &[u8], num: u16, loader: &str, first: bool) -> Result<()>
 
 /// Write the entry into the file at `path` and read it back. Returns the
 /// number, as four hex digits.
-pub(super) fn register_entry_in_file(
+pub(crate) fn register_entry_in_file(
     path: &Path,
     description: &str,
     loader: &str,
@@ -123,7 +160,7 @@ pub(super) fn register_entry_in_file(
 
 /// The `ubootefi.var` bytes with `BootOrder` set to `order` (`0002,0000`).
 /// Fails on an empty or malformed order.
-pub(super) fn order_file_bytes(bytes: &[u8], order: &str) -> Result<Vec<u8>> {
+pub(crate) fn order_file_bytes(bytes: &[u8], order: &str) -> Result<Vec<u8>> {
     if order.is_empty() {
         bail!("refusing to write an empty UEFI BootOrder");
     }
@@ -131,7 +168,7 @@ pub(super) fn order_file_bytes(bytes: &[u8], order: &str) -> Result<Vec<u8>> {
 }
 
 /// Set `BootOrder` in the file at `path` and read it back.
-pub(super) fn set_boot_order_in_file(path: &Path, order: &str) -> Result<()> {
+pub(crate) fn set_boot_order_in_file(path: &Path, order: &str) -> Result<()> {
     let current = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     write_var_file(path, &order_file_bytes(&current, order)?)?;
     let written = VarFile::parse(
@@ -147,14 +184,14 @@ pub(super) fn set_boot_order_in_file(path: &Path, order: &str) -> Result<()> {
 /// The firmware entry of the old system's shim or GRUB that the fallback in
 /// `put_grub_first` puts first, found in the file the way it is in
 /// `efibootmgr -v` output.
-pub(super) fn ostree_entry_in(file: &VarFile) -> Option<u16> {
+pub(crate) fn ostree_entry_in(file: &VarFile) -> Option<u16> {
     let id = rollback::parse_ostree_boot_entry_id(&file.listing())?;
     u16::from_str_radix(&id, 16).ok()
 }
 
 /// Put the existing shim/GRUB entry first, in the file at `path`. `None` when
 /// there is no such entry.
-pub(super) fn put_ostree_entry_first_in_file(path: &Path) -> Result<Option<String>> {
+pub(crate) fn put_ostree_entry_first_in_file(path: &Path) -> Result<Option<String>> {
     let current = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     let mut file = VarFile::parse(&current)?;
     let Some(num) = ostree_entry_in(&file) else {
@@ -253,6 +290,22 @@ mod tests {
             Some(esp.path().join(FILE_NAME)),
             "the file, not efibootmgr"
         );
+    }
+
+    #[test]
+    fn registering_edits_the_file_and_leaves_efibootmgr_to_other_hosts() {
+        let before = sample();
+        let esp = esp_with(&before, &[SDBOOT]);
+        let path = esp.path().join(FILE_NAME);
+        let dir = esp.path().to_str().unwrap();
+        assert_eq!(register_with(None, dir, "X", SDBOOT), None);
+        let missing = "\\EFI\\none.efi";
+        assert_eq!(register_with(Some(&path), dir, "X", missing), Some(false));
+        assert_eq!(std::fs::read(&path).unwrap(), before.serialize());
+        assert_eq!(register_with(Some(&path), dir, "X", SDBOOT), Some(true));
+        let after = VarFile::parse(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(after.boot_order().first(), Some(&0));
+        assert_eq!(after.loader_of(0).as_deref(), Some(SDBOOT));
     }
 
     #[test]
