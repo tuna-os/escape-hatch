@@ -159,6 +159,7 @@ output in every cell; no harness fault was found and none was patched.
 - Not run: `login`, `go-back` and `linux-does-not-start` as tried by a person;
   `windows-entry` after "Remove Windows"; the failure cases (no Wi-Fi, missing
   boot entry); real hardware; screenshots.
+
 ## Go back to Windows after "switch and keep" (#1164)
 
 `tests/e2e/lib/switch-keep.sh` (`WOOTC_E2E_SWITCH_KEEP=1`) now also runs
@@ -167,15 +168,21 @@ Each check has its own verdict, and the run requires all three:
 
 - `switch-keep-go-back-refusal`: the program, its menu entry and its polkit
   action are installed. `--go` against an `EFIBOOTMGR` stub with no Windows entry,
-  and with an inactive one, exits non-zero, gives a plain-language message, says
-  the Windows drive is still found, shows no raw tool error, and leaves the real
-  BootNext unset; a firmware that cannot be read fails this check.
+  and with an inactive one, exits non-zero and leaves the real BootNext unset.
+  Its JSON answer must report the state of the stub (`entry-missing` or
+  `entry-broken`) and the Windows drive as found. Its message must equal the
+  installed program's own `explain(state, drive)` for that state and drive, which
+  the check loads from `/var/usrlocal/bin/wootc-go-back-windows` without running
+  `main`. The message must have three paragraphs, differ from `explain()` of the
+  other state, and hold no raw tool output. A firmware that cannot be read fails
+  this check. The check pins no sentence.
 - `switch-keep-go-back`: with the guest network confirmed off, `--go` starts
   Windows. The pass requires the confirmation: `nmcli networking off` and then
   `nmcli networking` printing `disabled`, or, when `nmcli` is missing, every
   interface except `lo` taken down with `ip link set` and `ip -o link show up`
   listing only `lo`. When offline cannot be confirmed the check fails and does
-  not go on to the round trip. The network is turned on again afterwards.
+  not go on to the round trip. The network is turned on again as soon as `--go`
+  returns, and again after the round trip or a failed go back.
 - `switch-keep-round-trip`: a plain Windows restart (`shutdown.exe /r /t 1 /f`)
   starts Linux again, with Linux first in BootOrder and no BootNext pending.
 

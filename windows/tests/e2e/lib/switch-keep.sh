@@ -22,7 +22,8 @@
 #      inactive one, exits non-zero, says in plain words why, and leaves the real
 #      BootNext unset (switch-keep-go-back-refusal);
 #   c. with the guest's network switched off (nmcli, when present), --go starts
-#      Windows once by BootNext (switch-keep-go-back);
+#      Windows once by BootNext (switch-keep-go-back). The network goes on again
+#      as soon as --go returns, so a Linux boot later in the run is not offline;
 #   d. a plain Windows restart starts Linux again, because BootOrder was never
 #      changed (switch-keep-round-trip).
 # The unit exits 0 also when it leaves the boot order alone, so its own result
@@ -318,8 +319,14 @@ swk_go_back_run() {
         return 1
     fi
     net="with the network confirmed off"
-    # The restart can end the guest agent's session before it answers.
-    swk_sh '/var/usrlocal/bin/wootc-go-back-windows --go >/dev/null 2>&1; true' 60 || true
+    # The restart can end the guest agent's session before it answers. The
+    # program has finished its work when it returns: BootNext is set and the
+    # restart is requested. The network goes on again at once, while Linux is
+    # still up, because NetworkManager keeps "networking off" across reboots and
+    # a Windows that does not return to Linux would leave the next Linux boot
+    # of the run offline.
+    swk_sh "/var/usrlocal/bin/wootc-go-back-windows --go >/dev/null 2>&1
+$SWK_NET_ON" 60 || true
     if ! WOOTC_WINDOWS_WAIT_REPORT=warn qga_wait_windows "$wait_secs"; then
         swk_go_back_evidence
         if qga_linux_probe; then

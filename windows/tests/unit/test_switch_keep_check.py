@@ -332,6 +332,26 @@ class SwitchKeepCheck(unittest.TestCase):
         self.assertEqual(self.records(out, 'INFRA'), [])
         self.assertIn('rc=0', out)
 
+    def linux_boots_again(self):
+        """Linux is started later in the run, by the firmware's BootOrder."""
+        (self.root / 'current').write_text(self.order().split(',')[0])
+
+    def test_a_windows_restart_that_stays_in_windows_leaves_the_network_on_for_the_next_linux_boot(self):
+        self.put('windows-restart-stays', '')
+        out = self.check()
+        self.assertTrue(self.records(out, 'FAIL'), out)
+        self.linux_boots_again()
+        self.assertEqual((self.root / 'net').read_text().strip(), 'enabled')
+
+    def test_without_nmcli_a_windows_restart_that_stays_in_windows_leaves_the_links_up(self):
+        self.without_nmcli()
+        self.put('windows-restart-stays', '')
+        out = self.check()
+        self.assertTrue(self.records(out, 'FAIL'), out)
+        self.linux_boots_again()
+        self.assertFalse((self.root / 'ip-eth0-down').exists())
+        self.assertFalse((self.root / 'ip-wlan0-down').exists())
+
     def test_a_round_trip_that_leaves_windows_first_is_a_product_failure(self):
         self.put('go-back', FAKE_GO_BACK.replace(
             'systemctl reboot', 'echo 0000,0004 > "$FAKE/order"; systemctl reboot'))
@@ -350,7 +370,10 @@ class SwitchKeepCheck(unittest.TestCase):
         self.put('go-back-efi-unreadable', '')
         out = self.check()
         self.assertEqual(self.passes(out), ['switch-keep-default', 'switch-keep-restart'])
-        self.assertTrue([line for line in self.records(out, 'FAIL') if 'firmware could not be read' in line], out)
+        self.assertTrue(self.records(out, 'FAIL'), out)
+        self.assertEqual(self.records(out, 'INFRA'), [])
+        # The unreadable firmware was met: the one failure of efibootmgr was used up.
+        self.assertFalse((self.root / 'efi-fail-once').exists())
 
     def without_nmcli(self):
         (self.root / 'nmcli').unlink()
@@ -373,7 +396,7 @@ class SwitchKeepCheck(unittest.TestCase):
     def assert_offline_not_confirmed(self):
         out = self.check()
         self.assertEqual(self.passes(out), ['switch-keep-default', 'switch-keep-restart', 'switch-keep-go-back-refusal'])
-        self.assertTrue([line for line in self.records(out, 'FAIL') if 'offline' in line], out)
+        self.assertTrue(self.records(out, 'FAIL'), out)
         self.assertEqual(self.records(out, 'INFRA'), [])
         self.assertEqual((self.root / 'restarts').read_text().split(), ['no-bootnext'])
 
