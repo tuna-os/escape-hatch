@@ -518,6 +518,15 @@ fn clean_up_on_signal() -> Result<()> {
     Ok(())
 }
 
+/// `--drop-state` removes the leftovers of a package-host install, so any
+/// other source is refused before anything else runs.
+fn check_drop_state_route(drop_state: bool, from: Backend) -> Result<()> {
+    if drop_state && from != Backend::Package {
+        bail!("--drop-state is only for package-host installs, not for a {from} host");
+    }
+    Ok(())
+}
+
 fn execute_rebase(args: &Args) -> Result<()> {
     if args.dry_run {
         clean_up_on_signal()?;
@@ -531,6 +540,7 @@ fn execute_rebase(args: &Args) -> Result<()> {
         "auto" => default_target_backend(from),
         other => parse_backend(other)?,
     };
+    check_drop_state_route(args.drop_state, from)?;
 
     let Some(r) = route(from, to) else {
         if from == Backend::Package && to == Backend::Composefs {
@@ -585,9 +595,6 @@ fn execute_rebase(args: &Args) -> Result<()> {
     bootc_migrate_core::rebase_controller::validate_target_image(&args.target_image)?;
     bootc_migrate_core::image_signature::verify_target(&args.target_image)?;
 
-    if args.drop_state && from != Backend::Package {
-        bail!("--drop-state is only for package-host installs");
-    }
     if from == Backend::Package {
         return run_package_install_preflight(args);
     }
@@ -628,6 +635,14 @@ fn execute_rebase(args: &Args) -> Result<()> {
 /// shared alongside-install engine with the live `/` bound at `/target`.
 fn run_package_install_preflight(args: &Args) -> Result<()> {
     use bootc_migrate_core::package_host::{self, Verdict};
+    // Before the readiness report: the leftovers of the failed attempt fill
+    // the disk, and the Free space check must see the space this frees.
+    if args.drop_state {
+        if !args.dry_run {
+            check_root_privilege()?;
+        }
+        run_drop_state(args.dry_run)?;
+    }
     let image_size = match bootc_migrate_core::registry::image_compressed_size(&args.target_image) {
         Ok(n) => Some(n),
         Err(e) => {
@@ -685,9 +700,6 @@ fn run_package_install_preflight(args: &Args) -> Result<()> {
     if !args.dry_run {
         check_root_privilege()?;
     }
-    if args.drop_state {
-        run_drop_state(args.dry_run)?;
-    }
     bootc_migrate_core::ostree_install::PackageInstallConfig {
         target_image: &args.target_image,
         dry_run: args.dry_run,
@@ -702,13 +714,7 @@ fn run_package_install_preflight(args: &Args) -> Result<()> {
 /// confirmation. A refusal or a missing confirmation stops the re-base.
 fn run_drop_state(dry_run: bool) -> Result<()> {
     use bootc_migrate_core::drop_state;
-    let booted_from_composefs = std::fs::read_to_string("/proc/cmdline")
-        .is_ok_and(|c| c.split_whitespace().any(|a| a.starts_with("composefs=")));
-    let plan = drop_state::plan(
-        std::path::Path::new("/"),
-        std::path::Path::new(bootc_migrate_core::package_rollback::STATE_DIR),
-        booted_from_composefs,
-    );
+    let plan = drop_state::plan_host()?;
     print!("{}", plan.render());
     if let Some(why) = &plan.refusal {
         bail!("--drop-state refused: {why}");
@@ -728,6 +734,10 @@ fn run_drop_state(dry_run: bool) -> Result<()> {
         .context("reading confirmation from stdin")?;
     if !drop_state::confirmed(&answer) {
         bail!("not confirmed: nothing was removed and the install did not start");
+    }
+    // The host can change while the prompt waits: remove only what was shown.
+    if drop_state::plan_host()? != plan {
+        bail!("the host changed while waiting for the confirmation; nothing was removed");
     }
     drop_state::execute(&plan)
 }
@@ -1232,6 +1242,16 @@ mod tests {
         );
         let cli = Cli::parse_from(["bootc-rebase", "-t", "img", "--drop-state"]);
         assert!(cli.rebase_args.drop_state);
+    }
+
+    #[test]
+    fn drop_state_is_refused_off_a_package_host() {
+        assert!(check_drop_state_route(true, Backend::Package).is_ok());
+        assert!(check_drop_state_route(false, Backend::Ostree).is_ok());
+        for from in [Backend::Ostree, Backend::Composefs] {
+            let err = check_drop_state_route(true, from).unwrap_err().to_string();
+            assert!(err.contains("only for package-host"), "{err}");
+        }
     }
 
     #[test]
