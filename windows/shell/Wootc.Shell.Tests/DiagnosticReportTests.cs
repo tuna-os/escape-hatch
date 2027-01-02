@@ -29,7 +29,7 @@ public sealed class DiagnosticReportTests : IDisposable
     private static readonly string[] Planted =
     [
         "hunter2-planted", Key, GitHubToken, Jwt, Bearer, Sid, Mac, Ip, Uuid, Email, "Alice", "ALICE-LAPTOP",
-        "BEGIN-PEM-BODY", "urlpassword", "sessionid=77", @"Users\Alice",
+        "BEGIN-PEM-BODY", "urlpassword", "sessionid=77", @"Users\Alice", "cookie-planted-value",
     ];
 
     private const string Dirty =
@@ -42,6 +42,7 @@ public sealed class DiagnosticReportTests : IDisposable
         "mail " + Email + " sid " + Sid + " mac " + Mac + " ip " + Ip + " id " + Uuid + "\n" +
         "fetch https://bob:urlpassword@files.test/a/b?sessionid=77&x=1 failed\n" +
         "log " + Path1 + " for Alice on ALICE-LAPTOP\n" +
+        "Cookie: sessionid=cookie-planted-value\n" +
         "unit getty@tty1.service started\n";
 
     public void Dispose()
@@ -108,14 +109,104 @@ public sealed class DiagnosticReportTests : IDisposable
     }
 
     [Theory]
-    [InlineData("see https://example.test/reset#opaque-secret now", "https://example.test/reset#<redacted> now")]
-    [InlineData("see https://example.test/a?x=1#opaque-secret now", "https://example.test/a?<redacted> now")]
-    [InlineData("see https://example.test/reset#frag?opaque-secret now", "https://example.test/reset#<redacted> now")]
+    [InlineData("see https://example.test/reset#opaque-secret now", "see https://example.test/reset#<redacted> now")]
+    [InlineData("see https://example.test/a?x=1#opaque-secret now", "see https://example.test/a?<redacted> now")]
+    [InlineData("see https://example.test/reset#frag?opaque-secret now", "see https://example.test/reset#<redacted> now")]
+    [InlineData("see https://example.test/cb#access_token=opaque-secret.def&state=1 now", "see https://example.test/cb#<redacted> now")]
     public void ScrubRemovesUrlFragments(string input, string expected)
     {
         string clean = DiagnosticReport.Scrub(input, "nobody-here", "nobody-host");
         Assert.Equal(expected, clean);
         Assert.DoesNotContain("opaque-secret", clean, StringComparison.Ordinal);
+    }
+
+    // A password may hold ? # / or @: no part of it may stay.
+    [Theory]
+    [InlineData("https://user:opaque#secret@example.test/x")]
+    [InlineData("https://user:opaque?secret@example.test/x")]
+    [InlineData("https://user:opaque/secret@example.test/x")]
+    [InlineData("https://user:opaque@secret@example.test/x")]
+    [InlineData("https://user:opaque&secret=1#frag@example.test/x?y=1")]
+    public void ScrubRemovesUrlPasswordsThatHoldSeparators(string url)
+    {
+        string clean = DiagnosticReport.Scrub($"fetch {url} failed", "nobody-here", "nobody-host");
+        Assert.DoesNotContain("opaque", clean, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret", clean, StringComparison.Ordinal);
+        Assert.StartsWith("fetch https://<redacted>@example.test/x", clean, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Cookie: sessionid=abcdef0123456789", "abcdef0123456789")]
+    [InlineData("Set-Cookie: sid=abcdef0123456789; Path=/; HttpOnly", "abcdef0123456789")]
+    [InlineData("\"sessionId\": \"abcdef0123456789\"", "abcdef0123456789")]
+    [InlineData("PHPSESSID=abcdef0123456789", "abcdef0123456789")]
+    [InlineData("sid=abcdef0123456789", "abcdef0123456789")]
+    public void ScrubRemovesSessionCookies(string line, string planted)
+    {
+        string clean = DiagnosticReport.Scrub($"request\n{line}\nnext", "nobody-here", "nobody-host");
+        Assert.DoesNotContain(planted, clean, StringComparison.Ordinal);
+        Assert.StartsWith("request\n", clean, StringComparison.Ordinal);
+        Assert.EndsWith("\nnext", clean, StringComparison.Ordinal);
+    }
+
+    // The lines of the deployer that carry a name (the nameRules of app/bundle_scrub.go).
+    [Theory]
+    [InlineData("account full name from windows: Jane Quincy Public", "account full name from windows: <redacted>")]
+    [InlineData("creating user janeq", "creating user <redacted>")]
+    [InlineData("no passwd entry for janeq", "no passwd entry for <redacted>")]
+    [InlineData("new user: name=janeq, uid=1000", "new user: name=<redacted>, uid=1000")]
+    [InlineData("Hostname set to <kitchen-box>", "Hostname set to <<redacted>>")]
+    [InlineData("user 'janeq' created", "user '<redacted>' created")]
+    public void ScrubRemovesTheNamesOfTheDeployerLines(string line, string expected)
+    {
+        string clean = DiagnosticReport.Scrub(line, "nobody-here", "nobody-host");
+        Assert.Equal(expected, clean);
+    }
+
+    [Fact]
+    public void ScrubLearnsTheNamesOfTheDeployerLinesEverywhere()
+    {
+        string clean = DiagnosticReport.Scrub(
+            "account full name from windows: Jane Quincy Public\ncreating user janeq\nHostname set to <kitchen-box>\nlater: Jane, Quincy, janeq and kitchen-box again\nuser 'svc' created",
+            "nobody-here", "nobody-host");
+        foreach (string planted in new[] { "Jane", "Quincy", "janeq", "kitchen-box" }) Assert.DoesNotContain(planted, clean, StringComparison.OrdinalIgnoreCase);
+        // A line that also names system accounts redacts, but does not learn.
+        Assert.Contains("user '<redacted>' created", clean, StringComparison.Ordinal);
+        string system = DiagnosticReport.Scrub("user 'svc' created\nservice svc ran", "nobody-here", "nobody-host");
+        Assert.Contains("service svc ran", system, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ScrubRemovesTheNamesThatTheCallerKnows()
+    {
+        string clean = DiagnosticReport.Scrub("home of janeq on kitchen-box", "nobody-here", "nobody-host", ["janeq", "kitchen-box", null]);
+        Assert.DoesNotContain("kitchen-box", clean, StringComparison.Ordinal);
+        Assert.DoesNotContain("of janeq", clean, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ScrubRemovesTheLinuxFormOfTheWindowsNames()
+    {
+        // "Xu Li" has no part long enough to be learned, so only the Linux form "xu-li" is new.
+        string clean = DiagnosticReport.Scrub("owner xu-li on ab-cd now", "Xu Li", "Ab_Cd");
+        Assert.Equal("owner <redacted> on <redacted> now", clean);
+    }
+
+    [Fact]
+    public async Task TheInstallReportRemovesTheLinuxAccountTheCallerNames()
+    {
+        var connector = new InstallGateTests.FakeConnector();
+        await using var gate = new InstallGate(connector, "fixture-brand");
+        await gate.PrepareAsync(InstallGateTests.Plan());
+        await gate.ConfirmAsync(InstallGateTests.Steps);
+        foreach (var update in InstallProgressTests.Replay("failure-after-arm.ndjson")) connector.Sessions[0].Emit(update);
+        connector.Sessions[0].Emit(new ProgressEvent { Step = "error", Message = "home of janeq", Error = "login failed for janeq on kitchen-box" });
+        var env = Env with { Known = ["janeq", "kitchen-box"] };
+
+        string text = DiagnosticReport.ForInstall(env, gate, Brand).Text;
+        Assert.DoesNotContain("janeq", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("kitchen-box", text, StringComparison.Ordinal);
+        Assert.Contains("login failed for <redacted> on <redacted>", text, StringComparison.Ordinal);
     }
 
     [Fact]

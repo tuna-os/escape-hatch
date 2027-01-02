@@ -1405,7 +1405,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         var grant = gate.Grant;
         var image = configuration?.Images.FirstOrDefault(candidate => candidate.ImageRef == grant?.ImageRef);
         await ShowHelpDialogAsync(HelpRequest.Build(progress, brand, image),
-            () => DiagnosticReport.ForInstall(DiagnosticEnvironment.Current(), gate, brand, image));
+            () => DiagnosticReport.ForInstall(ReportEnvironment(), gate, brand, image));
     }
 
     // Get Help on the recovery, interrupted and failed manage pages.
@@ -1414,15 +1414,19 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         if (!HelpRequest.OfferedOnMaintenance(controller.Route, controller.Snapshot, maintenanceGate)) return;
         var screenBrand = BrandIdentity.ForScreens(brand, null);
         if (HelpRequest.BuildMaintenance(controller.Route, controller.Snapshot, maintenanceGate, screenBrand, StepLabels.Find) is { } draft)
-            await ShowHelpDialogAsync(draft, () => DiagnosticReport.ForMaintenance(DiagnosticEnvironment.Current(), controller.Route, controller.Snapshot, maintenanceGate, screenBrand));
+            await ShowHelpDialogAsync(draft, () => DiagnosticReport.ForMaintenance(ReportEnvironment(), controller.Route, controller.Snapshot, maintenanceGate, screenBrand));
     }
+
+    // Where the app runs, and the Linux account and computer name the person
+    // typed: the report removes them wherever they appear.
+    private DiagnosticEnvironment ReportEnvironment() => DiagnosticEnvironment.Current(configuration?.Username, configuration?.Hostname, LinuxUsername.Text, LinuxHostname.Text);
 
     // Make a Report on the USB writer's failure screens.
     private async void WriterReport_Requested()
     {
         if (helpDialogOpen) return;
         helpDialogOpen = true;
-        try { await ShowReportDialogAsync(DiagnosticReport.ForWriter(DiagnosticEnvironment.Current(), writer)); }
+        try { await ShowReportDialogAsync(DiagnosticReport.ForWriter(ReportEnvironment(), writer)); }
         finally { helpDialogOpen = false; }
     }
 

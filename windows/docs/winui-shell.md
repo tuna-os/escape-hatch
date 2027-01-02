@@ -641,9 +641,12 @@ messages, and the last detail lines. The window shows the exact text, the person
 reads it, and **Save…** writes it as `escape-hatch-report.txt`. Nothing is sent
 from the app: the person attaches the file to the public issue that **Open on
 GitHub** opens. `DiagnosticReport.Scrub` mirrors `app/bundle_scrub.go` and the
-Linux report. It redacts passwords, tokens, keys, BitLocker recovery keys, URL
-credentials and queries, SIDs, MAC and IP addresses, UUIDs, email addresses,
-profile paths and the user and computer names. `DiagnosticReportTests` plant
+Linux report. It redacts passwords, tokens, keys, session cookies, BitLocker
+recovery keys, URL credentials (whatever characters the password holds), queries
+and fragments, SIDs, MAC and IP addresses, UUIDs, email addresses, profile paths,
+and the names of the person and the computer: the Windows and Linux account and
+computer names the person typed, the full name and the names in the deployer's
+log lines. `DiagnosticReportTests` plant
 fake secrets and check that none survives (proven locally). The dialogs and the
 `install-failed-report` screenshot are unproven until the gallery runs in CI.
 After a failed run, `failure.png` in the same artifact shows the window at the failure.

@@ -8,13 +8,15 @@ namespace Wootc.Shell.Core;
 
 // Where and on what the app runs. Current() reads this computer; a test gives
 // its own values. User and Computer are learned by Scrub (null = read them
-// from this computer).
-public sealed record DiagnosticEnvironment(string AppVersion, string OsVersion, string Architecture, string? User = null, string? Computer = null)
+// from this computer). Known holds other names to remove wherever they
+// appear, such as the Linux account and computer name the person chose.
+public sealed record DiagnosticEnvironment(string AppVersion, string OsVersion, string Architecture, string? User = null, string? Computer = null, IReadOnlyList<string?>? Known = null)
 {
-    public static DiagnosticEnvironment Current() => new(
+    public static DiagnosticEnvironment Current(params string?[] known) => new(
         System.Reflection.Assembly.GetEntryAssembly()?.GetName().Version?.ToString(3) ?? "unknown",
         System.Environment.OSVersion.Version.ToString(3),
-        RuntimeInformation.OSArchitecture.ToString());
+        RuntimeInformation.OSArchitecture.ToString(),
+        Known: known);
 }
 
 // The diagnostic report (#1136): one text that the person previews, saves and
@@ -151,7 +153,7 @@ public sealed record DiagnosticReport(string Text)
     {
         var text = new StringBuilder(string.Join("\n", lines)).Append("\n\n--- Details ---\n");
         foreach (string line in details.Where(line => line.Length != 0).TakeLast(DetailLimit)) text.Append(line).Append('\n');
-        return new DiagnosticReport(Scrub(text.ToString(), env.User, env.Computer));
+        return new DiagnosticReport(Scrub(text.ToString(), env.User, env.Computer, env.Known));
     }
 
     private static string Or(string? value, string fallback) => string.IsNullOrEmpty(value) ? fallback : value;
@@ -162,7 +164,8 @@ public sealed record DiagnosticReport(string Text)
     // value may hold spaces. A host name is one word.
     private const string SecretWords =
         @"(?:password|passwd|passphrase|pwd|psk|secret|token|api[_-]?key|private[_-]?key|access[_-]?key|" +
-        @"authorization|key ?material|key content|recovery[ _-]?(?:key|password)|personsid|ssid(?: name| \d+)?|all user profile)" +
+        @"authorization|key ?material|key content|recovery[ _-]?(?:key|password)|personsid|ssid(?: name| \d+)?|all user profile|" +
+        @"cookie|sess(?:ion)?[_-]?id|(?<![a-z])sid)" +
         @"(?:[_-]?(?:hash|access[_-]?key|key|id|value))*";
     private const string AccountWords = @"(?:user[ _-]?name|full[ _-]?name)";
     private const string HostWords = @"(?:host|computer)[ _-]?name";
@@ -182,9 +185,13 @@ public sealed record DiagnosticReport(string Text)
         (new Regex(@"\$(?:1|2[abxy]?|5|6|7|y|gy|argon2(?:id|i|d))\$[^\s""':]+", Options), Redacted),
         (new Regex(@"\b\d{6}(?:-\d{6}){7}\b", Options), Redacted),
         (new Regex(@"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|eyJ[\w-]+\.[\w-]+\.[\w-]+)", Options), Redacted),
-        (new Regex(@"(?i)(\b[a-z][a-z0-9+.-]*://[^\s?#""'<>]*)\?[^\s""'<>]*", Options), "${1}?" + Redacted),
-        (new Regex(@"(?i)(\b[a-z][a-z0-9+.-]*://[^\s#""'<>]*)#[^\s""'<>]*", Options), "${1}#" + Redacted),
-        (new Regex(@"(://)[^/\s]+@", Options), "${1}" + Redacted + "@"),
+        // The userinfo first: a password may hold ? # / or @, and the rules
+        // for the query and the fragment would stop at it and leave a prefix.
+        // It runs to the last @ of the word, so it may take too much, never too little.
+        // Its marker holds < and >, so the next two rules must let a URL hold them.
+        (new Regex(@"(://)\S+@", Options), "${1}" + Redacted + "@"),
+        (new Regex(@"(?i)(\b[a-z][a-z0-9+.-]*://[^\s?#""']*)\?[^\s""'<>]*", Options), "${1}?" + Redacted),
+        (new Regex(@"(?i)(\b[a-z][a-z0-9+.-]*://[^\s#""']*)#[^\s""'<>]*", Options), "${1}#" + Redacted),
         (new Regex(@"(?im)((?:^|[^\w-])--?[\w-]*(?:password|passwd|passphrase|secret|token|api-?key|private-key|access-key|psk)[ \t]+)[^\r\n]+", Options), "${1}" + Redacted),
         (new Regex(@"(?i)((?:" + SecretWords + "|" + AccountWords + ")" + ValueSep + @")[^\r\n]+", Options), "${1}" + Redacted),
         (new Regex(@"\bS-1-(?:5-21|12-1)(?:-\d+)+", Options), Redacted),
@@ -194,14 +201,23 @@ public sealed record DiagnosticReport(string Text)
         (new Regex(@"(?<![\w:])(?:(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){1,6}:(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,5})?|::[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,5})(?![\w:])", Options), Redacted),
     ];
 
-    // The lines that carry a name. Group 2 is the name: removed there, and
-    // learned so that it goes everywhere.
-    private static readonly Regex[] NameRules =
+    // The lines of the deployer and the app that carry a name (the nameRules of
+    // app/bundle_scrub.go). Group 2 is the name: removed there, and learned so
+    // that it goes everywhere, with each word of it (a full name goes by its
+    // parts). RedactOnly is for a line that also names system accounts, which
+    // are not learned. Case matters for the deployer's lines: systemd-sysusers
+    // writes "Creating user" for its own.
+    private static readonly (Regex Pattern, bool RedactOnly)[] NameRules =
     [
-        new(@"(?i)(" + HostWords + ValueSep + @"(?:\\*[""'])?)([^\s""'\\,;<>]+)", Options),
-        new(@"(?i)(" + AccountWords + ValueSep + @"(?:\\*[""'])?)([^""\\\r\n<>]+)", Options),
-        new(@"(?i)(\b(?:windows profile|linux account(?: name for)?|linux user|computer name) \\*')([^\r\n<]+?)\\*'(?:[^\p{L}\p{N}]|$)", Options),
-        new(@"(?i)(\b(?:windows profile|linux account(?: name for)?|linux user|computer name) \\*"")([^""\r\n<]+?)\\*""", Options),
+        (new Regex(@"(?i)(account full name from windows: )([^\r\n]+)", Options), false),
+        (new Regex(@"(creating user |no passwd entry for |the image has no wheel group; |new user: name=)([^\s,'<]+)", Options), false),
+        (new Regex(@"(Hostname set to <)([^<>\r\n]+)", Options), false),
+        (new Regex(@"(?i)(" + HostWords + ValueSep + @"(?:\\*[""'])?)([^\s""'\\,;<>]+)", Options), false),
+        (new Regex(@"(?i)(" + AccountWords + ValueSep + @"(?:\\*[""'])?)([^""\\\r\n<>]+)", Options), false),
+        // Quoted names. A single quote ends one only before a non-letter, so O'Brien stays whole.
+        (new Regex(@"(?i)(\b(?:windows profile|linux account(?: name for)?|linux user|computer name) \\*')([^\r\n<]+?)\\*'(?:[^\p{L}\p{N}]|$)", Options), false),
+        (new Regex(@"(?i)(\b(?:windows profile|linux account(?: name for)?|linux user|computer name) \\*"")([^""\r\n<]+?)\\*""", Options), false),
+        (new Regex(@"(?i)(\b(?:user|account) \\*')([^\r\n<]+?)\\*'(?:[^\p{L}\p{N}]|$)", Options), true),
     ];
 
     private static readonly Regex Email = new(@"[\p{L}\p{N}_.%+'-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}", Options);
@@ -216,37 +232,43 @@ public sealed record DiagnosticReport(string Text)
     };
 
     // Removes secrets and personal data. user and computer are the names to
-    // learn; when both are null the ones of this computer are used.
-    public static string Scrub(string text, string? user = null, string? computer = null)
+    // learn; when both are null the ones of this computer are used. known are
+    // more names to remove wherever they appear.
+    public static string Scrub(string text, string? user = null, string? computer = null, IEnumerable<string?>? known = null)
     {
         ArgumentNullException.ThrowIfNull(text);
         // A NUL would hide text from the rules and end a preview early.
         text = text.Replace("\0", "");
-        var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (user is null && computer is null)
         {
             user = System.Environment.UserName;
             computer = System.Environment.MachineName;
         }
-        Learn(known, user);
-        Learn(known, computer);
-        foreach (var rule in NameRules)
-            foreach (Match match in rule.Matches(text))
-                Learn(known, match.Groups[2].Value);
+        Learn(names, user);
+        Learn(names, Sanitize(user, keepUnderscore: true));
+        Learn(names, computer);
+        Learn(names, Sanitize(computer, keepUnderscore: false));
+        if (known is not null)
+            foreach (string? name in known) Learn(names, name);
+        foreach (var (pattern, redactOnly) in NameRules)
+            if (!redactOnly)
+                foreach (Match match in pattern.Matches(text))
+                    Learn(names, match.Groups[2].Value);
         foreach (Match match in ProfilePath.Matches(text))
         {
             int end = match.Index + match.Length;
-            if (end == text.Length || text[end] is '\\' or '/' or '\r' or '\n') Learn(known, match.Groups[2].Value);
+            if (end == text.Length || text[end] is '\\' or '/' or '\r' or '\n') Learn(names, match.Groups[2].Value);
         }
 
         foreach (var (pattern, with) in Rules) text = pattern.Replace(text, with);
         text = Email.Replace(text, match => Unit.IsMatch(match.Value) ? match.Value : Redacted);
-        foreach (var rule in NameRules) text = rule.Replace(text, RedactName);
+        foreach (var (pattern, _) in NameRules) text = pattern.Replace(text, RedactName);
         text = ProfilePath.Replace(text, "${1}" + Redacted);
-        if (known.Count == 0) return text;
+        if (names.Count == 0) return text;
         // Longest first: a full name goes before its parts.
-        string names = string.Join("|", known.OrderByDescending(name => name.Length).ThenBy(name => name, StringComparer.Ordinal).Select(Regex.Escape));
-        var namePattern = new Regex(@"(?i)(^|[^\p{L}\p{N}])(?:" + names + @")($|[^\p{L}\p{N}])", Options | RegexOptions.Multiline);
+        string alternatives = string.Join("|", names.OrderByDescending(name => name.Length).ThenBy(name => name, StringComparer.Ordinal).Select(Regex.Escape));
+        var namePattern = new Regex(@"(?i)(^|[^\p{L}\p{N}])(?:" + alternatives + @")($|[^\p{L}\p{N}])", Options | RegexOptions.Multiline);
         // Twice: two matches that share a separator overlap.
         for (int pass = 0; pass < 2; pass++) text = namePattern.Replace(text, "${1}" + Redacted + "${2}");
         return text;
@@ -257,6 +279,21 @@ public sealed record DiagnosticReport(string Text)
     {
         int start = match.Groups[2].Index - match.Index;
         return match.Value[..start] + Redacted + match.Value[(start + match.Groups[2].Length)..];
+    }
+
+    // The Linux form of a Windows name, as the installer derives it (the
+    // sanitizeUsername and sanitizeHostname of app/app.go): lower case, letters
+    // and digits, and separators as one hyphen. The deployer logs this form.
+    private static string? Sanitize(string? name, bool keepUnderscore)
+    {
+        if (name is null) return null;
+        var text = new StringBuilder();
+        foreach (char c in name.Trim().ToLowerInvariant())
+        {
+            if (c is >= 'a' and <= 'z' or >= '0' and <= '9' || (keepUnderscore && c == '_')) text.Append(c);
+            else if (c is '-' or ' ' or '.' or '_' && (text.Length != 0 && text[text.Length - 1] != '-')) text.Append('-');
+        }
+        return text.ToString().Trim('-');
     }
 
     private static void Learn(HashSet<string> known, string? name)
