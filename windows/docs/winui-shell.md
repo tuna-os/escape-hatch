@@ -624,7 +624,8 @@ the Bootables list), `usb-systems-rows` (its project groups, with a preview),
 `usb-system` (the page of one system), `usb-confirm`, `usb-building`,
 `usb-writing` and `usb-done` (a whole USB write), `interrupted` (with Details open),
 `manage`, `manage-uninstall-confirm`, `linux-window` (the manage page with
-`WOOTC_EXPERIMENTAL_VM=1`), `recovery` and
+`WOOTC_EXPERIMENTAL_VM=1`), `recovery`,
+`recovery-help` (its Get Help dialog, as on `install-failed-help`) and
 `startup-high-contrast` (the system step).
 The screenshots and `gallery.json` are in the `winui-native-gallery` artifact, not in git.
 After a failed run, `failure.png` in the same artifact shows the window at the failure.
@@ -979,6 +980,7 @@ This map covers every result and nested schema used by the methods above:
 | `ReleaseNotice` (`version:string`, `url:string`; no notice has both strings empty) | [`release_notice.go`](../app/release_notice.go) |
 | `Image`, `InstallConfig`, `InstallStatus`, `ProgressEvent`, `ProfileAccount` | [`install_contract.go`](../app/install_contract.go), [`profiles.go`](../app/profiles.go), [golden DTO JSON](../app/testdata/dto/) |
 | `StepDefinition` (`id`, `owner`, `label`, all strings) | [`steps_gen.go`](../app/steps_gen.go); generated phase vocabulary, not prose matching |
+| Step names in the maintenance Get Help draft (every owner's phases) | [`StepLabels.g.cs`](../shell/Wootc.Shell.Core/StepLabels.g.cs); generated from the same `steps.tsv`, so no engine call is needed |
 | `SessionCandidate` (`app`, `kind`, `portable`, `recommend`, `note`, `consentRequired`) | [`session.go`](../app/session.go), [candidate example](../app/testdata/dto/session_candidate.json) |
 | `NativeConfigurationSnapshot`, image/default/bundle/storage records, `DetectedApp` (`flatpak`, `name`, `displayName`; `detectedApps` is never null; `storageBlockedReason` says why the install cannot use any drive, also when `storage` lists one, else `""`) | [`native_configuration.go`](../app/native_configuration.go), [`app_flatpaks.go`](../app/app_flatpaks.go), [configuration fixture](../tests/unit/fixtures/native-gallery/configuration.json) |
 | `InstallSpace` (`imageRef`, `compressedBytes`, `sizeSource`, `scratchGiB`, `bundleGiB`, `reserveGiB`) | [`install_space.go`](../app/install_space.go); reserve is space **beside** the Linux disk |
