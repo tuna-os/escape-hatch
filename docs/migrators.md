@@ -47,6 +47,44 @@ The Windows app also has an opt-in panel, "Try first", that runs Linux in a
 window. On a PC that cannot run it, the panel says why and offers the restart
 trial. This is unproven (unit tests only, no Windows run).
 
+## Go back and Remove the old system
+
+Where each control sits today, read from the code:
+
+- Linux: the "Go back" and "Remove" rows (`MIGRATE_GO_BACK*` and
+  `MIGRATE_REMOVE_PREVIOUS*` in `linux/tunaos_media_writer/strings.py`) sit on
+  the app's page in the new system, after a move.
+- Windows: the Manage page in Windows (`MaintenanceView` in
+  `windows/shell/Wootc.Shell.Core/Maintenance.cs`). "Uninstall" and "Remove"
+  take Linux away, so they act as the way back. The removal of Windows runs
+  from Linux (`wootc-graduate remove-windows`).
+- macOS: neither control.
+
+The target, as the maintainer set it on 2026-12-31:
+
+- Each app shows both controls on the one page it opens to after a move, in the
+  same order: "Go back" first, then "Remove the old system".
+- Each app uses those shared names.
+- "Remove the old system" carries the heavier confirmation, which lists what is
+  lost. A backup is highly recommended but never required
+  ([#1128](https://github.com/tuna-os/escape-hatch/issues/1128)).
+
+The PRs that reach the target, in order:
+
+1. Linux: rename the "Go back" and "Remove" rows to the shared names, and show
+   both on the page the app opens to after a move.
+2. Windows: show "Go back" and "Remove the old system" on the page Windows
+   opens to after a move, in the same order. Blocked by
+   [#1233](https://github.com/tuna-os/escape-hatch/issues/1233), which
+   corrects the switch-and-keep texts.
+3. Linux: the heavier confirmation before "Remove the old system", with the
+   list of what is lost. Blocked by
+   [#1134](https://github.com/tuna-os/escape-hatch/issues/1134), the
+   interruption and rollback proof.
+4. Windows: the same confirmation for "Remove the old system". Blocked by
+   [#949](https://github.com/tuna-os/escape-hatch/issues/949), Windows replace.
+5. macOS: both controls, after the undo in item 7 below exists.
+
 ## Where each app stands
 
 | Part | Windows (`windows/`) | Linux (`linux/`, `bootc-migrate/`) | macOS (`macos/`) |
@@ -88,7 +126,10 @@ The list follows the order of the work. Each item is one PR.
 3. All: one format for progress events. The Linux engine gets JSON line events with
    `step`, `percent` and `message`, as the macOS backend already has.
 4. All: show the three mode names and their help text from
-   `brand/strings.json`, so the words match.
+   `brand/strings.json`, so the words match. Today Windows shows "Try first"
+   and "Switch now, keep the old system" (E2E drive mode only), Linux shows
+   "Switch now, keep the old system", and macOS shows none. "Switch now,
+   replace the old system" is shown nowhere.
 5. Windows: offer "Switch now, keep" next to "Try first" in the WinUI app. The
    app has the choice behind the policy of E2E drive mode. It is proven there
    for the setup of run 53074825523, and still not offered to people. The
