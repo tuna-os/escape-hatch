@@ -129,8 +129,8 @@ E2E_MOK_MISS="${E2E_MOK_MISS:-0}"
 E2E_APP_MOVE="${E2E_APP_MOVE:-0}"
 if [ "$E2E_APP_MOVE" = 1 ]; then
     case "$E2E_MODE" in
-        package-install|composefs-migrate) ;;
-        *) echo "ERROR: E2E_APP_MOVE=1 needs E2E_MODE=package-install or composefs-migrate"; exit 1 ;;
+        package-install|composefs-migrate|ostree-rebase) ;;
+        *) echo "ERROR: E2E_APP_MOVE=1 needs E2E_MODE=package-install, composefs-migrate or ostree-rebase"; exit 1 ;;
     esac
     [ -n "${E2E_APP_FLATPAK:-}" ] || { echo "ERROR: E2E_APP_MOVE=1 needs E2E_APP_FLATPAK"; exit 1; }
 fi
@@ -2192,6 +2192,42 @@ assert_boot_id_changed() {
     echo "OK: $label changed boot_id ($before -> $after)."
 }
 
+wait_for_ssh_with_msg() {
+    local label="$1"
+    local max="${2:-180}"
+    local tag="${3:-vm-reboot}"
+    local start=$SECONDS
+
+    vm_tail "$tag" &
+    local tail_pid=$!
+
+    local i=1
+    while [ $((SECONDS - start)) -le "$max" ]; do
+        if ssh $SSH_OPTS root@localhost true 2>/dev/null; then
+            step "$label after $((SECONDS - start))s."
+            kill "$tail_pid" 2>/dev/null || true
+            return 0
+        fi
+        if [ $((i % 5)) -eq 0 ]; then
+            step "still waiting for $label ($((SECONDS - start))s elapsed, max ${max}s)"
+        fi
+        sleep 3
+        i=$((i + 1))
+    done
+    kill "$tail_pid" 2>/dev/null || true
+    echo "ERROR: $label timeout ($((SECONDS - start))s)" >&2
+    step "=== Post-reboot failure diagnostics ($label) ==="
+    echo "--- All FAILED/DEPEND lines ---"
+    serial_failure_lines | tail -80 || true
+    echo ""
+    echo "--- mount/overlay/emergency lines ---"
+    grep -iE 'mount|overlay|composefs|erofs|subvol|fstab|sysroot|dracut|emergency' qemu.log | tail -40 || true
+    echo ""
+    echo "--- Last 150 lines of full QEMU log ---"
+    tail -150 qemu.log
+    return 1
+}
+
 
 # Reboot the VM and wait until SSH answers from a new boot.
 reboot_vm_and_wait() {
@@ -2977,14 +3013,23 @@ CROSSBASEFIX
     hold_timed_updaters
     assert_signer_refusals "/var/tmp/bootc-rebase --target-backend ostree --accept-cross-base --target-image"
     step "=== ostree-rebase: running bootc-rebase --target-backend ostree ==="
-    if ! ssh $SSH_OPTS root@localhost \
-        "${SIGNATURE_ENV}/var/tmp/bootc-rebase --target-image '$VM_TARGET_IMAGE' --target-backend ostree $REBASE_FLAGS" \
-        > /tmp/rebase-out.log 2>&1; then
+    if [ "$E2E_APP_MOVE" = 1 ]; then
+        # The app's own RESULT line decides: app_drive always exits 0.
+        app_drive move "--image $VM_TARGET_IMAGE" | tee /tmp/rebase-out.log \
+            | sed 's/^/[rebase] /'
+        fetch_app_shots
+        grep -q '^RESULT ok' /tmp/rebase-out.log \
+            || { echo "FAIL: the app did not finish the move"; exit 1; }
+    else
+        if ! ssh $SSH_OPTS root@localhost \
+            "${SIGNATURE_ENV}/var/tmp/bootc-rebase --target-image '$VM_TARGET_IMAGE' --target-backend ostree $REBASE_FLAGS" \
+            > /tmp/rebase-out.log 2>&1; then
+            sed 's/^/[rebase] /' /tmp/rebase-out.log
+            echo "FAIL: bootc-rebase exited nonzero"
+            exit 1
+        fi
         sed 's/^/[rebase] /' /tmp/rebase-out.log
-        echo "FAIL: bootc-rebase exited nonzero"
-        exit 1
     fi
-    sed 's/^/[rebase] /' /tmp/rebase-out.log
 
     # #259: the cross-family route must reconcile after native finalization,
     # and the finalized deployment must contain the target-first /etc shape.
@@ -3627,6 +3672,59 @@ DERESTORE
 
     assert_system_healthy "ostree-rebase"
     assert_follows_target_tag
+
+    if [ -n "${E2E_APP_FLATPAK:-}" ]; then
+        # #1192: the app's Go back row on a bootc host runs `bootc rollback`.
+        step "=== ostree-rebase: the app goes back to the old system (#1192) ==="
+        PRE_GO_BACK_BOOT_ID=$(capture_boot_id)
+        APP_OUT=$(app_way_back probe)
+        echo "$APP_OUT"
+        fetch_app_shots
+        echo "$APP_OUT" | grep -q "RESULT ok" || { echo "FAIL: the app on the moved system offers no way back"; exit 1; }
+        APP_OUT=$(app_way_back go-back)
+        echo "$APP_OUT"
+        echo "$APP_OUT" | grep -q "go-back started" || { echo "FAIL: the app's Go back row did not start the way back"; exit 1; }
+        if echo "$APP_OUT" | grep -q "RESULT fail"; then echo "FAIL: the app did not go back"; exit 1; fi
+        sleep 3
+        wait_for_ssh_with_msg "Go back boot SSH" 360 "vm-rollback" || {
+            echo "FAIL: SSH did not answer after Go back"
+            exit 1
+        }
+        assert_boot_id_changed "$PRE_GO_BACK_BOOT_ID" "restart after Go back"
+        GO_BACK_CHECK=$(cat <<'GOBACKCHECK'
+set -e
+booted=$(bootc status --json | python3 -c "import json,sys; print(json.load(sys.stdin)['status']['booted']['image']['image']['image'])")
+echo "booted image: $booted"
+cat /etc/rebase-test/marker.conf /var/rebase-test/marker.txt
+GOBACKCHECK
+)
+        # Read the check's output once, so each assertion below reads the same run.
+        CHECK_OUT=$(ssh $SSH_OPTS root@localhost "$GO_BACK_CHECK") \
+            || { echo "FAIL: the old system did not open its known files after Go back"; exit 1; }
+        echo "$CHECK_OUT"
+        echo "$CHECK_OUT" | grep -qF "booted image: $BASE_IMAGE" \
+            || { echo "FAIL: Go back did not start $BASE_IMAGE"; exit 1; }
+        if echo "$CHECK_OUT" | grep -qF "$(echo "$VM_TARGET_IMAGE" | sed 's|.*/||')"; then
+            echo "FAIL: the target system still runs after Go back"; exit 1
+        fi
+        echo "$CHECK_OUT" | grep -q "etc-rebase-value" || { echo "FAIL: /etc marker missing on the old system"; exit 1; }
+        echo "$CHECK_OUT" | grep -q "var-rebase-value" || { echo "FAIL: /var marker missing on the old system"; exit 1; }
+        echo "OK: Go back started $BASE_IMAGE; its /etc and the shared /var markers open."
+
+        # One more restart must stay on the old system.
+        PRE_AGAIN_BOOT_ID=$(capture_boot_id)
+        ssh $SSH_OPTS root@localhost "systemctl reboot" || true
+        sleep 3
+        wait_for_ssh_with_msg "second boot after Go back SSH" 360 "vm-rollback" || {
+            echo "FAIL: SSH did not answer after the second restart on the old system"
+            exit 1
+        }
+        assert_boot_id_changed "$PRE_AGAIN_BOOT_ID" "second restart after Go back"
+        AGAIN_OUT=$(ssh $SSH_OPTS root@localhost "bootc status --json | python3 -c \"import json,sys; print(json.load(sys.stdin)['status']['booted']['image']['image']['image'])\"")
+        [ "$AGAIN_OUT" = "$BASE_IMAGE" ] \
+            || { echo "FAIL: the second restart left the old system (booted $AGAIN_OUT)"; exit 1; }
+        echo "OK: the second restart stays on the old system."
+    fi
 
     step "=== ostree-rebase PASSED ==="
     exit 0
@@ -5800,42 +5898,6 @@ fi
 # pre-migration state is still mounted, then restore BootOrder and return to
 # composefs. Uses BootOrder (honoured by OVMF) rather than BootNext (ignored).
 step "=== Running OSTree rollback test ==="
-
-wait_for_ssh_with_msg() {
-    local label="$1"
-    local max="${2:-180}"
-    local tag="${3:-vm-reboot}"
-    local start=$SECONDS
-
-    vm_tail "$tag" &
-    local tail_pid=$!
-
-    local i=1
-    while [ $((SECONDS - start)) -le "$max" ]; do
-        if ssh $SSH_OPTS root@localhost true 2>/dev/null; then
-            step "$label after $((SECONDS - start))s."
-            kill "$tail_pid" 2>/dev/null || true
-            return 0
-        fi
-        if [ $((i % 5)) -eq 0 ]; then
-            step "still waiting for $label ($((SECONDS - start))s elapsed, max ${max}s)"
-        fi
-        sleep 3
-        i=$((i + 1))
-    done
-    kill "$tail_pid" 2>/dev/null || true
-    echo "ERROR: $label timeout ($((SECONDS - start))s)" >&2
-    step "=== Post-reboot failure diagnostics ($label) ==="
-    echo "--- All FAILED/DEPEND lines ---"
-    serial_failure_lines | tail -80 || true
-    echo ""
-    echo "--- mount/overlay/emergency lines ---"
-    grep -iE 'mount|overlay|composefs|erofs|subvol|fstab|sysroot|dracut|emergency' qemu.log | tail -40 || true
-    echo ""
-    echo "--- Last 150 lines of full QEMU log ---"
-    tail -150 qemu.log
-    return 1
-}
 
 # Capture the Boot#### entry for the Fedora\shim path and Linux Boot Manager.
 # awk: strip all non-digits from Boot####* → bare hex number (0007, 0008).
