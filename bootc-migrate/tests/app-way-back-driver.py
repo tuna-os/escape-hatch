@@ -45,6 +45,7 @@ from tunaos_media_writer.window import Gtk  # noqa: E402
 TIMEOUT = 180
 CHECK_TIMEOUT = 1200  # reads the target image over the network
 MOVE_TIMEOUT = 5400  # pulls and installs it
+WAY_BACK_LOOKUP_TIMEOUT = 30  # the start page asks `bootc-rebase status`
 
 
 def capture(window, path: str) -> None:
@@ -171,6 +172,21 @@ def scenario(app, action: str, out: str, result: dict):
     # No mode takes a click until the organization's policy is read. An earlier
     # ask opens nothing and probes nothing, and the app stays at "probing".
     yield lambda: win.flow.rules.loaded
+    # The start page's lookup (`bootc-rebase status`, no password) starts when
+    # the policy loads and has no flag for its end: wait for its answer.
+    # `bootc-rebase status` cannot report a way back after ostree to ostree.
+    lookup_end = time.monotonic() + WAY_BACK_LOOKUP_TIMEOUT
+    yield lambda: migrate.flow.way_back_to is not None or time.monotonic() > lookup_end
+    yield settled()
+    capture(win, os.path.join(out, "app-start.png"))
+    if migrate.flow.way_back_to is None:
+        print("start page: the status reports no way back (ostree to ostree); no check", flush=True)
+    elif not win.start_way_back[0].get_visible():
+        result["fail"] = "the start page hides the way back that the status reports"
+        return
+    else:
+        print(f"start go-back row: {win.start_way_back[1].get_title()}", flush=True)
+        print(f"start remove row: {win.start_way_back[2].get_title()}", flush=True)
     win.modes.set(Mode.MIGRATE)
     migrate.controller.enter()
     yield lambda: flow.step not in (MigrateStep.PROBING,)

@@ -64,7 +64,11 @@ Where each control sits today, read from the code:
   back after ostree to ostree (it needs `bootc status --json`, which the app
   does not run on start), so there the group shows on the choose page only.
   The new names and the start page placement are unproven on a VM: there is
-  no run yet. Unit tests cover the flow and the controller, and the UI smoke
+  no run yet. The app driver (`bootc-migrate/tests/app-way-back-driver.py`)
+  now captures the start page as `app-start.png`, before it opens the
+  migrate mode, and prints the titles of its two rows. The names on it stay
+  unproven until a `bootc-migrate-e2e-single.yml` run with `app_flatpak_run`
+  and `package_undo` produces it. Unit tests cover the flow and the controller, and the UI smoke
   test covers the rows. The group shows only when a way back exists. The
   "Remove the old system" row is hidden after
   ostree to composefs, where `parse_way_back()` sets `removable=False`, and
@@ -105,7 +109,8 @@ The PRs that reach the target, in order:
 
 1. Linux: rename the "Go back" and "Remove" rows to the shared names, and show
    both on the page the app opens to when a way back exists. The code is done
-   (see above); it is not run on a VM, and ostree to ostree still shows the
+   (see above); it is not run on a VM (the driver now takes `app-start.png` of
+   the start page; no run has produced it), and ostree to ostree still shows the
    rows on the choose page only.
 2. Windows: give the Linux-side tools after a move the shared names and the
    same order, "Go back" then "Remove the old system", and name the Windows
