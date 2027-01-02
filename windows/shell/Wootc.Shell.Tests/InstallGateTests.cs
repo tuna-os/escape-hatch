@@ -42,7 +42,7 @@ public sealed class InstallGateTests
         public Func<InstallConfig, string, NativeInstallGrant> Grant = (plan, session) => new NativeInstallGrant
         {
             SchemaVersion = 1, Session = session, BrandId = Brand, IntentId = Intent, ImageRef = plan.ImageRef,
-            StorageDrive = plan.StorageDrive, DiskSizeGB = plan.DiskSizeGB, Encryption = plan.Encryption,
+            StorageDrive = plan.StorageDrive, DiskSizeGB = plan.DiskSizeGB, Encryption = plan.Encryption, SwitchKeep = plan.SwitchKeep,
         };
         public Exception? Refusal, ConfirmFailure;
         public string SessionId = "";
@@ -352,6 +352,8 @@ public sealed class InstallGateTests
     {
         var connector = new FirstHeldConnector();
         await using var gate = new InstallGate(connector, Brand);
+        var seen = new List<InstallGateState>();
+        gate.Changed += () => seen.Add(gate.State);
         var running = gate.PrepareAsync(Plan());
         Assert.Equal(InstallGateState.Preparing, gate.State);
         await gate.PrepareAsync(Plan());
@@ -368,6 +370,9 @@ public sealed class InstallGateTests
         Assert.True(gate.CanInstall);
         Assert.Equal(connector.Inner.Requests[1].SessionId, gate.Grant!.Session);
         Assert.True(gate.SwitchKeep);
+        Assert.True(Assert.Single(connector.Inner.Sessions[1].Plans).SwitchKeep);
+        // The view is told when each check starts, also the one that waited.
+        Assert.Equal(2, seen.Count(state => state == InstallGateState.Preparing));
         Assert.Equal(1, connector.Inner.Sessions[0].Disposed);
         Assert.Equal(0, connector.Inner.Sessions[1].Disposed);
     }
