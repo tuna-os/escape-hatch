@@ -241,6 +241,8 @@ github.com/shibumi/go-pathspec v1.3.0 h1:QUyMZhFo0Md5B8zV8x2tesohbb5kfbpTi9rBnKh
 github.com/shibumi/go-pathspec v1.3.0/go.mod h1:Xutfslp817l2I1cZvgcfeMQJG5QnU2lh5tVaaMCl3jE=
 github.com/sigstore/protobuf-specs v0.5.3-0.20261223205345-fd8255b00789 h1:HrnlqQRlgyDwCkcFdiDQdn6l9hiQGzE7EHTrlUtLM5o=
 github.com/sigstore/protobuf-specs v0.5.3-0.20261223205345-fd8255b00789/go.mod h1:1QTwiRx4i1dbHGub43GV+0G/Y1rZdlyJDxPmJ+6RUOk=
+github.com/sigstore/protobuf-specs v0.5.3-0.20270101214804-bb3557206623 h1:KI48wz+E1MIzk1RCiIC2r1uzMEW83gnUnbPnwGP0zNU=
+github.com/sigstore/protobuf-specs v0.5.3-0.20270101214804-bb3557206623/go.mod h1:1QTwiRx4i1dbHGub43GV+0G/Y1rZdlyJDxPmJ+6RUOk=
 github.com/sigstore/rekor v1.6.6 h1:BUfbylFdpG9AKAMTwKAYy5jiSzR5iLXOZsykEi394DQ=
 github.com/sigstore/rekor v1.6.6/go.mod h1:G7kFmo5EXhy2BNzA8q+kzuXwKI6g+Hn8cKm2Xcb9WXY=
 github.com/sigstore/rekor-tiles/v2 v2.4.11 h1:WIi4agHQL6iGutGoP0pMPxBpGkE/ga6MMCG5ysenL7M=
@@ -294,6 +296,8 @@ github.com/tuna-os/tacklebox v0.2.1-0.20270101075535-cfc70ce52797 h1:T+ZrYpCIpSt
 github.com/tuna-os/tacklebox v0.2.1-0.20270101075535-cfc70ce52797/go.mod h1:SNufo3CqFU1gSa0Sa0nU49bgDwuiwo5bFI4lq61Kc5U=
 github.com/tuna-os/tacklebox v0.2.1-0.20270101093220-2284b040a6c8 h1:rbcKRhgVG8f9nG0nxD26LWubNQ+EfpnQHoxQcKj6XVk=
 github.com/tuna-os/tacklebox v0.2.1-0.20270101093220-2284b040a6c8/go.mod h1:SNufo3CqFU1gSa0Sa0nU49bgDwuiwo5bFI4lq61Kc5U=
+github.com/tuna-os/tacklebox v0.2.1-0.20270101104118-1217a1d52acd h1:Gi1xvCkzRWmslss4sub8QkIoQavoHxADvEKLp5PP+k4=
+github.com/tuna-os/tacklebox v0.2.1-0.20270101104118-1217a1d52acd/go.mod h1:SNufo3CqFU1gSa0Sa0nU49bgDwuiwo5bFI4lq61Kc5U=
 github.com/youmark/pkcs8 v0.0.0-20240726163527-a2c0da244d78 h1:ilQV1hzziu+LLM3zUTJ0trRztfwgjqKnBWNtSRkbmwM=
 github.com/youmark/pkcs8 v0.0.0-20240726163527-a2c0da244d78/go.mod h1:aL8wCCfTfSfmXjznFBSZNN13rSJjlIOI1fUNAtF7rmI=
 github.com/zalando/go-keyring v0.2.6 h1:r7Yc3+H+Ux0+M72zacZoItR3UDxeWfKTcabvkI8ua9s=
