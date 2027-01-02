@@ -1,3 +1,4 @@
+import subprocess
 import json
 import os
 from pathlib import Path
@@ -480,3 +481,130 @@ def test_half_or_malformed_portal_fields_share_nothing(home, extra):
     with open(os.path.join(try_vm.data_dir(), "shares.json"), "w", encoding="utf-8") as fh:
         json.dump([entry], fh)
     assert try_vm.shares() == []
+
+
+READY = "[INFO  virtiofsd] Waiting for vhost-user socket connection...\n"
+
+
+class Fake:
+    """A child process: poll() gives the next code, then repeats the last."""
+
+    def __init__(self, *codes, ignores_terminate=False):
+        self.codes = list(codes) or [None]
+        self.returncode = None
+        self.ignores_terminate = ignores_terminate
+        self.calls = []
+
+    def poll(self):
+        if self.calls and not self.ignores_terminate or "kill" in self.calls:
+            self.returncode = -9
+        else:
+            self.returncode = self.codes.pop(0) if len(self.codes) > 1 else self.codes[0]
+        return self.returncode
+
+    def terminate(self):
+        self.calls.append("terminate")
+
+    def kill(self):
+        self.calls.append("kill")
+
+    def wait(self, timeout=None):
+        self.calls.append("wait")
+        if self.ignores_terminate and "kill" not in self.calls:
+            raise subprocess.TimeoutExpired("fake", timeout)
+        return 0
+
+
+def vm_plan(tmp_path, count=2):
+    daemons = [["/b/virtiofsd", "--socket-path", str(tmp_path / f"s{i}.sock")] for i in range(count)]
+    return try_vm.LaunchPlan(daemons, ["/b/qemu"])
+
+
+def spawner(tmp_path, processes, ready=True):
+    """Hands out `processes` in order and writes what a started virtiofsd logs."""
+    left = list(processes)
+    started = []
+
+    def spawn(argv, log):
+        started.append(argv)
+        process = left.pop(0)
+        if isinstance(process, OSError):
+            raise process
+        daemon = argv[0] != "/b/qemu"
+        Path(log).write_text(READY if ready and daemon else "")
+        if ready and daemon:
+            Path(argv[2]).touch()
+        return process
+
+    spawn.started = started
+    return spawn
+
+
+def test_start_vm_starts_ready_daemons_then_qemu(tmp_path):
+    daemons, qemu = [Fake(), Fake()], Fake()
+    spawn = spawner(tmp_path, [*daemons, qemu])
+    vm = try_vm.start_vm(vm_plan(tmp_path), log_dir=str(tmp_path), spawner=spawn)
+    assert [argv[0] for argv in spawn.started] == ["/b/virtiofsd", "/b/virtiofsd", "/b/qemu"]
+    assert vm.qemu is qemu and vm.daemons == daemons
+    assert vm.wait(timeout=1) == 0
+    assert all(not p.calls or p.calls == ["wait"] for p in (*daemons, qemu))
+
+
+def test_early_daemon_exit_stops_the_earlier_daemons(tmp_path):
+    first, second = Fake(), Fake(1)
+    with pytest.raises(try_vm.VmError, match="exited with 1"):
+        try_vm.start_vm(vm_plan(tmp_path), log_dir=str(tmp_path), spawner=spawner(tmp_path, [first, second]))
+    assert "terminate" in first.calls
+
+
+def test_daemon_that_exits_while_the_next_starts_is_an_error(tmp_path):
+    first, second, qemu = Fake(None, 3), Fake(), Fake()
+    spawn = spawner(tmp_path, [first, second, qemu])
+    with pytest.raises(try_vm.VmError, match="exited with 3"):
+        try_vm.start_vm(vm_plan(tmp_path), log_dir=str(tmp_path), spawner=spawn)
+    assert len(spawn.started) == 2
+    assert "terminate" in second.calls
+
+
+def test_daemon_not_ready_in_time_is_stopped(tmp_path):
+    daemon = Fake()
+    with pytest.raises(try_vm.VmError, match="not ready"):
+        try_vm.start_vm(vm_plan(tmp_path, 1), log_dir=str(tmp_path), ready_timeout=0.2,
+                        spawner=spawner(tmp_path, [daemon], ready=False))
+    assert "terminate" in daemon.calls
+
+
+def test_a_socket_alone_is_not_ready(tmp_path):
+    daemon = Fake()
+    spawn = spawner(tmp_path, [daemon], ready=False)
+
+    def only_socket(argv, log):
+        Path(log).write_text("")
+        Path(argv[2]).touch()
+        return spawn(argv, log)
+
+    with pytest.raises(try_vm.VmError, match="not ready"):
+        try_vm.start_vm(vm_plan(tmp_path, 1), log_dir=str(tmp_path), ready_timeout=0.2, spawner=only_socket)
+
+
+def test_qemu_that_does_not_start_stops_every_daemon(tmp_path):
+    daemons = [Fake(), Fake()]
+    spawn = spawner(tmp_path, [*daemons, FileNotFoundError("qemu")])
+    with pytest.raises(try_vm.VmError, match="QEMU did not start"):
+        try_vm.start_vm(vm_plan(tmp_path), log_dir=str(tmp_path), spawner=spawn)
+    assert all("terminate" in d.calls for d in daemons)
+
+
+def test_leaving_the_session_stops_everything_and_kills_what_ignores_terminate(tmp_path):
+    daemon, qemu = Fake(), Fake(ignores_terminate=True)
+    with try_vm.start_vm(vm_plan(tmp_path, 1), log_dir=str(tmp_path), grace=0.1,
+                         spawner=spawner(tmp_path, [daemon, qemu])):
+        pass
+    assert "terminate" in daemon.calls
+    assert qemu.calls == ["terminate", "wait", "kill", "wait"]
+
+
+def test_stop_leaves_an_exited_process_alone(tmp_path):
+    done = Fake(0)
+    try_vm.VmSession(done, []).stop()
+    assert done.calls == []
