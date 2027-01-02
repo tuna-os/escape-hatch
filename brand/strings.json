@@ -19,6 +19,10 @@
     "migrate": "Move This Computer to a New System",
     "write": "Write a USB Installer"
   },
+  "afterMove": {
+    "goBack": "Go back",
+    "removeOldSystem": "Remove the old system"
+  },
   "labels": {
     "notTested": "Not tested",
     "preview": "Preview"

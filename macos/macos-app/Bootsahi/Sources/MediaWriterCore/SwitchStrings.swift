@@ -12,6 +12,8 @@ public enum SwitchStrings {
     public static let startTitle = String(localized: "What would you like to do?")
     public static let modeMove = String(localized: "Move This Computer to a New System")
     public static let modeWrite = String(localized: "Write a USB Installer")
+    public static let goBack = String(localized: "Go back")
+    public static let removeOldSystem = String(localized: "Remove the old system")
     public static let notTested = String(localized: "Not tested")
     public static let preview = String(localized: "Preview")
     public static let untestedWarning = String(localized: "This system is not tested. It may not install or start.")
