@@ -231,6 +231,17 @@ class Options(unittest.TestCase):
         body = LIB.read_text().split('esp_power_loss_run() {')[1]
         self.assertLess(body.index('recovery-verdict.json'), body.index('esp_power_loss_snapshot "$dir/interrupted.txt"'))
 
+    def test_the_marker_directory_is_made_with_the_installers_state_acl(self):
+        # C:\\wootc does not exist yet on a fresh VM. A plain New-Item gives it
+        # the ACL of C:\\, which Initialize-WootcStateDirectory then refuses.
+        body = LIB.read_text().split('esp_power_loss_arm() {')[1].split('\n}\n')[0]
+        self.assertNotIn('New-Item', body)
+        self.assertIn('state-trust.ps1', body)
+        self.assertLess(body.index('Initialize-WootcStateDirectory -Path C:\\wootc'),
+                        body.index('esp-power-loss.once -Value'))
+        # The app's own staging audits the tree the lane made: the same helper.
+        self.assertIn('Initialize-WootcStateDirectory -Path C:\\wootc', (E2E / 'run-e2e.sh').read_text())
+
     def test_the_second_deployer_boot_starts_with_fresh_monitor_state(self):
         text = (E2E / 'run-e2e.sh').read_text()
         block = text.split('esp_power_loss_run || {')[1].split('elif [ "$DEPLOYER_REBOOT_SEEN"')[0]

@@ -375,14 +375,12 @@ func configureBCD(cfg InstallConfig, changed func(string)) error {
 	if err != nil {
 		return fmt.Errorf("reading the ESP ownership manifest: %w", err)
 	}
-	staged := make(map[string]string)
-	var espFiles []string
-	for f := range owned {
-		h, err := hashFile(filepath.Join(espPath, filepath.FromSlash(f)))
-		if err != nil {
-			return fmt.Errorf("staged boot file %s is not readable: %w", f, err)
-		}
-		staged[f] = h
+	staged, err := stagedOwnedHashes(espPath, owned)
+	if err != nil {
+		return err
+	}
+	espFiles := make([]string, 0, len(staged))
+	for f := range staged {
 		espFiles = append(espFiles, f)
 	}
 	sort.Strings(espFiles)

@@ -31,6 +31,37 @@ var phase2LeftoverFiles = []string{
 	"EFI/wootc/phase2-overlay.cpio",
 }
 
+// transientClaims are the paths that deploy.sh claims in wootc-owned.txt
+// before it writes them in Phase 2 and that ensureDeployerStartable removes.
+// After a power cut the claim can outlive the file, or never have had one.
+var transientClaims = append(append([]string{}, phase2LeftoverFiles...), "loader/entries/wootc.conf")
+
+// stagedOwnedHashes hashes the owned files on the partition, by path. A claim
+// for a transient Phase 2 path with no file on the partition names nothing to
+// hash and is left out. Any other claimed file that cannot be read is an
+// error, because the chain cannot be proven without it.
+func stagedOwnedHashes(espPath string, owned map[string]bool) (map[string]string, error) {
+	transient := map[string]bool{}
+	for _, rel := range transientClaims {
+		transient[normalizeESPPath(rel)] = true
+	}
+	staged := make(map[string]string, len(owned))
+	for f := range owned {
+		full := resolveESPPath(espPath, f)
+		if transient[f] {
+			if _, err := os.Lstat(full); errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+		}
+		h, err := hashFile(full)
+		if err != nil {
+			return nil, fmt.Errorf("staged boot file %s is not readable: %w", f, err)
+		}
+		staged[f] = h
+	}
+	return staged, nil
+}
+
 const phase2EntryInitrdGlob = "EFI/wootc/bootc_composefs-*"
 
 // deployerRestoreError is the refusal to arm the deployer because the EFI

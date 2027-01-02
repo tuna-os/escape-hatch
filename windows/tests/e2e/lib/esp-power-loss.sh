@@ -78,11 +78,15 @@ esp_power_loss_options_valid() {
 }
 
 # Asks the deployer for one power cut. The deployer removes the marker first,
-# so the retry boot does not cut the power again.
+# so the retry boot does not cut the power again. This runs before the app is
+# staged, so C:\wootc is made here the way the app makes it (state-trust.ps1):
+# a plain New-Item would leave the ACL that C:\ gives it, which the installer's
+# own state audit refuses.
 esp_power_loss_arm() {
     local out
     out=$(qga_powershell '$ErrorActionPreference = "Stop"
-New-Item -ItemType Directory -Force -Path C:\wootc | Out-Null
+. "\\host.lan\Data\state-trust.ps1"
+Initialize-WootcStateDirectory -Path C:\wootc
 Set-Content -LiteralPath C:\wootc\esp-power-loss.once -Value "cut" -Encoding ascii
 if (Test-Path -LiteralPath C:\wootc\esp-power-loss.once) { Write-Output "esp-power-loss-armed" }' 2>/dev/null | tr -d '\r') || true
     printf '%s\n' "$out" | grep -qx esp-power-loss-armed && return 0
