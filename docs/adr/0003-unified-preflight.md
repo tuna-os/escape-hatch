@@ -1,9 +1,8 @@
 # ADR 0003: one preflight result for every app
 
-- Status: proposed (2026-12-31). The contract exists. The Linux and Windows apps
-  write the full result before a move (`preflight.json`, report only: nothing uses
-  its verdict, unproven on a VM or hardware). The macOS app writes none. No app
-  reads it. The Linux, Windows and macOS apps ask
+- Status: proposed (2026-12-31). The contract exists. The Linux, Windows and macOS
+  apps write the full result before a move (`preflight.json`, report only: nothing
+  uses its verdict, unproven on a VM or hardware). No app reads it. The Linux, Windows and macOS apps ask
   for a backup or a waiver (macOS only in a build with an installer backend).
 - Issue: [#1128](https://github.com/tuna-os/escape-hatch/issues/1128)
 - Schema: [`preflight.v1.schema.json`](../../catalog/schema/preflight.v1.schema.json),
@@ -90,7 +89,7 @@ signature check and the hardware and ESP checks come after the shrink.
 | `firmware` | UEFI required | Boot disk checks (`MacMove`) |
 | `power` | `assess` reports battery state. No battery refusal found. Unreadable power settings are refused (`recordPriorPowerState`) | Missing as a check. (dev) a keep-plugged-in line once the backend runs |
 | `system-state` | Refused: no administrator rights, an account that the install is for that is not the signed-in desktop user or cannot be verified (`verifiedPrimaryUsername`), Windows older than 10 1809 (setup program), organization policy (`gatePolicy`), an existing install (`leaseNewInstall`), an untrusted state folder, an image that fails its signature check (`checkCatalogImage`), an uninstall entry of another product. `assess` reports a pending restart and hibernation; no refusal found for them | Organization policy can turn off the install (`ManagedPolicy`). No installer backend. (dev) only images with a trusted signer are offered (`isOfferable`); refused without admin rights or when the backend does not start. `MacMove`: refused below macOS 13.5 on Apple silicon, in a virtual Mac outside Drive mode, or when that is unknown; local snapshot note |
-| backup | The install confirmation asks: a confirmed copy or a waiver. Managed, headless and command-line installs ask nothing. The answer goes into the result (`preflight.json`, report only). Unproven on a VM or hardware | (dev) the last page before the backend starts asks: a confirmed copy or a waiver. The model caution stays. Drive mode gives its own answer (`setBackup`). No full result is written. Unproven: needs macOS CI, opened screenshots and hardware |
+| backup | The install confirmation asks: a confirmed copy or a waiver. Managed, headless and command-line installs ask nothing. The answer goes into the result (`preflight.json`, report only). Unproven on a VM or hardware | (dev) the last page before the backend starts asks: a confirmed copy or a waiver. The model caution stays. Drive mode gives its own answer (`setBackup`). The answer goes into the result (`preflight.json`, report only). Unproven: needs macOS CI, opened screenshots and hardware |
 | summary | Disclosures, and the result holds the plain-language summary (report only, from the same texts). No common summary screen. For "Replace Windows" and a new volume, the confirmation says that the partitions change | (dev) a plan page. No common summary |
 
 ### Linux
@@ -139,15 +138,20 @@ be read, or does not allow the image (`system-state`).
 Each of these is later work:
 
 - The apps make the result and show the summary.
-- A full result from macOS. The Linux app writes it before a move, report only
+- The Linux app writes it before a move, report only
   and unproven on hardware: it does not gate on the verdict, and the checks it
   cannot read (`disk-space`, `secure-boot`, `architecture`, `ram`, `network`, and
   the space of `esp-space`) are `unknown`. The Windows app writes it when the
   person confirms the install (report only, unproven on a VM or hardware, no
   gate). It reads only `encryption`, `secure-boot`, `gpu` and `system-state`
   from the install grant; the others are `unknown`, so the verdict is `blocked`
-  today. The macOS app has the backup step, but writes no result. The macOS step
-  is only in a build with an installer backend, and it is unproven.
+  today. The macOS app writes it right after the backup step (`PreflightResult`,
+  `~/Library/Logs/Bootsahi/preflight.json`), report only, with no gate and no common
+  summary screen. It reads `encryption`, `architecture` and `system-state`; the
+  others are `unknown`, so the verdict is `blocked` today. Its alternative is
+  always `stop`, never `usb-try`, because no USB system starts on Apple silicon.
+  The macOS step is only in a build with an installer backend, and it is
+  unproven on a Mac or VM.
 - The checks for each system:
   [#1129](https://github.com/tuna-os/escape-hatch/issues/1129),
   [#1130](https://github.com/tuna-os/escape-hatch/issues/1130),
