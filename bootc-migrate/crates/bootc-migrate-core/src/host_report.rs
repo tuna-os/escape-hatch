@@ -240,6 +240,7 @@ mod tests {
             free_root_bytes: Some(1 << 40),
             free_boot_bytes: Some(1 << 30),
             esp: None,
+            esp_mounted: false,
             package_managers_running: Vec::new(),
             pacman_lock: false,
             selinux: SelinuxMode::Enforcing,

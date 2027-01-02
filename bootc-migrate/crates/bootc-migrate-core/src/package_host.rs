@@ -95,6 +95,8 @@ pub struct PackageHostFacts {
     pub free_boot_bytes: Option<u64>,
     /// The mounted ESP's size and use; `None` when it is not mounted.
     pub esp: Option<EspUsage>,
+    /// An ESP is mounted, whether or not its size could be read.
+    pub esp_mounted: bool,
     /// Running package managers, as `name (pid N)`.
     pub package_managers_running: Vec<String>,
     /// pacman's lock file exists (pacman holds no process lock).
@@ -353,6 +355,18 @@ pub fn assess(facts: &PackageHostFacts, compressed_image_bytes: Option<u64>) -> 
                 ),
             ),
         });
+    }
+
+    if facts.esp_mounted && facts.esp.is_none() {
+        out.push(check(
+            "ESP free space",
+            Warning,
+            format!(
+                "free space on the ESP could not be read; composefs keeps the target boot \
+                 set on it (about {}) and one more for the next update or rollback",
+                size(crate::esp_expansion::ESTIMATED_BOOT_SET_BYTES)
+            ),
+        ));
     }
 
     out.push(match &facts.home {
@@ -680,6 +694,7 @@ impl PackageHostFacts {
                 .enabled
             })
             .flatten();
+        let esp_point = esp_mount_point(&mountinfo);
         PackageHostFacts {
             package_db,
             uefi,
@@ -691,7 +706,8 @@ impl PackageHostFacts {
             root_read_only: root_line.is_some_and(|m| m.options.split(',').any(|o| o == "ro")),
             free_root_bytes: crate::preflight::system_info::get_free_space("/").ok(),
             free_boot_bytes: crate::preflight::system_info::get_free_space("/boot").ok(),
-            esp: esp_mount_point(&mountinfo).and_then(|point| esp_usage(Path::new(point))),
+            esp: esp_point.and_then(|point| esp_usage(Path::new(point))),
+            esp_mounted: esp_point.is_some(),
             package_managers_running: running_package_managers(Path::new("/proc")),
             pacman_lock: Path::new("/var/lib/pacman/db.lck").exists(),
             selinux,
@@ -787,6 +803,7 @@ mod tests {
             free_root_bytes: Some(200 * GIB),
             free_boot_bytes: Some(GIB),
             esp: None,
+            esp_mounted: false,
             package_managers_running: vec![],
             pacman_lock: false,
             selinux: SelinuxMode::Enforcing,
@@ -1170,6 +1187,17 @@ mod tests {
         let huge = esp_usage_from_blocks(u64::MAX, 1, u64::MAX, 0);
         assert_eq!(huge.total_bytes, u64::MAX);
         assert_eq!(huge.used_bytes, u64::MAX);
+    }
+
+    #[test]
+    fn unreadable_esp_space_warns_instead_of_skipping_the_check() {
+        let mut f = fedora();
+        f.esp_mounted = true;
+        let checks = assess(&f, Some(4 * GIB));
+        let c = check_named(&checks, "ESP free space");
+        assert_eq!(c.verdict, Verdict::Warning);
+        assert!(c.detail.contains("212 MiB"), "{:?}", c.detail);
+        assert_eq!(decision(&checks), Verdict::Warning);
     }
 
     #[test]
