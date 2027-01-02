@@ -178,21 +178,38 @@ def scenario(app, action: str, out: str, result: dict):
     lookup_end = time.monotonic() + WAY_BACK_LOOKUP_TIMEOUT
     yield lambda: migrate.flow.way_back_to is not None or time.monotonic() > lookup_end
     yield settled()
+    # A fresh install asks first about the funnel: its modal dialog would cover
+    # the pictures.
+    funnel = getattr(win, "funnel_dialog", None)
+    if funnel is not None and funnel.get_mapped():
+        funnel.close()
+        yield lambda: not funnel.get_mapped()
+        yield settled()
     capture(win, os.path.join(out, "app-start.png"))
-    if migrate.flow.way_back_to is None:
-        print("start page: the status reports no way back (ostree to ostree); no check", flush=True)
-    elif not win.start_way_back[0].get_visible():
-        result["fail"] = "the start page hides the way back that the status reports"
-        return
+    start_way_back = migrate.flow.way_back_to
+    if start_way_back is None:
+        print("start page: the status reports no way back; checked after the probe", flush=True)
     else:
-        print(f"start go-back row: {win.start_way_back[1].get_title()}", flush=True)
-        print(f"start remove row: {win.start_way_back[2].get_title()}", flush=True)
+        rows = win.start_way_back
+        if not rows[0].get_visible() or not rows[1].get_visible():
+            result["fail"] = "the start page hides the way back that the status reports"
+            return
+        if rows[2].get_visible() != start_way_back.removable:
+            result["fail"] = "the start page's Remove the old system row does not follow what the way back allows"
+            return
+        print(f"start go-back row: {rows[1].get_title()}", flush=True)
+        if rows[2].get_visible():
+            print(f"start remove row: {rows[2].get_title()}", flush=True)
     win.modes.set(Mode.MIGRATE)
     migrate.controller.enter()
     yield lambda: flow.step not in (MigrateStep.PROBING,)
     if flow.step is not MigrateStep.CHOOSE:
         reason = flow.unavailable_message if flow.unavailable else ""
         result["fail"] = f"probe ended at {flow.step.value}: {reason}"
+        return
+    if start_way_back is None and flow.way_back_to is not None and flow.way_back_to.command != "bootc-rollback":
+        # Only ostree to ostree (`bootc-rollback`) has no way back in the status.
+        result["fail"] = f"the start page found no way back, but the probe did: {flow.way_back_to.command}"
         return
     capture(win, os.path.join(out, "app-choose.png"))
     if flow.way_back_to is None or not migrate.go_back_group.get_visible():
