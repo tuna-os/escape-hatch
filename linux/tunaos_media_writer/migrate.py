@@ -67,6 +67,11 @@ class MigrateStep(enum.Enum):
     FAILED = "failed"
 
 
+# The steps on which the way back works: the opening page (before any probe)
+# and the list of systems.
+WAY_BACK_STEPS = (MigrateStep.PROBING, MigrateStep.CHOOSE)
+
+
 class HostKind(enum.Enum):
     BOOTC = "bootc"  # a booted bootc deployment: re-base
     PACKAGE = "package"  # a package-managed host: direct install beside it
@@ -694,11 +699,16 @@ def parse_way_back(stdout: str) -> WayBack | None:
     `Commit:` step removed it."""
     fields = _status_fields(stdout)
     name = fields.get("Migrated from", "")
+    # Not booted yet, or the old system runs: `State:` or `Commit: not
+    # applicable`. Already removed: `Commit: done`. The report of a package
+    # move stays after all of these, so it alone does not make a way back.
+    available = fields.get("Commit", "").startswith("available") and "State" not in fields
     if fields.get("Route", "").endswith("composefs via CoreMigration"):
-        # Not booted yet, or the old system runs: `Commit: not applicable`.
-        available = fields.get("Commit", "").startswith("available") and "State" not in fields
         return WayBack(name, command="rollback", removable=False) if available else None
-    return WayBack(name) if fields.get("Rollback entry") else None
+    if not fields.get("Rollback entry"):
+        return None
+    # An older tool prints no `Commit:` line: the report alone says it.
+    return WayBack(name) if available or ("Commit" not in fields and "State" not in fields) else None
 
 
 def _deployment_image(deployment: object) -> str:
@@ -874,6 +884,7 @@ class MigrateFlow:
         self.failure: Failure | None = None
         self.way_back_to: WayBack | None = None  # the old system this computer can go back to
         self.planning_removal = False
+        self.probing = False  # probe() is in flight
         self.removal_plan: RemovalPlan | None = None  # what Remove may now delete
         self.going_back = False  # `bootc-rebase undo` is running
         self.removing = False  # `bootc-rebase commit` is running
@@ -1069,7 +1080,18 @@ class MigrateFlow:
 
     @property
     def go_back_title(self) -> str:
-        """The label of the "go back" row, or "" when there is no way back."""
+        """The shared name of the "go back" row, or "" when there is no way back."""
+        return strings.GO_BACK if self.way_back_to is not None else ""
+
+    @property
+    def go_back_subtitle(self) -> str:
+        if self.way_back_to is not None and self.way_back_to.name:
+            return strings.MIGRATE_GO_BACK_SUBTITLE_NAMED.format(name=self.way_back_to.name)
+        return strings.MIGRATE_GO_BACK_SUBTITLE
+
+    @property
+    def go_back_heading(self) -> str:
+        """The heading of the confirmation: it names the old system."""
         if self.way_back_to is None:
             return ""
         if self.way_back_to.name:
@@ -1085,7 +1107,18 @@ class MigrateFlow:
 
     @property
     def remove_title(self) -> str:
-        """The label of the "remove the previous system" row."""
+        """The shared name of the "remove the old system" row."""
+        return strings.REMOVE_OLD_SYSTEM if self.way_back_to is not None else ""
+
+    @property
+    def remove_subtitle(self) -> str:
+        if self.way_back_to is not None and self.way_back_to.name:
+            return strings.MIGRATE_REMOVE_SUBTITLE_NAMED.format(name=self.way_back_to.name)
+        return strings.MIGRATE_REMOVE_SUBTITLE
+
+    @property
+    def remove_heading(self) -> str:
+        """The heading of the confirmation: it names the old system."""
         if self.way_back_to is None:
             return ""
         if self.way_back_to.name:
@@ -1150,7 +1183,10 @@ class MigrateFlow:
     # -- transitions -------------------------------------------------
     def probe_started(self) -> None:
         self._require(MigrateStep.PROBING, MigrateStep.UNAVAILABLE)
+        if self.busy or self.planning_removal:
+            raise InvalidTransition("the old system is being changed")
         self.step = MigrateStep.PROBING
+        self.probing = True
         self.unavailable = None
         self._changed()
 
@@ -1162,6 +1198,9 @@ class MigrateFlow:
         database, so the direct install is open. way_back: see
         parse_way_back(). nvidia_gpus: see nvidia_gpus()."""
         self._require(MigrateStep.PROBING)
+        if self.busy or self.planning_removal:
+            raise InvalidTransition("the old system is being changed")
+        self.probing = False
         self.nvidia_gpus = nvidia_gpus
         if permission_denied or (booted is None and not package_host):
             self.unavailable = Unavailable.PERMISSION if permission_denied else Unavailable.NOT_BOOTC
@@ -1176,6 +1215,15 @@ class MigrateFlow:
             self.step = MigrateStep.CHOOSE
         self._changed()
         self._resolve_link()
+
+    def way_back_found(self, way_back: WayBack | None) -> None:
+        """The opening page learned of a way back before any probe of the
+        computer. It changes nothing when a probe or a change is under way."""
+        if self.step is not MigrateStep.PROBING or self.probing or self.busy or self.planning_removal:
+            return
+        if way_back != self.way_back_to:
+            self.way_back_to = way_back
+            self._changed()
 
     def set_listed(self, listed: dict[str, protocol.Listed]) -> None:
         """The Bootables listings arrived (the helper's `moves`). The list
@@ -1274,6 +1322,8 @@ class MigrateFlow:
     def select(self, offer: Offer) -> bool:
         """False: the organization does not allow it."""
         self._require(MigrateStep.CHOOSE)
+        if self.busy or self.planning_removal:
+            raise InvalidTransition("the old system is being changed")
         refused = self._refusal(offer)
         if refused:
             self.notify(refused)
@@ -1532,7 +1582,9 @@ class MigrateFlow:
     def go_back_started(self) -> None:
         """`bootc-rebase undo --reboot` runs; the computer restarts when it
         succeeds."""
-        self._require(MigrateStep.CHOOSE)
+        self._require(*WAY_BACK_STEPS)
+        if self.probing or self.busy or self.planning_removal:
+            raise InvalidTransition("the old system is being changed")
         if self.way_back_to is None or self.removing or self.planning_removal:
             raise InvalidTransition("there is no previous system to go back to")
         self.going_back = True
@@ -1562,7 +1614,9 @@ class MigrateFlow:
 
     def removal_plan_started(self) -> None:
         """`bootc-rebase commit --plan-json` runs; it changes nothing."""
-        self._require(MigrateStep.CHOOSE)
+        self._require(*WAY_BACK_STEPS)
+        if self.probing or self.busy or self.planning_removal:
+            raise InvalidTransition("the old system is being changed")
         if self.way_back_to is None or not self.way_back_to.removable or self.busy or self.planning_removal:
             raise InvalidTransition("there is no previous system to remove now")
         self.planning_removal = True
@@ -1578,7 +1632,9 @@ class MigrateFlow:
     def remove_started(self) -> None:
         """`bootc-rebase commit --apply --yes` runs: the previous system is
         deleted for good."""
-        self._require(MigrateStep.CHOOSE)
+        self._require(*WAY_BACK_STEPS)
+        if self.probing or self.busy or self.planning_removal:
+            raise InvalidTransition("the old system is being changed")
         if self.way_back_to is None or self.going_back:
             raise InvalidTransition("there is no previous system to remove")
         self.removing = True

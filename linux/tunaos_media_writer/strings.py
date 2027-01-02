@@ -12,9 +12,10 @@ import gettext
 from typing import NamedTuple
 
 # The words that the Windows and macOS apps share, from brand/strings.json:
-# the three switch modes, the start page, the two labels and the warnings.
+# the three switch modes, the start page, the two controls after a move, the
+# two labels and the warnings.
 from .switch_strings import (  # noqa: F401
-    MODE_MIGRATE, MODE_WRITE, NOT_TESTED, PREVIEW, START_TITLE, SWITCH_MODE_TEXT,
+    GO_BACK, MODE_MIGRATE, MODE_WRITE, NOT_TESTED, PREVIEW, REMOVE_OLD_SYSTEM, START_TITLE, SWITCH_MODE_TEXT,
     WARNING_ERASE_BODY, WARNING_ERASE_DRIVES, WARNING_KEEP_COMPUTER_ON, WARNING_KEEP_STICK_IN,
     WARNING_PATH_UNTESTED, WARNING_UNTESTED,
 )
@@ -663,6 +664,7 @@ MIGRATE_PERMISSION = _("Moving this computer needs your permission. Try again an
 MIGRATE_GO_BACK = _("Go Back to {name}")
 MIGRATE_GO_BACK_UNNAMED = _("Go Back to the Previous System")
 MIGRATE_GO_BACK_SUBTITLE = _("Use the system that this computer had before the move")
+MIGRATE_GO_BACK_SUBTITLE_NAMED = _("Use {name}, the system that this computer had before the move")
 MIGRATE_GO_BACK_CONFIRM_BODY = _("This computer restarts now and starts the previous system from then on. Save your work first. You will be asked for your password.")
 MIGRATE_GO_BACK_CONFIRM_BODY_BOOTC = _("This computer restarts now and starts the previous system from then on. Save your work first. You will be asked for your password. "
                                        "The previous system has its own settings in /etc, so changes to /etc in the new system do not come along. "
@@ -685,6 +687,7 @@ MIGRATE_GO_BACK_PERMISSION = _("Going back needs your password. Try again and co
 MIGRATE_REMOVE_PREVIOUS = _("Remove {name}")
 MIGRATE_REMOVE_PREVIOUS_UNNAMED = _("Remove the Previous System")
 MIGRATE_REMOVE_SUBTITLE = _("Get back the space that it uses. After this, you cannot go back.")
+MIGRATE_REMOVE_SUBTITLE_NAMED = _("Remove {name} to get back the space that it uses. After this, you cannot go back.")
 MIGRATE_REMOVE_CONFIRM_BODY = _("This permanently deletes the old system and the apps installed in it. Everything in the folders listed below as deleted is lost, also data outside /home. Going back ends: you cannot go back after this. You will be asked for your password.")
 MIGRATE_REMOVE_OLD_SYSTEM = _("Old system")
 MIGRATE_REMOVE_OLD_SYSTEM_UNNAMED = _("The previous system")

@@ -62,7 +62,7 @@ class Router:
         self.flow.link_rejected()
 
     def _migrate(self, link: launch.MigrateLink) -> None:
-        if self.migrate_flow.busy or self.flow.step is Step.PROGRESS:
+        if self.migrate_flow.busy or self.migrate_flow.planning_removal or self.flow.step is Step.PROGRESS:
             self.flow.link_busy()
             return
         if self.rules.migrate_off:
@@ -72,7 +72,7 @@ class Router:
         self.modes.set(Mode.MIGRATE)
 
     def _write(self, link: launch.Link) -> None:
-        if self.migrate_flow.busy:
+        if self.migrate_flow.busy or self.migrate_flow.planning_removal:
             self.flow.link_busy()
             return
         if not self.modes.set(Mode.WRITE):
