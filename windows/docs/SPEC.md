@@ -1370,11 +1370,20 @@ Each stage is independent and reversible (before deletion):
 The Windows engine finds installed apps before the install starts. It reads
 the `DisplayName` of each entry in the three Uninstall registry keys:
 HKLM, HKLM `WOW6432Node`, and HKCU of the person who runs the installer.
-One table, [`app/data/app-flatpaks.json`](../app/data/app-flatpaks.json),
-maps a name to a Flathub app. Each entry has a `key`, the Linux app `name`,
-its `flatpak` ID, and `match`: lowercase parts of a `DisplayName`. The first
-entry that matches a name wins. The engine embeds this table. The deployer
-and `wootc-detect-apps` read the same file.
+One catalog, [`app/data/app-catalog.json`](../app/data/app-catalog.json),
+maps a name to a Flathub app. It is a byte copy of the shared catalog
+[`bootc-migrate/catalog/apps.json`](../../bootc-migrate/catalog/README.md), and
+`python3 app/catalog_sync.py --check` fails when the two differ. Each entry
+in `applications` has an `id`, the Linux app `name`, its `flatpak` ID, a
+`relation` (`same` or `replacement`), a `portability`, a `note`, and
+`match.windowsDisplayName`: lowercase words or phrases of a `DisplayName`. A
+name matches an alias only as whole words, and the longest matching alias
+wins, across `applications` and `listedAnswers` (an answer without a Flatpak,
+such as WhatsApp, which is the web version). An entry may have no Windows
+alias (Chromium). The engine embeds the catalog. The deployer and
+`wootc-detect-apps` read the same file. `wootc-detect-apps` takes the Flatpak,
+session and note of the apps that it finds in AppData and in the browser
+folders from it. The folder checks stay in the script.
 
 Some examples:
 
@@ -1385,8 +1394,13 @@ Some examples:
 | `Audacity 3.7.1` | `org.audacityteam.Audacity` |
 | `Microsoft Visual Studio Code` | `com.visualstudio.code` |
 | `Steam` | `com.valvesoftware.Steam` |
+| `Microsoft Teams` | `com.github.IsmaelMartinez.teams_for_linux` |
+| `PuTTY release 0.81` | `app.devsuite.Ptyxis` |
 
-The table has no entry for Microsoft Edge, because each Windows 11 PC has it.
+The catalog maps `edge` to Chrome, and the macOS import, the package report
+and `wootc-detect-apps` use that. The engine skips `edge` when it reads the
+Uninstall keys, because each Windows 11 PC has Edge, and the form would check
+Chrome by default for every person.
 
 The install form shows an **Apps** section with one checkbox for each
 detected Flatpak. All boxes start checked. The form shows this text:
@@ -1412,7 +1426,7 @@ system Flatpak installation (`payload/deployer/flatpak-install.sh`). It
 runs the `flatpak` of the installed image in a container, with the
 target's `/var/lib/flatpak` mounted. The deployer:
 
-- Installs only IDs that are in `app-flatpaks.json`.
+- Installs only IDs that are in the `applications` of `app-catalog.json`.
 - Adds the remote from `remoteUrl` if the image does not have it.
 - Tries each app up to three times. An app that fails does not stop the
   other apps or the install.

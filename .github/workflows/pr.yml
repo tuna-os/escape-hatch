@@ -175,6 +175,8 @@ jobs:
           - 'helper/**'
           - 'catalog/go.mod'
           - 'catalog/embed.go'
+          # Bootsahi bundles a byte copy of it (TrySetupTests checks they are equal).
+          - 'bootc-migrate/catalog/apps.json'
           - 'brand/**'
           - 'macos/scripts/build-media-helper.sh'
           - 'macos/scripts/build-app.sh'
@@ -229,8 +231,10 @@ jobs:
           - '.github/workflows/windows-bitlocker-fixture-controls.yml'
         windows-ci:
           # catalog/: the shared catalog feeds the fast tier's Windows projection check.
+          # The app catalog: windows/app/data/app-catalog.json is a copy of it.
           - 'windows/**'
           - 'catalog/**'
+          - 'bootc-migrate/catalog/apps.json'
           - '.github/workflows/windows-*.yml'
         windows-linux-package-execute:
           # Its `controls` job is a strict subset of windows-linux-package-runtime.

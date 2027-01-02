@@ -50,6 +50,9 @@ pub enum ListedKind {
 #[serde(deny_unknown_fields)]
 pub struct ListedAnswer {
     pub id: String,
+    /// The name that a screen shows for the answer.
+    #[serde(default)]
+    pub name: Option<String>,
     pub kind: ListedKind,
     /// The https address of the web version; present only for `web`.
     #[serde(default)]
@@ -73,6 +76,9 @@ pub enum Answer<'a> {
 #[serde(deny_unknown_fields)]
 pub struct ApplicationMapping {
     pub id: String,
+    /// The name of the Linux app, for a screen or the first-boot check.
+    #[serde(default)]
+    pub name: Option<String>,
     pub relation: Relation,
     pub flatpak: String,
     pub portability: Portability,
@@ -235,6 +241,7 @@ impl ApplicationCatalog {
         let mut seen = Seen::default();
         for app in &self.applications {
             seen.id(&app.id)?;
+            validate_name(&app.id, app.name.as_deref())?;
             if !valid_flatpak_id(&app.flatpak) {
                 return Err(format!("invalid Flatpak id `{}`", app.flatpak));
             }
@@ -243,6 +250,7 @@ impl ApplicationCatalog {
         }
         for item in &self.listed_answers {
             seen.id(&item.id)?;
+            validate_name(&item.id, item.name.as_deref())?;
             match (item.kind, item.url.as_deref()) {
                 (ListedKind::Web, Some(url)) if valid_https_url(url) => {}
                 (ListedKind::Web, _) => {
@@ -317,6 +325,19 @@ impl<'a> Seen<'a> {
             }
         }
         Ok(())
+    }
+}
+
+/// A name is optional. When present it is not blank, is at most 128 bytes
+/// and has no control character.
+fn validate_name(id: &str, name: Option<&str>) -> Result<(), String> {
+    match name {
+        Some(name)
+            if name.trim().is_empty() || name.len() > 128 || name.chars().any(char::is_control) =>
+        {
+            Err(format!("invalid name for `{id}`"))
+        }
+        _ => Ok(()),
     }
 }
 
@@ -858,6 +879,42 @@ mod tests {
             assert!(error.contains(needle), "{label}: {error}");
         }
         ApplicationCatalog::parse(&with_listed(&item("w", "web", web, r#""w-pkg""#))).unwrap();
+    }
+
+    #[test]
+    fn every_bundled_entry_has_a_name() {
+        let catalog = bundled();
+        let names = catalog
+            .applications
+            .iter()
+            .map(|app| (&app.id, &app.name))
+            .chain(
+                catalog
+                    .listed_answers
+                    .iter()
+                    .map(|item| (&item.id, &item.name)),
+            );
+        for (id, name) in names {
+            assert!(
+                name.as_deref().is_some_and(|name| !name.trim().is_empty()),
+                "`{id}` has no name"
+            );
+        }
+    }
+
+    #[test]
+    fn a_blank_or_control_name_is_refused_and_an_absent_name_is_accepted() {
+        let catalog = |name: &str| {
+            format!(
+                r#"{{"version":1,"applications":[{{"id":"a",{name}"relation":"same","flatpak":"org.example.App","portability":"portable","note":"n","match":{{"windowsDisplayName":["a"],"rpm":[],"deb":[],"pacman":[]}}}}]}}"#
+            )
+        };
+        ApplicationCatalog::parse(&catalog("")).unwrap();
+        ApplicationCatalog::parse(&catalog(r#""name":"App","#)).unwrap();
+        for bad in [r#""name":"","#, r#""name":"  ","#, r#""name":"A\u0007","#] {
+            let error = ApplicationCatalog::parse(&catalog(bad)).unwrap_err();
+            assert!(error.contains("invalid name"), "{bad}: {error}");
+        }
     }
 
     #[test]

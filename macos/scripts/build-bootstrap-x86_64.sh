@@ -32,7 +32,7 @@ done
 
 # The wootc migration helpers that the installed system runs on the moving
 # box (decision D16 on #141: built from windows/payload/migration), with their
-# libraries, plugins, the app map and the app catalog (D13). The initramfs
+# libraries, plugins and the app catalog (D13). The initramfs
 # carries them in /usr/lib/wootc/migration; after the install, bootsahi-intel
 # copies them to /var/usrlocal/bin and /var/usrlocal/lib/wootc.
 REPO=$(cd "$HERE/.." && pwd)
@@ -47,7 +47,6 @@ for f in $MIGRATION_HELPERS; do
 done
 install -m 0644 "$REPO"/windows/payload/migration/lib/*.py "$CTX/migration/lib/"
 cp -a "$REPO/windows/payload/migration/plugins.d" "$REPO/windows/payload/migration/schemas" "$CTX/migration/lib/"
-install -m 0644 "$REPO/windows/app/data/app-flatpaks.json" "$CTX/migration/lib/app-flatpaks.json"
 install -m 0644 "$REPO/bootc-migrate/catalog/apps.json" "$CTX/migration/lib/app-catalog.json"
 printf '%s\n' $MIGRATION_HELPERS >"$CTX/migration/helpers.txt"
 

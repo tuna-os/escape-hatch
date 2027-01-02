@@ -14,12 +14,14 @@
 #                   that Linux is signed in, even if it says "imported".
 #
 # The APP DATABASE below is the extension point for AppData scans: one entry
-# per app — detect path, flatpak id, portable copy function (optional),
-# session note. Registry DisplayNames are matched against the shared map
-# app-flatpaks.json (SPEC §4.3), the same table the Windows installer offers
-# and the deployer installs from. Output: ~/.config/wootc/bridge-apps.json for
-# the dashboard; each app's `installed` says whether `flatpak info --system`
-# finds its Flatpak on this system.
+# per app — the folder that shows the app is there (code), and a portable copy
+# function (optional). The app's Flatpak, session and note come from the shared
+# app catalog, app-catalog.json (SPEC §4.3), the same file the Windows
+# installer offers from and the deployer installs from. Registry DisplayNames
+# are matched against it too, and so are Mac bundle IDs. Without the catalog,
+# an AppData app is still recorded, with no Flatpak. Output:
+# ~/.config/wootc/bridge-apps.json for the dashboard; each app's `installed`
+# says whether `flatpak info --system` finds its Flatpak on this system.
 
 set -Eeuo pipefail
 HOST="${WOOTC_HOST:-/run/wootc/host}"
@@ -42,8 +44,75 @@ if "$read_only"; then
     W="${WOOTC_WIN_USER_DIR:-$W}"
 fi
 
+base="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+
+# The shared app catalog (bootc-migrate/catalog/apps.json, installed as
+# app-catalog.json): the Flatpak, portability and note of each app.
+APP_CATALOG=""
+for candidate in "${WOOTC_APP_CATALOG:-}" \
+    "$base/lib/app-catalog.json" \
+    "$base/../lib/wootc/app-catalog.json" \
+    /usr/lib/wootc/migration/lib/app-catalog.json \
+    "$base/../../app/data/app-catalog.json" \
+    "$base/../../../bootc-migrate/catalog/apps.json"; do
+    if [[ -n "$candidate" && -f "$candidate" ]]; then
+        APP_CATALOG="$candidate"
+        break
+    fi
+done
+
 entries=()
 entry_flatpaks=()
+declare -A cat_flatpak=() cat_session=() cat_note=()
+
+# load_catalog: fill cat_flatpak, cat_session and cat_note, by app id, from the
+# catalog. An application gives its portability as the session. A listed answer
+# has no Flatpak: a web version is a guided re-link, "none" stays "none". An
+# unreadable catalog leaves the arrays empty, as a missing one does.
+load_catalog() {
+    [[ -n "$APP_CATALOG" ]] || return 0
+    local rows id flatpak session note
+    rows=$(python3 - "$APP_CATALOG" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as stream:
+    catalog = json.load(stream)
+SESSIONS = {"portable", "signin", "none"}
+
+
+def text(value):
+    return " ".join(str(value).split()) or "-"
+
+
+
+
+def entries(key):
+    items = catalog.get(key, []) if isinstance(catalog, dict) else []
+    return [i for i in items if isinstance(i, dict) and isinstance(i.get("id"), str) and i["id"]] \
+        if isinstance(items, list) else []
+
+
+for app in entries("applications"):
+    session = app.get("portability", "signin")
+    print("\t".join((text(app["id"]), text(app.get("flatpak", "")),
+                     session if session in SESSIONS else "signin", text(app.get("note", "")))))
+for item in entries("listedAnswers"):
+    print("\t".join((text(item["id"]), "-", "relink" if item.get("kind") == "web" else "none",
+                     text(item.get("note", "")))))
+PY
+    ) || { log "WARNING: the app catalog ${APP_CATALOG} cannot be read; apps are recorded without a Flatpak"; return 0; }
+    [[ -n "$rows" ]] || return 0
+    while IFS=$'\t' read -r id flatpak session note; do
+        [[ -n "$id" ]] || continue
+        [[ "$flatpak" == "-" ]] && flatpak=""
+        [[ "$note" == "-" ]] && note=""
+        cat_flatpak[$id]=$flatpak
+        cat_session[$id]=$session
+        cat_note[$id]=$note
+    done <<< "$rows"
+}
+"$read_only" || load_catalog
 
 # add <app> <flatpak> <session:portable|staged|signin|relink|none> <copied:true|false> <note>
 add() {
@@ -53,6 +122,21 @@ app, flatpak, session, copied, note = sys.argv[1:]
 print(json.dumps(dict(app=app, flatpak=flatpak, session=session, copied=copied == "true", note=note), separators=(",", ":")))
 ' "$@")")
     entry_flatpaks+=("$2")
+}
+
+# add_catalog <app> [session] [note]
+# Record an app that the AppData scan found, with its Flatpak, session and note
+# from the catalog. <session> and <note> override the catalog for the states
+# that the scan knows (staged, relink). An app that the catalog does not list
+# is recorded with no Flatpak and no claim about its session.
+add_catalog() {
+    local app=$1 session=${2:-} note=${3:-}
+    if [[ -z "${cat_session[$app]+set}" ]]; then
+        add "$app" "" "${session:-none}" false \
+            "${note:-Installed on Windows; the app catalog does not list it, so no Linux app is named.}"
+        return 0
+    fi
+    add "$app" "${cat_flatpak[$app]}" "${session:-${cat_session[$app]}}" false "${note:-${cat_note[$app]}}"
 }
 
 # Source exports describe staging only, never successful target authentication.
@@ -89,13 +173,22 @@ PY
 # Browser detection is shared by this bridge, the browsers plugin, and the
 # manifest fallback. It reads metadata only; wootc-import-browser owns copying.
 detect_browsers() {
-    python3 - "$INSTALL_ROOT" "$W" "$(session_state chrome)" "$(session_state edge)" <<'PY'
+    python3 - "$INSTALL_ROOT" "$W" "$(session_state chrome)" "$(session_state edge)" "$APP_CATALOG" <<'PY'
 import json
 import os
 import re
 import sys
 
-host, root, chrome_state, edge_state = sys.argv[1:]
+host, root, chrome_state, edge_state, catalog_path = sys.argv[1:]
+# The Flatpak, portability and note of each browser come from the app catalog.
+# The folders to look in, and what a staged key or a missing profile means, are
+# code. Without the catalog a browser is still listed, with no Flatpak.
+catalog = {}
+try:
+    with open(catalog_path, encoding="utf-8") as stream:
+        catalog = {app["id"]: app for app in json.load(stream)["applications"]}
+except (OSError, ValueError, KeyError, TypeError):
+    pass
 installed = set()
 try:
     with open(os.path.join(host, "wootc", "install", "programs.json"), encoding="utf-8") as stream:
@@ -112,14 +205,13 @@ except (OSError, ValueError):
     pass
 items = []
 definitions = (
-    ("firefox", "Firefox", "org.mozilla.firefox",
-     ("Roaming", "Mozilla", "Firefox"), "portable"),
-    ("chrome", "Chrome", "com.google.Chrome",
-     ("Local", "Google", "Chrome", "User Data"), chrome_state),
-    ("edge", "Edge", "com.google.Chrome",
-     ("Local", "Microsoft", "Edge", "User Data"), edge_state),
+    ("firefox", "Firefox", ("Roaming", "Mozilla", "Firefox"), "portable"),
+    ("chrome", "Chrome", ("Local", "Google", "Chrome", "User Data"), chrome_state),
+    ("edge", "Edge", ("Local", "Microsoft", "Edge", "User Data"), edge_state),
 )
-for app, label, flatpak, parts, state in definitions:
+for app, label, parts, state in definitions:
+    listed = catalog.get(app, {})
+    flatpak = listed.get("flatpak", "")
     source = os.path.join(root, "AppData", *parts)
     present = (os.path.isfile(os.path.join(source, "profiles.ini"))
                if app == "firefox" else os.path.isdir(source))
@@ -128,17 +220,12 @@ for app, label, flatpak, parts, state in definitions:
     if not present:
         session = "signin"
         note = "Installed on Windows; no portable browser profile was found at the expected source path."
-    elif app == "firefox":
-        session = "portable"
-        note = "Everything moves: bookmarks, history, passwords, extensions, open tabs."
     elif state == "staged":
         session = "staged"
         note = "Session key staged — you'll sign in once on Linux until target import is verified."
     else:
-        session = "signin"
-        note = ("Bookmarks and history move. Sign in once and sync brings the rest."
-                if app == "chrome" else
-                "Bookmarks and history move into Chrome. Passwords need a fresh sign-in.")
+        session = listed.get("portability", "none")
+        note = " ".join(str(listed.get("note", "")).split()) or "Installed on Windows."
     count = size = 0
     for directory, directories, files in os.walk(source):
         directories.sort()
@@ -179,120 +266,85 @@ IFS=: read -r _ _ target_uid target_gid _ home _ <<< "$passwd_record"
 # ── APP DATABASE ────────────────────────────────────────────────────────────
 browser_json=$(detect_browsers)
 while IFS=$'\t' read -r flatpak entry; do
+    [[ "$flatpak" == "-" ]] && flatpak=""
     entries+=("$entry")
     entry_flatpaks+=("$flatpak")
 done < <(python3 -c '
 import json, sys
 for item in json.load(sys.stdin)["items"]:
     entry = {key: item[key] for key in ("app", "flatpak", "session", "copied", "note", "source")}
-    print(item["flatpak"] + "\t" + json.dumps(entry, separators=(",", ":")))
+    print((item["flatpak"] or "-") + "\t" + json.dumps(entry, separators=(",", ":")))
 ' <<< "$browser_json")
 
+# Each check below is code: the folder that shows that the app is on this
+# Windows. The Flatpak, session and note of an app come from the catalog
+# (add_catalog); the scan overrides only a state that it knows: a staged key
+# (staged), or an app that needs a link to the phone (relink).
+
 # VS Code — settings/keybindings/snippets + extension list are plain files.
-VSC="$W/AppData/Roaming/Code/User"
-if [[ -d "$VSC" ]]; then
-    add vscode com.visualstudio.code portable false \
-        "Portable settings, snippets and extension inventory are available; native files will be preserved."
-fi
+[[ -d "$W/AppData/Roaming/Code/User" ]] && add_catalog vscode
 
 # Discord — Electron safeStorage; nothing offline-portable.
-[[ -d "$W/AppData/Roaming/discord" ]] && \
-    add discord com.discordapp.Discord signin false \
-        "Your servers and messages live in your account — sign in once and everything is back."
+[[ -d "$W/AppData/Roaming/discord" ]] && add_catalog discord
 
 # Spotify — credentials are machine-bound; library is cloud-side anyway.
 if [[ -d "$W/AppData/Roaming/Spotify" || -d "$W/AppData/Local/Packages/SpotifyAB.SpotifyMusic_zpdnekdrzrea0" ]]; then
-    s_state=$(session_state "spotify")
-    if [[ "$s_state" == "staged" ]]; then
-        add spotify com.spotify.Client staged false "Session key staged — you'll sign in once on Linux until target import is verified."
+    if [[ "$(session_state spotify)" == "staged" ]]; then
+        add_catalog spotify staged "Session key staged — you'll sign in once on Linux until target import is verified."
     else
-        add spotify com.spotify.Client signin false "Playlists and library are in your account — sign in once."
+        add_catalog spotify
     fi
 fi
 
-# Slack / Teams — Electron, same story.
-[[ -d "$W/AppData/Roaming/Slack" ]] && \
-    add slack com.slack.Slack signin false "Workspaces return on sign-in."
+# Slack — Electron, same story.
+[[ -d "$W/AppData/Roaming/Slack" ]] && add_catalog slack
 
-# Steam — handled by wootc-steam-bridge (games in place); note here for
+# Steam — handled by wootc-steam-bridge (games in place); listed here for
 # the dashboard's app list completeness.
-[[ -d "$HOST/Program Files (x86)/Steam" ]] && \
-    add steam com.valvesoftware.Steam signin false \
-        "Your game files are already bridged — sign in once and they are playable without re-download."
+[[ -d "$HOST/Program Files (x86)/Steam" ]] && add_catalog steam
 
 # Telegram Desktop — copy session files only into a new destination; the
 # application must verify or relink the account after the copy.
-TG="$W/AppData/Roaming/Telegram Desktop/tdata"
-if [[ -d "$TG" ]]; then
-    add telegram org.telegram.desktop portable false \
-        "Session files are available; an existing Linux Telegram profile will be preserved."
-fi
+[[ -d "$W/AppData/Roaming/Telegram Desktop/tdata" ]] && add_catalog telegram
 
 # Signal Desktop — phone-linked app; guided re-link flow.
-SG="$W/AppData/Roaming/Signal"
-if [[ -d "$SG" ]]; then
-    add signal org.signal.Signal relink false \
-        "Legacy unencrypted profiles can be copied into a new destination; otherwise re-link with your phone."
-fi
+[[ -d "$W/AppData/Roaming/Signal" ]] && add_catalog signal relink
 
-# WhatsApp — Store/UWP app; guided web re-link flow.
+# WhatsApp — Store/UWP app with no Linux app; the catalog lists its web
+# version, and the person links it again with the phone.
 [[ -d "$W/AppData/Local/Packages" ]] && ls "$W/AppData/Local/Packages" 2>/dev/null | grep -qi whatsapp && \
-    add whatsapp "" relink false \
-        "No official Linux app. Open web.whatsapp.com and scan the QR with Linked Devices."
+    add_catalog whatsapp relink
 
 # Thunderbird — profiles are portable like Firefox's.
-TB="$W/AppData/Roaming/Thunderbird"
-if [[ -f "$TB/profiles.ini" ]]; then
-    add thunderbird org.mozilla.Thunderbird portable false \
-        "Mail profile is available; an existing Linux Thunderbird profile will be preserved."
-fi
+[[ -f "$W/AppData/Roaming/Thunderbird/profiles.ini" ]] && add_catalog thunderbird
 
 # Zoom — cloud account; nothing portable.
-[[ -d "$W/AppData/Roaming/Zoom" ]] && \
-    add zoom us.zoom.Zoom signin false "Sign in once; meetings and settings are account-side."
+[[ -d "$W/AppData/Roaming/Zoom" ]] && add_catalog zoom
 
 # ── Wider catalog (detect → auto-install the Flathub equivalent) ────────────
 # These add the matching Flatpak to the deploy so the user's apps are already
 # there on first boot. We deliberately DON'T auto-copy their config here (that
 # is per-app fragile); creative apps keep plain-file settings the user can
-# bring over by hand, which the note says honestly. Flathub IDs are public
-# facts — this list is wootc's own, grown against the field (incl. what peer
-# projects like Operese cover), never lifted from AGPL code.
+# bring over by hand, which the note says honestly.
 
 # Creative / media — plain-file settings, so genuinely portable by hand.
-[[ -d "$W/AppData/Roaming/GIMP" ]] && \
-    add gimp org.gimp.GIMP portable false "Installs on Linux; your brushes and settings under AppData\\Roaming\\GIMP can be copied over."
-[[ -d "$W/AppData/Roaming/krita" ]] && \
-    add krita org.kde.krita portable false "Installs on Linux; brushes and configs are plain files you can bring across."
-[[ -d "$W/AppData/Roaming/inkscape" ]] && \
-    add inkscape org.inkscape.Inkscape portable false "Installs on Linux; preferences are plain files."
-[[ -d "$W/AppData/Roaming/Blender Foundation/Blender" ]] && \
-    add blender org.blender.Blender portable false "Installs on Linux; your Blender config folder copies straight over."
-[[ -d "$W/AppData/Roaming/audacity" ]] && \
-    add audacity org.audacityteam.Audacity portable false "Installs on Linux; settings are plain files."
-[[ -d "$W/AppData/Roaming/vlc" ]] && \
-    add vlc org.videolan.VLC portable false "Installs on Linux; playlists and settings can be copied."
-[[ -d "$W/AppData/Roaming/HandBrake" ]] && \
-    add handbrake fr.handbrake.ghb portable false "Installs on Linux; your presets can be exported/imported."
-[[ -d "$W/AppData/Roaming/qBittorrent" ]] && \
-    add qbittorrent org.qbittorrent.qBittorrent portable false "Installs on Linux; settings are plain files."
+[[ -d "$W/AppData/Roaming/GIMP" ]] && add_catalog gimp
+[[ -d "$W/AppData/Roaming/krita" ]] && add_catalog krita
+[[ -d "$W/AppData/Roaming/inkscape" ]] && add_catalog inkscape
+[[ -d "$W/AppData/Roaming/Blender Foundation/Blender" ]] && add_catalog blender
+[[ -d "$W/AppData/Roaming/audacity" ]] && add_catalog audacity
+[[ -d "$W/AppData/Roaming/vlc" ]] && add_catalog vlc
+[[ -d "$W/AppData/Roaming/HandBrake" ]] && add_catalog handbrake
+[[ -d "$W/AppData/Roaming/qBittorrent" ]] && add_catalog qbittorrent
 
 # Comms / accounts — everything lives in the account, so a sign-in restores it.
-[[ -d "$W/AppData/Roaming/Element" ]] && \
-    add element im.riot.Riot signin false "Installs on Linux; sign in and your rooms are back."
-[[ -d "$W/AppData/Roaming/Bitwarden" ]] && \
-    add bitwarden com.bitwarden.desktop signin false "Installs on Linux; unlock with your account — the vault is server-side."
-[[ -d "$W/AppData/Local/BraveSoftware/Brave-Browser/User Data" ]] && \
-    add brave com.brave.Browser signin false "Installs on Linux; sign in to Brave Sync to bring bookmarks and passwords."
-[[ -d "$W/AppData/Roaming/vivaldi" || -d "$W/AppData/Local/Vivaldi/User Data" ]] && \
-    add vivaldi com.vivaldi.Vivaldi signin false "Installs on Linux; sign in to Vivaldi to sync your data."
+[[ -d "$W/AppData/Roaming/Element" ]] && add_catalog element
+[[ -d "$W/AppData/Roaming/Bitwarden" ]] && add_catalog bitwarden
+[[ -d "$W/AppData/Local/BraveSoftware/Brave-Browser/User Data" ]] && add_catalog brave
+[[ -d "$W/AppData/Roaming/vivaldi" || -d "$W/AppData/Local/Vivaldi/User Data" ]] && add_catalog vivaldi
 
 # OBS — plain-file scenes/profiles are portable.
-OBS="$W/AppData/Roaming/obs-studio"
-if [[ -d "$OBS" ]]; then
-    add obs com.obsproject.Studio portable false \
-        "Scenes and profiles are available; existing Linux OBS settings will be preserved."
-fi
+[[ -d "$W/AppData/Roaming/obs-studio" ]] && add_catalog obs
 
 # ── Registry union (SPEC §4.3) ─────────────────────────────────────────────
 # wootc.exe (Phase 1) writes C:\wootc\install\programs.json from the
@@ -300,26 +352,15 @@ fi
 # the complete installed-program inventory, not just what happens to have
 # an AppData footprint.
 #
-# DisplayNames are matched against app-flatpaks.json: a DisplayName matches
-# an app when, lowercased, it contains one of the app's `match` strings as
-# whole words (no ASCII letter or digit directly before or after it); the
-# first app in file order wins. The map's `session`/`note` describe the app.
-base="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
-APP_MAP=""
-for candidate in "${WOOTC_APP_FLATPAKS:-}" \
-    "$base/lib/app-flatpaks.json" \
-    "$base/../lib/wootc/app-flatpaks.json" \
-    /usr/lib/wootc/migration/lib/app-flatpaks.json \
-    "$base/../../app/data/app-flatpaks.json"; do
-    if [[ -n "$candidate" && -f "$candidate" ]]; then
-        APP_MAP="$candidate"
-        break
-    fi
-done
-
+# DisplayNames are matched against the app catalog: a DisplayName matches an
+# entry when, lowercased, it contains one of the entry's `windowsDisplayName`
+# aliases as whole words (no ASCII letter or digit directly before or after
+# it). The longest alias across the applications and the listed answers wins;
+# the first entry wins a tie. The entry's portability and note describe the
+# app. A listed answer has no Flatpak.
 REGJSON="$INSTALL_ROOT/wootc/install/programs.json"
-if [[ -f "$REGJSON" && -z "$APP_MAP" ]]; then
-    log "WARNING: app-flatpaks.json is not installed; Windows programs from the registry are not matched"
+if [[ -f "$REGJSON" && -z "$APP_CATALOG" ]]; then
+    log "WARNING: the app catalog is not installed; Windows programs from the registry are not matched"
 elif [[ -f "$REGJSON" ]]; then
     # Apps the AppData scan already found are not added twice.
     declare -A already_have
@@ -329,12 +370,13 @@ elif [[ -f "$REGJSON" ]]; then
     done
 
     while IFS=$'\t' read -r app_key flatpak session note display_name; do
+        [[ "$flatpak" == "-" ]] && flatpak=""
         if [[ -z "${already_have[$app_key]:-}" ]]; then
             add "$app_key" "$flatpak" "$session" false "$note"
             already_have["$app_key"]=1
-            log "registry: $display_name → $app_key ($flatpak)"
+            log "registry: $display_name → $app_key (${flatpak:-no Flatpak})"
         fi
-    done < <(python3 - "$REGJSON" "$APP_MAP" <<'PY'
+    done < <(python3 - "$REGJSON" "$APP_CATALOG" <<'PY'
 import json
 import re
 import sys
@@ -342,10 +384,22 @@ import sys
 try:
     with open(sys.argv[1], encoding="utf-8") as stream:
         programs = json.load(stream).get("apps", [])
+    with open(sys.argv[2], encoding="utf-8") as stream:
+        catalog = json.load(stream)
 except (OSError, ValueError, AttributeError):
     programs = []
-with open(sys.argv[2], encoding="utf-8") as stream:
-    apps = json.load(stream)["apps"]
+    catalog = {}
+SESSIONS = {"portable", "signin", "none"}
+
+
+def catalog_entries(key):
+    items = catalog.get(key, []) if isinstance(catalog, dict) else []
+    return [i for i in items if isinstance(i, dict) and isinstance(i.get("id"), str)] \
+        if isinstance(items, list) else []
+
+
+entries = [(app, False) for app in catalog_entries("applications")]
+entries += [(item, True) for item in catalog_entries("listedAnswers")]
 for program in programs if isinstance(programs, list) else []:
     name = program.get("displayName", "") if isinstance(program, dict) else ""
     if not isinstance(name, str):
@@ -354,12 +408,24 @@ for program in programs if isinstance(programs, list) else []:
     lower = name.lower()
     if not lower:
         continue
-    for app in apps:
-        if any(re.search(rf"(?<![a-z0-9]){re.escape(match)}(?![a-z0-9])", lower)
-               for match in app["match"]):
-            print("\t".join((app["key"], app["flatpak"], app.get("session", "signin"),
-                             " ".join(app.get("note", "Installed on Windows.").split()), name)))
-            break
+    best, best_length = None, 0
+    for entry, listed in entries:
+        match = entry.get("match")
+        aliases = match.get("windowsDisplayName", []) if isinstance(match, dict) else []
+        for alias in aliases if isinstance(aliases, list) else []:
+            if isinstance(alias, str) and alias and len(alias) > best_length and re.search(
+                    rf"(?<![a-z0-9]){re.escape(alias)}(?![a-z0-9])", lower):
+                best, best_length = (entry, listed), len(alias)
+    if best is None:
+        continue
+    entry, listed = best
+    if listed:
+        session = "relink" if entry.get("kind") == "web" else "none"
+    else:
+        session = entry.get("portability", "signin")
+        session = session if session in SESSIONS else "signin"
+    print("\t".join((entry["id"], "-" if listed else str(entry.get("flatpak") or "-"), session,
+                     " ".join(entry.get("note", "Installed on Windows.").split()), name)))
 PY
 )
 fi
@@ -372,17 +438,6 @@ fi
 # (bootc-migrate/catalog/apps.json). The first app in file order wins. These
 # entries get "origin":"macos", and no Windows app data is copied for them.
 MAC_APPS="$INSTALL_ROOT/macos/apps.json"
-APP_CATALOG=""
-for candidate in "${WOOTC_APP_CATALOG:-}" \
-    "$base/lib/app-catalog.json" \
-    "$base/../lib/wootc/app-catalog.json" \
-    /usr/lib/wootc/migration/lib/app-catalog.json \
-    "$base/../../../bootc-migrate/catalog/apps.json"; do
-    if [[ -n "$candidate" && -f "$candidate" ]]; then
-        APP_CATALOG="$candidate"
-        break
-    fi
-done
 mac_first=${#entries[@]}
 if [[ -f "$MAC_APPS" && -z "$APP_CATALOG" ]]; then
     log "WARNING: the app catalog is not installed; apps from the Mac are not matched"

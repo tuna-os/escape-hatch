@@ -17,6 +17,8 @@ setup() {
     MARKER="$BATS_TEST_TMPDIR/marker"
     export HOME="$BATS_TEST_TMPDIR/home"; mkdir -p "$HOME"
     export WOOTC_DRYRUN=1 WOOTC_SLURP_DIR="$SLURP" WOOTC_LOOK_MARKER="$MARKER"
+    # Never read the host's launchers (a runner may have Google Chrome).
+    export WOOTC_DESKTOP_DIRS="$HOME/.local/share/applications:$HOME/.local/share/flatpak/exports/share/applications"
 }
 
 @test "GNOME look-apply exits 0 and writes the marker with no pins" {
@@ -253,4 +255,139 @@ niri_with_swaybg() {
     [ "$status" -eq 0 ]
     [[ "$output" == *"favorite-apps ['org.libreoffice.LibreOffice-writer.desktop']"* ]]
     [ -f "$HOME/Desktop/org.libreoffice.LibreOffice-writer.desktop" ]
+}
+
+# ── every Windows program of the shared app catalog ───────────────────────
+# The catalog (bootc-migrate/catalog/apps.json) says which Flatpak the
+# installer puts on the machine for each Windows program. A pin or a desktop
+# shortcut for that program must resolve to that Flatpak's launcher, or the
+# person's taskbar and desktop lose the app that was installed for them.
+CATALOG_JSON="$BATS_TEST_DIRNAME/../../../bootc-migrate/catalog/apps.json"
+
+# catalog_programs — "id<TAB>flatpak<TAB>first Windows name" for each app that
+# has a Windows name.
+catalog_programs() {
+    jq -r '.applications[] | select(.match.windowsDisplayName | length > 0)
+           | [.id, .flatpak, .match.windowsDisplayName[0]] | @tsv' "$CATALOG_JSON"
+}
+
+# place_pin <exe> <name> <flatpak> — a taskbar pin and a desktop shortcut, with
+# only that Flatpak's launcher installed. Dry run: what the script would do.
+place_pin() {
+    rm -rf "$HOME/.local/share/applications" "$HOME/Desktop"; mkdir -p "$HOME/Desktop"
+    install_apps "$3" "$3"
+    printf '{"taskbarApps":[{"exe":"%s","name":"%s"}],"desktopApps":[{"exe":"%s","name":"%s"}]}\n' \
+        "$1" "$2" "$1" "$2" >"$SLURP/slurp.json"
+    rm -f "$MARKER"
+    XDG_CURRENT_DESKTOP=GNOME run bash "$AL"
+}
+
+# pin_resolves <flatpak>: the last place_pin put the pin and the shortcut on
+# that Flatpak's launcher.
+pin_resolves() {
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"favorite-apps ['$1.desktop']"* ]]
+    [[ "$output" == *"DRYRUN: install desktop launcher $1.desktop"* ]]
+}
+
+@test "the catalog has Windows programs to check, each with a Flatpak launcher name" {
+    [ "$(catalog_programs | wc -l)" -ge 30 ]
+    run catalog_programs
+    while IFS=$'\t' read -r id flatpak alias; do
+        [[ "$flatpak" =~ ^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+){2,}$ ]]
+        [[ -n "$alias" ]]
+    done <<<"$output"
+}
+
+@test "a pin and a desktop shortcut for every Windows program of the catalog resolve to its Flatpak, by friendly name" {
+    local checked=0 id flatpak alias
+    while IFS=$'\t' read -r id flatpak alias; do
+        # The exe says nothing here, only the shortcut's name does.
+        place_pin "app.exe" "${alias^}" "$flatpak"
+        echo "$id: $alias -> $flatpak"
+        echo "$output"
+        pin_resolves "$flatpak"
+        checked=$((checked + 1))
+    done < <(catalog_programs)
+    [ "$checked" -ge 30 ]
+}
+
+@test "a pin and a desktop shortcut resolve to the catalog's Flatpak by the program's exe" {
+    # The exe that Windows gives each program; the name says nothing, except
+    # for Discord, whose updater shares an exe name with other programs.
+    local -A exes=(
+        [firefox]=firefox.exe [chrome]=chrome.exe [edge]=msedge.exe [brave]=brave.exe [vivaldi]=vivaldi.exe
+        [opera]=opera.exe [gimp]=gimp-2.10.exe [krita]=krita.exe [inkscape]=inkscape.exe [blender]=blender.exe
+        [audacity]=audacity.exe [vlc]=vlc.exe [handbrake]=handbrake.exe [obs]=obs64.exe
+        [qbittorrent]=qbittorrent.exe [discord]=discord.exe [slack]=slack.exe [spotify]=spotify.exe
+        [telegram]=telegram.exe [signal]=signal.exe [zoom]=zoom.exe [element]=element.exe [teams]=ms-teams.exe
+        [bitwarden]=bitwarden.exe [vscode]=code.exe [notepad++]=notepad++.exe [sublime]=sublime_text.exe
+        [git]=git-gui.exe [steam]=steam.exe [epic]=epicgameslauncher.exe [minecraft]=minecraftlauncher.exe
+        [thunderbird]=thunderbird.exe [libreoffice]=soffice.exe [acrobat]=acrobat.exe [7zip]=7zfm.exe
+        [putty]=putty.exe
+    )
+    local checked=0 id flatpak alias name
+    while IFS=$'\t' read -r id flatpak alias; do
+        [[ -n "${exes[$id]:-}" ]] || { echo "no exe for $id"; return 1; }
+        name="Shortcut"
+        [[ "$id" != discord ]] || name="Discord"
+        place_pin "${exes[$id]}" "$name" "$flatpak"
+        echo "$id: ${exes[$id]} -> $flatpak"
+        echo "$output"
+        pin_resolves "$flatpak"
+        checked=$((checked + 1))
+    done < <(catalog_programs)
+    [ "$checked" -ge 30 ]
+    # Chromium has no Windows name in the catalog; its Flatpak still resolves.
+    place_pin app.exe "Chromium" org.chromium.Chromium
+    pin_resolves org.chromium.Chromium
+    place_pin chrome.exe "Chrome" org.chromium.Chromium
+    pin_resolves org.chromium.Chromium
+}
+
+@test "WOOTC_DESKTOP_DIRS decides which host launchers the lookup sees" {
+    local sys="$BATS_TEST_TMPDIR/sysapps"; mkdir -p "$sys"
+    printf '[Desktop Entry]\nName=Chrome\n' >"$sys/google-chrome.desktop"
+    # Lookup is candidate-first, so a listed google-chrome launcher wins over Chromium.
+    export WOOTC_DESKTOP_DIRS="$HOME/.local/share/applications:$sys"
+    place_pin chrome.exe "Chrome" org.chromium.Chromium
+    [[ "$output" == *"favorite-apps ['google-chrome.desktop']"* ]]
+    # Unlisted, it is invisible and the catalog's Flatpak resolves.
+    export WOOTC_DESKTOP_DIRS="$HOME/.local/share/applications"
+    place_pin chrome.exe "Chrome" org.chromium.Chromium
+    pin_resolves org.chromium.Chromium
+}
+
+@test "Teams and PuTTY resolve to the Flatpaks that the catalog installs" {
+    place_pin ms-teams.exe "Microsoft Teams" com.github.IsmaelMartinez.teams_for_linux
+    pin_resolves com.github.IsmaelMartinez.teams_for_linux
+    place_pin putty.exe "PuTTY" app.devsuite.Ptyxis
+    pin_resolves app.devsuite.Ptyxis
+    # The terminal of the image still answers a terminal pin when Ptyxis is the older id.
+    place_pin wt.exe "Terminal" org.gnome.Ptyxis
+    pin_resolves org.gnome.Ptyxis
+    place_pin wt.exe "Terminal" app.devsuite.Ptyxis
+    pin_resolves app.devsuite.Ptyxis
+    # Notepad++ goes to Notepadqq, plain Notepad does not.
+    place_pin notepad++.exe "Notepad++" com.notepadqq.Notepadqq
+    pin_resolves com.notepadqq.Notepadqq
+    place_pin notepad.exe "Notepad" com.notepadqq.Notepadqq
+    [[ "$output" != *"favorite-apps"* ]]
+}
+
+@test "names that only hold a catalog name inside a word do not resolve to its Flatpak" {
+    # TeamSpeak, Logitech Options, 1Password and Adobe Photoshop Elements hold
+    # teams, git, word and element, but not as words.
+    local flatpak
+    for flatpak in com.github.IsmaelMartinez.teams_for_linux org.gnome.gitg org.libreoffice.LibreOffice-writer \
+            im.riot.Riot com.slack.Slack org.signal.Signal us.zoom.Zoom com.valvesoftware.Steam; do
+        install_apps "$flatpak" "$flatpak"
+    done
+    mkdir -p "$HOME/Desktop"
+    printf '{"taskbarApps":[{"exe":"ts3client_win64.exe","name":"TeamSpeak"},{"exe":"logioptionsplus.exe","name":"Logitech Options"},{"exe":"1password.exe","name":"1Password"},{"exe":"photoshop.exe","name":"Adobe Photoshop Elements"},{"exe":"x.exe","name":"SteamCMD2"},{"exe":"y.exe","name":"Slacker"}],"desktopApps":[{"exe":"ts3client_win64.exe","name":"TeamSpeak"},{"exe":"logioptionsplus.exe","name":"Logitech Options"},{"exe":"1password.exe","name":"1Password"},{"exe":"photoshop.exe","name":"Adobe Photoshop Elements"},{"exe":"x.exe","name":"SteamCMD2"},{"exe":"y.exe","name":"Slacker"}]}\n' >"$SLURP/slurp.json"
+    XDG_CURRENT_DESKTOP=GNOME run bash "$AL"
+    echo "$output"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"favorite-apps"* ]]
+    [[ "$output" != *"install desktop launcher"* ]]
 }

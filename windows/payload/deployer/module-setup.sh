@@ -208,9 +208,9 @@ install() {
     inst /usr/lib/wootc/migration/wootc-apply-look
     inst /usr/lib/wootc/migration/wootc-apply-look.desktop
     inst /usr/lib/wootc/migration/wootc-detect-apps
-    # The Windows-app → Flatpak map: the deployer installs only IDs it lists,
+    # The app catalog: the deployer installs only the Flatpaks it lists,
     # and wootc-detect-apps matches registry DisplayNames against it.
-    inst_simple /usr/lib/wootc/migration/lib/app-flatpaks.json || return 1
+    inst_simple /usr/lib/wootc/migration/lib/app-catalog.json || return 1
     inst /usr/lib/wootc/migration/wootc-office-bridge
     inst /usr/lib/wootc/migration/wootc-wsl-bridge
     inst /usr/lib/wootc/migration/wootc-developer-bridge

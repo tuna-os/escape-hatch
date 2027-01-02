@@ -109,7 +109,7 @@ RUN for bin in bootsahi-agent fisherman podman skopeo conmon crun cosign jq sgdi
              etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem etc/containers/policy.json \
              usr/lib/dracut/hooks/initqueue/settled/99-bootsahi.sh etc/mke2fs.conf usr/libexec/podman/netavark \
              usr/lib/wootc/migration/helpers.txt usr/lib/wootc/migration/lib/wootc_import_safety.py \
-             usr/lib/wootc/migration/lib/app-flatpaks.json usr/lib/wootc/migration/lib/app-catalog.json; do \
+             usr/lib/wootc/migration/lib/app-catalog.json; do \
         lsinitrd /out/bootsahi/initramfs.img | grep -qE " ${f}( -> .*)?$" || \
             { echo "FATAL: ${f} missing from initramfs"; exit 1; }; \
     done && \
