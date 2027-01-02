@@ -704,7 +704,7 @@
   allow_failure: true
 - name: Debian Cloud -> fedora-bootc (cross-family package install)
   # The same route as the Ubuntu cell, from Debian 13's official ext4/dpkg
-  # cloud image, which has no separate /boot. No recorded run yet.
+  # cloud image, which has no separate /boot. Green on main in run 53190971696 (2027-01-01).
   base: package/debian-cloud
   package_base: debian-cloud
   package_cross_family: true

@@ -93,6 +93,7 @@ routes are proven. Of the other Bluefin images, `:latest` (A3) and `bluefin-dx`
 | package install: Fedora Cloud → fedora-bootc:43 (exploratory) | official Fedora Cloud | quay.io/fedora/fedora-bootc:43 | btrfs | 40G |
 | package install: Fedora Workstation → Bluefin (exploratory) | official Fedora Cloud + Workstation packages | ghcr.io/ublue-os/bluefin:stable | btrfs + separate /boot | 60G |
 | package install: Ubuntu Cloud → fedora-bootc:43 (exploratory) | official Ubuntu Cloud | quay.io/fedora/fedora-bootc:43 | ext4 | 40G |
+| package install: Debian Cloud → fedora-bootc:43 (exploratory) | official Debian 13 Cloud | quay.io/fedora/fedora-bootc:43 | ext4 | 40G |
 
 Of the composefs migration cells, only the two `xfs*` cells exercise the
 ext4-loopback composefs store (XFS has no fs-verity); btrfs and ext4 seal in

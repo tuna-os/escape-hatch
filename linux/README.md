@@ -206,7 +206,7 @@ host's polkit agent asks for the administrator password.
    Without a booted deployment, the app asks the engine about the host:
    `bootc-rebase rebase --target-image IMAGE --plan-json`, unprivileged and
    offline. `"from": "package"` marks a package host (Fedora, Ubuntu,
-   Arch). It switches directly and keeps its old system as "Previous
+   Debian, Arch). It switches directly and keeps its old system as "Previous
    system" ([`docs/migrators.md`](../docs/migrators.md), "Switch now,
    keep"). Any other host shows "This computer runs a system that cannot
    switch to a new one directly. Make a USB installer instead." with a button
