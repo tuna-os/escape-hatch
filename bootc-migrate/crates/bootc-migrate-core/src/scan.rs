@@ -832,7 +832,6 @@ pub fn scan_target_image(image_ref: &str) -> anyhow::Result<Capabilities> {
     static CACHE: std::sync::OnceLock<ScanCache> = std::sync::OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     let accepted = crate::image_signature::accepted_target(image_ref);
-    let key = scan_cache_key(image_ref, accepted.as_ref().map(|t| t.pinned.as_str()));
     let disk = accepted.as_ref().and_then(|t| {
         let digest = crate::local_scan::pinned_digest(&t.pinned)?;
         let dir = scan_cache_dir(rustix::process::geteuid().is_root(), |name| {
@@ -840,11 +839,32 @@ pub fn scan_target_image(image_ref: &str) -> anyhow::Result<Capabilities> {
         });
         DiskScanCache::new(dir, digest)
     });
-    scan_through_cache(cache, &key, disk.as_ref(), || {
-        if crate::local_scan::enabled()
-            && let Some(target) = &accepted
-        {
-            match crate::local_scan::fetch_probe_files(target) {
+    scan_target_image_with(
+        cache,
+        image_ref,
+        accepted.as_ref(),
+        crate::local_scan::enabled(),
+        disk.as_ref(),
+        crate::local_scan::fetch_probe_files,
+        fetch_probe_files,
+    )
+}
+
+/// The body of [`scan_target_image`] with its inputs passed in, so a test can
+/// drive the cache and local-image paths without podman or a registry.
+fn scan_target_image_with(
+    cache: &ScanCache,
+    image_ref: &str,
+    accepted: Option<&crate::image_signature::VerifiedTarget>,
+    local_enabled: bool,
+    disk: Option<&DiskScanCache>,
+    fetch_local: impl FnOnce(&crate::image_signature::VerifiedTarget) -> anyhow::Result<ProbeFiles>,
+    fetch_registry: impl FnOnce(&str) -> anyhow::Result<ProbeFiles>,
+) -> anyhow::Result<Capabilities> {
+    let key = scan_cache_key(image_ref, accepted.map(|t| t.pinned.as_str()));
+    scan_through_cache(cache, &key, disk, || {
+        if local_enabled && let Some(target) = accepted {
+            match fetch_local(target) {
                 Ok(probe) => {
                     eprintln!("Scanning the local copy of {}", target.follow);
                     return Ok(probe);
@@ -854,7 +874,7 @@ pub fn scan_target_image(image_ref: &str) -> anyhow::Result<Capabilities> {
                 }
             }
         }
-        fetch_probe_files(image_ref)
+        fetch_registry(image_ref)
     })
 }
 
@@ -968,6 +988,99 @@ mod tests {
 
     fn disk(dir: &Path, digest: &str) -> DiskScanCache {
         DiskScanCache::new(Some(dir.to_path_buf()), digest).unwrap()
+    }
+
+    const STDOUT_CHILD: &str = "BOOTC_SCAN_STDOUT_CHILD";
+
+    fn target() -> crate::image_signature::VerifiedTarget {
+        crate::image_signature::VerifiedTarget {
+            follow: "ghcr.io/x/y:latest".into(),
+            pinned: format!("ghcr.io/x/y@{DIGEST_A}"),
+        }
+    }
+
+    /// Run `name` again in a child and return its stderr. The child points
+    /// fd 1 at a pipe around `f`, so a stray `println!` lands in the bytes it
+    /// checks for JSON.
+    fn stderr_of_child(name: &str) -> String {
+        let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args(["--exact", name, "--nocapture"])
+            .env(STDOUT_CHILD, "1")
+            .output()
+            .expect("run the test binary");
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stderr).into_owned()
+    }
+
+    fn assert_stdout_is_json(f: impl FnOnce() -> Capabilities) {
+        use std::io::{Read, Write};
+        let (read, write) = rustix::pipe::pipe().unwrap();
+        let saved = rustix::io::dup(rustix::stdio::stdout()).unwrap();
+        std::io::stdout().flush().unwrap();
+        rustix::stdio::dup2_stdout(&write).unwrap();
+        drop(write);
+        let caps = f();
+        println!("{}", caps.to_json());
+        std::io::stdout().flush().unwrap();
+        rustix::stdio::dup2_stdout(&saved).unwrap();
+        let mut bytes = Vec::new();
+        std::fs::File::from(read).read_to_end(&mut bytes).unwrap();
+        serde_json::from_slice::<serde_json::Value>(&bytes)
+            .unwrap_or_else(|e| panic!("stdout is not JSON ({e}): {bytes:?}"));
+    }
+
+    #[test]
+    fn local_image_hit_keeps_stdout_clean() {
+        const NAME: &str = "scan::tests::local_image_hit_keeps_stdout_clean";
+        if std::env::var_os(STDOUT_CHILD).is_none() {
+            let err = stderr_of_child(NAME);
+            assert!(err.contains("Scanning the local copy of "), "{err}");
+            return;
+        }
+        let t = target();
+        assert_stdout_is_json(|| {
+            scan_target_image_with(
+                &ScanCache::default(),
+                "ghcr.io/x/y:latest",
+                Some(&t),
+                true,
+                None,
+                |_| Ok(full_probe()),
+                |_| panic!("registry must not be used"),
+            )
+            .unwrap()
+        });
+    }
+
+    #[test]
+    fn disk_cache_hit_keeps_stdout_clean() {
+        const NAME: &str = "scan::tests::disk_cache_hit_keeps_stdout_clean";
+        if std::env::var_os(STDOUT_CHILD).is_none() {
+            let err = stderr_of_child(NAME);
+            assert!(err.contains("Using the saved scan of "), "{err}");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let t = target();
+        let d = disk(dir.path(), DIGEST_A);
+        d.store(&assemble(&full_probe())).unwrap();
+        assert_stdout_is_json(|| {
+            scan_target_image_with(
+                &ScanCache::default(),
+                "ghcr.io/x/y:latest",
+                Some(&t),
+                true,
+                Some(&d),
+                |_| panic!("local image must not be used"),
+                |_| panic!("registry must not be used"),
+            )
+            .unwrap()
+        });
     }
 
     #[test]
