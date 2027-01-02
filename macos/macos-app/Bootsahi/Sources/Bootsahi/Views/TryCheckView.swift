@@ -17,11 +17,20 @@ struct TryCheckView: View {
     private var check: MacCompatibility? { app.compatibility(hardware: hardware) }
 
     var body: some View {
-        WizardPage(windowTitle: Strings.movePageTitle, title: Text(SwitchStrings.tryName),
-                   back: { app.leaveTryCheck() }) {
-            content
-        } actions: {
-            if let eligibility, !eligibility.canTry { fallbackActions(eligibility) }
+        Group {
+            if let eligibility, !eligibility.canTry {
+                WizardPage(windowTitle: Strings.movePageTitle, title: Text(SwitchStrings.tryName),
+                           back: { app.leaveTryCheck() }) {
+                    content
+                } actions: {
+                    fallbackActions(eligibility)
+                }
+            } else {
+                WizardPage(windowTitle: Strings.movePageTitle, title: Text(SwitchStrings.tryName),
+                           back: { app.leaveTryCheck() }) {
+                    content
+                }
+            }
         }
         .task { await app.checkThisMac() }
     }

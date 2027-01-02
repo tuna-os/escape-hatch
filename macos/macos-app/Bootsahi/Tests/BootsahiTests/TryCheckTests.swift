@@ -81,6 +81,7 @@ final class TryCheckTests: XCTestCase {
     }
 
     func testTryCheckRenders() throws {
+        NSApplication.shared.setActivationPolicy(.regular)
         let hosts: [TryVMHostProbe?] = [
             nil,
             .init(virtualizationSupported: true, memoryBytes: 16 * gib, freeDiskBytes: 200 * gib),

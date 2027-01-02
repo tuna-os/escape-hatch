@@ -26,7 +26,7 @@ enum TryVMCopy {
     static func offer(_ code: TryVMEligibility.Offer) -> String {
         switch code {
         case .usbStick:
-            return String(localized: "Make a USB installer and start another computer from it.")
+            return String(localized: "Start this Mac from a USB stick. This is not tested.")
         case .installBesideMacOS:
             return String(localized: "Install Linux beside macOS and keep everything on this Mac.")
         case .keepMacOS:
