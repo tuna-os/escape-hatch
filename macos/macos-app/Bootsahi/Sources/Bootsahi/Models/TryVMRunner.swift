@@ -110,22 +110,27 @@ struct TryVMShareResolver {
     var start: (URL) -> Bool
     var stop: (URL) -> Void
 
-    static let live = TryVMShareResolver(
-        resolve: { data in
-            var stale = false
-            return try URL(resolvingBookmarkData: data, options: .withSecurityScope,
-                           relativeTo: nil, bookmarkDataIsStale: &stale)
-        },
-        start: { $0.startAccessingSecurityScopedResource() },
-        stop: { $0.stopAccessingSecurityScopedResource() })
+    static var live: TryVMShareResolver {
+        TryVMShareResolver(
+            resolve: { data in
+                var stale = false
+                return try URL(resolvingBookmarkData: data, options: .withSecurityScope,
+                               relativeTo: nil, bookmarkDataIsStale: &stale)
+            },
+            start: { $0.startAccessingSecurityScopedResource() },
+            stop: { $0.stopAccessingSecurityScopedResource() })
+    }
 }
+
 
 enum TryVMRunnerError: Error, Equatable {
     case noBookmark(String)
+    /// The system did not grant access to a folder, so it is not shared.
+    case accessDenied(String)
 }
 
-/// The folders that the VM session has opened. Every `startAccessing` is
-/// answered by one `stopAccessing`.
+/// The folders that the VM session has opened. Every `startAccessing` that
+/// succeeds is answered by one `stopAccessing`.
 @MainActor
 final class TryVMShareAccess {
     private let resolver: TryVMShareResolver
@@ -145,8 +150,9 @@ final class TryVMShareAccess {
             for share in shares {
                 guard let bookmark = bookmarks[share.path] else { throw TryVMRunnerError.noBookmark(share.path) }
                 let url = try resolver.resolve(bookmark)
+                guard resolver.start(url) else { throw TryVMRunnerError.accessDenied(share.path) }
+                opened.append(url)
                 urls.append(url)
-                if resolver.start(url) { opened.append(url) }
             }
         } catch {
             close()
@@ -161,9 +167,56 @@ final class TryVMShareAccess {
     }
 }
 
+/// What the runner needs of a VM. Tests stand in for the framework's.
+@MainActor
+protocol TryVMMachine: AnyObject {
+    /// What `VZVirtualMachineView` shows. nil for a stand-in.
+    var screen: VZVirtualMachine? { get }
+    /// Called when the guest ends: nil for a clean stop, else the reason.
+    var onStop: (@MainActor (String?) -> Void)? { get set }
+    func start() async throws
+    func requestStop() throws
+    func stop() async throws
+}
+
+typealias TryVMMachineFactory = @MainActor (TryVMPlan, TryVMStorage, [URL]) throws -> TryVMMachine
+
+@MainActor
+final class SystemTryVMMachine: NSObject, TryVMMachine, VZVirtualMachineDelegate {
+    private let machine: VZVirtualMachine
+    var onStop: (@MainActor (String?) -> Void)?
+    var screen: VZVirtualMachine? { machine }
+
+    private init(configuration: VZVirtualMachineConfiguration) {
+        machine = VZVirtualMachine(configuration: configuration)
+        super.init()
+        machine.delegate = self
+    }
+
+    static func make(plan: TryVMPlan, storage: TryVMStorage, shareURLs: [URL]) throws -> TryVMMachine {
+        let configuration = try TryVMConfiguration.make(plan: plan, storage: storage, shareURLs: shareURLs)
+        try configuration.validate()
+        return SystemTryVMMachine(configuration: configuration)
+    }
+
+    func start() async throws { try await machine.start() }
+    func requestStop() throws { try machine.requestStop() }
+    func stop() async throws { try await machine.stop() }
+
+    // The framework calls these from its own queue.
+    nonisolated func guestDidStop(_ virtualMachine: VZVirtualMachine) {
+        Task { @MainActor in self.onStop?(nil) }
+    }
+
+    nonisolated func virtualMachine(_ virtualMachine: VZVirtualMachine, didStopWithError error: Error) {
+        let message = error.localizedDescription
+        Task { @MainActor in self.onStop?(message) }
+    }
+}
+
 /// Starts and stops the Try VM and tells the window what state it is in.
 @MainActor
-final class TryVMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
+final class TryVMRunner: ObservableObject {
     enum Status: Equatable {
         case idle
         /// No system has been put on the guest disk yet. The builder VM that does
@@ -187,16 +240,22 @@ final class TryVMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
     @Published private(set) var status: Status = .idle
     /// The VM that `VZVirtualMachineView` shows. nil when none runs.
     @Published private(set) var machine: VZVirtualMachine?
+    /// Why the last request to stop did not work. The VM and its folders stay
+    /// as they are until it has ended.
+    @Published private(set) var stopProblem: String?
 
     let session: TryVMSession
     let storage: TryVMStorage
     private let access: TryVMShareAccess
+    private let makeMachine: TryVMMachineFactory
+    private var current: TryVMMachine?
 
-    init(session: TryVMSession, storage: TryVMStorage? = nil, resolver: TryVMShareResolver = .live) {
+    init(session: TryVMSession, storage: TryVMStorage? = nil, resolver: TryVMShareResolver = .live,
+         makeMachine: @escaping TryVMMachineFactory = SystemTryVMMachine.make) {
         self.session = session
         self.storage = storage ?? TryVMStorage.location(for: session.plan.imageRef)
         access = TryVMShareAccess(resolver: resolver)
-        super.init()
+        self.makeMachine = makeMachine
     }
 
     var canStart: Bool {
@@ -208,6 +267,7 @@ final class TryVMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
 
     func start() async {
         guard canStart else { return }
+        stopProblem = nil
         do {
             try storage.prepare(diskBytes: session.plan.diskBytes)
         } catch {
@@ -221,11 +281,13 @@ final class TryVMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
         status = .starting
         do {
             let urls = try access.open(session.plan.shares, bookmarks: session.bookmarks)
-            let configuration = try TryVMConfiguration.make(plan: session.plan, storage: storage, shareURLs: urls)
-            try configuration.validate()
-            let virtualMachine = VZVirtualMachine(configuration: configuration)
-            virtualMachine.delegate = self
-            machine = virtualMachine
+            let virtualMachine = try makeMachine(session.plan, storage, urls)
+            virtualMachine.onStop = { [weak self, weak virtualMachine] message in
+                guard let self, let virtualMachine, self.current === virtualMachine else { return }
+                self.finish(message.map(Status.failed) ?? .stopped)
+            }
+            current = virtualMachine
+            machine = virtualMachine.screen
             try await virtualMachine.start()
             if status == .starting { status = .running }
         } catch {
@@ -235,40 +297,32 @@ final class TryVMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
 
     /// Asks the guest to shut down, as the power button does.
     func requestStop() {
-        guard status == .running, let machine else { return }
+        guard status == .running, let current else { return }
         do {
-            try machine.requestStop()
+            try current.requestStop()
             status = .stopping
         } catch {
-            status = .failed(error.localizedDescription)
+            stopProblem = error.localizedDescription
         }
     }
 
     /// Ends the VM at once, for a guest that does not answer.
     func forceStop() async {
-        guard let machine, status.isActive else { return }
+        guard let stopping = current, status == .running || status == .stopping else { return }
         do {
-            try await machine.stop()
+            try await stopping.stop()
         } catch {
-            finish(.failed(error.localizedDescription))
+            stopProblem = error.localizedDescription
             return
         }
-        finish(.stopped)
+        if current === stopping { finish(.stopped) }
     }
 
     private func finish(_ final: Status) {
+        current = nil
         machine = nil
+        stopProblem = nil
         access.close()
         status = final
-    }
-
-    // The framework calls these from its own queue.
-    nonisolated func guestDidStop(_ virtualMachine: VZVirtualMachine) {
-        Task { @MainActor in self.finish(.stopped) }
-    }
-
-    nonisolated func virtualMachine(_ virtualMachine: VZVirtualMachine, didStopWithError error: Error) {
-        let message = error.localizedDescription
-        Task { @MainActor in self.finish(.failed(message)) }
     }
 }

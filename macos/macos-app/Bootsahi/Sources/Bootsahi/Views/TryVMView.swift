@@ -25,11 +25,7 @@ struct VirtualMachineScreen: NSViewRepresentable {
 /// and nothing boots.
 struct TryVMView: View {
     @EnvironmentObject var app: AppModeModel
-    @StateObject private var runner: TryVMRunner
-
-    init(session: TryVMSession) {
-        _runner = StateObject(wrappedValue: TryVMRunner(session: session))
-    }
+    @ObservedObject var runner: TryVMRunner
 
     private var back: (() -> Void)? {
         runner.status.isActive ? nil : { app.leaveTryVM() }
@@ -50,7 +46,7 @@ struct TryVMView: View {
             if runner.status.isActive {
                 Button(String(localized: "Stop")) { runner.requestStop() }
                     .disabled(runner.status != .running)
-                if runner.status == .stopping {
+                if runner.status == .running || runner.status == .stopping {
                     Button(String(localized: "Force stop")) { Task { await runner.forceStop() } }
                 }
             } else {
@@ -86,6 +82,7 @@ struct TryVMView: View {
     }
 
     private var statusText: String? {
+        if let problem = runner.stopProblem { return problem }
         switch runner.status {
         case .idle: return nil
         case .guestMissing:

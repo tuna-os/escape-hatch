@@ -72,6 +72,9 @@ final class AppModeModel: ObservableObject {
     /// The plan and folder bookmarks the Try window starts from. Set when the
     /// setup leads on, nil otherwise.
     @Published private(set) var tryVM: TryVMSession?
+    /// Runs the Try VM. It lives here, not in the window, so a VM that is on
+    /// keeps the screen (`tryVMIsOn`).
+    private(set) var tryVMRunner: TryVMRunner?
     /// The opt-in step counts (docs/funnel.md). Off until the person says yes.
     let funnel: Funnel
     @Published private(set) var sharesStepCounts: Bool
@@ -89,6 +92,7 @@ final class AppModeModel: ObservableObject {
         self.macProfile = macProfile
         self.tryHost = tryHost
         self.tryVM = tryVM
+        tryVMRunner = tryVM.map { TryVMRunner(session: $0) }
         self.collectTryHost = collectTryHost
         self.funnel = funnel
         sharesStepCounts = funnel.enabled
@@ -192,16 +196,24 @@ final class AppModeModel: ObservableObject {
 
     /// From the setup, with the plan the person made. The window starts nothing
     /// by itself.
-    func openTryVM(plan: TryVMPlan, bookmarks: [String: Data]) {
+    func openTryVM(plan: TryVMPlan, bookmarks: [String: Data],
+                   makeRunner: (TryVMSession) -> TryVMRunner = { TryVMRunner(session: $0) }) {
         guard screen == .trySetup, !policy.disableMigrate else { return }
-        tryVM = TryVMSession(plan: plan, bookmarks: bookmarks)
+        let session = TryVMSession(plan: plan, bookmarks: bookmarks)
+        tryVM = session
+        tryVMRunner = makeRunner(session)
         screen = .tryVM
     }
 
+    /// Whether a Try VM is on. Its window must stay, so that the person can
+    /// stop it and its folders get closed.
+    var tryVMIsOn: Bool { tryVMRunner?.status.isActive == true }
+
     /// Back to the setup, never while a VM is on (the window says so).
     func leaveTryVM() {
-        guard screen == .tryVM else { return }
+        guard screen == .tryVM, !tryVMIsOn else { return }
         tryVM = nil
+        tryVMRunner = nil
         screen = .trySetup
     }
 
@@ -379,6 +391,10 @@ final class AppModeModel: ObservableObject {
     /// the catalog loads resolves when it does.
     private func routeMigrate(_ link: LaunchLink.MigrateLink, install: InstallFlowViewModel,
                               installStep: InstallFlowViewModel.Step) {
+        if tryVMIsOn {
+            linkRefusal = Self.tryVMIsOnText
+            return
+        }
         if screen == .install, Self.installIsBusy(installStep) {
             linkRefusal = Strings.linkBusyInstall
             return
@@ -398,7 +414,14 @@ final class AppModeModel: ObservableObject {
     /// installer backend and may write a USB installer.
     static let missingBackendText = String(localized: "This version of the app can't install a system on a Mac yet. Make a USB installer instead.")
 
+    /// Shown for a link that arrives while the Try window has a VM on.
+    static let tryVMIsOnText = String(localized: "Stop Linux in the Try window first, then open the link again.")
+
     private func route(_ link: LaunchLink.Link, writer: FlowController, installStep: InstallFlowViewModel.Step) {
+        if tryVMIsOn {
+            linkRefusal = Self.tryVMIsOnText
+            return
+        }
         if screen == .install, Self.installIsBusy(installStep) {
             linkRefusal = Strings.linkBusyInstall
             return
