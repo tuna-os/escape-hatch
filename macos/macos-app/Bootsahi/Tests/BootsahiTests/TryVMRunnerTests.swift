@@ -74,6 +74,8 @@ final class TryVMRunnerTests: XCTestCase {
         var requestStopFails = false
         var stopFails = false
         var stopCalls = 0
+        /// Runs while `stop()` waits, as the framework's queue would.
+        var whileStopping: (@MainActor () async -> Void)?
 
         struct Refused: Error {}
 
@@ -81,6 +83,7 @@ final class TryVMRunnerTests: XCTestCase {
         func requestStop() throws { if requestStopFails { throw Refused() } }
         func stop() async throws {
             stopCalls += 1
+            await whileStopping?()
             if stopFails { throw Refused() }
         }
     }
@@ -183,6 +186,22 @@ final class TryVMRunnerTests: XCTestCase {
         XCTAssertEqual(strict.openCount, 0)
     }
 
+    func testStartWaitsForAGuestDiskAndHoldsNoFolder() async throws {
+        let value = try session()
+        let starts = Counter(), stops = Counter()
+        let runner = TryVMRunner(session: value, storage: storage(), resolver: resolver(starts: starts, stops: stops),
+                                 makeMachine: { _, _, _ in
+                                     XCTFail("no machine without a guest disk")
+                                     return FakeMachine()
+                                 })
+        await runner.start()
+        XCTAssertEqual(runner.status, .guestMissing)
+        XCTAssertNil(runner.machine)
+        XCTAssertEqual(starts.count, 0)
+        XCTAssertFalse(runner.status.isActive)
+        XCTAssertTrue(runner.canStart)
+    }
+
     func testAFailedStopRequestKeepsTheVMAndItsFolders() async throws {
         let machine = FakeMachine()
         let starts = Counter(), stops = Counter()
@@ -226,6 +245,43 @@ final class TryVMRunnerTests: XCTestCase {
         await runner.forceStop()
         XCTAssertEqual(runner.status, .stopped)
         XCTAssertNil(runner.stopProblem)
+        XCTAssertEqual(stops.count, 2)
+    }
+
+    func testAForceStopThatFailsAfterTheGuestEndedReportsNothing() async throws {
+        let machine = FakeMachine()
+        let starts = Counter(), stops = Counter()
+        let runner = try makeRunner(starts: starts, stops: stops) { machine }
+        await runner.start()
+
+        machine.stopFails = true
+        machine.whileStopping = { machine.onStop?(nil) }
+        await runner.forceStop()
+        XCTAssertEqual(runner.status, .stopped)
+        XCTAssertNil(runner.stopProblem)
+        XCTAssertFalse(runner.isForceStopping)
+        XCTAssertEqual(stops.count, 2)
+    }
+
+    func testOverlappingForceStopsAskTheMachineOnce() async throws {
+        let machine = FakeMachine()
+        let starts = Counter(), stops = Counter()
+        let runner = try makeRunner(starts: starts, stops: stops) { machine }
+        await runner.start()
+
+        machine.stopFails = true
+        machine.whileStopping = { await runner.forceStop() }
+        await runner.forceStop()
+        XCTAssertEqual(machine.stopCalls, 1)
+        XCTAssertEqual(runner.status, .running)
+        XCTAssertNotNil(runner.stopProblem)
+        XCTAssertFalse(runner.isForceStopping)
+
+        // A later attempt clears the old problem before it waits.
+        machine.stopFails = false
+        machine.whileStopping = { XCTAssertNil(runner.stopProblem) }
+        await runner.forceStop()
+        XCTAssertEqual(runner.status, .stopped)
         XCTAssertEqual(stops.count, 2)
     }
 

@@ -42,7 +42,7 @@ struct TryVMStorage: Equatable {
                                                 attributes: [.posixPermissions: 0o700])
         try Self.createSparseFile(at: disk, bytes: diskBytes)
         if !FileManager.default.fileExists(atPath: efiVariables.path) {
-            _ = try VZEFIVariableStore(creatingVariableStoreAt: efiVariables)
+            _ = try VZEFIVariableStore(creatingVariableStoreAt: efiVariables, options: [])
         }
     }
 
@@ -243,6 +243,8 @@ final class TryVMRunner: ObservableObject {
     /// Why the last request to stop did not work. The VM and its folders stay
     /// as they are until it has ended.
     @Published private(set) var stopProblem: String?
+    /// A force stop is waiting on the framework. A second one is not started.
+    @Published private(set) var isForceStopping = false
 
     let session: TryVMSession
     let storage: TryVMStorage
@@ -300,6 +302,7 @@ final class TryVMRunner: ObservableObject {
         guard status == .running, let current else { return }
         do {
             try current.requestStop()
+            stopProblem = nil
             status = .stopping
         } catch {
             stopProblem = error.localizedDescription
@@ -308,11 +311,15 @@ final class TryVMRunner: ObservableObject {
 
     /// Ends the VM at once, for a guest that does not answer.
     func forceStop() async {
-        guard let stopping = current, status == .running || status == .stopping else { return }
+        guard !isForceStopping, let stopping = current, status == .running || status == .stopping else { return }
+        isForceStopping = true
+        stopProblem = nil
+        defer { isForceStopping = false }
         do {
             try await stopping.stop()
         } catch {
-            stopProblem = error.localizedDescription
+            // The guest may have ended on its own while this waited.
+            if current === stopping { stopProblem = error.localizedDescription }
             return
         }
         if current === stopping { finish(.stopped) }

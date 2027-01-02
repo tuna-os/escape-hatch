@@ -48,6 +48,7 @@ struct TryVMView: View {
                     .disabled(runner.status != .running)
                 if runner.status == .running || runner.status == .stopping {
                     Button(String(localized: "Force stop")) { Task { await runner.forceStop() } }
+                        .disabled(runner.isForceStopping)
                 }
             } else {
                 Button(String(localized: "Start")) { Task { await runner.start() } }
