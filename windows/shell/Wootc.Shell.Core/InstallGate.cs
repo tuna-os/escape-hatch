@@ -71,6 +71,9 @@ public sealed class InstallGate : IAsyncDisposable
             checkStarted = time.GetUtcNow();
             State = InstallGateState.Preparing;
             Reason = "";
+            // The view shows the running check now. A check that starts after
+            // another one ended, as in ReplaceAsync, has no caller to update it.
+            Changed?.Invoke();
             sessionId = Guid.NewGuid().ToString("N");
             var attempt = await connector.ConnectAsync(new ConnectRequest(sessionId, Install: true, FromAssessment: true), cancellationToken);
             if (attempt.Outcome != ConnectionOutcome.Connected || attempt.Session is not IInstallEngineSession opened)
@@ -270,6 +273,16 @@ public sealed class InstallGate : IAsyncDisposable
             catch (Exception error) { State = InstallGateState.Finished; Reason = error.Message; throw; }
         }
         finally { gate.Release(); }
+    }
+
+    // Checks a changed plan: waits for a check that still runs on the old plan,
+    // discards it, then starts the new one. PrepareAsync alone returns at once
+    // while another check holds the gate, so the changed plan got no check.
+    public async Task ReplaceAsync(InstallConfig plan, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        await InvalidateAsync();
+        await PrepareAsync(plan, cancellationToken);
     }
 
     // A form change discards the grant and its session. A started install

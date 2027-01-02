@@ -17,7 +17,7 @@ func (a *App) probeVMRuntime(cap VMCapability) VMCapability {
 	manifest, err := os.ReadFile(filepath.Join(qemuDir(), "SHA256SUMS"))
 	if err != nil {
 		cap.Available = false
-		cap.Reason = "The runtime manifest disappeared before the execution check."
+		cap.Reason = "The Linux window runtime changed while this PC was being checked. Set it up again, or install with the restart option."
 		return cap
 	}
 	key := fmt.Sprintf("%s:%x", cap.QEMUPath, sha256.Sum256(manifest))
@@ -38,7 +38,7 @@ func (a *App) probeVMRuntime(cap VMCapability) VMCapability {
 }
 
 func (a *App) executeVMProbe(cap VMCapability) vmExecutionProbeResult {
-	failed := vmExecutionProbeResult{Status: "failed", Detail: "Could not prepare the private VM execution check."}
+	failed := vmExecutionProbeResult{Status: "failed", Detail: "Linux in a window could not be checked on this PC. You can still install with the restart option."}
 	if err := os.MkdirAll(previewDir(), 0700); err != nil {
 		return failed
 	}
@@ -65,6 +65,11 @@ func (a *App) executeVMProbe(cap VMCapability) vmExecutionProbeResult {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	result := runVMExecutionProbe(ctx, cmd, serial, ownVMProcess)
+	if result.Status == "failed" {
+		if logged, err := os.ReadFile(filepath.Join(dir, "stderr.log")); err == nil && len(logged) != 0 {
+			result.Detail = vmProbeFailureReason(string(logged))
+		}
+	}
 	result.Accelerator = accelerator
 	return result
 }
