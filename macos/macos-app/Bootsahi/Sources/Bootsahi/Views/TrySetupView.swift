@@ -4,7 +4,7 @@ import MediaWriterCore
 import SwiftUI
 
 /// Which system, shared folders and Linux apps a Try VM gets. It ends in a
-/// plan that nothing runs yet: the VM itself is not built into this app.
+/// plan. The plan leads to the Try window, which starts nothing by itself.
 struct TrySetupView: View {
     @EnvironmentObject var app: AppModeModel
     @EnvironmentObject var writer: FlowController
@@ -24,6 +24,13 @@ struct TrySetupView: View {
                 foldersGroup
                 appsGroup
                 noticeGroup
+            }
+        } actions: {
+            if case .plan(let plan)? = setup.plan {
+                Button(String(localized: "Open window")) {
+                    app.openTryVM(plan: plan, bookmarks: setup.bookmarks)
+                }
+                .primaryAction()
             }
         }
         .task {
@@ -169,7 +176,7 @@ struct TrySetupView: View {
         RowGroup {
             RowLabel(title: Text(String(localized: "Work in the window stays in the window")),
                      lines: [String(localized: "Files and apps made inside the Linux window do not carry over to a direct start yet."),
-                             String(localized: "Running Linux in a window is not built into this app yet, so nothing starts from here.")]) {
+                             String(localized: "The step that puts a system on the window's disk is not built yet, so the window cannot start Linux.")]) {
                 RowIcon(symbol: "info.circle")
             } trailing: { EmptyView() }
         }

@@ -113,7 +113,10 @@ if [[ -n "$backend_dir" ]]; then
     "${sign[@]}" "$file"
   done < <(find "$app/Contents/Resources/asahi-installer/python" -type f ! -name '*.py' -print0)
 fi
-"${sign[@]}" --identifier org.tunaos.MediaWriter "$app"
+# Only the bundle takes the entitlement: the Try VM runs in the app itself.
+plutil -lint "$pkg/Packaging/Bootsahi.entitlements"
+"${sign[@]}" --identifier org.tunaos.MediaWriter \
+  --entitlements "$pkg/Packaging/Bootsahi.entitlements" "$app"
 codesign --verify --strict --verbose=2 "$app"
 
 for bin in Bootsahi "${helpers[@]}"; do
