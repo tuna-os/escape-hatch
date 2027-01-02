@@ -261,11 +261,16 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     private Funnel CreateFunnel()
     {
 #if NATIVE_GALLERY
-        // A temporary choice of "no": the switch shows, nothing asks or sends.
-        string choice = Path.Combine(Path.GetTempPath(), "Escape Hatch screen gallery", "funnel");
-        Directory.CreateDirectory(Path.GetDirectoryName(choice)!);
-        File.WriteAllText(choice, "no\n");
-        return Funnel.Silent(choice);
+        // A temporary choice, "no" unless WOOTC_NATIVE_GALLERY_FUNNEL=ask, which
+        // leaves none so that the prompt shows. Requests go to a file, never out.
+        string folder = Path.Combine(Path.GetTempPath(), "Escape Hatch screen gallery");
+        string choice = Path.Combine(folder, "funnel");
+        string sent = Path.Combine(folder, "funnel-sent");
+        Directory.CreateDirectory(folder);
+        if (Environment.GetEnvironmentVariable("WOOTC_NATIVE_GALLERY_FUNNEL") == "ask") File.Delete(choice);
+        else File.WriteAllText(choice, "no\n");
+        File.WriteAllText(sent, "");
+        return new Funnel(choice, new Wootc.Shell.Gallery.GalleryFunnelTransport(sent));
 #else
         return driveMode ? Funnel.Unavailable : Funnel.Live();
 #endif
