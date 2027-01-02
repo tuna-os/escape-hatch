@@ -167,9 +167,14 @@ That data is still missing. `TryVMPlan.swift` joins the pieces into a plan: the
 guest architecture and image (arm64 stays arm64, x86_64 becomes amd64, with no
 fallback to emulation, to another architecture or to an `-asahi` image), memory,
 CPUs, a 40 GB sparse disk, the shared folders and the chosen Flatpaks. It holds
-no carry-over share yet. No `Virtualization.framework` code, no app screen and
-no VM uses the plan or the other pieces. No VM is built, and nothing has run on
-a real Mac. It does not change the Alpha gates
+no carry-over share yet. Bootsahi now asks `VZVirtualMachine.isSupported` and
+reads this Mac's memory and free disk space (`TryVMHost.swift`), and the
+check page opens `TryCheckView`. It says whether this Mac can try and, when it
+cannot, gives the reasons in plain words (`TryVMCopy.swift`) and the fallback
+offers: a USB stick, install beside macOS, or keep macOS. Still open: the VM
+runner (`VZVirtualMachineConfiguration`), the shared-folder and app-picker
+screens, carry-over to the direct start, and the proof on a real Mac. No VM is
+built, and nothing has run on a real Mac. It does not change the Alpha gates
 above.
 
 ## Catalog currency contract

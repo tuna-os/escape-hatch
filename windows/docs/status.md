@@ -73,9 +73,14 @@ real BitLocker/TPM, signed setup, firmware mutation or VM promotion of the same 
 
 On the review page of a first installation, the opt-in panel
 (`WOOTC_EXPERIMENTAL_VM=1`) has the heading "Try first". There, a PC that
-cannot run the VM gets the engine's reason and an offer to try with a restart
-instead, through the normal install. Windows stays the default. A PC below
-6 GB RAM is not offered the runtime setup. This behaviour is unproven (unit tests only, no Windows run).
+cannot run the VM gets the engine's reason, in plain language, and buttons for
+the ways on: the restart trial, "Switch now, keep the old system" and "Replace
+Windows" (the last two only where the engine offers them). A button sets the
+choice and runs the engine check again, so the review page follows it. Windows
+stays the default for the restart trial. A PC below 6 GB RAM is not offered the
+runtime setup. This fallback is unit-tested only (Go tests in `windows/app`, xUnit
+in `Wootc.Shell.Tests`): a real Windows PC without virtualization is not run,
+shared folders, app mapping in "Try first" and the direct start (Step B) are not run.
 
 CI builds a test-signed VM runtime (`windows-vm-runtime.yml`) and keeps it as a
 short-lived artifact. It also checks that runtime on a hosted Windows runner and

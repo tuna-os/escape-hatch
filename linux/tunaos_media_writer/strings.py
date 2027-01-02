@@ -670,6 +670,9 @@ MIGRATE_GO_BACK_CONFIRM_BODY_BOOTC = _("This computer restarts now and starts th
 MIGRATE_GO_BACK_CONFIRM = _("Restart and Go Back")
 MIGRATE_GO_BACK_FAILED = _("Could not go back. When the computer starts, pick “Previous system” in the boot menu.")
 MIGRATE_GO_BACK_ENTRY_MISSING = _("Go Back could not run, because the start entry for the old system is missing or incomplete. Nothing was changed and the computer did not restart. The app has not checked whether the files of the old system are complete. Do not remove the old system, and do not erase, format or repartition the drive. Ask for help: open “Get Help” on this page, or read docs/support.md.")
+MIGRATE_GO_BACK_ALREADY_REMOVED = _("Go Back could not run, because the old system is no longer on this computer: it was already removed. Nothing was changed and the computer did not restart. Do not erase, format or repartition the drive. Ask for help: open “Get Help” on this page, or read docs/support.md.")
+MIGRATE_GO_BACK_NEEDS_UEFI = _("Go Back could not run, because this computer did not start in UEFI mode, and Go Back needs that. Nothing was changed and the computer did not restart. Do not erase, format or repartition the drive. Ask for help: open “Get Help” on this page, or read docs/support.md.")
+MIGRATE_GO_BACK_ALREADY_OLD = _("Go Back is not needed: this computer has already started the old system. Nothing was changed and the computer did not restart.")
 # `bootc rollback` (after a move from ostree to ostree) sets the next start and
 # changes nothing else; the restart is a second step. Each failure says which
 # system starts next.

@@ -34,6 +34,11 @@ The app runs the real command lines (flatpak-spawn --host pkexec
                        stderr) | boot-txn-settled (a complete one)
     FAKE_HOST_UNDO     ok (default) | fail | entry-missing | files-missing
                        (the two refusals of `undo` before it changes anything)
+    FAKE_HOST_REBASE_ROLLBACK  ok (default) | fail | entry-missing |
+                       boot-unreadable | firmware-lost | removed | no-uefi |
+                       already-old (the refusals of `bootc-rebase rollback`
+                       before it changes the boot order; fail is the
+                       efibootmgr error)
     FAKE_HOST_COMMIT   ok (default) | fail
     FAKE_HOST_PLAN     what `bootc-rebase commit --plan-json` answers: ok
                        (default) | unnamed (no old system name) | refused
@@ -175,8 +180,21 @@ def bootc_rebase(args):
         if not _root():
             _say(sys.stderr, "Error: This command must be run as root (e.g., using sudo).")
             return 1
-        if os.environ.get("FAKE_HOST_UNDO") == "fail":
-            _say(sys.stderr, "Error: efibootmgr failed")
+        refusal = {
+            "fail": "efibootmgr failed",
+            "entry-missing": "No OSTree boot entry (loader/entries/ostree-*.conf) found in /boot, "
+                             "/sysroot/boot or the old system's own /boot partition.",
+            "boot-unreadable": "cannot read the old system's /boot partition UUID=boot: wrong fs type",
+            "firmware-lost": "the firmware did not keep the new Fedora boot entry; the boot order is unchanged",
+            "no-uefi": "rollback requires UEFI firmware.",
+            "already-old": "already booted on OSTree — nothing to rollback.",
+            "removed": "/sysroot/ostree not found — commit has already removed the OSTree deployment. "
+                       "Rollback is not possible after commit.",
+        }.get(os.environ.get("FAKE_HOST_REBASE_ROLLBACK", ""))
+        if refusal is None and os.environ.get("FAKE_HOST_UNDO") == "fail":
+            refusal = "efibootmgr failed"
+        if refusal:
+            _say(sys.stderr, f"Error: {refusal}")
             return 1
         _say(sys.stdout, "Successfully set UEFI BootOrder to: 0001,0000")
         return 0

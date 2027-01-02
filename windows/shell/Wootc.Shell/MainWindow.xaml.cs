@@ -1333,7 +1333,30 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         if (installGate is not { CanLeaveFailure: true, Progress: { } progress }) return;
         var grant = installGate.Grant;
         var image = configuration?.Images.FirstOrDefault(candidate => candidate.ImageRef == grant?.ImageRef);
-        var draft = HelpRequest.Build(progress, brand, image);
+        await ShowHelpDialogAsync(HelpRequest.Build(progress, brand, image));
+    }
+
+    // Get Help on the recovery, interrupted and failed manage pages.
+    private async void MaintenanceGetHelp_Click(object sender, RoutedEventArgs args)
+    {
+        if (!HelpRequest.OfferedOnMaintenance(controller.Route, controller.Snapshot, maintenanceGate)) return;
+        if (HelpRequest.BuildMaintenance(controller.Route, controller.Snapshot, maintenanceGate, BrandIdentity.ForScreens(brand, null), StepLabels.Find) is { } draft)
+            await ShowHelpDialogAsync(draft);
+    }
+
+    // One ContentDialog may be open at a time: a second click while it shows does nothing.
+    private bool helpDialogOpen;
+
+    private async Task ShowHelpDialogAsync(HelpDraft draft)
+    {
+        if (helpDialogOpen) return;
+        helpDialogOpen = true;
+        try { await ShowHelpDialogCoreAsync(draft); }
+        finally { helpDialogOpen = false; }
+    }
+
+    private async Task ShowHelpDialogCoreAsync(HelpDraft draft)
+    {
         var body = new StackPanel { Spacing = 12 };
         var draftText = new TextBox { Text = draft.Text, IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 240 };
         AutomationProperties.SetAutomationId(draftText, "HelpDraft");
@@ -1453,7 +1476,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     private void GoNext(MigratePage from) { requestedPage = MigrateFlow.After(from, controller.Route); ShowMode(); }
     private void GoBack(MigratePage from) { requestedPage = MigrateFlow.Before(from, controller.Route); ShowMode(); }
 
-    private async Task PrepareInstallAsync()
+    // A changed plan (replace) waits for a check still running on the old plan;
+    // a repeated click on the same plan (default) does not start a second check.
+    private async Task PrepareInstallAsync(bool replaceRunningCheck = false)
     {
         if (configuration is null || configuration.FormProblem.Length != 0 || configurationBrandId.Length == 0) return;
         var draftConfiguration = configuration;
@@ -1463,7 +1488,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             installGate = new InstallGate(connector, configurationBrandId);
             installGate.Changed += () => DispatcherQueue.TryEnqueue(() => { if (!closing) UpdateInstallGate(); });
         }
-        var preparing = installGate.PrepareAsync(draft);
+        var preparing = replaceRunningCheck ? installGate.ReplaceAsync(draft) : installGate.PrepareAsync(draft);
         UpdateInstallGate();
         // Whatever the check's outcome, the form shows it: a check that
         // threw must not leave the buttons as they were while it ran.
@@ -1617,7 +1642,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         if (VMPanel.Visibility != Visibility.Visible) return;
         var image = ChosenImage;
         string blocked = VMText.PrepareBlockedReason(image?.ImageRef, LinuxUsername.Text, LinuxPassword.Password, LinuxPasswordConfirmation.Password);
-        var view = VMScreen.For(vmGate, BrandIdentity.ForScreens(brand, null), image is null ? null : MigrateFlow.ImageTitle(image), blocked, noSystemYet: VMScreen.NoSystemYet(shownPage, controller.Route));
+        var view = VMScreen.For(vmGate, BrandIdentity.ForScreens(brand, null), image is null ? null : MigrateFlow.ImageTitle(image), blocked, noSystemYet: VMScreen.NoSystemYet(shownPage, controller.Route),
+            offersSwitchKeep: configuration?.OffersSwitchKeep == true, offersReplaceWindows: configuration?.OffersReplaceWindows == true);
         VMLines.Children.Clear();
         bool headed = view.Lines.Any(line => line.Id == "VMHeading");
         foreach (var line in view.Lines)
@@ -1643,6 +1669,22 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 
     private async void VM_Click(string id)
     {
+        if (id is VMScreen.FallbackRestartTrial or VMScreen.FallbackSwitchKeep or VMScreen.FallbackReplaceWindows)
+        {
+            if (configuration is null || updatingConfiguration) return;
+            updatingConfiguration = true;
+            try
+            {
+                LinuxReplaceWindows.IsChecked = id == VMScreen.FallbackReplaceWindows;
+                SwitchModeChoice.SelectedIndex = id == VMScreen.FallbackSwitchKeep ? 1 : 0;
+            }
+            finally { updatingConfiguration = false; }
+            RefreshConfiguration();
+            // RefreshConfiguration discards the old grant without waiting. The
+            // chosen path needs its own check, also when an earlier one still runs.
+            await PrepareInstallAsync(replaceRunningCheck: true);
+            return;
+        }
         if (id == "ReadVMStatus")
         {
             string? brandId = connector.AuthenticatedBrandId;
@@ -1747,6 +1789,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         RemoveMovedLinux.Content = info is null || !view.OfferRemoveLinux ? "" : $"{MaintenanceText.RemoveLinux(shownBrand, info)}\n{MaintenanceText.RemoveLinuxDetail(shownBrand, info)}";
         if (!view.OfferRemoveLinux) RemoveMovedLinux.IsChecked = false;
         MaintenanceStatus.Text = view.Status;
+        Show(MaintenanceGetHelp, controller.Connection == ConnectionState.Ready && HelpRequest.OfferedOnMaintenance(controller.Route, controller.Snapshot, maintenanceGate));
         MaintenanceButtons.Children.Clear();
         foreach (var action in view.Buttons)
         {
