@@ -3542,6 +3542,23 @@ QGAEOF
             rm -f /mnt/esp/EFI/wootc/deployer-initramfs.img \
                   /mnt/esp/EFI/wootc/phase2-vmlinuz \
                   /mnt/esp/EFI/wootc/phase2-initramfs.img
+            # E2E fault hook (#1134, run-e2e.sh --esp-power-loss), observed
+            # runs only: cut the power with Phase 2 half staged. The marker is
+            # removed first so the retry boot does not cut the power again, and
+            # reboot -ff skips the exit trap, so esp_staging_rollback does not
+            # run and state.json stays "deploying", as after a real power loss.
+            if [[ -n "$WOOTC_OBSERVED" && -f /mnt/ntfs/wootc/esp-power-loss.once ]]; then
+                rm -f /mnt/ntfs/wootc/esp-power-loss.once
+                sync
+                err "FAULT-INJECTION: power cut during Phase 2 ESP staging"
+                echo partial > /mnt/esp/EFI/wootc/phase2-vmlinuz
+                echo "# partial" > /mnt/esp/EFI/fedora/grub.cfg.new
+                sync
+                reboot -ff
+                sleep 30
+                err "  [FAIL] the simulated power cut did not reset the machine"
+                exit 1
+            fi
             # ── composefs-native + systemd-boot: stage Phase 2 from the target's
             # OWN ESP UKI. `bootc install --composefs-backend --bootloader systemd`
             # puts the BLS entry at $DEPLOY_ROOT/boot/efi/loader/entries/ and the

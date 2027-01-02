@@ -45,6 +45,7 @@ on:
       luks_passphrase: { description: 'Install with a disk passphrase; the harness types it at the unlock prompt and checks that the root is on LUKS (#604); needs gui_install', type: boolean, default: false }
       small_esp_refusal: { description: 'Prove on a 200 MiB EFI partition that the engine refuses an image whose startup files do not fit, with nothing changed (#715); needs gui_install=true, image=ghcr.io/projectbluefin/dakota:stable and use_base_image=false', type: boolean, default: false }
       engine_install: { description: 'Install a custom image with the engine command, without the app window (#212); needs gui_install=true and an image that the catalog does not list: ghcr.io/hanthor/bst-template-test:latest', type: boolean, default: false }
+      esp_power_loss: { description: 'Cut the power while the deployer stages Phase 2 on the ESP, then recover with Try again and Repair boot and finish the install and uninstall (#1134); needs gui_install=true', type: boolean, default: false }
       switch_keep: { description: '"Switch and keep" (#948): after a good boot Linux is the default start and Windows stays listed; with gui_install the app sends the choice', type: boolean, default: false }
 
 permissions:
@@ -93,3 +94,4 @@ jobs:
       small_esp_refusal: ${{ github.event.inputs.small_esp_refusal == 'true' }}
       engine_install: ${{ github.event.inputs.engine_install == 'true' || github.event.schedule == '13 10 * * 6' }}
       switch_keep: ${{ github.event.inputs.switch_keep == 'true' }}
+      esp_power_loss: ${{ github.event.inputs.esp_power_loss == 'true' }}
