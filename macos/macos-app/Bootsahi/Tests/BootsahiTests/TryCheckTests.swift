@@ -82,15 +82,17 @@ final class TryCheckTests: XCTestCase {
 
     func testTryCheckRenders() throws {
         NSApplication.shared.setActivationPolicy(.regular)
-        let hosts: [TryVMHostProbe?] = [
-            nil,
-            .init(virtualizationSupported: true, memoryBytes: 16 * gib, freeDiskBytes: 200 * gib),
-            .init(virtualizationSupported: false, memoryBytes: 4 * gib, freeDiskBytes: 10 * gib),
+        // The checking state is a title and one line of text, so it has far
+        // less ink than the result pages; it only has to be not blank.
+        let hosts: [(String, TryVMHostProbe?, Double)] = [
+            ("checking", nil, 0.001),
+            ("eligible", .init(virtualizationSupported: true, memoryBytes: 16 * gib, freeDiskBytes: 200 * gib), 0.01),
+            ("fallback", .init(virtualizationSupported: false, memoryBytes: 4 * gib, freeDiskBytes: 10 * gib), 0.01),
         ]
-        for host in hosts {
+        for (name, host, least) in hosts {
             let view = TryCheckView(hardware: .supported(listed)).environmentObject(app(host))
             let image = try XCTUnwrap(MoveWelcomeTests.render(AnyView(view)))
-            XCTAssertGreaterThan(MoveWelcomeTests.ink(image), 0.01)
+            XCTAssertGreaterThan(MoveWelcomeTests.ink(image), least, "\(name) rendered blank")
         }
     }
 }
