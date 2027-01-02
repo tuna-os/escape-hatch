@@ -142,6 +142,17 @@ The code is in [`macos-app/MacMove`](macos-app/MacMove), and the
       (`BOOTSAHI_MOVE_PROFILE`). The category list, the space slider and
       the Apple steps with pictures are not done.
 
+## Opt-in step counts ([#1136](https://github.com/tuna-os/escape-hatch/issues/1136))
+
+- [x] Counts of the steps that a person reaches, as in the Linux app
+      ([`docs/funnel.md`](../docs/funnel.md)). Off until the person says yes.
+      The code is `MediaWriterCore/Funnel.swift`, the tests are
+      `FunnelTests`, and none of them sends. The start page has the switch.
+- [ ] Not counted: "try first", "replace the old system", the first start of
+      the new system and "go back". The app has no such step, or it
+      happens outside the run of the app.
+- [ ] CI confirms the build and the tests on a Mac.
+
 ## Later: "Try first" in a window
 
 [ADR 0004](docs/adr/0004-try-first-vm.md) proposes a Linux VM on macOS 13 or

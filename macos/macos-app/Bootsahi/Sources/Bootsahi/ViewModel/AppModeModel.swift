@@ -60,14 +60,20 @@ final class AppModeModel: ObservableObject {
     /// What the probes read on this Mac (`checkThisMac`). nil until they end.
     @Published private(set) var macProfile: MacProfile?
     private let collectProfile: @Sendable () -> MacProfile
+    /// The opt-in step counts (docs/funnel.md). Off until the person says yes.
+    let funnel: Funnel
+    @Published private(set) var sharesStepCounts: Bool
 
     /// A start screen the policy turns off falls back to the chooser; with
     /// both modes off, the app shows only the turned-off screen.
     init(screen: Screen = .chooser, policy: ManagedPolicy = ManagedPolicy(),
          hasInstallBackend: Bool = true,
          macProfile: MacProfile? = nil,
+         funnel: Funnel = .unavailable,
          collectProfile: @escaping @Sendable () -> MacProfile = { MacProfileCollector.live().collect() }) {
         self.macProfile = macProfile
+        self.funnel = funnel
+        sharesStepCounts = funnel.enabled
         self.collectProfile = collectProfile
         self.policy = policy
         self.hasInstallBackend = hasInstallBackend
@@ -80,6 +86,14 @@ final class AppModeModel: ObservableObject {
         default:
             self.screen = screen
         }
+    }
+
+    /// The answer to the consent question or the switch on the start page.
+    /// A "no" stops counting at once.
+    func setSharesStepCounts(_ share: Bool) {
+        funnel.setEnabled(share)
+        sharesStepCounts = funnel.enabled
+        if funnel.enabled { funnel.send(name: "app_open") }
     }
 
     /// The install choice. The policy wins over the hardware gate, so a Mac

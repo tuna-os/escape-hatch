@@ -25,7 +25,8 @@ struct BootsahiApp: App {
         // Drive mode (E2EDrive) scripts the Mac install, so it starts there.
         _app = StateObject(wrappedValue: AppModeModel(screen: E2EDrive.isEnabled ? .install : .chooser,
                                                       policy: policy,
-                                                      hasInstallBackend: InstallBackend.locate()?.canStart() ?? false))
+                                                      hasInstallBackend: InstallBackend.locate()?.canStart() ?? false,
+                                                      funnel: .live()))
         _writer = StateObject(wrappedValue: options.makeWriter())
     }
 
@@ -110,6 +111,7 @@ struct AppRootView: View {
     @EnvironmentObject private var app: AppModeModel
     @EnvironmentObject private var flow: InstallFlowViewModel
     @EnvironmentObject private var writer: FlowController
+    @State private var writerWatch: FunnelWatch?
 
     /// The picked system, whose look the window takes. Neutral before that.
     private var brand: Listing? {
@@ -142,6 +144,13 @@ struct AppRootView: View {
         // The Move list's Bootables names and logos, also for a user who
         // never opens the writer.
         .task { writer.loadMoves() }
+        .task {
+            // Counting on from an earlier run.
+            app.funnel.send(name: "app_open")
+            writerWatch = FunnelWatch(app.funnel, state: writer.state)
+        }
+        .onReceive(writer.$state) { writerWatch?.written($0) }
+        .onReceive(flow.$step) { Self.count($0, app.funnel) }
         .onReceive(writer.$moves) { flow.show(moves: $0) }
         .alert(Strings.linkErrorTitle, isPresented: Binding(
             get: { app.linkRefusal != nil },
@@ -150,6 +159,17 @@ struct AppRootView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(app.linkRefusal ?? "")
+        }
+    }
+
+    /// The steps of the Mac install that the counts name.
+    private static func count(_ step: InstallFlowViewModel.Step, _ funnel: Funnel) {
+        switch step {
+        case .options: funnel.send(name: "app_image_chosen")
+        case .installing: funnel.send(name: "app_keep_chosen") // every move keeps macOS
+        case .recoveryWalkthrough, .done: funnel.send(name: "app_move_finished")
+        case .failed: funnel.send(name: "app_move_failed")
+        case .welcome, .catalog, .diskSlider: break
         }
     }
 
