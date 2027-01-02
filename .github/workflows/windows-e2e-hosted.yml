@@ -528,7 +528,11 @@ jobs:
     # p95 92 min (223 nightly, GUI and matrix jobs, 2026-11-22..2026-12-22).
     # The replace_windows own-kernel lane does a full Windows install, Replace
     # Windows and the extra native own-kernel boot: run 53242784286 exceeded 140.
-    timeout-minutes: ${{ (inputs.own_kernel && inputs.replace_windows) && 240 || 140 }}
+    # 270 = up to 30 min for the setup steps before the E2E step (disk reclaim,
+    # the guest agent MSI, the Go build, the native downloads; this lane pulls
+    # no base image) + the 215 min E2E step + 25 min for the always() evidence,
+    # diagnostic and upload steps.
+    timeout-minutes: ${{ (inputs.own_kernel && inputs.replace_windows) && 270 || 140 }}
     env:
       # Must match the native-shell and native-engine conditions.
       NATIVE: ${{ inputs.gui_frontend == 'native' && (inputs.gui_install || (!inputs.phase3 && inputs.fault_inject == '')) }}
@@ -812,8 +816,11 @@ jobs:
           path: windows/tests/e2e/wootc-files/native-msix
 
       - name: Run the E2E (restores base image if pulled, else full install)
-        # The own-kernel replace_windows lane: job limit minus 25 min, so a hang ends
-        # this step and the always() evidence steps run. Other cells keep the
+        # The own-kernel replace_windows lane: 215 min, inside the 270 min job
+        # limit (up to 30 min of setup steps before this step + 215 + 25 min for
+        # the always() evidence, diagnostic and upload steps), so a hang ends
+        # this step and the always() evidence steps run. Run 53242784286 exceeded
+        # 140 min before native-own-kernel-boot. Other cells keep the
         # default of 360 (no new step cap): the job limit alone bounds them, and
         # a tighter cap could stop a healthy run (128 min longest passing job).
         timeout-minutes: ${{ (inputs.own_kernel && inputs.replace_windows) && 215 || 360 }}

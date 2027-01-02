@@ -607,12 +607,15 @@ class WorkflowTests(unittest.TestCase):
         # native-own-kernel-boot. Every other cell keeps the lower cap.
         e2e = self.job('e2e')
         default, own_kernel = self.caps(e2e)
-        self.assertEqual((default, own_kernel), (140, 240))
+        self.assertEqual((default, own_kernel), (140, 270))
         step = e2e[e2e.index('- name: Run the E2E (restores base image'):]
         step = step[:step.index('\n      - name:', 1)]
         step_default, step_own_kernel = self.caps(step)
-        # The own-kernel step ends early enough for the always() evidence steps.
-        self.assertLessEqual(step_own_kernel, own_kernel - 25)
+        # The job limit covers the setup steps before the E2E step, the E2E
+        # step itself and the always() evidence, diagnostic and upload steps.
+        SETUP_RESERVE = 30
+        EVIDENCE_RESERVE = 25
+        self.assertLessEqual(step_own_kernel + SETUP_RESERVE + EVIDENCE_RESERVE, own_kernel)
         # Other cells: no new step cap, so the job cap alone bounds them (the
         # 128 min longest passing job leaves no room for a tighter step cap).
         self.assertEqual(step_default, 360)
