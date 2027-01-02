@@ -375,7 +375,7 @@ func promotionEnv(h *txnHarness, esp string) bootChainEnv {
 func TestVMDirectStartArmsStagedChain(t *testing.T) {
 	f := newPromotionFixture(t)
 	h := newHarness()
-	txn, err := armVMDirectStart(f.esp, f.export, 64<<20, func(map[string]string) (bootChainEnv, error) { return promotionEnv(h, f.esp), nil })
+	txn, err := armVMDirectStart(f.esp, f.export, 64<<20, func(map[string]string) (bootChainEnv, error) { return promotionEnv(h, f.esp), nil }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -393,7 +393,7 @@ func TestVMDirectStartRollsBackWhenStagedFileChanges(t *testing.T) {
 		// Another program replaces the GRUB between staging and the firmware write.
 		writeESPFile(t, f.esp, "EFI/fedora/grubx64.efi", "replaced")
 		return promotionEnv(h, f.esp), nil
-	})
+	}, nil)
 	if err == nil {
 		t.Fatal("changed ESP file was armed")
 	}
@@ -413,7 +413,7 @@ func TestVMDirectStartRollsBackFailedArming(t *testing.T) {
 		}
 		return nil
 	}
-	_, err := armVMDirectStart(f.esp, f.export, 64<<20, func(map[string]string) (bootChainEnv, error) { return promotionEnv(h, f.esp), nil })
+	_, err := armVMDirectStart(f.esp, f.export, 64<<20, func(map[string]string) (bootChainEnv, error) { return promotionEnv(h, f.esp), nil }, nil)
 	if err == nil {
 		t.Fatal("arming failure reported as success")
 	}
@@ -423,10 +423,88 @@ func TestVMDirectStartRollsBackFailedArming(t *testing.T) {
 func TestVMDirectStartStopsBeforeFirmwareWhenRecoveryCannotBeRegistered(t *testing.T) {
 	f := newPromotionFixture(t)
 	h := newHarness()
+	undone := 0
 	_, err := armVMDirectStart(f.esp, f.export, 64<<20, func(map[string]string) (bootChainEnv, error) {
 		return bootChainEnv{}, fmt.Errorf("task scheduler refused")
-	})
+	}, func() { undone++ })
 	if err == nil || h.bcd.mutations != 0 {
 		t.Fatalf("firmware touched without a recovery guard: err=%v mutations=%d", err, h.bcd.mutations)
+	}
+	if undone != 1 {
+		t.Fatalf("undo ran %d times after a failed preparation", undone)
+	}
+}
+
+func TestVMDirectStartUndoesItsRecordsOnlyWhenTheRollbackIsConfirmed(t *testing.T) {
+	failingArm := func(h *txnHarness, blind bool) {
+		h.bcd.failOn = func(_ int, args []string) error {
+			for _, arg := range args {
+				if arg == "bootsequence" {
+					h.bcd.enumFails = blind
+					return fmt.Errorf("firmware refused the one-shot")
+				}
+			}
+			return nil
+		}
+	}
+	for name, tc := range map[string]struct {
+		fail          bool
+		blind         bool
+		wantUndo      int
+		wantErrorFree bool
+	}{
+		"armed":                {wantUndo: 0, wantErrorFree: true},
+		"rolled back":          {fail: true, wantUndo: 1},
+		"rollback unconfirmed": {fail: true, blind: true, wantUndo: 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newPromotionFixture(t)
+			h := newHarness()
+			if tc.fail {
+				failingArm(h, tc.blind)
+			}
+			undone := 0
+			_, err := armVMDirectStart(f.esp, f.export, 64<<20, func(map[string]string) (bootChainEnv, error) { return promotionEnv(h, f.esp), nil }, func() { undone++ })
+			if (err == nil) != tc.wantErrorFree {
+				t.Fatalf("err = %v", err)
+			}
+			if undone != tc.wantUndo {
+				t.Fatalf("undo ran %d times, want %d", undone, tc.wantUndo)
+			}
+		})
+	}
+}
+
+func TestVMPromotionStagesOverAnEarlierWootcGrubConfig(t *testing.T) {
+	f := newPromotionFixture(t)
+	// setupSignedChain writes these with the marker and no ownership claim.
+	writeESPFile(t, f.esp, "EFI/redhat/grub.cfg", "# wootc earlier\n")
+	writeESPFile(t, f.esp, "EFI/fedora/grub.cfg", "# wootc earlier\n")
+	if _, err := stageVMPromotionESP(f.esp, f.export, 64<<20); err != nil {
+		t.Fatalf("an earlier wootc grub.cfg was refused: %v", err)
+	}
+}
+
+func TestVMPromotionRefusesAnUnreadableVendorGrubConfig(t *testing.T) {
+	f := newPromotionFixture(t)
+	if err := os.MkdirAll(filepath.Join(f.esp, "EFI", "redhat", "grub.cfg"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stageVMPromotionESP(f.esp, f.export, 64<<20); err == nil {
+		t.Fatal("an unreadable grub.cfg was passed as not foreign")
+	}
+	if files := espTree(t, f.esp); len(files) != 0 {
+		t.Fatalf("a refusal still wrote to the ESP: %v", files)
+	}
+}
+
+func TestVMHostVolumeKeepsTheColonTheProbesNeed(t *testing.T) {
+	if got, err := vmHostVolume(`c:\wootc\vm\root.img`); err != nil || got != "C:" {
+		t.Fatalf("volume = %q, %v", got, err)
+	}
+	for _, path := range []string{`\\host\share\root.img`, `root.img`, ``, `\\?\Volume{1}\root.img`} {
+		if got, err := vmHostVolume(path); err == nil {
+			t.Fatalf("%q gave %q", path, got)
+		}
 	}
 }

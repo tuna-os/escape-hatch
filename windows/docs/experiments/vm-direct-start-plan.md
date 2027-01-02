@@ -37,7 +37,10 @@ guards the ESP against foreign bootloader files (`EFI\fedora`, `EFI\redhat`)
 and too little space, stages the target-signed shim and GRUB, the kernel, the
 native initramfs and the Phase 2 `grub.cfg`, registers the recovery tasks, and
 prepares and arms a one-time boot entry for `\EFI\fedora\shimx64.efi`
-(`direct-start-armed` in `promotion.json`). It does not restart the PC and no
+(`direct-start-armed` in `promotion.json`). It records the disk as deployed in
+`state.json`, so a Windows start before the first direct start offers Continue.
+A failure before the entry is confirmed removes the recovery tasks, `armed.json`,
+`bcd-guid.txt` and that record again. It does not restart the PC and no
 screen calls it. All of this is source and unit-tested only: **not run** on
 Windows.
 

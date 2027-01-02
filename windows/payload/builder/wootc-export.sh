@@ -101,6 +101,7 @@ export_boot_inputs() {
 # target kernel behind any other shim, so the host ESP needs this pair.
 # The lookup order is the one of payload/deployer/deploy.sh.
 locate_secure_boot_chain() {
+    [ -n "$deployment" ] || failed 'installed deployment is unavailable'
     chain_shim="" chain_grub="" chain_mm="" chain_vendor=""
     for dir in "$deployment"/usr/lib/bootupd/updates/EFI/*/ "$deployment"/usr/lib/ostree-boot/efi/EFI/*/; do
         [ -d "$dir" ] || continue

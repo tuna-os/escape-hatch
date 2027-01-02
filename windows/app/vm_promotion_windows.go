@@ -224,13 +224,17 @@ func (a *App) promoteVMToDirectStart(export vmNativeExport) (resultErr error) {
 	if state.InstallID != export.Record.InstallID || state.DiskID != export.Record.DiskID {
 		return fmt.Errorf("the Linux disk changed since its boot files were exported")
 	}
-	drive := strings.TrimSuffix(filepath.VolumeName(state.DiskPath), ":")
+	volume, err := vmHostVolume(state.DiskPath)
+	if err != nil {
+		return err
+	}
+	drive := volume[:1]
 	hostUUID, hostErr := ntfsHostUUID(drive)
 	pending, _ := pendingReboot()
 	if err := vmPromotionPreflight(vmPromotionHost{
 		Phase: state.Phase, LaunchErr: vmLaunchAllowed(state, managedVMRootDisk()), ReleasedErr: verifyVMDiskReleased(state.DiskPath),
 		UEFI: isUEFI(), PendingReboot: pending, Hibernated: hibernated(), FastStartup: fastStartupEnabled(),
-		BitLocker: bitlockerState(drive), HostVolumeNTFS: hostErr == nil,
+		BitLocker: bitlockerState(volume), HostVolumeNTFS: hostErr == nil,
 	}); err != nil {
 		return err
 	}
@@ -261,6 +265,16 @@ func (a *App) promoteVMToDirectStart(export vmNativeExport) (resultErr error) {
 		return fmt.Errorf("reading the free space of %s: %w", espPath, err)
 	}
 	espGUID := findESPPartitionGuid()
+	statePrior, stateErr := os.ReadFile(statePath())
+	identityPath := filepath.Join(wootcDir(), "install", "installation.json")
+	identityPrior, identityErr := os.ReadFile(identityPath)
+	undo := func() {
+		_ = unregisterRecoveryTasks()
+		_ = os.Remove(armedPath())
+		_ = os.Remove(filepath.Join(wootcDir(), "install", "bcd-guid.txt"))
+		restoreRecord(statePath(), statePrior, stateErr)
+		restoreRecord(identityPath, identityPrior, identityErr)
+	}
 	txn, err := armVMDirectStart(espPath, export.Path, int64(free), func(staged map[string]string) (bootChainEnv, error) {
 		installExe, curExe, exeHash, err := stageRecoveryExecutable()
 		if err != nil {
@@ -270,7 +284,7 @@ func (a *App) promoteVMToDirectStart(export vmNativeExport) (resultErr error) {
 		if err != nil {
 			return bootChainEnv{}, fmt.Errorf("recording installation identity: %w", err)
 		}
-		if err := marshalJSONToFile(filepath.Join(wootcDir(), "install", "installation.json"), identity); err != nil {
+		if err := marshalJSONToFile(identityPath, identity); err != nil {
 			return bootChainEnv{}, fmt.Errorf("persisting installation identity: %w", err)
 		}
 		if err := os.Remove(filepath.Join(wootcDir(), "install", "installed-linux-boot.complete")); err != nil && !os.IsNotExist(err) {
@@ -292,6 +306,10 @@ func (a *App) promoteVMToDirectStart(export vmNativeExport) (resultErr error) {
 				return bootChainEnv{}, fmt.Errorf("the account this install is for is no longer available")
 			}
 		}
+		// The disk was deployed by the VM, so the lifecycle says "deployed":
+		// a Windows start before the first direct start then offers Continue
+		// instead of judging a deployer run whose vault never existed.
+		writeState(StateDeployed, "waiting for the first direct start of the Linux system", "")
 		// Recovery tasks come before the first firmware write: a power cut
 		// after it is rolled back by the next Windows start.
 		if err := registerRecoveryTasks(installExe, armed); err != nil {
@@ -299,7 +317,7 @@ func (a *App) promoteVMToDirectStart(export vmNativeExport) (resultErr error) {
 			return bootChainEnv{}, fmt.Errorf("registering recovery tasks before boot transaction: %w", err)
 		}
 		return windowsBootChainEnv(espPath, armed), nil
-	})
+	}, undo)
 	if err != nil {
 		return err
 	}
@@ -309,4 +327,14 @@ func (a *App) promoteVMToDirectStart(export vmNativeExport) (resultErr error) {
 	record.Phase = "direct-start-armed"
 	record.Error = ""
 	return writeVMPromotionRecord(export.JournalPath, record)
+}
+
+// restoreRecord puts back what a record held before promotion began, or
+// removes it when there was none (readErr is that read's error).
+func restoreRecord(path string, prior []byte, readErr error) {
+	if readErr != nil {
+		_ = os.Remove(path)
+		return
+	}
+	_ = os.WriteFile(path, prior, 0o600)
 }

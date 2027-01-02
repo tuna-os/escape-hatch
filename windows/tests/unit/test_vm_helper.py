@@ -220,6 +220,13 @@ printf '%s\\n' "${{chain_shim#"$deployment"/}}" "${{chain_grub#"$deployment"/}}"
             self.assertEqual(result.returncode, 91, (files, links, result.stdout, result.stderr))
             self.assertIn('REFUSED:', result.stdout)
 
+    def test_export_refuses_a_chain_lookup_without_an_installed_deployment(self):
+        source = '. "' + str(ROOT / 'payload/builder/wootc-export.sh') + '"\n'
+        result = self.run_helper(source + 'deployment=""; locate_secure_boot_chain; echo "LOOKED: $chain_shim"')
+        self.assertEqual(result.returncode, 91, result.stdout + result.stderr)
+        self.assertIn('installed deployment is unavailable', result.stdout)
+        self.assertNotIn('LOOKED', result.stdout)
+
     def native_export_closure(self, modules):
         """Run the export's kernel check with these module trees, up to the first mount."""
         with tempfile.TemporaryDirectory() as temporary:

@@ -78,7 +78,14 @@ func vmPromotionStages() []vmChainStage {
 // stops the copy.
 func stageVMPromotionESP(espPath, exportDir string, freeBytes int64) (map[string]string, error) {
 	for _, vendor := range []string{"fedora", "redhat"} {
-		if data, err := os.ReadFile(filepath.Join(espPath, "EFI", vendor, "grub.cfg")); err == nil && !strings.Contains(string(data), wootcGrubOwnership) {
+		data, err := os.ReadFile(filepath.Join(espPath, "EFI", vendor, "grub.cfg"))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("cannot read EFI\\%s\\grub.cfg to prove it is not another system's: %w", vendor, err)
+		}
+		if !strings.Contains(string(data), wootcGrubOwnership) {
 			return nil, foreignStartupFiles("this PC already has a Linux bootloader at EFI\\%s — "+
 				"starting Linux directly would break it. Dual-boot alongside an existing "+
 				"Linux install is not supported yet", vendor)
@@ -110,10 +117,16 @@ func stageVMPromotionESP(espPath, exportDir string, freeBytes int64) (map[string
 		stages = append(stages, s)
 	}
 	rels := make([]string, 0, len(stages))
+	var guarded []string
 	for _, s := range stages {
 		rels = append(rels, filepath.FromSlash(s.rel))
+		// A vendor grub.cfg was vouched for by its marker above; the
+		// ownership list does not name every wootc-written one (setupSignedChain).
+		if s.src != "grub.cfg" || s.rel == "EFI/wootc/grub.cfg" {
+			guarded = append(guarded, filepath.FromSlash(s.rel))
+		}
 	}
-	if err := guardESPDestinations(espPath, rels); err != nil {
+	if err := guardESPDestinations(espPath, guarded); err != nil {
 		return nil, err
 	}
 	if free := creditOverwritten(espPath, freeBytes, rels); free < need+vmPromotionESPSlack {
@@ -153,21 +166,42 @@ func stageVMPromotionESP(espPath, exportDir string, freeBytes int64) (map[string
 // the recovery tasks and returns the transaction's environment. The one-shot is
 // the last change; a failure anywhere before it leaves Windows as it was
 // (boot_txn.go rolls the firmware entry back; staged ESP files stay inert and
-// owned).
-func armVMDirectStart(espPath, exportDir string, freeBytes int64, prepare func(staged map[string]string) (bootChainEnv, error)) (BootTxn, error) {
+// owned). undo removes what prepare left behind (recovery tasks, armed.json);
+// it runs after any failure unless the firmware rollback is unconfirmed, when
+// those records stay so that the next Windows start finishes the rollback.
+func armVMDirectStart(espPath, exportDir string, freeBytes int64, prepare func(staged map[string]string) (bootChainEnv, error), undo func()) (BootTxn, error) {
 	staged, err := stageVMPromotionESP(espPath, exportDir, freeBytes)
 	if err != nil {
 		return BootTxn{}, err
 	}
+	failed := func(txn BootTxn, err error) (BootTxn, error) {
+		if txn.Phase != txnRollbackUnconfirmed && undo != nil {
+			undo()
+		}
+		return txn, err
+	}
 	env, err := prepare(staged)
 	if err != nil {
-		return BootTxn{}, err
+		return failed(BootTxn{}, err)
 	}
 	txn, err := beginBootChainTxn(env, vmDirectStartLoader, staged)
 	if err != nil {
-		return txn, err
+		return failed(txn, err)
 	}
-	return armBootChainTxn(env, txn)
+	if txn, err = armBootChainTxn(env, txn); err != nil {
+		return failed(txn, err)
+	}
+	return txn, nil
+}
+
+// vmHostVolume is the volume of the disk path as the BitLocker and NTFS
+// probes take it: a drive letter and a colon, and nothing else.
+func vmHostVolume(diskPath string) (string, error) {
+	if len(diskPath) < 3 || diskPath[1] != ':' || !(diskPath[0] >= 'A' && diskPath[0] <= 'Z' || diskPath[0] >= 'a' && diskPath[0] <= 'z') ||
+		(diskPath[2] != '\\' && diskPath[2] != '/') {
+		return "", fmt.Errorf("the Linux disk %q is not on a drive with a letter", diskPath)
+	}
+	return strings.ToUpper(diskPath[:2]), nil
 }
 
 func vmStagedFiles(staged map[string]string) []string {
