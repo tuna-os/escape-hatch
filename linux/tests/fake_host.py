@@ -34,10 +34,11 @@ The app runs the real command lines (flatpak-spawn --host pkexec
                        stderr) | boot-txn-settled (a complete one)
     FAKE_HOST_UNDO     ok (default) | fail | entry-missing | files-missing
                        (the two refusals of `undo` before it changes anything)
-    FAKE_HOST_ROLLBACK ok (default) | fail | entry-missing | boot-unreadable |
-                       firmware-lost | removed | no-uefi | already-old (the
-                       refusals of `rollback` before it changes the boot
-                       order; fail is the efibootmgr error)
+    FAKE_HOST_REBASE_ROLLBACK  ok (default) | fail | entry-missing |
+                       boot-unreadable | firmware-lost | removed | no-uefi |
+                       already-old (the refusals of `bootc-rebase rollback`
+                       before it changes the boot order; fail is the
+                       efibootmgr error)
     FAKE_HOST_COMMIT   ok (default) | fail
     FAKE_HOST_PLAN     what `bootc-rebase commit --plan-json` answers: ok
                        (default) | unnamed (no old system name) | refused
@@ -189,7 +190,7 @@ def bootc_rebase(args):
             "already-old": "already booted on OSTree — nothing to rollback.",
             "removed": "/sysroot/ostree not found — commit has already removed the OSTree deployment. "
                        "Rollback is not possible after commit.",
-        }.get(os.environ.get("FAKE_HOST_ROLLBACK", ""))
+        }.get(os.environ.get("FAKE_HOST_REBASE_ROLLBACK", ""))
         if refusal is None and os.environ.get("FAKE_HOST_UNDO") == "fail":
             refusal = "efibootmgr failed"
         if refusal:

@@ -1645,7 +1645,7 @@ def test_go_back_with_a_missing_boot_entry_is_told_plainly(host, run_until, monk
 def test_composefs_go_back_refusals_are_told_plainly(host, run_until, monkeypatch, rollback, notice):
     monkeypatch.setenv("FAKE_HOST_WAY_BACK", "composefs")
     flow, ctl = probed(host, run_until)
-    monkeypatch.setenv("FAKE_HOST_ROLLBACK", rollback)
+    monkeypatch.setenv("FAKE_HOST_REBASE_ROLLBACK", rollback)
     notices = []
     flow.connect(lambda f: notices.append(f.take_notice()))
     ctl.go_back()
