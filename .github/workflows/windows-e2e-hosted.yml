@@ -526,7 +526,9 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: ${{ inputs.non_blocking }}
     # p95 92 min (223 nightly, GUI and matrix jobs, 2026-11-22..2026-12-22).
-    timeout-minutes: 140
+    # The replace_windows own-kernel lane does a full Windows install, Replace
+    # Windows and the extra native own-kernel boot: run 53242784286 exceeded 140.
+    timeout-minutes: ${{ (inputs.own_kernel && inputs.replace_windows) && 240 || 140 }}
     env:
       # Must match the native-shell and native-engine conditions.
       NATIVE: ${{ inputs.gui_frontend == 'native' && (inputs.gui_install || (!inputs.phase3 && inputs.fault_inject == '')) }}
@@ -810,6 +812,8 @@ jobs:
           path: windows/tests/e2e/wootc-files/native-msix
 
       - name: Run the E2E (restores base image if pulled, else full install)
+        # Job limit minus 25 min, so a hang ends this step and the always() evidence steps run.
+        timeout-minutes: ${{ (inputs.own_kernel && inputs.replace_windows) && 215 || 115 }}
         env:
           # 16 GB runner: leave headroom for podman + the deployer build.
           WOOTC_E2E_RAM_SIZE: 6G

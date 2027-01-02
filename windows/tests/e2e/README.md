@@ -217,8 +217,9 @@ default.
 
 `WOOTC_E2E_OWN_KERNEL=1` with `--gui-install --replace-windows` can test this
 entry (not run). To start it in CI, dispatch `windows-e2e-own-kernel.yml` with
-`replace_windows`. The weekly run does not do this. After the checks of the
-native boot:
+`replace_windows`. The weekly run does not do this. This lane has a 240-minute
+job limit because run 53242784286 exceeded 140 minutes; `native-own-kernel-boot`
+is still not run. After the checks of the native boot:
 
 1. The harness creates the marker on the native system and runs
    `wootc-esp-sync`.
