@@ -190,6 +190,22 @@ dispatch() {
     done
 }
 
+@test "the dispatcher answers an empty or missing request instead of crashing" {
+    dispatch ''
+    [ "$status" -ne 0 ]
+    [ ! -e "$T/d/migrated" ]
+    grep -q '^ERROR=' "$T/d/wootc-e2e-phase3.result"
+    grep -q '^EXIT=' "$T/d/wootc-e2e-phase3.result"
+    [ ! -e "$T/d/wootc-e2e-phase3.request" ]
+    rm -rf "$T/d"
+    dispatch ''
+    rm -f "$T/d/wootc-e2e-phase3.request" "$T/d/wootc-e2e-phase3.result"
+    PATH="$T/d/bin:$PATH" run bash "$T/d/dispatch"
+    [ "$status" -ne 0 ]
+    [ ! -e "$T/d/migrated" ]
+    grep -q '^EXIT=' "$T/d/wootc-e2e-phase3.result"
+}
+
 @test "the harness writes the request atomically, with the backend line only for bootc" {
     local f="$E2E/run-e2e.sh"
     grep -qF "P3_BACKEND_LINE=\"'backend=bootc'\"" "$f"

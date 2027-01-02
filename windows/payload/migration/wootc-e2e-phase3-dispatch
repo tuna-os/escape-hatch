@@ -25,7 +25,8 @@ target=""
 backend=fisherman
 request_bad=""
 mapfile -t req_lines < <(tr -d '\r' < "$REQUEST" 2>/dev/null || true)
-target="${req_lines[0]//[[:space:]]/}"
+target="${req_lines[0]:-}"
+target="${target//[[:space:]]/}"
 if [[ ${#req_lines[@]} -gt 2 ]]; then
     request_bad="unexpected extra content"
 elif [[ ${#req_lines[@]} -eq 2 ]]; then
