@@ -87,3 +87,17 @@ setup() {
     [ "$status" -eq 0 ]
     [ ! -e "$EVIDENCE" ]
 }
+
+@test "a failed run prints the failure evidence, a passed one and a missing or empty file do not" {
+    eval "$(sed -n '/^qga_print_failures() {$/,/^}$/p' "$ROOT/tests/e2e/run-e2e.sh")"
+    run qga_print_failures 1
+    [ -z "$output" ]
+    : > "$EVIDENCE"
+    run qga_print_failures 1
+    [ -z "$output" ]
+    echo "raw acknowledgment text" > "$EVIDENCE"
+    run qga_print_failures 0
+    [ -z "$output" ]
+    run qga_print_failures 1
+    [[ "$output" == *"raw acknowledgment text"* ]]
+}
