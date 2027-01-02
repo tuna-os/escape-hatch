@@ -1527,6 +1527,13 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     // is the default button, so Enter never starts an install.
     private async void Install_Click(object sender, RoutedEventArgs args) => await ConfirmInstallAsync();
 
+    private static string PreflightFolder() =>
+#if NATIVE_GALLERY
+        Path.Combine(Path.GetTempPath(), "Escape Hatch screen gallery");
+#else
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Escape Hatch");
+#endif
+
     private async Task ConfirmInstallAsync()
     {
         var gate = installGate;
@@ -1591,6 +1598,10 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         var answer = await dialog.ShowAsync();
         if (answer == ContentDialogResult.Primary)
         {
+            // Report only: the verdict does not gate the install.
+            var backupAnswer = new BackupAnswer(have.IsChecked == true ? BackupState.Confirmed : waive.IsChecked == true ? BackupState.Waived : BackupState.NotAnswered, copyPlace.Text, opened.IsChecked == true);
+            PreflightResult.TryWrite(PreflightFolder(), PreflightResult.Build(BrandIdentity.ForScreens(brand, picked), grant, newVolume, backupAnswer),
+                exception => System.Diagnostics.Trace.WriteLine($"The preflight result could not be written: {exception}"));
             var confirming = gate.ConfirmAsync(configurationSteps);
             UpdateInstallGate();
             await confirming;
