@@ -57,6 +57,7 @@ pub mod de_controller;
 pub mod de_detect;
 pub mod de_migrate;
 pub mod drop_state;
+pub mod esp_expansion;
 pub mod etc_conflict;
 pub mod firmware_name;
 pub mod firstboot_repair;
