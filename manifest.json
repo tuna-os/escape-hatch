@@ -1,0 +1,710 @@
+{
+  "repository": "tuna-os/escape-hatch",
+  "branch": "screenshots",
+  "sources": [
+    {
+      "id": "linux",
+      "title": "Linux app (GTK)",
+      "workflow": "linux.yml",
+      "artifact": "media-writer-linux-screenshots-x86_64",
+      "run": {
+        "conclusion": "success",
+        "createdAt": "2027-01-02T12:18:54Z",
+        "databaseId": 53296362893,
+        "event": "workflow_dispatch",
+        "headSha": "e0d9ec1674ac13b1f4913b8cea244bf38340e15e",
+        "url": "https://github.com/tuna-os/escape-hatch/actions/runs/53296362893"
+      },
+      "images": [
+        {
+          "file": "0-funnel-question.png",
+          "caption": "Funnel question"
+        },
+        {
+          "file": "0-link-destination.png",
+          "caption": "Link destination"
+        },
+        {
+          "file": "1-cards-untested.png",
+          "caption": "Cards untested"
+        },
+        {
+          "file": "1-cards.png",
+          "caption": "Cards"
+        },
+        {
+          "file": "1-choose-end.png",
+          "caption": "Choose end"
+        },
+        {
+          "file": "1-choose.png",
+          "caption": "Choose"
+        },
+        {
+          "file": "1-list-filtered.png",
+          "caption": "List filtered"
+        },
+        {
+          "file": "1-system-arm.png",
+          "caption": "System arm"
+        },
+        {
+          "file": "1-system-end.png",
+          "caption": "System end"
+        },
+        {
+          "file": "1-system.png",
+          "caption": "System"
+        },
+        {
+          "file": "2-confirm-erase-untested.png",
+          "caption": "Confirm erase untested"
+        },
+        {
+          "file": "2-confirm-erase.png",
+          "caption": "Confirm erase"
+        },
+        {
+          "file": "2-destination-untested.png",
+          "caption": "Destination untested"
+        },
+        {
+          "file": "2-destination.png",
+          "caption": "Destination"
+        },
+        {
+          "file": "3-progress-building.png",
+          "caption": "Progress building"
+        },
+        {
+          "file": "3-progress-downloading.png",
+          "caption": "Progress downloading"
+        },
+        {
+          "file": "3-progress-writing.png",
+          "caption": "Progress writing"
+        },
+        {
+          "file": "3-quit-confirm.png",
+          "caption": "Quit confirm"
+        },
+        {
+          "file": "4-done-file.png",
+          "caption": "Done file"
+        },
+        {
+          "file": "4-done-usb.png",
+          "caption": "Done usb"
+        },
+        {
+          "file": "5-error-details.png",
+          "caption": "Error details"
+        },
+        {
+          "file": "5-error-image-mismatch.png",
+          "caption": "Error image mismatch"
+        },
+        {
+          "file": "5-error-report.png",
+          "caption": "Error report"
+        },
+        {
+          "file": "5-error-storage.png",
+          "caption": "Error storage"
+        },
+        {
+          "file": "5-error.png",
+          "caption": "Error"
+        },
+        {
+          "file": "6-bootables-link.png",
+          "caption": "Bootables link"
+        },
+        {
+          "file": "6-bootables-page.png",
+          "caption": "Bootables page"
+        },
+        {
+          "file": "6-link-forwarded.png",
+          "caption": "Link forwarded"
+        },
+        {
+          "file": "6-link-rejected.png",
+          "caption": "Link rejected"
+        },
+        {
+          "file": "6-own-image-changed.png",
+          "caption": "Own image changed"
+        },
+        {
+          "file": "6-own-image-destination.png",
+          "caption": "Own image destination"
+        },
+        {
+          "file": "6-own-image-done.png",
+          "caption": "Own image done"
+        },
+        {
+          "file": "6-own-image-erase.png",
+          "caption": "Own image erase"
+        },
+        {
+          "file": "6-own-image-refused.png",
+          "caption": "Own image refused"
+        },
+        {
+          "file": "6-own-image.png",
+          "caption": "Own image"
+        },
+        {
+          "file": "6-system-done.png",
+          "caption": "System done"
+        },
+        {
+          "file": "6-system-downloading.png",
+          "caption": "System downloading"
+        },
+        {
+          "file": "6-system-link.png",
+          "caption": "System link"
+        },
+        {
+          "file": "6-system-stick-too-small.png",
+          "caption": "System stick too small"
+        },
+        {
+          "file": "6-systems.png",
+          "caption": "Systems"
+        },
+        {
+          "file": "7-migrate-checking.png",
+          "caption": "Migrate checking"
+        },
+        {
+          "file": "7-migrate-choose-end.png",
+          "caption": "Migrate choose end"
+        },
+        {
+          "file": "7-migrate-choose.png",
+          "caption": "Migrate choose"
+        },
+        {
+          "file": "7-migrate-computer-failed-rows.png",
+          "caption": "Migrate computer failed rows"
+        },
+        {
+          "file": "7-migrate-computer-failed.png",
+          "caption": "Migrate computer failed"
+        },
+        {
+          "file": "7-migrate-computer-refused-rows.png",
+          "caption": "Migrate computer refused rows"
+        },
+        {
+          "file": "7-migrate-computer-refused.png",
+          "caption": "Migrate computer refused"
+        },
+        {
+          "file": "7-migrate-computer-warning-rows.png",
+          "caption": "Migrate computer warning rows"
+        },
+        {
+          "file": "7-migrate-computer-warning.png",
+          "caption": "Migrate computer warning"
+        },
+        {
+          "file": "7-migrate-confirm-unanswered.png",
+          "caption": "Migrate confirm unanswered"
+        },
+        {
+          "file": "7-migrate-confirm-waived.png",
+          "caption": "Migrate confirm waived"
+        },
+        {
+          "file": "7-migrate-confirm.png",
+          "caption": "Migrate confirm"
+        },
+        {
+          "file": "7-migrate-differences-end.png",
+          "caption": "Migrate differences end"
+        },
+        {
+          "file": "7-migrate-differences.png",
+          "caption": "Migrate differences"
+        },
+        {
+          "file": "7-migrate-done.png",
+          "caption": "Migrate done"
+        },
+        {
+          "file": "7-migrate-failed-unchanged.png",
+          "caption": "Migrate failed unchanged"
+        },
+        {
+          "file": "7-migrate-failed.png",
+          "caption": "Migrate failed"
+        },
+        {
+          "file": "7-migrate-help-open-failed.png",
+          "caption": "Migrate help open failed"
+        },
+        {
+          "file": "7-migrate-help-report-save-failed.png",
+          "caption": "Migrate help report save failed"
+        },
+        {
+          "file": "7-migrate-help-report.png",
+          "caption": "Migrate help report"
+        },
+        {
+          "file": "7-migrate-help-save-failed.png",
+          "caption": "Migrate help save failed"
+        },
+        {
+          "file": "7-migrate-help.png",
+          "caption": "Migrate help"
+        },
+        {
+          "file": "7-migrate-incompatible.png",
+          "caption": "Migrate incompatible"
+        },
+        {
+          "file": "7-migrate-link.png",
+          "caption": "Migrate link"
+        },
+        {
+          "file": "7-migrate-nvidia.png",
+          "caption": "Migrate nvidia"
+        },
+        {
+          "file": "7-migrate-quit-confirm.png",
+          "caption": "Migrate quit confirm"
+        },
+        {
+          "file": "7-migrate-remove-refused.png",
+          "caption": "Migrate remove refused"
+        },
+        {
+          "file": "7-migrate-remove.png",
+          "caption": "Migrate remove"
+        },
+        {
+          "file": "7-migrate-review-details.png",
+          "caption": "Migrate review details"
+        },
+        {
+          "file": "7-migrate-review.png",
+          "caption": "Migrate review"
+        },
+        {
+          "file": "7-migrate-running-details.png",
+          "caption": "Migrate running details"
+        },
+        {
+          "file": "7-migrate-running.png",
+          "caption": "Migrate running"
+        },
+        {
+          "file": "7-migrate-unavailable.png",
+          "caption": "Migrate unavailable"
+        },
+        {
+          "file": "7-migrate-way-back.png",
+          "caption": "Migrate way back"
+        },
+        {
+          "file": "7-start.png",
+          "caption": "Start"
+        },
+        {
+          "file": "8-migrate-usb-only.png",
+          "caption": "Migrate usb only"
+        },
+        {
+          "file": "8-usb-preselected.png",
+          "caption": "Usb preselected"
+        }
+      ]
+    },
+    {
+      "id": "macos",
+      "title": "macOS app (SwiftUI)",
+      "workflow": "macos-bootsahi-app-build.yml",
+      "artifact": "gui-screenshots",
+      "run": {
+        "conclusion": "success",
+        "createdAt": "2027-01-02T11:52:36Z",
+        "databaseId": 53293523340,
+        "event": "push",
+        "headSha": "d0b77bb0c69cf16859d68a1051c3d2f51f7e454e",
+        "url": "https://github.com/tuna-os/escape-hatch/actions/runs/53293523340"
+      },
+      "images": [
+        {
+          "file": "01-welcome.png",
+          "caption": "What would you like to do?"
+        },
+        {
+          "file": "02-choose-image.png",
+          "caption": "Pick a system. A click opens the next step."
+        },
+        {
+          "file": "03-settings.png",
+          "caption": "Account, computer name and Wi-Fi network."
+        },
+        {
+          "file": "03b-backup.png",
+          "caption": "Back up first, or continue without a backup."
+        },
+        {
+          "file": "03c-backup-copy.png",
+          "caption": "Where the copy is, and that a file from it opened."
+        },
+        {
+          "file": "04-disk-space.png",
+          "caption": "Choose the split. macOS keeps the rest."
+        },
+        {
+          "file": "05-installing.png",
+          "caption": "Progress, with Show Details open."
+        },
+        {
+          "file": "06-recoveryos.png",
+          "caption": "The one step no software can do for you."
+        },
+        {
+          "file": "walkthrough.gif",
+          "caption": "8 frames of the fixtures above"
+        },
+        {
+          "file": "writer-0-funnel-question.png",
+          "caption": "Writer 0 funnel question"
+        },
+        {
+          "file": "writer-0-start.png",
+          "caption": "Writer 0 start"
+        },
+        {
+          "file": "writer-1-choose.png",
+          "caption": "Writer 1 choose"
+        },
+        {
+          "file": "writer-10-untested-destination.png",
+          "caption": "Writer 10 untested destination"
+        },
+        {
+          "file": "writer-11-untested-erase.png",
+          "caption": "Writer 11 untested erase"
+        },
+        {
+          "file": "writer-2-own-image.png",
+          "caption": "Writer 2 own image"
+        },
+        {
+          "file": "writer-2-system.png",
+          "caption": "Writer 2 system"
+        },
+        {
+          "file": "writer-3-destination.png",
+          "caption": "Writer 3 destination"
+        },
+        {
+          "file": "writer-4-erase.png",
+          "caption": "Writer 4 erase"
+        },
+        {
+          "file": "writer-5-downloading.png",
+          "caption": "Writer 5 downloading"
+        },
+        {
+          "file": "writer-6-building.png",
+          "caption": "Writer 6 building"
+        },
+        {
+          "file": "writer-7-writing.png",
+          "caption": "Writer 7 writing"
+        },
+        {
+          "file": "writer-8-done.png",
+          "caption": "Writer 8 done"
+        },
+        {
+          "file": "writer-9-untested-choose.png",
+          "caption": "Writer 9 untested choose"
+        },
+        {
+          "file": "writer-report-1-write-failed.png",
+          "caption": "Writer report 1 write failed"
+        },
+        {
+          "file": "writer-report-2-install-failed.png",
+          "caption": "Writer report 2 install failed"
+        },
+        {
+          "file": "writer-report-3-preview.png",
+          "caption": "Writer report 3 preview"
+        }
+      ]
+    },
+    {
+      "id": "windows",
+      "title": "Windows app (WinUI)",
+      "workflow": "windows-winui-preview.yml",
+      "artifact": "winui-native-gallery",
+      "run": {
+        "conclusion": "success",
+        "createdAt": "2027-01-02T11:33:06Z",
+        "databaseId": 53291474170,
+        "event": "workflow_dispatch",
+        "headSha": "c7117bbaf15af1f6f90ffd26b37d98e45479e89e",
+        "url": "https://github.com/tuna-os/escape-hatch/actions/runs/53291474170"
+      },
+      "images": [
+        {
+          "file": "account.png",
+          "caption": "account (fresh)"
+        },
+        {
+          "file": "apps.png",
+          "caption": "apps (fresh)"
+        },
+        {
+          "file": "done-mok-guide.png",
+          "caption": "done-mok-guide (fresh)"
+        },
+        {
+          "file": "done-restart-failed.png",
+          "caption": "done-restart-failed (fresh)"
+        },
+        {
+          "file": "done.png",
+          "caption": "done (fresh)"
+        },
+        {
+          "file": "install-confirm.png",
+          "caption": "install-confirm (fresh)"
+        },
+        {
+          "file": "install-failed-help.png",
+          "caption": "install-failed-help (install-failed)"
+        },
+        {
+          "file": "install-failed-report.png",
+          "caption": "install-failed-report (install-failed)"
+        },
+        {
+          "file": "install-failed.png",
+          "caption": "install-failed (install-failed)"
+        },
+        {
+          "file": "interrupted.png",
+          "caption": "interrupted (interrupted)"
+        },
+        {
+          "file": "linux-window.png",
+          "caption": "linux-window (manage)"
+        },
+        {
+          "file": "manage-uninstall-confirm.png",
+          "caption": "manage-uninstall-confirm (manage)"
+        },
+        {
+          "file": "manage.png",
+          "caption": "manage (manage)"
+        },
+        {
+          "file": "progress.png",
+          "caption": "progress (fresh)"
+        },
+        {
+          "file": "recovery-help.png",
+          "caption": "recovery-help (recovery)"
+        },
+        {
+          "file": "recovery.png",
+          "caption": "recovery (recovery)"
+        },
+        {
+          "file": "review.png",
+          "caption": "review (fresh)"
+        },
+        {
+          "file": "startup-high-contrast.png",
+          "caption": "startup-high-contrast (fresh)"
+        },
+        {
+          "file": "startup.png",
+          "caption": "startup (fresh)"
+        },
+        {
+          "file": "system.png",
+          "caption": "system (fresh)"
+        },
+        {
+          "file": "usb-building.png",
+          "caption": "usb-building (fresh)"
+        },
+        {
+          "file": "usb-choose.png",
+          "caption": "usb-choose (fresh)"
+        },
+        {
+          "file": "usb-confirm.png",
+          "caption": "usb-confirm (fresh)"
+        },
+        {
+          "file": "usb-done.png",
+          "caption": "usb-done (fresh)"
+        },
+        {
+          "file": "usb-own-image.png",
+          "caption": "usb-own-image (fresh)"
+        },
+        {
+          "file": "usb-start.png",
+          "caption": "usb-start (fresh)"
+        },
+        {
+          "file": "usb-system.png",
+          "caption": "usb-system (fresh)"
+        },
+        {
+          "file": "usb-systems-rows.png",
+          "caption": "usb-systems-rows (fresh)"
+        },
+        {
+          "file": "usb-systems.png",
+          "caption": "usb-systems (fresh)"
+        },
+        {
+          "file": "usb-this-computer.png",
+          "caption": "usb-this-computer (fresh)"
+        },
+        {
+          "file": "usb-writing.png",
+          "caption": "usb-writing (fresh)"
+        },
+        {
+          "file": "writer-untested.png",
+          "caption": "writer-untested (fresh)"
+        },
+        {
+          "file": "writer.png",
+          "caption": "writer (fresh)"
+        }
+      ]
+    },
+    {
+      "id": "website",
+      "title": "Website (browser ISO builder)",
+      "workflow": "iso-builder-ci.yml",
+      "artifact": "e2e-screenshots",
+      "run": {
+        "conclusion": "success",
+        "createdAt": "2027-01-02T08:47:50Z",
+        "databaseId": 53274271976,
+        "event": "push",
+        "headSha": "f40ff03c3a954a72b31d22a4ef0ef1204f121dca",
+        "url": "https://github.com/tuna-os/escape-hatch/actions/runs/53274271976"
+      },
+      "images": [
+        {
+          "file": "01-home.png",
+          "caption": "Home"
+        },
+        {
+          "file": "02-image-entered.png",
+          "caption": "Image entered"
+        },
+        {
+          "file": "03-inspected.png",
+          "caption": "Inspected"
+        },
+        {
+          "file": "04-advanced.png",
+          "caption": "Advanced"
+        },
+        {
+          "file": "05-build-stalled-skipjack-gnome.png",
+          "caption": "Build stalled skipjack gnome"
+        },
+        {
+          "file": "05-building.png",
+          "caption": "Building"
+        },
+        {
+          "file": "05-gated-albacore-cosmic-hwe.png",
+          "caption": "Gated albacore cosmic hwe"
+        },
+        {
+          "file": "config-bazzite-desktop.png",
+          "caption": "Config bazzite desktop"
+        },
+        {
+          "file": "config-bazzite-mobile.png",
+          "caption": "Config bazzite mobile"
+        },
+        {
+          "file": "config-bluefin-desktop.png",
+          "caption": "Config bluefin desktop"
+        },
+        {
+          "file": "config-bluefin-mobile.png",
+          "caption": "Config bluefin mobile"
+        },
+        {
+          "file": "guided-bazzite-fixture-cards-desktop.png",
+          "caption": "Guided bazzite fixture cards desktop"
+        },
+        {
+          "file": "guided-bazzite-fixture-cards-mobile.png",
+          "caption": "Guided bazzite fixture cards mobile"
+        },
+        {
+          "file": "guided-bluefin-fixture-cards-desktop.png",
+          "caption": "Guided bluefin fixture cards desktop"
+        },
+        {
+          "file": "guided-bluefin-fixture-cards-mobile.png",
+          "caption": "Guided bluefin fixture cards mobile"
+        },
+        {
+          "file": "guided-stock-desktop.png",
+          "caption": "Guided stock desktop"
+        },
+        {
+          "file": "guided-stock-mobile-expanded.png",
+          "caption": "Guided stock mobile expanded"
+        },
+        {
+          "file": "ux-01-desktop-defaults.png",
+          "caption": "Ux 01 desktop defaults"
+        },
+        {
+          "file": "ux-02-rich-app-selection.png",
+          "caption": "Ux 02 rich app selection"
+        },
+        {
+          "file": "ux-03-mobile-320-defaults.png",
+          "caption": "Ux 03 mobile 320 defaults"
+        },
+        {
+          "file": "ux-03-mobile-390-defaults.png",
+          "caption": "Ux 03 mobile 390 defaults"
+        },
+        {
+          "file": "ux-04-mobile-320-apps.png",
+          "caption": "Ux 04 mobile 320 apps"
+        },
+        {
+          "file": "ux-04-mobile-390-apps.png",
+          "caption": "Ux 04 mobile 390 apps"
+        },
+        {
+          "file": "ux-05-mobile-advanced.png",
+          "caption": "Ux 05 mobile advanced"
+        }
+      ]
+    }
+  ]
+}
