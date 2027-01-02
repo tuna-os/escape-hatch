@@ -488,3 +488,67 @@ func TestLeftoverNewMenuWithEmptyOrMissingMenuIsRemoved(t *testing.T) {
 		}
 	}
 }
+
+// deploy.sh claims the Phase 2 paths in wootc-owned.txt before it writes them,
+// so a power cut leaves claims for files that never existed, and Try again
+// removes the ones that did. Repair then hashes the owned files (configureBCD):
+// a claim for a transient file that is absent must not stop it, and a missing
+// chain file must still stop it.
+func TestStagedFilesSkipAbsentPhase2Claims(t *testing.T) {
+	r := newRestoreRig(t, "auto")
+	claims := []string{"EFI/wootc/phase2-vmlinuz", "EFI/wootc/phase2-initramfs.img",
+		"EFI/wootc/phase2-overlay.cpio", "loader/entries/wootc.conf"}
+	if err := recordESPOwnership(r.esp, claims); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, r.path("EFI/wootc/phase2-vmlinuz"), "partial")
+	if err := r.ensure(); err != nil {
+		t.Fatalf("ensureDeployerStartable: %v", err)
+	}
+	owned, err := readESPOwnership(r.esp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := stagedOwnedHashes(r.esp, owned)
+	if err != nil {
+		t.Fatalf("absent Phase 2 claims stopped the staging check: %v", err)
+	}
+	for f := range got {
+		if strings.HasPrefix(f, "efi/wootc/phase2-") || f == "loader/entries/wootc.conf" {
+			t.Errorf("%s is absent but was listed for hashing", f)
+		}
+	}
+	want := map[string]bool{"efi/wootc/deployer-vmlinuz": true, "efi/wootc/deployer-initramfs.img": true,
+		"efi/fedora/shimx64.efi": true, "efi/fedora/grubx64.efi": true, "efi/fedora/mmx64.efi": true}
+	if len(got) != len(want) {
+		t.Errorf("staged files = %v, want the five chain files", got)
+	}
+	for f := range got {
+		if !want[f] {
+			t.Errorf("unexpected staged file %s", f)
+		}
+	}
+
+	os.Remove(r.path("EFI/fedora/grubx64.efi"))
+	if _, err := stagedOwnedHashes(r.esp, owned); err == nil {
+		t.Error("a missing chain file must still stop the staging check")
+	}
+}
+
+// A Phase 2 file that is on the partition is still hashed: the skip is only
+// for claims with no file.
+func TestStagedFilesKeepPresentPhase2Files(t *testing.T) {
+	r := newRestoreRig(t, "auto")
+	if err := recordESPOwnership(r.esp, []string{"EFI/wootc/phase2-vmlinuz"}); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, r.path("EFI/wootc/phase2-vmlinuz"), "partial")
+	owned, _ := readESPOwnership(r.esp)
+	got, err := stagedOwnedHashes(r.esp, owned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, found := got["efi/wootc/phase2-vmlinuz"]; !found {
+		t.Errorf("a present Phase 2 file was skipped: %v", got)
+	}
+}

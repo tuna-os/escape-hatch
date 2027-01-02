@@ -105,9 +105,11 @@ jobs:
           - 'windows/payload/graduate/graduate_test.go'
           - 'windows/payload/graduate/removewin_test.go'
           - 'windows/payload/graduate/varmove_test.go'
+          - 'windows/tests/e2e/lib/esp-power-loss.sh'
           - 'windows/tests/e2e/matrix.tsv'
           - 'windows/tests/unit/deployer-scratch-capacity.bats'
           - 'windows/tests/unit/phase2-esp-rollback.bats'
+          - 'windows/tests/unit/test_esp_power_loss.py'
         actions-security:
           - '.github/**'
           - '**/.github/**'

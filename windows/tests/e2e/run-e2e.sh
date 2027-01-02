@@ -173,6 +173,13 @@ case "${WOOTC_E2E_SWITCH_KEEP:-0}" in
     1) SWITCH_KEEP=true ;;
     *) echo "[FAIL] WOOTC_E2E_SWITCH_KEEP must be 0 or 1 (got '$WOOTC_E2E_SWITCH_KEEP')" >&2; exit 2 ;;
 esac
+# The power is cut while the deployer stages Phase 2 on the ESP (#1134): see
+# lib/esp-power-loss.sh.
+case "${WOOTC_E2E_ESP_POWER_LOSS:-0}" in
+    0) ESP_POWER_LOSS=false ;;
+    1) ESP_POWER_LOSS=true ;;
+    *) echo "[FAIL] WOOTC_E2E_ESP_POWER_LOSS must be 0 or 1 (got '$WOOTC_E2E_ESP_POWER_LOSS')" >&2; exit 2 ;;
+esac
 # Your Games Case A GUI acceptance gate (issue #842): see lib/gui-games.sh.
 case "${WOOTC_E2E_GUI_GAMES:-0}" in
     0) GUI_GAMES=false ;;
@@ -196,6 +203,7 @@ for arg in "$@"; do
         --msix-usb-write) MSIX_USB_WRITE=true ;;  # checklist item 6 on a virtual USB disk; needs --msix-package
         --standard-user) STANDARD_USER=true ;;  # install from a standard account; type the admin password at UAC
         --luks-passphrase) LUKS_INSTALL=true ;;  # #604: install with a disk passphrase; type it at Phase 2's prompt
+        --esp-power-loss) ESP_POWER_LOSS=true ;;  # #1134: with --gui-install: cut the power while the deployer stages Phase 2; Try again and Repair boot must recover
         --small-esp-refusal) SMALL_ESP_REFUSAL=true ;;  # #715: with --gui-install: a 200 MiB ESP must refuse Bluefin; no restart
         --fault-inject=*) FAULT_INJECT="${arg#--fault-inject=}" ; RECOVERY_CHECK=true ;;
         --recovery-check) RECOVERY_CHECK=true ;;
@@ -222,6 +230,15 @@ gui_games_options_valid || exit 2
 # shellcheck source=tests/e2e/lib/switch-keep.sh
 source "$SCRIPT_DIR/lib/switch-keep.sh"
 switch_keep_options_valid || exit 2
+# shellcheck source=tests/e2e/lib/esp-power-loss.sh
+source "$SCRIPT_DIR/lib/esp-power-loss.sh"
+esp_power_loss_options_valid || exit 2
+ESP_POWER_LOSS_DONE=false
+if [ "$ESP_POWER_LOSS" = true ]; then
+    # shellcheck source=tests/e2e/lib/engine-install.sh
+    source "$SCRIPT_DIR/lib/engine-install.sh"
+    export WOOTC_E2E_UNINSTALL=1
+fi
 if [ "$OWN_KERNEL" = true ] || [ "$STAGE1" = true ]; then
     # The ESP mount (and, for the own kernel, the size of the ESP).
     # shellcheck source=tests/e2e/lib/engine-install.sh
@@ -591,6 +608,14 @@ if [ "${OWN_KERNEL:-false}" = true ]; then
     # With Replace Windows, the native system's entry too.
     if [ "${REPLACE_WINDOWS:-false}" = true ]; then
         RESULT_REQUIRED="$RESULT_REQUIRED,native-own-kernel-boot"
+    fi
+fi
+# The power cut of Phase 2 staging (#1134): every step of the recovery must be observed.
+if [ "${ESP_POWER_LOSS:-false}" = true ]; then
+    if [ -n "$RESULT_REQUIRED" ]; then
+        RESULT_REQUIRED="$RESULT_REQUIRED,esp-power-loss-interrupted,esp-power-loss-try-again,esp-power-loss-repair-boot"
+    else
+        RESULT_REQUIRED="esp-power-loss-interrupted,esp-power-loss-try-again,esp-power-loss-repair-boot"
     fi
 fi
 # "Switch and keep" (#948): both halves must be observed.
@@ -3704,6 +3729,10 @@ Set-Content -LiteralPath "$probeDir\shell-environment.request" -Value "capture" 
             || { infra_fail "could not arm the activated-shell environment probe"; capture_vm_diagnostics; exit 1; }
     fi
 
+    if [ "${ESP_POWER_LOSS:-false}" = true ]; then
+        esp_power_loss_arm || { capture_vm_diagnostics; exit 1; }
+    fi
+
     qga_powershell '$ErrorActionPreference = "Stop"
 '"$(gui_phase1_files_ps)"'
 Remove-Item C:\wootc\e2e-drive.json,C:\wootc\e2e-drive-state.json,C:\wootc\e2e-ready.json -Force -ErrorAction SilentlyContinue
@@ -4703,6 +4732,19 @@ while ! past_deadline "$DEPLOY_DEADLINE"; do
             DEPLOY_COMPLETE=true
             pass "wootc: deployment verification complete (persistent log)"
             break
+        elif [ "${ESP_POWER_LOSS:-false}" = true ] && [ "$ESP_POWER_LOSS_DONE" != true ] && esp_power_loss_fired; then
+            # The deployer took the one-shot marker and cut the power with
+            # Phase 2 half staged (#1134). Windows is back: prove the recovery,
+            # restart into the deployer, and watch it as any deploy.
+            ESP_POWER_LOSS_DONE=true
+            esp_power_loss_run || { capture_vm_diagnostics; exit 1; }
+            DEPLOYER_REBOOT_SEEN=false
+            KERNEL_REBOOT_SEEN=false
+            WINDOWS_BACK_STREAK=0
+            FISHERMAN_SEEN=false
+            FISHERMAN_GONE_STREAK=0
+            LAST_GUEST_HEARTBEAT=""
+            GUEST_HEARTBEAT_STALE_STREAK=0
         elif [ "$DEPLOYER_REBOOT_SEEN" = true ]; then
             DEPLOY_COMPLETE=true
             pass "wootc: deployer rebooted and Windows QGA returned"
