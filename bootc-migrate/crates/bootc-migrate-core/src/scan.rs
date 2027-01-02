@@ -846,7 +846,7 @@ pub fn scan_target_image(image_ref: &str) -> anyhow::Result<Capabilities> {
         {
             match crate::local_scan::fetch_probe_files(target) {
                 Ok(probe) => {
-                    println!("Scanning the local copy of {}", target.follow);
+                    eprintln!("Scanning the local copy of {}", target.follow);
                     return Ok(probe);
                 }
                 Err(e) => {
@@ -875,7 +875,7 @@ fn scan_through_cache(
     let from_disk = saved.is_some();
     let caps = match saved {
         Some(caps) => {
-            println!("Using the saved scan of {key}");
+            eprintln!("Using the saved scan of {key}");
             caps
         }
         None => assemble(&fetch()?),
