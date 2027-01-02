@@ -104,4 +104,63 @@ mod tests {
         assert_eq!(pinned_digest("ghcr.io/x/y@sha256:aaa"), Some("sha256:aaa"));
         assert_eq!(pinned_digest("ghcr.io/x/y:latest"), None);
     }
+
+    /// Needs root, podman and the target image in rootful storage; CI runs it
+    /// with `BOOTC_MIGRATE_LOCAL_SCAN=1` (bootc-migrate-e2e-tests.yml).
+    #[test]
+    #[ignore]
+    fn live_local_scan_with_rootful_podman() {
+        assert!(rustix::process::geteuid().is_root(), "run as root");
+        assert!(enabled(), "set {LOCAL_SCAN_ENV}=1");
+        let image = std::env::var("BOOTC_MIGRATE_LOCAL_SCAN_TEST_IMAGE")
+            .unwrap_or_else(|_| "ghcr.io/projectbluefin/dakota:stable".to_string());
+        crate::image_signature::verify_target(&image).expect("verify_target");
+        let target = crate::image_signature::accepted_target(&image).expect("accepted target");
+
+        let local_probe = fetch_probe_files(&target).expect("local mount hit");
+        crate::scan::scan_target_image(&image).expect("scan_target_image");
+        let reg_probe =
+            crate::registry::fetch_probe_files_via_registry(&target.pinned).expect("registry scan");
+        let (l, r) = (
+            crate::scan::assemble(&local_probe),
+            crate::scan::assemble(&reg_probe),
+        );
+
+        assert_eq!(l.composefs_capable, r.composefs_capable);
+        assert_eq!(l.ostree_capable, r.ostree_capable);
+        assert_eq!(l.systemd_boot_payload, r.systemd_boot_payload);
+        assert_eq!(l.bootc_present, r.bootc_present);
+        assert_eq!(l.bootupd_present, r.bootupd_present);
+        assert_eq!(local_probe.pkg_family, reg_probe.pkg_family);
+        assert_eq!(l.base, r.base);
+        assert_eq!(l.desktops, r.desktops);
+        assert_eq!(l.target_bootloaders, r.target_bootloaders);
+        assert_eq!(
+            local_probe.dracut_module_dir_names,
+            reg_probe.dracut_module_dir_names
+        );
+        let (lk, rk) = (
+            l.kernel.as_ref().expect("local kernel"),
+            r.kernel.as_ref().expect("registry kernel"),
+        );
+        assert_eq!(lk.kver, rk.kver);
+        assert_eq!(lk.modules, rk.modules);
+        assert_eq!(lk.builtin, rk.builtin);
+        assert_eq!(lk.aliases, rk.aliases);
+        assert_eq!(lk.firmware, rk.firmware);
+        assert_eq!(lk.dtbs, rk.dtbs);
+        assert_eq!(lk.has_devicetree, rk.has_devicetree);
+        assert_eq!(l.software.package_db, r.software.package_db);
+        assert_eq!(l.software.packages, r.software.packages);
+
+        let mismatched = VerifiedTarget {
+            follow: target.follow.clone(),
+            pinned: format!(
+                "{}@sha256:{}",
+                target.pinned.split('@').next().unwrap_or(&target.pinned),
+                "0".repeat(64)
+            ),
+        };
+        assert!(fetch_probe_files(&mismatched).is_err());
+    }
 }
