@@ -68,6 +68,7 @@ use crate::sysroot::{SYSROOT, SysrootWritable};
 use crate::xattr;
 
 pub(crate) mod esp_resident;
+mod uboot_boot;
 
 /// The physical root of a composefs host (the block-device filesystem the
 /// composefs store and state live on).
@@ -923,9 +924,16 @@ pub fn inspect_boot_transaction() -> Result<Option<(BootTransaction, InstallClas
     Ok(Some((txn, classification)))
 }
 
-fn set_boot_order_checked(target_image: &str, order: &str) -> Result<()> {
+fn set_boot_order_checked(target_image: &str, esp: &str, order: &str) -> Result<()> {
     if order.is_empty() {
         bail!("refusing to write an empty UEFI BootOrder");
+    }
+    // Read-only efivarfs (U-Boot): `efibootmgr --bootorder` cannot write, so
+    // edit ubootefi.var and read it back instead (#1296).
+    if let Some(var_file) = uboot_boot::host_var_file(esp) {
+        uboot_boot::set_boot_order_in_file(&var_file, order)?;
+        println!("[nvram] BootOrder: {order} (in {})", var_file.display());
+        return Ok(());
     }
     run_checked(
         efibootmgr(target_image).args(["--bootorder", order]),
@@ -973,7 +981,7 @@ fn rollback_interrupted_transaction(txn: &mut BootTransaction, cause: &str) -> R
     };
     clear_boot_next(&txn.target_image)?;
     let safe_order = rollback::build_new_boot_order(&txn.original_boot_order, rollback_id);
-    set_boot_order_checked(&txn.target_image, &safe_order)?;
+    set_boot_order_checked(&txn.target_image, &txn.esp, &safe_order)?;
     txn.prepared_boot_order = safe_order;
 
     let observed = observe_transaction(txn)?;
@@ -1293,7 +1301,7 @@ pub fn promote_committed_boot_order() -> Result<()> {
         .clone()
         .context("committed boot transaction has no target firmware entry")?;
     let order = rollback::build_new_boot_order(&observed.boot_order, &target);
-    set_boot_order_checked(&txn.target_image, &order)?;
+    set_boot_order_checked(&txn.target_image, &txn.esp, &order)?;
     txn.advance(BootTxnPhase::Committed);
     txn.boot_order_promoted = true;
     persist_transaction(&txn)?;
@@ -1879,7 +1887,7 @@ impl InstallConfig<'_> {
                 .context("systemd-boot registration succeeded but its entry was not observed")?;
             let fallback_order =
                 rollback::build_new_boot_order(&transaction.original_boot_order, &rollback_id);
-            set_boot_order_checked(self.target_image, &fallback_order)?;
+            set_boot_order_checked(self.target_image, &esp, &fallback_order)?;
             transaction.rollback_entry = Some(rollback_id.clone());
             transaction.prepared_boot_order = fallback_order;
             persist_transaction(transaction)?;
@@ -2156,7 +2164,7 @@ impl InstallConfig<'_> {
 
             let prepared_order =
                 rollback::build_new_boot_order(&transaction.original_boot_order, rollback_id);
-            set_boot_order_checked(self.target_image, &prepared_order)?;
+            set_boot_order_checked(self.target_image, &esp, &prepared_order)?;
             transaction.prepared_boot_order = prepared_order;
             persist_transaction(transaction)?;
             let prepared = observe_transaction(transaction)?;
@@ -2491,6 +2499,35 @@ pub fn register_entry_command(target_image: &str, disk: &str, part: &str) -> Vec
 /// is the fallback, and the only way on a host with no efibootmgr at all
 /// (tunaOS Marlin). Returns whether the entry exists afterwards.
 fn ensure_systemd_boot_entry(target_image: &str, esp: &str) -> bool {
+    // Read-only efivarfs (U-Boot): `efibootmgr --create` cannot write, so
+    // the entry goes into ubootefi.var (#1296).
+    if let Some(var_file) = uboot_boot::host_var_file(esp) {
+        let loader = uboot_boot::systemd_boot_loader(std::env::consts::ARCH);
+        return match uboot_boot::register_entry_in_file(
+            &var_file,
+            uboot_boot::SYSTEMD_BOOT_LABEL,
+            loader,
+            esp_partuuid(esp).as_deref(),
+            false,
+        ) {
+            Ok(id) => {
+                println!(
+                    "[nvram] \"{}\" is Boot{id} in {}",
+                    uboot_boot::SYSTEMD_BOOT_LABEL,
+                    var_file.display()
+                );
+                true
+            }
+            Err(e) => {
+                eprintln!(
+                    "Warning: could not register \"{}\" in {}: {e:#}",
+                    uboot_boot::SYSTEMD_BOOT_LABEL,
+                    var_file.display()
+                );
+                false
+            }
+        };
+    }
     if which("efibootmgr").is_some() {
         crate::migration::boot::register_systemd_boot_nvram(esp);
     }
@@ -3810,6 +3847,9 @@ fn seed_var_from_target(target_image: &str, stateroot_var: &str) {
 /// firmware's removable-media fallback (`EFI/BOOT/BOOTX64.EFI`, which bootupd
 /// also writes) then boots GRUB.
 fn put_grub_first(target_image: &str, deploy_root: &Path, esp: &str) -> Result<Option<String>> {
+    if let Some(var_file) = uboot_boot::host_var_file(esp) {
+        return put_grub_first_in_file(&var_file, deploy_root, esp);
+    }
     let read = || -> Result<String> {
         let out = efibootmgr(target_image)
             .arg("-v")
@@ -3878,6 +3918,58 @@ fn put_grub_first(target_image: &str, deploy_root: &Path, esp: &str) -> Result<O
     let current = rollback::parse_boot_order(&txt).unwrap_or_default();
     order(&rollback::build_new_boot_order(&current, &id))?;
     Ok(Some(id))
+}
+
+/// [`put_grub_first`] on a read-only efivarfs: the same steps in
+/// `ubootefi.var` (#1296). The entry named after the target goes first, and
+/// the old system's entries stay behind it. When that cannot be made, the
+/// first shim/GRUB entry goes first.
+fn put_grub_first_in_file(
+    var_file: &Path,
+    deploy_root: &Path,
+    esp: &str,
+) -> Result<Option<String>> {
+    let partuuid = esp_partuuid(esp);
+    match firmware_name::wanted(deploy_root, Path::new(esp), partuuid.clone()) {
+        Some(wanted) => {
+            match uboot_boot::register_entry_in_file(
+                var_file,
+                &wanted.name,
+                &wanted.loader,
+                partuuid.as_deref(),
+                true,
+            ) {
+                Ok(id) => {
+                    println!(
+                        "[nvram] '{}' (Boot{id}) starts first, in {}",
+                        wanted.name,
+                        var_file.display()
+                    );
+                    return Ok(Some(id));
+                }
+                Err(e) => eprintln!(
+                    "Warning: no firmware entry named '{}' ({e:#}); using an existing one.",
+                    wanted.name
+                ),
+            }
+        }
+        None => eprintln!(
+            "Warning: the new system's name, its shim or the ESP's partition GUID was not \
+             found; its firmware entry is not named."
+        ),
+    }
+    let id = uboot_boot::put_ostree_entry_first_in_file(var_file)?;
+    match &id {
+        Some(id) => println!(
+            "[nvram] Boot{id} first in BootOrder, in {}",
+            var_file.display()
+        ),
+        None => eprintln!(
+            "Warning: no shim/GRUB firmware entry found; the new deployment boots through the \
+             removable-media fallback unless the firmware prefers systemd-boot's entry."
+        ),
+    }
+    Ok(id)
 }
 
 /// The ESP's partition GUID, to tell its firmware entries from another disk's.

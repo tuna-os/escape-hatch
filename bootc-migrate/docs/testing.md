@@ -743,6 +743,31 @@ temporary file and renames it, and keeps `ubootefi.var.bak`. Everywhere else it
 still runs `efibootmgr --bootorder`. The ESP snapshot includes `ubootefi.var`,
 and a restore replaces the new one with a synced temporary file and a rename.
 
-Open and unproven: `ensure_systemd_boot_entry` and `put_grub_first` still call
-`efibootmgr`, and no run on real Apple Silicon hardware or a U-Boot VM has shown
-a boot entry selected after reboot or a rollback restoring the file (#1296).
+The OSTree-install route (`ostree_install.rs`) uses the file too. When
+`efivarfs` is read-only and the ESP holds `ubootefi.var`, these helpers edit it
+instead of running `efibootmgr --create` or `--bootorder`:
+
+- `ensure_systemd_boot_entry` creates or repoints the "Linux Boot Manager"
+  entry (`systemd-bootaa64.efi` on aarch64).
+- `put_grub_first` creates the entry named after the target and puts it first in
+  `BootOrder`, or puts the first shim/GRUB entry first. The old entries stay.
+- `set_boot_order_checked` writes `BootOrder`.
+
+A new entry copies the device-path nodes in front of the file path from an
+existing `Boot####` on the ESP partition. With no such entry it fails and does
+not invent a hard-drive node. The loader must exist on the ESP. The file is
+written through a sibling temporary file, synced and renamed, `ubootefi.var.bak`
+keeps the first version, and the result is read back. The other variables keep
+their bytes. Without the file, or with a writable `efivarfs`, these helpers run
+`efibootmgr` as before. `efibootmgr` writes are not available on U-Boot with a
+read-only `efivarfs`.
+
+Open and unproven:
+
+- `migration/bootloader/live.rs`, `migration/rollback.rs`, `migration/boot.rs`
+  and `boot_cleanup/live.rs` still call `efibootmgr`.
+- The OSTree-install route still reads firmware state (`read_nvram`,
+  `observe_transaction`) with `efibootmgr -v`. It has not been checked whether
+  that output shows an edit of `ubootefi.var` before the next boot.
+- No run on real Apple Silicon hardware or a U-Boot VM has shown a boot entry
+  selected after reboot or a rollback restoring the file (#1296).
