@@ -232,8 +232,6 @@ public sealed class MigrateFlowTests
         Assert.Equal("", MigrateFlow.ManageNote(StartupRoute.Manage));
     }
 
-    // The review names the choice to replace Windows with one more line, and
-    // the account page explains it. No sentence is pinned here.
     // "Switch and keep" (#948): the review and the done page say what the
     // chosen mode does. No sentence is pinned here.
     [Fact]
@@ -254,6 +252,8 @@ public sealed class MigrateFlowTests
         Assert.DoesNotContain("Windows stays the default", MigrateFlow.WayBack(Brand, switchKeep: true));
     }
 
+    // The review names the choice to replace Windows with one more line, and
+    // the account page explains it. No sentence is pinned here.
     [Fact]
     public void TheReviewNamesTheChoiceToReplaceWindows()
     {

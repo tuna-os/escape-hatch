@@ -520,9 +520,24 @@ func tryAgainFromArmed(noReboot bool) error {
 		func() error { return armDeployerAgain(armed, armedErr, noReboot) })
 }
 
+// restoreDeployerFiles makes the EFI partition able to start the deployer
+// before anything is armed (ensureDeployerStartable). A deployer that lost the
+// power while it staged Phase 2 leaves the partition without its own files.
+func restoreDeployerFiles(armed ArmedState, armedKnown, verifyRecorded bool) error {
+	espPath, err := findESP()
+	if err != nil {
+		return &deployerRestoreError{fmt.Errorf("the EFI partition was not found: %w", err)}
+	}
+	defer releaseESPLetter()
+	return ensureDeployerStartable(espPath, filepath.Join(wootcDir(), "install"), armed, armedKnown, verifyRecorded)
+}
+
 // armDeployerAgain re-arms the recorded BCD entry and prepares for reboot.
 func armDeployerAgain(armed ArmedState, armedErr error, noReboot bool) error {
 	if armedErr != nil {
+		if err := restoreDeployerFiles(ArmedState{}, false, true); err != nil {
+			return err
+		}
 		// Fallback to persisted GUID if armed.json is missing
 		return armThenReboot(noReboot, armOneShotFromPersistedGUID, rebootWindows)
 	}
@@ -536,6 +551,9 @@ func armDeployerAgain(armed ArmedState, armedErr error, noReboot bool) error {
 	}
 	if !strings.HasPrefix(guid, "{") {
 		return fmt.Errorf("invalid BCD GUID %q for retry", guid)
+	}
+	if err := restoreDeployerFiles(armed, true, true); err != nil {
+		return err
 	}
 
 	// Recovery must be live before the one-shot is armed. A retry that
@@ -586,6 +604,10 @@ func repairBootFromArmed(noReboot bool) error {
 		return fmt.Errorf("repair refused: %w", err)
 	}
 
+	// This install's own half-written files must not stop the repair.
+	if err := restoreDeployerFiles(armed, true, false); err != nil {
+		return fmt.Errorf("repair refused, nothing was armed: %w", err)
+	}
 	// Re-run setupESP and configureBCD
 	if err := setupESP(cfg, func(string) {}); err != nil {
 		return fmt.Errorf("repairing ESP files: %w", err)
