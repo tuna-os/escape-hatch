@@ -812,8 +812,11 @@ jobs:
           path: windows/tests/e2e/wootc-files/native-msix
 
       - name: Run the E2E (restores base image if pulled, else full install)
-        # Job limit minus 25 min, so a hang ends this step and the always() evidence steps run.
-        timeout-minutes: ${{ (inputs.own_kernel && inputs.replace_windows) && 215 || 115 }}
+        # The own-kernel replace_windows lane: job limit minus 25 min, so a hang ends
+        # this step and the always() evidence steps run. Other cells keep the
+        # default of 360 (no new step cap): the job limit alone bounds them, and
+        # a tighter cap could stop a healthy run (128 min longest passing job).
+        timeout-minutes: ${{ (inputs.own_kernel && inputs.replace_windows) && 215 || 360 }}
         env:
           # 16 GB runner: leave headroom for podman + the deployer build.
           WOOTC_E2E_RAM_SIZE: 6G

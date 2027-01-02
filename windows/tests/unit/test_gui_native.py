@@ -588,11 +588,34 @@ class WorkflowTests(unittest.TestCase):
                                  rf"\n      {source.group(2)}: \$\{{\{{ steps\.\w+\.outcome == 'success' && env\.NATIVE_\w+_ARTIFACT \|\| '' \}}\}}\n")
         self.assertEqual(downloads, 7)
 
+    def caps(self, text):
+        """(default, own-kernel replace_windows) minutes of a timeout-minutes line."""
+        line = re.search(r'^\s+timeout-minutes: (.+)$', text, re.M)[1]
+        if line.isdigit():
+            return int(line), int(line)
+        found = re.fullmatch(r'\$\{\{ \(inputs\.own_kernel && inputs\.replace_windows\) && (\d+) \|\| (\d+) \}\}', line)
+        self.assertIsNotNone(found, line)
+        return int(found[2]), int(found[1])
+
     def test_the_lowered_job_caps_stay_low(self):
         # About 1.5x the measured p95 (#359); these were 280 and 330 minutes.
         for job, ceiling in (('native-shell', 60), ('e2e', 150)):
-            cap = int(re.search(r'^    timeout-minutes: (\d+)', self.job(job), re.M)[1])
-            self.assertLessEqual(cap, ceiling, job)
+            self.assertLessEqual(self.caps(self.job(job))[0], ceiling, job)
+
+    def test_only_the_replace_windows_own_kernel_lane_gets_the_longer_e2e_cap(self):
+        # Run 53242784286 exceeded 140 minutes and never reached
+        # native-own-kernel-boot. Every other cell keeps the lower cap.
+        e2e = self.job('e2e')
+        default, own_kernel = self.caps(e2e)
+        self.assertEqual((default, own_kernel), (140, 240))
+        step = e2e[e2e.index('- name: Run the E2E (restores base image'):]
+        step = step[:step.index('\n      - name:', 1)]
+        step_default, step_own_kernel = self.caps(step)
+        # The own-kernel step ends early enough for the always() evidence steps.
+        self.assertLessEqual(step_own_kernel, own_kernel - 25)
+        # Other cells: no new step cap, so the job cap alone bounds them (the
+        # 128 min longest passing job leaves no room for a tighter step cap).
+        self.assertEqual(step_default, 360)
 
     def test_the_e2e_job_still_reports_when_a_producer_failed_or_was_skipped(self):
         e2e = self.job('e2e')
