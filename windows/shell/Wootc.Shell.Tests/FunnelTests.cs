@@ -69,6 +69,44 @@ public sealed class FunnelTests : IDisposable
     }
 
     [Fact]
+    public async Task ALongValueThatStartsWithYesIsOff()
+    {
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Choice, "yes" + new string(' ', 40) + "junk");
+        var recorder = new Recorder();
+        var funnel = new Funnel(Choice, recorder);
+        Assert.False(funnel.Enabled);
+        funnel.Send("app_open");
+        await funnel.WaitAsync();
+        Assert.Empty(recorder.Steps);
+    }
+
+    [Fact]
+    public async Task AnOptOutThatCannotBeStoredStopsSendingAndIsReported()
+    {
+        var recorder = new Recorder();
+        var funnel = On(recorder);
+        // A file held open cannot be rewritten or deleted on Windows.
+        using var held = new FileStream(Choice, FileMode.Open, FileAccess.Read, FileShare.None);
+        bool stored = funnel.SetEnabled(false);
+        funnel.Send("app_open");
+        await funnel.WaitAsync();
+        Assert.Empty(recorder.Steps);
+        Assert.False(funnel.Enabled);
+        if (!OperatingSystem.IsWindows()) return;
+        Assert.False(stored);
+        Assert.True(funnel.StaleConsent);
+    }
+
+    [Fact]
+    public void AnOptOutThatIsStoredIsNotReportedAsStale()
+    {
+        var funnel = On(new Recorder());
+        Assert.True(funnel.SetEnabled(false));
+        Assert.False(funnel.StaleConsent);
+    }
+
+    [Fact]
     public async Task AnUnreadableChoiceIsOff()
     {
         Directory.CreateDirectory(Choice);
@@ -166,12 +204,29 @@ public sealed class FunnelTests : IDisposable
     {
         var recorder = new Recorder();
         var funnel = new Funnel(Choice, recorder);
+        funnel.Launch();
         funnel.Send("app_image_chosen");
-        funnel.SetEnabled(true);
+        Assert.True(funnel.SetEnabled(true));
         await funnel.WaitAsync();
         Assert.Empty(recorder.Steps);
         Assert.Equal("yes", File.ReadAllText(Choice).Trim());
         Assert.False(funnel.ShouldAsk);
+    }
+
+    [Fact]
+    public async Task SayingYesIsNotALaunchButTheNextStartIs()
+    {
+        var recorder = new Recorder();
+        var funnel = new Funnel(Choice, recorder);
+        funnel.Launch();
+        funnel.SetEnabled(true);
+        funnel.Send("app_image_chosen");
+        await funnel.WaitAsync();
+        Assert.Equal(["app_image_chosen"], recorder.Steps);
+        var next = new Funnel(Choice, recorder);
+        next.Launch();
+        await next.WaitAsync();
+        Assert.Equal(["app_image_chosen", "app_open"], recorder.Steps);
     }
 
     [Fact]
@@ -303,6 +358,31 @@ public sealed class FunnelTests : IDisposable
         await funnel.WaitAsync();
         Assert.Equal(end, gate.State);
         Assert.Equal(["app_keep_chosen", step, "app_preflight_pass"], recorder.Steps.Order());
+    }
+
+    [Fact]
+    public async Task AConfirmationThatFailsBeforeAnyProgressStillCountsTheKeep()
+    {
+        var recorder = new Recorder();
+        var (gate, connector, _, funnel) = await Started(On(recorder), recorder);
+        await using var _gate = gate;
+        connector.Sessions[0].ConfirmFailure = new IOException("engine gone");
+        await gate.ConfirmAsync(InstallGateTests.Steps);
+        await funnel.WaitAsync();
+        Assert.Equal(InstallGateState.Failed, gate.State);
+        Assert.Equal(["app_keep_chosen", "app_move_failed", "app_preflight_pass"], recorder.Steps.Order());
+    }
+
+    [Fact]
+    public async Task AFailedConfirmationOfAReplaceIsNotCountedAsKeeping()
+    {
+        var recorder = new Recorder();
+        var (gate, connector, _, funnel) = await Started(On(recorder), recorder, replace: true);
+        await using var _gate = gate;
+        connector.Sessions[0].ConfirmFailure = new IOException("engine gone");
+        await gate.ConfirmAsync(InstallGateTests.Steps);
+        await funnel.WaitAsync();
+        Assert.Equal(["app_move_failed", "app_preflight_pass"], recorder.Steps.Order());
     }
 
     [Fact]

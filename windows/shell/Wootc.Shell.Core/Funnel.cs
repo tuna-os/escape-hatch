@@ -11,6 +11,7 @@ public sealed class Funnel
     public const string Endpoint = "https://bootables.goatcounter.com/count";
     // GoatCounter drops a User-Agent without a space and a slash.
     public const string UserAgent = "Escape Hatch/app";
+    private const int MaxChoiceBytes = 16;
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
     // The app_ prefix keeps these apart from the counts of the website.
     public static readonly IReadOnlyList<string> Events =
@@ -35,6 +36,7 @@ public sealed class Funnel
     private readonly HashSet<string> sent = [];
     private readonly List<Task> requests = [];
     private bool on;
+    private bool staleConsent;
 
     // path: where the choice is stored. handler: how a request leaves; null
     // for a funnel that never sends and never asks. A funnel that cannot send
@@ -47,10 +49,9 @@ public sealed class Funnel
         // Anything but a stored "yes" is off, also an unreadable value.
         try
         {
-            using var reader = new StreamReader(path, System.Text.Encoding.ASCII);
-            var buffer = new char[16];
-            int count = reader.ReadBlock(buffer, 0, buffer.Length);
-            on = new string(buffer, 0, count).Trim() == "yes";
+            // A file of any other size is not a choice this app wrote.
+            on = new FileInfo(path).Length <= MaxChoiceBytes
+                && File.ReadAllText(path, System.Text.Encoding.ASCII).Trim() == "yes";
         }
         catch (Exception) { on = false; }
     }
@@ -72,24 +73,38 @@ public sealed class Funnel
     // No choice is stored yet.
     public bool ShouldAsk => Available && !File.Exists(path!) && !Directory.Exists(path!);
 
-    public void SetEnabled(bool enabled)
+    // An opt-out that could not be stored: the file may still say "yes" and
+    // counting would resume at the next start. The view must tell the person.
+    public bool StaleConsent { get { lock (sync) return staleConsent; } }
+
+    // Returns whether the choice is stored. Counting follows the choice at once
+    // either way.
+    public bool SetEnabled(bool enabled)
     {
-        if (!Available) return;
-        lock (sync) on = enabled;
+        if (!Available) return false;
+        lock (sync) { on = enabled; staleConsent = false; }
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path!)!);
             File.WriteAllText(path!, enabled ? "yes\n" : "no\n", System.Text.Encoding.ASCII);
+            return true;
         }
         catch (Exception)
         {
-            if (!enabled)
+            if (enabled) return false;
+            // An old "yes" must not stay.
+            try { File.Delete(path!); return true; }
+            catch (Exception)
             {
-                // An old "yes" must not stay.
-                try { File.Delete(path!); } catch (Exception) { }
+                lock (sync) staleConsent = File.Exists(path!);
+                return !StaleConsent;
             }
         }
     }
+
+    // The start of the app counts only when the person had already said yes.
+    // Saying yes later is not a launch: that step is not sent then.
+    public void Launch() => Send("app_open");
 
     // Each step once per run, and only while on. A step that was reached
     // before the person said yes is not sent later: it is not remembered.
@@ -140,6 +155,7 @@ public static class FunnelText
     public const string No = "Don’t Share";
     public const string Yes = "Share";
     public const string Switch = "Share step counts";
+    public const string NotSaved = "Your choice to stop sharing could not be saved. Nothing is sent now, but sharing may start again the next time this app opens. Delete the file “%LocalAppData%\\Escape Hatch\\funnel” to keep it off.";
     public const string SwitchSubtitle = "Only the names of the steps you reach. No files or names. The counting service sees your IP address.";
 }
 
@@ -197,8 +213,9 @@ public static class FunnelWatch
                 // seen, and a confirmation that failed outright also ends a move.
                 if (state is InstallGateState.Confirming or InstallGateState.Started or InstallGateState.Cancelling
                     || (before == InstallGateState.Granted && state is InstallGateState.Finished or InstallGateState.Failed)) moving = true;
+                // A confirmation that failed outright is still a keep that was chosen.
                 if (!kept && (state is InstallGateState.Started or InstallGateState.Finished
-                    || (state == InstallGateState.Failed && gate.Progress is not null)))
+                    || (state == InstallGateState.Failed && moving)))
                 {
                     kept = true;
                     if (!replace) funnel.Send("app_keep_chosen");

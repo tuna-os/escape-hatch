@@ -87,6 +87,7 @@
           <Button x:Name="FunnelNoButton" Click="FunnelNo_Click" AutomationProperties.AutomationId="FunnelNo" />
         </StackPanel>
       </InfoBar>
+      <InfoBar x:Name="FunnelNotSaved" Severity="Warning" IsOpen="False" IsClosable="True" AutomationProperties.AutomationId="FunnelNotSaved" />
       <ToggleSwitch x:Name="FunnelSwitch" Visibility="Collapsed" Toggled="FunnelSwitch_Toggled" AutomationProperties.AutomationId="FunnelSwitch" />
       <Button x:Name="ModeNextButton" Style="{StaticResource AccentButtonStyle}" Click="ModeNext_Click" HorizontalAlignment="Right" AutomationProperties.AutomationId="ModeNext" />
     </StackPanel>

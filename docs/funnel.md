@@ -52,5 +52,7 @@ Only the answer is stored. On Linux it is in `tunaos-media-writer/funnel` under
 `XDG_CONFIG_HOME`. On a Mac it is the preference `shareStepCounts` of the app.
 On Windows it is the file `funnel` in `%LocalAppData%\Escape Hatch`, with only
 `yes` or `no`. A file that cannot be read, or holds anything else, means no.
+If the Windows app cannot store a switch to off, it stops counting at once and
+says so, because the old `yes` could start counting again at the next start.
 Tests, the drive mode (`WOOTC_E2E_DRIVE=1`) of the Windows app and the
 `--fake-helper` test mode of the Mac app never count.

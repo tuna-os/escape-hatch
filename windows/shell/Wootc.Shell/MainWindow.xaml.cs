@@ -117,6 +117,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         AutomationProperties.SetName(FunnelYesButton, FunnelText.Yes);
         FunnelNoButton.Content = FunnelText.No;
         AutomationProperties.SetName(FunnelNoButton, FunnelText.No);
+        FunnelNotSaved.Message = FunnelText.NotSaved;
         FunnelSwitch.Header = FunnelText.Switch;
         AutomationProperties.SetName(FunnelSwitch, FunnelText.Switch);
         FunnelSwitch.OnContent = FunnelText.SwitchSubtitle;
@@ -229,7 +230,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         // The startup read starts once the window shows, so the Windows
         // permission prompt never comes before the window.
         RootScroll.Loaded += (_, _) => { loaded = true; ShowMode(); };
-        if (funnel.Enabled) funnel.Send("app_open");
+        funnel.Launch();
 #if !NATIVE_GALLERY
         if (driveMode) StartDrive();
 #endif
@@ -287,6 +288,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         funnel.SetEnabled(share);
         FunnelPrompt.IsOpen = false;
         ShowFunnel();
+        FunnelNotSaved.IsOpen = funnel.StaleConsent;
     }
 
     private void FunnelYes_Click(object sender, RoutedEventArgs args) => AnswerFunnel(true);
