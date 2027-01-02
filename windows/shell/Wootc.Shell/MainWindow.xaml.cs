@@ -1339,7 +1339,15 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     // Get Help on the recovery, interrupted and failed manage pages.
     private async void MaintenanceGetHelp_Click(object sender, RoutedEventArgs args)
     {
-        if (HelpRequest.BuildMaintenance(controller.Route, controller.Snapshot, maintenanceGate, BrandIdentity.ForScreens(brand, null), StepLabel) is { } draft)
+        if (!HelpRequest.OfferedOnMaintenance(controller.Route, controller.Snapshot, maintenanceGate)) return;
+        // The catalogue is read on the configuration route only: read it here
+        // for the step's name. Without it the draft leaves the step out.
+        if (configurationSteps.Count == 0 && controller.Connection == ConnectionState.Ready)
+        {
+            try { configurationSteps = (await controller.ReadConfigurationAsync()).Steps.ToArray(); }
+            catch (Exception) { }
+        }
+        if (HelpRequest.BuildMaintenance(controller.Route, controller.Snapshot, maintenanceGate, BrandIdentity.ForScreens(brand, null), KnownStepLabel) is { } draft)
             await ShowHelpDialogAsync(draft);
     }
 
@@ -1697,6 +1705,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         if (ran && plan.Action == VMActions.Prepare) { LinuxPassword.Password = ""; LinuxPasswordConfirmation.Password = ""; }
         RenderVM();
     }
+
+    private string? KnownStepLabel(string id) => configurationSteps.FirstOrDefault(step => step.Id == id)?.Label;
 
     private string StepLabel(string id) => configurationSteps.FirstOrDefault(step => step.Id == id)?.Label ?? id;
 
