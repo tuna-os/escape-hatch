@@ -361,7 +361,17 @@ host's polkit agent asks for the administrator password.
    After a move from ostree to composefs, the app offers "Go back" too. It
    runs `pkexec bootc-rebase rollback --reboot`, which puts the old system
    first in the boot order of the firmware. The app does not offer to remove
-   the old system there.
+   the old system there. When `rollback` refuses before it changes the boot
+   order because the old boot entry is missing, its `/boot` partition cannot
+   be read, or the firmware did not keep the entry, the message is the same
+   "start entry is missing or incomplete" one as for `undo`. When it refuses
+   because the old system was already removed (`/sysroot/ostree` is gone),
+   the message says that the old system is no longer on this computer, that
+   nothing was changed, and to ask for help. When it refuses because the
+   computer did not start in UEFI mode, the message says so and that nothing
+   was changed. When it refuses because the computer already started the old
+   system, the message says that Go Back is not needed. Any other failure,
+   and a refused password, keep their own messages.
    After a move from ostree to ostree, the app offers "Go back" when `bootc
    status --json` (already read for the probe) lists a previous deployment
    of another image than the running one. The row names the old system when

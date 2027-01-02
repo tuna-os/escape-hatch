@@ -21,8 +21,8 @@ import (
 // ── Bootstrap config (docs/bootstrap-config.md) ──────────────────────────────
 // One file that describes a migration. The published schema is
 // catalog/schema/bootstrap.v1.schema.json, and version 2 adds `match`
-// (bootstrap.v2.schema.json). Only `assess --config` reads it, so a file cannot
-// start an install. The parser refuses what it does not know.
+// (bootstrap.v2.schema.json). `assess --config` and `install --config` read it;
+// only mode try with confirm-each can start an install. The parser refuses what it does not know.
 
 const (
 	reasonConfigUnreadable        = "config-unreadable"
