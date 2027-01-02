@@ -38,7 +38,7 @@ run on real hardware checked it.
 |---|---|---|
 | Windows, switch and keep | Move with the Windows app and keep Windows. The app offers "Try first"; it does not yet offer "Switch now, keep" ([migrators](../migrators.md)). | Windows starts again. |
 | Linux, switch and keep: package host | Move a package-managed system with the Linux app and keep it. | "Go back" in the app. |
-| Linux, switch and keep: bootc host | Move a bootc system with the Linux app and keep it. | The previous entry in the boot menu. For a move from ostree to ostree, as to `bonito-gnome`, the app shows no "Go back". |
+| Linux, switch and keep: bootc host | Move a bootc system with the Linux app and keep it. | The previous entry in the boot menu. For a move from ostree to ostree, as to `bonito-gnome`, the app shows "Go back to <old system>" when bootc still keeps the old system as its previous deployment. "Go back" runs `bootc rollback` and restarts. `/etc` belongs to each deployment, so changes to it in the new system stay behind. `/var` is shared. The row is absent when there is no previous deployment, when a later update replaced it, and when the state cannot be read. Unproven: no run in a VM yet. |
 | macOS, USB stick | Make a stick with the macOS app, then install from it. | The system that the computer had before starts again. |
 
 A pass on one kind of Linux host does not count for the other.

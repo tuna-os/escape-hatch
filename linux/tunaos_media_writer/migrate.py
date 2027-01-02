@@ -602,12 +602,18 @@ def parse_package_readiness(stdout: str) -> ScanResult:
     return ScanResult(decision, tuple(warnings if decision else refused), hardware=tuple(hardware))
 
 
+# WayBack.command of a bootc host that kept the old system as its previous
+# deployment: `bootc rollback` makes it the next start, and then the computer
+# restarts.
+BOOTC_ROLLBACK = "bootc-rollback"
+
+
 @dataclass(frozen=True)
 class WayBack:
     """The old system that this computer can go back to, from `bootc-rebase
     status`. name is "" when the status does not say what it was. command:
-    the bootc-rebase command that goes back. removable: the app can also
-    delete the old system."""
+    the bootc-rebase command that goes back, or BOOTC_ROLLBACK for `bootc
+    rollback`. removable: the app can also delete the old system."""
 
     name: str = ""
     command: str = "undo"
@@ -692,6 +698,39 @@ def parse_way_back(stdout: str) -> WayBack | None:
         available = fields.get("Commit", "").startswith("available") and "State" not in fields
         return WayBack(name, command="rollback", removable=False) if available else None
     return WayBack(name) if fields.get("Rollback entry") else None
+
+
+def _deployment_image(deployment: object) -> str:
+    """The image ref of a deployment in `bootc status --json`, or "" when it
+    has none."""
+    image = deployment.get("image") if isinstance(deployment, dict) else None
+    image = image.get("image") if isinstance(image, dict) else None
+    ref = image.get("image") if isinstance(image, dict) else None
+    return ref if isinstance(ref, str) else ""
+
+
+def parse_bootc_way_back(status_json: str, offers: list[Offer]) -> WayBack | None:
+    """The way back of a booted ostree host from `bootc status --json`: the
+    previous deployment, when it is another system than the one that runs.
+    `bootc rollback` makes it the next start.
+
+    None when it cannot be said that the previous deployment is the system
+    from before a move: there is none, it is the same image as the running
+    one (a later update replaced the old system), the old system already
+    starts next, the host runs composefs, or the status cannot be read.
+    The name is the title of the offer with the same image, else ""."""
+    try:
+        status = json.loads(status_json)["status"]
+        booted, rollback = status["booted"], status["rollback"]
+        queued = status.get("rollbackQueued") is True
+    except (ValueError, KeyError, TypeError):
+        return None
+    current, previous = _deployment_image(booted), _deployment_image(rollback)
+    if (not current or not previous or current == previous or queued
+            or any(isinstance(d.get("composefs"), dict) for d in (booted, rollback))):
+        return None
+    named = next((offer for offer in offers if offer.image_ref == previous), None)
+    return WayBack(named.title if named else "", command=BOOTC_ROLLBACK, removable=False)
 
 
 PCI_VENDOR_NVIDIA = 0x10DE
@@ -1032,6 +1071,13 @@ class MigrateFlow:
         if self.way_back_to.name:
             return strings.MIGRATE_GO_BACK.format(name=self.way_back_to.name)
         return strings.MIGRATE_GO_BACK_UNNAMED
+
+    @property
+    def go_back_confirm_body(self) -> str:
+        """What the confirm dialog of "go back" says, and what goes back."""
+        if self.way_back_to is not None and self.way_back_to.command == BOOTC_ROLLBACK:
+            return strings.MIGRATE_GO_BACK_CONFIRM_BODY_BOOTC
+        return strings.MIGRATE_GO_BACK_CONFIRM_BODY
 
     @property
     def remove_title(self) -> str:

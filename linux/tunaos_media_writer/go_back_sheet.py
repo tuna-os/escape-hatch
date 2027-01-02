@@ -50,7 +50,8 @@ def sheet_text(route: Route, current: str, target: str, day: date) -> str:
     sections = (
         numbered(starts),
         numbered(fails),
-        strings.SHEET_CHANGES_PACKAGE if route is Route.PACKAGE else strings.SHEET_CHANGES,
+        {Route.PACKAGE: strings.SHEET_CHANGES_PACKAGE,
+         Route.OTHER: strings.SHEET_CHANGES_OTHER}.get(route, strings.SHEET_CHANGES),
         "\n".join(f"- {line}" for line in never),
         strings.SHEET_COPY,
         f"{strings.SHEET_HELP}\n{strings.SUPPORT_URL}",

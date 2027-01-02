@@ -8,7 +8,9 @@ import pytest
 from test_migrate import BLUEFIN
 
 from tunaos_media_writer import go_back_sheet, strings
-from tunaos_media_writer.migrate import MigrateFlow, PlanResult, Route, ScanResult, load_offers
+from tunaos_media_writer.migrate import (
+    BOOTC_ROLLBACK, MigrateFlow, PlanResult, Route, ScanResult, WayBack, load_offers,
+)
 from tunaos_media_writer.window import Gio, GLib, MigratePages
 
 DAY = date(2026, 3, 4)
@@ -68,6 +70,22 @@ def test_composefs_to_ostree_says_which_system_to_pick_in_a_menu():
     way_back = confirming(BLUEFIN, ("composefs", "ostree")).way_back
     assert strings.MENU_STEP in way_back
     assert sheet(Route.OSTREE).count(strings.MENU_STEP) == 2
+
+
+def test_a_move_from_ostree_to_ostree_goes_back_in_the_app_and_says_what_stays():
+    # The app goes back as it does after composefs: open it in the new system.
+    assert strings.SHEET_STARTS_OTHER[:2] == strings.SHEET_STARTS_COMPOSEFS[:2]
+    text = sheet(Route.OTHER)
+    assert "/etc" in text and "/var" in text
+    assert "/etc" not in sheet(Route.COMPOSEFS)
+
+
+def test_the_confirm_dialog_says_what_goes_back_after_a_bootc_rollback():
+    flow = MigrateFlow()
+    flow.probed(BLUEFIN, load_offers(), way_back=WayBack("Old", command=BOOTC_ROLLBACK, removable=False))
+    assert "/etc" in flow.go_back_confirm_body and "/var" in flow.go_back_confirm_body
+    flow.way_back_to = WayBack("Old")
+    assert flow.go_back_confirm_body == strings.MIGRATE_GO_BACK_CONFIRM_BODY
 
 
 def saving(path):
