@@ -960,6 +960,52 @@ pub fn boot_order_command(boot_order: &str) -> Vec<String> {
     ]
 }
 
+/// The `ubootefi.var` to edit instead of running `efibootmgr`, when efivarfs
+/// is read-only and the ESP (`boot_root` itself or its `efi` directory) holds it.
+pub fn uboot_var_file(proc_mounts: &str, boot_root: &Path) -> Option<PathBuf> {
+    [boot_root.to_path_buf(), boot_root.join("efi")]
+        .into_iter()
+        .find(|esp| crate::uboot_efivars::use_file_backend(proc_mounts, esp))
+        .and_then(|esp| crate::uboot_efivars::var_file_path(&esp))
+}
+
+/// `ubootefi.var` bytes with `BootOrder` set to a saved `efibootmgr` order
+/// such as `0002,0000`. Everything else in the file stays as it was.
+pub fn boot_order_file_bytes(bytes: &[u8], boot_order: &str) -> Result<Vec<u8>> {
+    let order = boot_order
+        .split(',')
+        .map(|n| {
+            u16::from_str_radix(n.trim(), 16)
+                .with_context(|| format!("invalid BootOrder entry {n:?}"))
+        })
+        .collect::<Result<Vec<u16>>>()?;
+    let mut file = crate::uboot_efivars::VarFile::parse(bytes)?;
+    file.set_boot_order(&order);
+    Ok(file.serialize())
+}
+
+/// Replace `path` atomically with `bytes`, keeping the first version as
+/// `<path>.bak`.
+fn write_var_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let backup = path.with_file_name(format!("{name}.bak"));
+    if !backup.exists() {
+        fs::copy(path, &backup).with_context(|| format!("backing up {}", path.display()))?;
+    }
+    let tmp = path.with_file_name(format!("{name}.tmp"));
+    fs::write(&tmp, bytes).with_context(|| format!("writing {}", tmp.display()))?;
+    fs::File::open(&tmp)
+        .and_then(|f| f.sync_all())
+        .with_context(|| format!("syncing {}", tmp.display()))?;
+    fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))
+}
+
+/// Put a saved `BootOrder` back in the `ubootefi.var` at `path`.
+fn restore_boot_order_file(path: &Path, boot_order: &str) -> Result<()> {
+    let current = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    write_var_file(path, &boot_order_file_bytes(&current, boot_order)?)
+}
+
 fn command_exists(command: &str) -> bool {
     std::env::var_os("PATH")
         .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(command).is_file()))
@@ -1068,7 +1114,21 @@ pub fn run_undo(state_dir: &Path, boot_root: &Path, dry_run: bool, reboot: bool)
     {
         Some(order) => {
             let command = boot_order_command(order);
-            if dry_run {
+            let proc_mounts = fs::read_to_string("/proc/mounts").unwrap_or_default();
+            if let Some(var_file) = uboot_var_file(&proc_mounts, boot_root) {
+                if dry_run {
+                    println!(
+                        "[DRY RUN] Would set BootOrder {order} in {}",
+                        var_file.display()
+                    );
+                } else {
+                    restore_boot_order_file(&var_file, order)?;
+                    println!(
+                        "Pre-install BootOrder restored in {} ({order}).",
+                        var_file.display()
+                    );
+                }
+            } else if dry_run {
                 println!("[DRY RUN] Would execute: {}", command.join(" "));
             } else {
                 run_command(&command, "restoring the pre-install BootOrder")?;
@@ -1557,6 +1617,44 @@ mod tests {
 
     /// `undo` restores the firmware order the install replaced, so the
     /// order has to survive the snapshot JSON and reach the command.
+    #[test]
+    fn boot_order_restore_picks_backend_and_keeps_crc_valid() {
+        use crate::uboot_efivars::VarFile;
+        let rw = "efivarfs /sys/firmware/efi/efivars efivarfs rw,nosuid 0 0\n";
+        let ro = "efivarfs /sys/firmware/efi/efivars efivarfs ro,nosuid 0 0\n";
+        let dir = tempdir().unwrap();
+        let esp = dir.path();
+        let file = esp.join("ubootefi.var");
+        let mut vars = VarFile::new();
+        vars.set_boot_order(&[1, 2]);
+        fs::write(&file, vars.serialize()).unwrap();
+        let empty = tempdir().unwrap();
+        for (mounts, root, want_file) in [
+            (rw, esp, false),
+            ("", esp, false),
+            (ro, empty.path(), false),
+            (ro, esp, true),
+        ] {
+            assert_eq!(uboot_var_file(mounts, root).is_some(), want_file);
+        }
+        let nested = tempdir().unwrap();
+        fs::create_dir(nested.path().join("efi")).unwrap();
+        fs::copy(&file, nested.path().join("efi/ubootefi.var")).unwrap();
+        assert!(uboot_var_file(ro, nested.path()).is_some());
+
+        restore_boot_order_file(&file, "0002,0001").unwrap();
+        let after = VarFile::parse(&fs::read(&file).unwrap()).unwrap();
+        assert_eq!(after.boot_order(), vec![2, 1]);
+        restore_boot_order_file(&file, "0003").unwrap();
+        assert_eq!(
+            VarFile::parse(&fs::read(esp.join("ubootefi.var.bak")).unwrap())
+                .unwrap()
+                .boot_order(),
+            vec![1, 2]
+        );
+        assert!(boot_order_file_bytes(&vars.serialize(), "zz").is_err());
+    }
+
     #[test]
     fn pre_install_boot_order_survives_the_snapshot() {
         const EFIBOOTMGR_V: &str = "BootCurrent: 0002\n\
