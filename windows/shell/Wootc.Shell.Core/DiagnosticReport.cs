@@ -166,7 +166,7 @@ public sealed record DiagnosticReport(string Text)
         @"(?:password|passwd|passphrase|pwd|psk|secret|token|api[_-]?key|private[_-]?key|access[_-]?key|" +
         @"authorization|key ?material|key content|recovery[ _-]?(?:key|password)|personsid|ssid(?: name| \d+)?|all user profile|" +
         @"cookie|sess(?:ion)?[_-]?id|(?<![a-z])sid|" +
-        @"(?<![a-z])(?:serial(?:[ _-]?number)?|wwn|ident))" +
+        @"(?<![a-z])(?:serial(?:[ _-]?number)?|wwn|ident)s?)" +
         @"(?:[_-]?(?:hash|access[_-]?key|key|id|value))*";
     private const string AccountWords = @"(?:user[ _-]?name|full[ _-]?name)";
     private const string HostWords = @"(?:host|computer)[ _-]?name";
@@ -249,9 +249,10 @@ public sealed record DiagnosticReport(string Text)
             computer = System.Environment.MachineName;
         }
         Learn(names, user);
-        Learn(names, Sanitize(user, keepUnderscore: true));
+        Learn(names, AccountPart(user));
+        Learn(names, SanitizeUsername(user));
         Learn(names, computer);
-        Learn(names, Sanitize(computer, keepUnderscore: false));
+        Learn(names, SanitizeHostname(computer));
         if (known is not null)
             foreach (string? name in known) Learn(names, name);
         foreach (var (pattern, redactOnly) in NameRules)
@@ -284,19 +285,45 @@ public sealed record DiagnosticReport(string Text)
         return match.Value[..start] + Redacted + match.Value[(start + match.Groups[2].Length)..];
     }
 
-    // The Linux form of a Windows name, as the installer derives it (the
-    // sanitizeUsername and sanitizeHostname of app/app.go): lower case, letters
-    // and digits, and separators as one hyphen. The deployer logs this form.
-    private static string? Sanitize(string? name, bool keepUnderscore)
+    // The account part of a Windows user name: after the last \ or /, and
+    // before the first @ unless that is the first character.
+    private static string? AccountPart(string? name)
     {
         if (name is null) return null;
+        name = name.Trim();
+        int slash = name.LastIndexOfAny(['\\', '/']);
+        if (slash >= 0) name = name[(slash + 1)..];
+        int at = name.IndexOf('@');
+        return at > 0 ? name[..at] : name;
+    }
+
+    // The Linux form of a Windows name, as the installer derives it
+    // (sanitizeUsername and sanitizeHostname of app/app.go). The deployer logs this form.
+    private static string? SanitizeUsername(string? name)
+    {
+        if (name is null) return null;
+        string text = Collapse(AccountPart(name)!, keepUnderscore: true).Trim('-').TrimStart('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '-');
+        return text.Length > 32 ? text[..32].Trim('-') : text;
+    }
+
+    private static string? SanitizeHostname(string? name)
+    {
+        if (name is null) return null;
+        string text = Collapse(name.Trim(), keepUnderscore: false).Trim('-');
+        return text.Length > 63 ? text[..63].Trim('-') : text;
+    }
+
+    // Lower case a-z and 0-9; separators become one hyphen, never a leading one.
+    // Underscore is kept for a user name and is a separator in a host name.
+    private static string Collapse(string name, bool keepUnderscore)
+    {
         var text = new StringBuilder();
-        foreach (char c in name.Trim().ToLowerInvariant())
+        foreach (char c in name.ToLowerInvariant())
         {
             if (c is >= 'a' and <= 'z' or >= '0' and <= '9' || (keepUnderscore && c == '_')) text.Append(c);
-            else if (c is '-' or ' ' or '.' or '_' && (text.Length != 0 && text[text.Length - 1] != '-')) text.Append('-');
+            else if ((c is '-' or ' ' or '.' || (!keepUnderscore && c == '_')) && text.Length != 0 && text[text.Length - 1] != '-') text.Append('-');
         }
-        return text.ToString().Trim('-');
+        return text.ToString();
     }
 
     private static void Learn(HashSet<string> known, string? name)

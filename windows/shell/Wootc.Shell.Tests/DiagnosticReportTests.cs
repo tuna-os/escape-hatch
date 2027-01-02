@@ -153,6 +153,8 @@ public sealed class DiagnosticReportTests : IDisposable
     [InlineData("device-changed: identity \"WD-WX12A34B5678\" != \"SN9988776655\"")]
     [InlineData("drive serial: WD-WX12A34B5678 / SN9988776655")]
     [InlineData("{\"serialNumber\": \"WD-WX12A34B5678\", \"wwn\": \"SN9988776655\"}")]
+    [InlineData("{\"serialNumbers\":[\"SN9988776655\"]}")]
+    [InlineData("wwns: 0x5000c500a1b2c3d4")]
     public void ScrubRemovesDriveSerials(string line)
     {
         string clean = DiagnosticReport.Scrub($"write\n{line}\nnext", "nobody-here", "nobody-host");
@@ -216,6 +218,29 @@ public sealed class DiagnosticReportTests : IDisposable
         Assert.Equal("owner <redacted> on <redacted> now", clean);
     }
 
+    [Theory]
+    [InlineData("DOMAIN\\alice")]
+    [InlineData("alice@example.org")]
+    public void ScrubLearnsTheAccountPartOfTheUserName(string user)
+    {
+        string clean = DiagnosticReport.Scrub("home of alice now", user, "nobody-host");
+        Assert.Equal("home of <redacted> now", clean);
+    }
+
+    [Fact]
+    public void ScrubRemovesTheLinuxFormOfADecoratedUserName()
+    {
+        Assert.Equal("owner <redacted> now", DiagnosticReport.Scrub("owner bob-smith now", "42Bob.Smith", "nobody-host"));
+    }
+
+    [Fact]
+    public void ScrubRemovesTheCutLinuxFormOfALongUserName()
+    {
+        string user = new string('a', 20) + new string('b', 20);
+        string clean = DiagnosticReport.Scrub("owner " + user[..32] + " now", user, "nobody-host");
+        Assert.Equal("owner <redacted> now", clean);
+    }
+
     [Fact]
     public async Task TheInstallReportRemovesTheLinuxAccountTheCallerNames()
     {
@@ -223,7 +248,8 @@ public sealed class DiagnosticReportTests : IDisposable
         await using var gate = new InstallGate(connector, "fixture-brand");
         await gate.PrepareAsync(InstallGateTests.Plan());
         await gate.ConfirmAsync(InstallGateTests.Steps);
-        foreach (var update in InstallProgressTests.Replay("failure-after-arm.ndjson")) connector.Sessions[0].Emit(update);
+        // The fixture's own terminal failure ends the session, so the event with the names takes its place.
+        foreach (var update in InstallProgressTests.Replay("failure-after-arm.ndjson").SkipLast(1)) connector.Sessions[0].Emit(update);
         connector.Sessions[0].Emit(new ProgressEvent { Step = "error", Message = "home of janeq", Error = "login failed for janeq on kitchen-box" });
         var env = Env with { Known = ["janeq", "kitchen-box"] };
 
