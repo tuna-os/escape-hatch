@@ -24,6 +24,10 @@ pub const OSTREE_INSTALL_REPORT: &str = "/var/lib/bootc-rebase/ostree-install-re
 pub const OSTREE_INSTALL_ROUTE: &str = "composefs -> ostree via OstreeInstall";
 /// The route string [`gather`] reports for a PackageInstall host.
 pub const PACKAGE_INSTALL_ROUTE: &str = "package -> ostree via PackageInstall";
+/// The route string [`gather`] reports for a package -> composefs host.
+pub const PACKAGE_COMPOSEFS_ROUTE: &str = "package -> composefs via ComposefsInstall";
+/// ComposefsInstall's report for a package host, carried with `/var`.
+pub const PACKAGE_COMPOSEFS_REPORT: &str = "/var/lib/bootc-rebase/package-composefs-report.json";
 /// PackageInstall's report, written pre-reboot and carried with `/var`.
 pub const PACKAGE_INSTALL_REPORT: &str = "/var/lib/bootc-rebase/package-install-report.json";
 
@@ -134,6 +138,7 @@ pub struct StatusPaths {
     pub staged_migrate_report: PathBuf,
     pub ostree_install_report: PathBuf,
     pub package_install_report: PathBuf,
+    pub package_composefs_report: PathBuf,
     pub software_report: PathBuf,
     pub verify_result: PathBuf,
     pub verify_report: PathBuf,
@@ -149,6 +154,7 @@ impl StatusPaths {
             staged_migrate_report: PathBuf::from(STAGED_MIGRATE_REPORT),
             ostree_install_report: PathBuf::from(OSTREE_INSTALL_REPORT),
             package_install_report: PathBuf::from(PACKAGE_INSTALL_REPORT),
+            package_composefs_report: PathBuf::from(PACKAGE_COMPOSEFS_REPORT),
             software_report: PathBuf::from(crate::software_report::STATE_DIR)
                 .join(crate::software_report::MARKDOWN_REPORT_FILE),
             verify_result: PathBuf::from(crate::firstboot_verify::VERIFY_RESULT),
@@ -253,6 +259,15 @@ fn read_route(p: &StatusPaths) -> (Option<String>, Option<String>) {
     if let Some((route, image)) = read_report_route(&p.migrate_report) {
         return (Some(route), image);
     }
+    if let Ok(text) = std::fs::read_to_string(&p.package_composefs_report)
+        && let Ok(v) = serde_json::from_str::<serde_json::Value>(&text)
+    {
+        let image = v
+            .get("target_image")
+            .and_then(|r| r.as_str())
+            .map(str::to_string);
+        return (Some(PACKAGE_COMPOSEFS_ROUTE.to_string()), image);
+    }
     if let Ok(text) = std::fs::read_to_string(&p.package_install_report)
         && let Ok(v) = serde_json::from_str::<serde_json::Value>(&text)
     {
@@ -285,12 +300,16 @@ fn staged_after_install(p: &StatusPaths) -> bool {
         .ok()
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
         .and_then(|v| v.get("staged_at")?.as_u64());
-    let installed_at = [&p.package_install_report, &p.ostree_install_report]
-        .into_iter()
-        .filter_map(|path| std::fs::metadata(path).ok()?.modified().ok())
-        .filter_map(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|age| age.as_secs())
-        .max();
+    let installed_at = [
+        &p.package_composefs_report,
+        &p.package_install_report,
+        &p.ostree_install_report,
+    ]
+    .into_iter()
+    .filter_map(|path| std::fs::metadata(path).ok()?.modified().ok())
+    .filter_map(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+    .map(|age| age.as_secs())
+    .max();
     matches!((staged_at, installed_at), (Some(s), Some(i)) if s > i)
 }
 
@@ -528,6 +547,7 @@ mod tests {
             staged_migrate_report: dir.join("staged-report.json"),
             ostree_install_report: dir.join("ostree-install-report.json"),
             package_install_report: dir.join("package-install-report.json"),
+            package_composefs_report: dir.join("package-composefs-report.json"),
             software_report: dir.join("software-report.md"),
             verify_result: dir.join("verify-result"),
             verify_report: dir.join("verify-report.json"),
@@ -697,6 +717,23 @@ mod tests {
                 "{route:?}:\n{text}"
             );
         }
+    }
+
+    #[test]
+    fn package_composefs_route_reads_its_own_report() {
+        let dir = tempdir().unwrap();
+        let p = paths(dir.path());
+        std::fs::write(
+            &p.package_composefs_report,
+            r#"{"target_image": "ghcr.io/tuna-os/yellowfin:latest"}"#,
+        )
+        .unwrap();
+        let s = gather_from(&p);
+        assert_eq!(s.route.as_deref(), Some(PACKAGE_COMPOSEFS_ROUTE), "{s:?}");
+        assert_eq!(
+            s.target_image.as_deref(),
+            Some("ghcr.io/tuna-os/yellowfin:latest")
+        );
     }
 
     #[test]
