@@ -4,9 +4,10 @@
 # only what is wrong. It checks network, the bridged Windows folders, the apps
 # the user chose, sound, the Windows boot entry and updates, with plain recovery
 # steps. It runs as the normal user, works offline, changes nothing on the
-# system and saves its result in the user's home. It sends nothing, unless the
-# person turns on the switch "Share whether this check found a problem" on the
-# page: then one opt-in count for each boot (docs/funnel.md). Never with --json.
+# system and saves its result in the user's home. The page works offline. It
+# sends nothing, unless the person turns on the switch "Share whether this check
+# found a problem" on the page: then one opt-in count for each boot, only ok or
+# problem (docs/funnel.md). Never with --json.
 #
 # A check is ok only from what it observed. A probe that cannot be read, or
 # that does not cover the whole claim, is unknown. "pending" is only for an
@@ -23,6 +24,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 
@@ -574,8 +576,16 @@ def config_path():
     return os.path.join(config, "wootc", "first-boot-count")
 
 
+_COUNT_LOCK = threading.Lock()
+# Set once the person turns the switch off: an old "yes" on disk that could not
+# be replaced must not start a count in this run.
+_count_turned_off = False
+
+
 def count_enabled():
     """The person's answer. Off unless the file says yes."""
+    if _count_turned_off:
+        return False
     try:
         with open(config_path(), encoding="ascii") as stream:
             return stream.read(16).strip() == "yes"
@@ -584,18 +594,37 @@ def count_enabled():
 
 
 def set_count_enabled(enabled):
-    """Store only the answer. A "no" that cannot be stored removes an old "yes"."""
+    """Store only the answer, atomically. Returns whether it is stored. A "no"
+    that cannot be written removes the old file; if that fails too, it is False
+    and nothing is counted for the rest of this run.
+    """
+    global _count_turned_off
+    if not enabled:
+        _count_turned_off = True
     path = config_path()
+    temp = f"{path}.{os.getpid()}.tmp"
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="ascii") as stream:
+        with open(temp, "w", encoding="ascii") as stream:
             stream.write("yes\n" if enabled else "no\n")
+        os.replace(temp, path)
     except OSError:
-        if not enabled:
-            try:
-                os.remove(path)
-            except OSError:
-                pass
+        try:
+            os.remove(temp)
+        except OSError:
+            pass
+        if enabled:
+            return False
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return False
+        return True
+    if enabled:
+        _count_turned_off = False
+    return True
 
 
 def outcome_name(result):
@@ -630,19 +659,21 @@ def count_outcome(result, send=send_count):
         return False
     state = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
     path = os.path.join(state, "wootc", "first-boot-counted")
-    try:
-        with open(path, encoding="ascii") as stream:
-            if stream.read(64).strip() == boot:
-                return False
-    except (OSError, ValueError):
-        pass
-    # The boot is remembered before the request, so that no failure sends twice.
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="ascii") as stream:
-            stream.write(boot + "\n")
-    except OSError:
-        return False
+    # Two threads can get here; the mark is read, checked and written as one step.
+    with _COUNT_LOCK:
+        try:
+            with open(path, encoding="ascii") as stream:
+                if stream.read(64).strip() == boot:
+                    return False
+        except (OSError, ValueError):
+            pass
+        # The boot is remembered before the request, so that no failure sends twice.
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="ascii") as stream:
+                stream.write(boot + "\n")
+        except OSError:
+            return False
     try:
         send(f"{endpoint}?p=funnel/{outcome_name(result)}&e=true")
     except Exception:  # noqa: BLE001 - no retry and no queue
@@ -651,7 +682,6 @@ def count_outcome(result, send=send_count):
 
 
 def build_gui():
-    import threading
     import gi
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
@@ -689,8 +719,13 @@ def build_gui():
             threading.Thread(target=work, daemon=True).start()
 
         def share_changed(self, row, _param):
-            set_count_enabled(row.get_active())
-            if row.get_active() and self.result:
+            stored = set_count_enabled(row.get_active())
+            if not stored:
+                row.set_subtitle(escape(
+                    _("Your choice could not be saved.") if row.get_active() else
+                    _("Your choice could not be saved. Nothing will be sent during this "
+                      "session.")))
+            if row.get_active() and stored and self.result:
                 result = self.result
                 threading.Thread(target=count_outcome, args=(result,), daemon=True).start()
 

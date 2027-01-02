@@ -112,6 +112,48 @@ class CountTest(unittest.TestCase):
                 mock.patch("sys.stdout"):
             self.assertEqual(self.tool.main(["tool", "--json"]), 0)
 
+    def test_two_threads_in_one_boot_send_once(self):
+        self.tool.set_count_enabled(True)
+        overlap = threading.Barrier(2, timeout=0.5)
+
+        def slow(url):
+            self.sent.append(url)
+            try:
+                overlap.wait()
+            except threading.BrokenBarrierError:
+                pass
+
+        threads = [threading.Thread(target=self.tool.count_outcome, args=(result("ok"), slow))
+                   for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_no_that_cannot_be_stored_stops_the_count(self):
+        self.tool.set_count_enabled(True)
+        with mock.patch.object(self.tool.os, "replace", side_effect=OSError("read-only")), \
+                mock.patch.object(self.tool.os, "remove", side_effect=OSError("read-only")):
+            self.assertFalse(self.tool.set_count_enabled(False))
+        self.assertEqual(Path(self.tool.config_path()).read_text(), "yes\n")
+        self.assertFalse(self.tool.count_enabled())
+        self.assertFalse(self.count("problem"))
+        self.assertEqual(self.sent, [])
+
+    def test_the_answer_is_stored_and_a_failed_yes_is_reported(self):
+        self.assertTrue(self.tool.set_count_enabled(True))
+        self.assertTrue(self.tool.count_enabled())
+        with mock.patch.object(self.tool.os, "replace", side_effect=OSError("read-only")):
+            self.assertFalse(self.tool.set_count_enabled(True))
+
+    def test_a_no_that_cannot_be_written_removes_the_old_yes(self):
+        self.tool.set_count_enabled(True)
+        with mock.patch.object(self.tool.os, "replace", side_effect=OSError("read-only")):
+            self.assertTrue(self.tool.set_count_enabled(False))
+        self.assertFalse(Path(self.tool.config_path()).exists())
+        self.assertFalse(self.tool.count_enabled())
+
     def test_the_request_has_only_the_name_and_the_user_agent(self):
         seen = []
 
