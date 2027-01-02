@@ -132,7 +132,7 @@ public sealed record DiagnosticReport(string Text)
         lines.Add($"Screen: {flow.Screen}");
         lines.Add($"Stage: {flow.Stage}");
         lines.Add($"Phase: {Or(flow.Phase, "none")}");
-        lines.Add($"Image: {Or(flow.SelectedImage?.Label, NotRun)}");
+        lines.Add($"Image: {WriterImageLine(flow.SelectedImage)}");
         lines.Add($"Outcome: {(outcome is null ? NotRun : outcome.Kind.ToString())}");
         lines.Add($"Error kind: {Or(outcome?.ErrorKind, "none")}");
         lines.Add($"Exit code: {(outcome?.ExitCode is { } code ? code.ToString() : "none")}");
@@ -140,6 +140,12 @@ public sealed record DiagnosticReport(string Text)
         lines.Add($"Catalog problem: {Or(flow.Problem, "none")}");
         return Build(env, lines, flow.Details);
     }
+
+    // An own image is named by the person, so its name never goes in the report.
+    private static string WriterImageLine(WriterImage? image) =>
+        image is null ? NotRun
+        : image.Target.Edition == "custom" || image.TargetId.StartsWith("image:", StringComparison.Ordinal) ? "own image (name not shown)"
+        : Or(image.Label, NotRun);
 
     private static List<string> Head(DiagnosticEnvironment env, string mode) =>
     [

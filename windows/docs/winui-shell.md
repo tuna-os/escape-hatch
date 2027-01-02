@@ -647,7 +647,8 @@ and fragments, SIDs, MAC and IP addresses, UUIDs, email addresses, profile paths
 and the names of the person and the computer: the Windows and Linux account and
 computer names the person typed, the full name and the names in the deployer's
 log lines. `DiagnosticReportTests` plant
-fake secrets and check that none survives (proven locally). The dialogs and the
+fake secrets and check that none survives. These tests are unproven until CI's
+`Core startup contract` job runs them. The dialogs and the
 `install-failed-report` screenshot are unproven until the gallery runs in CI.
 After a failed run, `failure.png` in the same artifact shows the window at the failure.
 

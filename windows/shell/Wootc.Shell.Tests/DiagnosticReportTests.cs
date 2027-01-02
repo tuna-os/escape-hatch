@@ -360,4 +360,32 @@ public sealed class DiagnosticReportTests : IDisposable
         Assert.Contains(screen == WriterScreen.Failed ? "Outcome: Failed" : "Outcome: not-run", text, StringComparison.Ordinal);
         AssertClean(text);
     }
+
+    [Fact]
+    public async Task TheWriterReportLeavesOutTheNameOfAnOwnImage()
+    {
+        const string Image = "ghcr.io/secretproject-9f3k/private-thing-7q";
+        var launcher = new FakeHelperLauncher(run =>
+        {
+            switch (run.Subcommand[0])
+            {
+                case "catalog": run.Emit(MediaWriterFlowTests.Catalog); break;
+                case "check-image":
+                    run.Emit($$"""{"event":"signature","image":"{{Image}}:latest","signedBy":"secretproject-9f3k/private-thing-7q","method":"keyless","platformDigest":"sha256:cd","installer":true}""");
+                    break;
+                default: return Task.FromResult(2);
+            }
+            return Task.FromResult(0);
+        });
+        var flow = new MediaWriterFlow(new MediaHelperClient("tunaos-media-helper.exe", launcher, Path.Combine(cache, "runs"), pollInterval: TimeSpan.FromMilliseconds(10)), cache, "linux/amd64");
+        await flow.LoadAsync();
+        await flow.CheckOwnImageAsync(Image, "secretproject-9f3k/private-thing-7q");
+        Assert.Equal("", flow.OwnImageProblem);
+        Assert.NotNull(flow.SelectedImage);
+
+        string text = DiagnosticReport.ForWriter(Env, flow).Text;
+        Assert.DoesNotContain("secretproject-9f3k", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("private-thing-7q", text, StringComparison.Ordinal);
+        Assert.Contains("Image: own image (name not shown)", text, StringComparison.Ordinal);
+    }
 }
