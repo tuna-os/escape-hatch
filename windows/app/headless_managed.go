@@ -235,7 +235,7 @@ func runAssess(args []string, d managedDeps, stdout, stderr io.Writer) int {
 			default:
 				fmt.Fprintln(stdout, "The file is not signed: it has no signature file.")
 			}
-			fmt.Fprintln(stdout, "This release cannot install from it.")
+			fmt.Fprintln(stdout, "install --config can install from it only in mode try with confirm-each (not run on real Windows hardware); switch-keep, switch-replace and unattended are not supported.")
 		}
 	}
 	return code

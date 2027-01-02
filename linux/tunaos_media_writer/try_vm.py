@@ -10,11 +10,21 @@ import re
 import secrets
 import tempfile
 from dataclasses import asdict, dataclass
-from typing import Callable
+from typing import Callable, NamedTuple
 
 from . import APP_ID, kvm
 
 TAG = re.compile(r"[A-Za-z0-9_-]{1,36}")  # 36 bytes is the virtiofs limit
+DOC_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")  # a document id of the document portal
+
+_PORTAL_NAME = "org.freedesktop.portal.Documents"
+_PORTAL_PATH = "/org/freedesktop/portal/documents"
+_PORTAL_TIMEOUT_MS = 5000
+
+# Host path of a document id. Raises when the portal cannot tell.
+PortalLookup = Callable[[str], str]
+# Drops the portal's grant for a document id. Never touches the files.
+PortalRevoke = Callable[[str], None]
 
 
 class Refusal(enum.Enum):
@@ -22,6 +32,7 @@ class Refusal(enum.Enum):
     TOO_WIDE = "too-wide"  # /, the home folder, or a folder above it
     VM_DATA = "vm-data"  # holds the VM's own disk and list, or is inside them
     OVERLAP = "overlap"  # already shared, or would change what a read-only share allows
+    PORTAL = "portal"  # a document portal folder whose host path cannot be found
 
 
 class ShareError(ValueError):
@@ -32,9 +43,13 @@ class ShareError(ValueError):
 
 @dataclass(frozen=True)
 class Share:
-    path: str  # with symlinks resolved
+    path: str  # with symlinks resolved; what virtiofsd gets (inside the sandbox)
     tag: str
     read_only: bool
+    # Set for a folder that came through the document portal: the portal's
+    # document id and the folder's path on the host, which the rules use.
+    doc_id: str | None = None
+    host_path: str | None = None
 
 
 @dataclass(frozen=True)
@@ -72,13 +87,22 @@ def _list_path() -> str:
     return os.path.join(data_dir(), "shares.json")
 
 
+def _portal_fields_ok(share: Share) -> bool:
+    """Both portal fields or neither. Lists from before the portal have neither."""
+    if share.doc_id is None and share.host_path is None:
+        return True
+    return (isinstance(share.doc_id, str) and DOC_ID.fullmatch(share.doc_id) is not None
+            and isinstance(share.host_path, str) and os.path.isabs(share.host_path))
+
+
 def shares() -> list[Share]:
     """The shared folders. A list that cannot be read in full shares nothing."""
     try:
         with open(_list_path(), encoding="utf-8") as fh:
             found = [Share(**entry) for entry in json.load(fh)]
         valid = all(isinstance(s.path, str) and os.path.isabs(s.path) and isinstance(s.read_only, bool)
-                    and TAG.fullmatch(s.tag) for s in found)
+                    and isinstance(s.tag, str) and TAG.fullmatch(s.tag) and _portal_fields_ok(s)
+                    for s in found)
     except (OSError, ValueError, TypeError, RecursionError):
         return []
     return found if valid and len({s.tag for s in found}) == len(found) else []
@@ -95,33 +119,126 @@ def _within(path: str, parent: str) -> bool:
     return os.path.commonpath([path, parent]) == parent
 
 
-def _check(path: str, read_only: bool, others: list[Share]) -> str:
-    """The resolved folder, if it may be shared next to `others`."""
+class _Checked(NamedTuple):
+    path: str  # the folder as the sandbox sees it, with symlinks resolved
+    doc_id: str | None
+    host_path: str | None
+
+
+def _portal_roots() -> list[str]:
+    roots = [f"/run/user/{os.getuid()}/doc"]
+    if os.environ.get("XDG_RUNTIME_DIR"):
+        roots.append(os.path.join(os.environ["XDG_RUNTIME_DIR"], "doc"))
+    return [os.path.realpath(root) for root in roots]
+
+
+def _portal_parts(real: str) -> tuple[str, str] | None:
+    """(document id, path inside the document) for a path in the document
+    portal mount, else None. ShareError when it is in the mount without a
+    usable id, so that such a path is never treated as an ordinary folder."""
+    for root in _portal_roots():
+        if real != root and not real.startswith(root + os.sep):
+            continue
+        first, _, rest = real[len(root):].lstrip(os.sep).partition(os.sep)
+        if not DOC_ID.fullmatch(first) or first == "by-app":
+            raise ShareError(Refusal.PORTAL, real)
+        return first, rest
+    return None
+
+
+def _portal_host_path(doc_id: str) -> str:
+    """Asks the document portal (session bus) for the host path of a document."""
+    from gi.repository import Gio, GLib
+
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    reply = bus.call_sync(_PORTAL_NAME, _PORTAL_PATH, _PORTAL_NAME, "GetHostPaths",
+                          GLib.Variant("(as)", ([doc_id],)), GLib.VariantType("(a{say})"),
+                          Gio.DBusCallFlags.NONE, _PORTAL_TIMEOUT_MS, None)
+    raw = reply.unpack()[0][doc_id]
+    return os.fsdecode(bytes(raw)).rstrip("\0")
+
+
+def _portal_revoke(doc_id: str) -> None:
+    """Removes the portal's entry for a document. The file is not deleted.
+    No portal, or no such document: nothing to revoke."""
+    try:
+        from gi.repository import Gio, GLib
+    except ImportError:
+        return
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        bus.call_sync(_PORTAL_NAME, _PORTAL_PATH, _PORTAL_NAME, "Delete",
+                      GLib.Variant("(s)", (doc_id,)), GLib.VariantType("()"),
+                      Gio.DBusCallFlags.NONE, _PORTAL_TIMEOUT_MS, None)
+    except GLib.Error:
+        pass
+
+
+def _resolve_host(path: str, doc_id: str, inner: str, lookup: PortalLookup) -> str:
+    """The host path of a portal folder. Fails closed."""
+    try:
+        base = lookup(doc_id)
+    except Exception as error:  # the portal is missing, or does not know the document
+        raise ShareError(Refusal.PORTAL, path) from error
+    if not isinstance(base, str) or not base or "\0" in base or not os.path.isabs(base):
+        raise ShareError(Refusal.PORTAL, path)
+    if not inner or base == os.sep:
+        return os.path.realpath(os.path.join(base, inner))
+    # The portal shows an exported folder as <doc id>/<its name>/..., and the
+    # host path it reports already ends in that name.
+    name, _, below = inner.partition(os.sep)
+    if name != os.path.basename(base.rstrip(os.sep)):
+        raise ShareError(Refusal.PORTAL, path)
+    return os.path.realpath(os.path.join(base, below))
+
+
+def _check(path: str, read_only: bool, others: list[Share],
+           lookup: PortalLookup | None = None) -> _Checked:
+    """The resolved folder, if it may be shared next to `others`. The rules
+    use its host path: for a portal folder that is what the portal reports."""
     real = os.path.realpath(path)
     data = os.path.realpath(data_dir())
+    portal = _portal_parts(real)
     if not os.path.isdir(real):
         raise ShareError(Refusal.NOT_A_FOLDER, path)
-    if _within(os.path.realpath(os.path.expanduser("~")), real):
+    doc_id = host = None
+    if portal:
+        doc_id = portal[0]
+        host = _resolve_host(path, doc_id, portal[1], lookup or _portal_host_path)
+    where = host or real
+    if _within(os.path.realpath(os.path.expanduser("~")), where):
         raise ShareError(Refusal.TOO_WIDE, path)
-    if _within(real, data) or _within(data, real):
+    if _within(where, data) or _within(data, where):
         raise ShareError(Refusal.VM_DATA, path)
     for other in others:
-        overlaps = _within(real, other.path) or _within(other.path, real)
-        if real == other.path or (overlaps and (read_only or other.read_only)):
+        there = other.host_path or other.path
+        overlaps = _within(where, there) or _within(there, where)
+        if where == there or (overlaps and (read_only or other.read_only)):
             raise ShareError(Refusal.OVERLAP, path)
-    return real
+    return _Checked(real, doc_id, host)
 
 
-def add_share(path: str, read_only: bool = False) -> Share:
+def add_share(path: str, read_only: bool = False, *, portal_lookup: PortalLookup | None = None) -> Share:
+    """`portal_lookup` maps a document id to its host path; the default asks the portal."""
     found = shares()
-    share = Share(_check(path, read_only, found), f"share-{secrets.token_hex(6)}", read_only)
+    real, doc_id, host = _check(path, read_only, found, portal_lookup)
+    share = Share(real, f"share-{secrets.token_hex(6)}", read_only, doc_id, host)
     _save([*found, share])
     return share
 
 
-def remove_share(tag: str) -> None:
-    """Stops sharing. The folder and its files are not touched."""
-    _save([share for share in shares() if share.tag != tag])
+def remove_share(tag: str, *, portal_revoke: PortalRevoke | None = None) -> None:
+    """Stops sharing. The folder and its files are not touched. A portal
+    folder's grant is dropped when no other share uses the same document."""
+    found = shares()
+    kept = [share for share in found if share.tag != tag]
+    _save(kept)
+    used = {share.doc_id for share in kept}
+    for doc_id in {share.doc_id for share in found if share.tag == tag} - used - {None}:
+        try:
+            (portal_revoke or _portal_revoke)(doc_id)
+        except Exception:  # the list is already saved; a stale grant is not worth a failure
+            pass
 
 
 def _option(value: str) -> str:
@@ -131,11 +248,13 @@ def _option(value: str) -> str:
 
 def launch_plan(*, disk: str, firmware: str, socket_dir: str, qemu: str, virtiofsd: str,
                 machine: str = "q35", memory_mib: int = 4096, cpus: int = 2,
-                preflight: Callable[[], kvm.Preflight] = kvm.preflight) -> LaunchPlan | kvm.Preflight:
+                preflight: Callable[[], kvm.Preflight] = kvm.preflight,
+                portal_lookup: PortalLookup | None = None) -> LaunchPlan | kvm.Preflight:
     """The command lines, or the failed preflight with its reason and choices.
 
     `machine` is "q35" on x86_64 and "virt" on aarch64. ShareError when a
     stored folder no longer passes the rules: it may have become a link.
+    `portal_lookup` maps a document id to its host path (default: the portal).
     """
     check = preflight()
     if not check.usable:
@@ -159,7 +278,8 @@ def launch_plan(*, disk: str, firmware: str, socket_dir: str, qemu: str, virtiof
     ]
     found = shares()
     for index, share in enumerate(found):
-        if _check(share.path, share.read_only, found[:index]) != share.path:
+        if _check(share.path, share.read_only, found[:index], portal_lookup) != (
+                share.path, share.doc_id, share.host_path):
             raise ShareError(Refusal.NOT_A_FOLDER, share.path)
         socket = os.path.join(socket_dir, f"{share.tag}.sock")
         daemon = [virtiofsd, "--socket-path", socket, "--shared-dir", share.path, "--sandbox=none"]

@@ -3,6 +3,8 @@
 package main
 
 import (
+	"errors"
+	"io"
 	"os"
 	"syscall"
 
@@ -66,4 +68,23 @@ func attachParentConsole() {
 			*s.file = os.NewFile(uintptr(h), s.name)
 		}
 	}
+}
+
+// disableConsoleEcho stops the console from showing what is typed and returns
+// the function that restores it. A reader that is not a console needs none. A
+// console whose echo cannot be turned off is an error: the password would show.
+func disableConsoleEcho(r io.Reader) (func(), error) {
+	f, ok := r.(*os.File)
+	if !ok {
+		return func() {}, nil
+	}
+	h := windows.Handle(f.Fd())
+	var mode uint32
+	if windows.GetConsoleMode(h, &mode) != nil {
+		return func() {}, nil
+	}
+	if err := windows.SetConsoleMode(h, mode&^windows.ENABLE_ECHO_INPUT); err != nil {
+		return nil, errors.New("the console cannot hide the password: " + err.Error())
+	}
+	return func() { _ = windows.SetConsoleMode(h, mode) }, nil
 }
