@@ -15,7 +15,8 @@ Version 2 is version 1 with an optional [`match`](#match-a-computer) block.
 
 No move from these files is proven, because the engine cannot start one.
 Two of them, side-by-side keep and unattended fleet, use `switch-keep`, which is
-unproven (see [the modes](#fields)).
+proven in E2E drive mode but not run through a config file (see
+[the modes](#fields)).
 The unattended fleet example does not run unattended yet.
 
 PXE and HTTP Boot delivery do not exist yet.
@@ -44,7 +45,7 @@ Group Policy limits win over the file.
 | `schemaVersion` | Required. `1` or `2`. |
 | `image` | Required. A catalog ID, a listing or an image reference. See [Image rules](#image-rules). |
 | `signedBy` | `owner/name[@branch]`, the GitHub repository that must sign the image. `assess` shows it and does not check the image signature. |
-| `mode` | Required. `try`, `switch-keep` or `switch-replace`. `switch-keep` is unproven: no VM run has shown that Linux becomes the default. A config file cannot use `switch-replace` in this release. |
+| `mode` | Required. `try`, `switch-keep` or `switch-replace`. `switch-keep` is proven in E2E drive mode (run 53074825523) but not run through a config file. A config file cannot use `switch-replace` in this release. |
 | `interaction` | `confirm-each` (default), `confirm-once` or `unattended`. Nothing acts on it yet. The plan shows `confirm-each` for a file that is not verified, whatever it says. |
 | `backup` | `recommended` (default) or `required`. Nothing acts on it yet. |
 | `diskSizeGB` | 20 to 2048. Without it, the engine uses its default. |
@@ -59,7 +60,7 @@ The modes:
 
 - `try`: Linux starts one time. The next restart returns to Windows.
 - `switch-keep`: Linux is to be the default, and Windows stays on the computer.
-  Unproven (unit tests only): no VM run has shown that Linux becomes the default.
+  Proven in E2E drive mode (run 53074825523). Not run through a config file.
 - `switch-replace`: Linux is to be the default, and Windows is to be removed.
   `assess --config` refuses this mode.
 

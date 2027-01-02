@@ -106,8 +106,9 @@ func supportPolicyFor(channel string, brand Branding, driveMode bool) SupportPol
 		// is built, but no E2E run has carried it through yet. Only the
 		// E2E cell may run it until one does.
 		pol.ReplaceWindowsComposefs = true
-		// "Switch and keep" (#948): no run through the app has passed yet.
-		// A run must pass first; only the E2E cell may choose it until then.
+		// "Switch and keep" (#948): run 53074825523 passed it through the
+		// app. It stays closed for people because other texts still say
+		// that Windows stays the default. Only the E2E cell may choose it.
 		pol.SwitchKeepOffered = true
 	}
 	return pol
