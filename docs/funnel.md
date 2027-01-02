@@ -1,7 +1,7 @@
 # Step counts (opt-in)
 
-The Linux app can count the steps that people reach, to show where they stop.
-It is off until the person says yes. The Windows and Mac apps do not count yet.
+The Linux and Mac apps can count the steps that people reach, to show where
+they stop. It is off until the person says yes. The Windows app does not count yet.
 
 ## What is sent
 
@@ -25,15 +25,15 @@ The names start with `app_` to keep them apart from the website's.
 | `app_open` | The app starts, with counting already on |
 | `app_image_chosen` | A system is picked, for a USB stick or to move this computer |
 | `app_download_started` | The download for a USB installer starts |
-| `app_download_finished` | That download ends and the next stage starts |
-| `app_preflight_pass` | The check of this computer lets the move go on |
+| `app_download_finished` | That download ends well and the next stage starts. A failed download is not counted |
+| `app_preflight_pass` | The check of this computer lets the move go on. On a Mac: the check page |
 | `app_preflight_fail` | The check refuses, finds the system unfit, or cannot finish |
-| `app_keep_chosen` | The move is confirmed. Every move of the Linux app keeps the old system |
-| `app_move_finished` | The move ends well, before the restart |
+| `app_keep_chosen` | The move is confirmed. Every move of the Linux and Mac apps keeps the old system |
+| `app_move_finished` | The move ends well, before the restart. On a Mac: the install ends and the recovery steps start |
 | `app_move_failed` | The move fails |
 
-Not counted: "Try first" and "replace the old system", which the Linux app does
-not offer, and the first start of the new system and "go back", which happen
+Not counted: "Try first" and "replace the old system", which the Linux and Mac
+apps do not offer, and the first start of the new system and "go back", which happen
 outside this run of the app.
 
 The counts are a sample of the people who said yes. They are not linked
@@ -46,5 +46,6 @@ before the "yes" is sent later.
 
 The app asks once, at the first start. Closing the question means no. The
 switch **Share step counts** on the start page changes the answer at any time.
-Only the answer is stored, in `tunaos-media-writer/funnel` under
-`XDG_CONFIG_HOME`.
+Only the answer is stored. On Linux it is in `tunaos-media-writer/funnel` under
+`XDG_CONFIG_HOME`. On a Mac it is the preference `shareStepCounts` of the app.
+Tests, the drive mode and the `--fake-helper` test mode of the Mac app never count.

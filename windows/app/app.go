@@ -289,7 +289,8 @@ type SupportPolicy struct {
 	// E2E run proves the case. The shell hides the choice by it (#323).
 	ReplaceWindowsComposefs bool `json:"replaceWindowsComposefs"`
 	// SwitchKeepOffered offers "switch and keep" in the app (#948). Only E2E
-	// drive mode sets it until a run through the app passes.
+	// drive mode sets it. Run 53074825523 passed it, but other texts still
+	// say that Windows stays the default, so the offer stays closed.
 	SwitchKeepOffered bool   `json:"switchKeepOffered"`
 	Reason            string `json:"reason"` // one-liner for the UI
 	// replaceWindowsBitLocker allows "Replace Windows" on a BitLocker C:

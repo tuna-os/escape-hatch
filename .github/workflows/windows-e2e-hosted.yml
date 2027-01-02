@@ -1187,6 +1187,26 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+      # The same for a fault-injection run (#1198): logs, recovery records and
+      # screens. No video frames and no disk images.
+      - name: Upload the recovery logs
+        uses: actions/upload-artifact@v7.0.2
+        if: always() && inputs.fault_inject != '' && steps.safe_logs.outcome == 'success'
+        with:
+          name: recovery-logs-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            /tmp/evidence/qemu-serial.log
+            /tmp/evidence/run-e2e-console.log
+            /tmp/evidence/failure-ledger.txt
+            /tmp/evidence/*/recovery/**
+            /tmp/evidence/*/results.jsonl
+            /tmp/evidence/*/container.log
+            /tmp/evidence/*/qemu-status.txt
+            /tmp/evidence/*/*.png
+            /tmp/evidence/*/*.ppm
+          retention-days: 14
+          if-no-files-found: warn
+
       - name: Show Phase-2 bootc verdict
         id: phase2_bootc
         if: always()

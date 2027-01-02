@@ -2,7 +2,7 @@
 
 Status: design. Only the [VM prototype](testing.md#side-by-side-prototype-e2e_modeside-by-side-prototype-889)
 and the check (`bootc-rebase side-by-side-check`) exist, and a resume planner
-for step 3 that nothing calls yet. The check is not run on an X13s. Moving, the
+for step 3 and its readers that nothing calls yet. The check is not run on an X13s. Moving, the
 way back and the app are not built.
 
 ## Why
@@ -61,9 +61,25 @@ smaller than asked, so up to 16 MiB under the planned size counts as shrunk.
 The plan
 also says where the two new partitions start, on 1 MiB boundaries.
 
-It is unit-tested on made-up states. It covers a stop **between** actions only.
-A power loss inside `resize2fs` or a partition table write is **unproven**. The
-setup environment, the code that reads the state and runs the actions, the
+The plan also holds the GUIDs of the partitions the disk had before the move.
+A partition that is neither one of them nor one of the two new ones is
+refused. GUIDs are compared without regard to case.
+
+`side_by_side_observe` reads the state that the planner takes, with read-only
+commands only: `sfdisk --json`, `dumpe2fs -h`, `e2fsck -f -n` and
+`blockdev --getsz`. `read_plan` makes the plan on an untouched disk, and takes
+the smallest size from `resize2fs -P` times the block size, not from the
+check's estimate. A fact that cannot be read or parsed is unread, never a
+default: a missing tool, unexpected output, a failed command, a mounted
+filesystem for `e2fsck`, a partition table without a sector size, or an install
+record that cannot be looked up. The planner works in 512-byte sectors, so the
+readers convert from the table's sector size. `read_plan` refuses if anything
+is unread, the filesystem is not clean, or the disk is not the untouched one.
+
+It is unit-tested on made-up states, and the readers on sample tool output
+only: they are **not run against a real disk**. It covers a stop **between**
+actions only. A power loss inside `resize2fs` or a partition table write is
+**unproven**. The executor that runs the actions, the setup environment, the
 start-once entry and the app are not built.
 
 ## Open questions

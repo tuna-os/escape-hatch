@@ -68,8 +68,8 @@ real BitLocker/TPM, signed setup, firmware mutation or VM promotion of the same 
 | Gate | Status | Evidence as of 2026-12-31 |
 |---|:--:|---|
 | Windows-hosted VM readiness | 🟡 | Experimental helper preflight passed under nested WHPX: both disks, DHCP, scratch mounts, and matching serial/IPC marker. That preflight installed no target; the next row has the fixture desktop. The app's own path to a desktop is unproven |
-| Persistent target preparation and first desktop | 🟡 | Fixture only, on a hosted Windows runner: runs `53007585997`, `53070015906` and `53101491067` prepared the disk and showed its desktop in a QEMU window. The app's own launch path and the "Try first" screen are unproven |
-| Guest work survives VM restart and native promotion | 🟡 | Runs `53007585997`, `53070015906` and `53101491067`: a marker file of the first boot is there in a second VM boot. The native boot export of a real prepared disk failed in `53070015906` (before its helper VM) and in `53101491067` (no NTFS driver in the image), so the export is unproven. A direct start of that disk is not run ([plan](experiments/vm-direct-start-plan.md)). Migration acceptance remains open |
+| Persistent target preparation and first desktop | 🟡 | Fixture only, on a hosted Windows runner: runs `53007585997`, `53070015906`, `53101491067`, `53171617429`, `53198823022` and `53206875183` prepared the disk and showed its desktop in a QEMU window. The app's own launch path and the "Try first" screen are unproven |
+| Guest work survives VM restart and native promotion | 🟡 | Runs `53007585997`, `53070015906` and `53101491067`: a marker file of the first boot is there in a second VM boot. The native boot export of a real prepared disk failed in `53070015906` (before its helper VM) and in `53101491067` (no NTFS driver in the image), and passed in `53171617429` (`export_outcome: passed`; the same run has both marker boots `written`/`present` and the window opened, with the desktop in the pictures). In `53198823022` the test also booted a copy of the disk from a temporary NTFS VHD with the exported kernel and native initramfs (Step A): `native_disk_outcome: passed`, `marker_native_disk: present`, shutdown `clean`; run `53206875183` (head `1c0f0c0d7`, with the `loop=` path and the short-read check) gave the same result. That is not a direct start. A direct start of that disk is not run ([plan](experiments/vm-direct-start-plan.md)). Migration acceptance remains open |
 
 On the review page of a first installation, the opt-in panel
 (`WOOTC_EXPERIMENTAL_VM=1`) has the heading "Try first". There, a PC that
@@ -370,6 +370,99 @@ The helper now carries its own `ntfs-3g` with its loader and libraries, and adds
 it to the native initramfs of such an image. That the export then passes is
 unproven (unit tests, and a local start of the driver from Alpine 3.21; no
 Windows run). That the driver mounts the volume is not run.
+
+Run `53171617429` (attempt 1, main at `8232e342`, with the NTFS driver fix):
+
+| Observable | Result |
+|---|---|
+| Preparation | `passed`, 576 seconds; detail empty; peak use target 6,092,488,704 and scratch 9,622,519,808 bytes |
+| First boot | `captured`, 600 seconds; marker `written`; shutdown `clean`; 20 guest pictures |
+| Second boot | `captured`, 300 seconds; marker `present`; shutdown `clean`; 10 guest pictures. The last one shows the GNOME overview |
+| Window boot | `opened` (`gdkWindowToplevel, 1296x839`), 180 seconds; shutdown `clean`. The window `QEMU (TunaOS (VM))` on the Windows screen holds the GNOME overview, cut off at the screen edges; guest picture 6 shows the full overview |
+| Native boot export | `passed`; `export_detail` empty |
+
+The export passes, so the NTFS driver fix works for this image. A boot of the
+exported kernel and native initramfs on a copy of the disk is Step A of the
+[plan](experiments/vm-direct-start-plan.md). Run `53198823022` ran it (below).
+
+Run `53198823022` (attempt 1, head `b23c56aa`, the change of PR #1277 with Step
+A), read from the receipt, the logs and the pictures of the artifact
+`wootc-vm-prepare-53198823022-1`. `windows-vm-runtime / windows-prepare` was
+green:
+
+| Observable | Result |
+|---|---|
+| Preparation | `passed`, 546 seconds; detail empty; peak use target 6,088,032,256 and scratch 10,520,035,328 bytes |
+| First boot | `captured`, 600 seconds; marker `written`; shutdown `clean`; 20 guest pictures |
+| Second boot | `captured`, 300 seconds; marker `present`; shutdown `clean`; 10 guest pictures. The last one shows the GNOME overview with the tuna wallpaper |
+| Window boot | `opened` (`gdkWindowToplevel, 1296x839`), 180 seconds; shutdown `clean`. The window `QEMU (TunaOS (VM))` on the Windows screen holds the GNOME overview, cut off at the screen edges |
+| Native boot export | `passed`; `export_detail` empty |
+| Step A: `native_disk_outcome`, `native_disk_detail` | `passed`, empty |
+| Step A: `marker_native_disk` | `present` |
+| Step A: `native_disk_elapsed_seconds`, `native_disk_shutdown` | 145, `clean` |
+
+The two Step A pictures (`*-native-boot-01.png`, `-02.png`, identical files)
+show only the SeaBIOS line "Booting from ROM..." on a black screen. They do not
+show the desktop. What Step A proves comes from the serial log
+(`*-native-boot-serial.log`) and the receipt: the native initramfs found the
+host NTFS volume on `/dev/vda1`, mounted it with `ntfs-3g` after `ntfs3` was
+missing ("unknown filesystem type"), attached `wootc/disks/root.disk` as
+`/dev/loop0`, and confirmed the root UUID. The system then booted to the GNOME
+desktop contract check (`TUNAOS_DESKTOP_CONTRACT_OK`), the log has the line
+`WOOTC_MARKER=present`, and the shutdown unmounted the host NTFS and powered
+off. The builder log of the first boot ends with `STATUS=SUCCESS`
+(`filesystemVerified` and `efiVerified` true). The QEMU error logs hold only
+`failed to get xsave state` lines and one GLib `WaitForMultipleObjectsEx`
+warning; the error logs of the first boot, the second boot and the window boot
+are empty.
+
+Step A therefore passed: a copy of the prepared disk, on an NTFS volume of a
+temporary VHD, is started by the exported kernel and native initramfs, and the
+file of the first VM boot is there. **Step A is not a direct start.** No ESP,
+firmware entry, Secure Boot or BCD was involved. A direct start of that disk is
+not run and the second done-when item of #953 stays open.
+
+Run `53198823022` was green under its 165-minute limit, so the job fit in it;
+the duration is **not recorded**: the artifact holds no job timing. Run
+`53206875183` (below) was green under the limits of 155 minutes for the job and
+130 for `go test`, so the job fit in them; its duration is not recorded either. The receipt's own timers add up to 1,771
+seconds (546 + 600 + 300 + 180 + 145), about 30 minutes. The 145 s of
+`native_disk_elapsed_seconds` count from before the VHD is made, so they hold the
+VHD creation, the sparse copy and the boot; only the export has no timer. Read the real duration on the run page before judging the limit.
+
+Run `53206875183` (attempt 1, head `1c0f0c0d7`: the `loop=` path of the disk
+copy, the short-read check of `copyNonZero` and the 130m/155m limits),
+read from the receipt, the logs and the pictures of the artifact
+`wootc-vm-prepare-53206875183-1`. `windows-vm-runtime / windows-prepare` was
+green. Step A is report-only, so the green check alone proves nothing; the
+receipt does:
+
+| Observable | Result |
+|---|---|
+| Preparation | `passed`, 525 seconds; detail empty; peak use target 6,094,258,176 and scratch 9,554,558,976 bytes |
+| First boot | `captured`, 600 seconds; marker `written`; shutdown `clean`; 20 guest pictures |
+| Second boot | `captured`, 300 seconds; marker `present`; shutdown `clean`; 10 guest pictures |
+| Window boot | `opened` (`gdkWindowToplevel, 1296x839`), 180 seconds; shutdown `clean`. Window picture 6 shows the window `QEMU (TunaOS (VM))` with the GNOME overview and the tuna wallpaper, cut off at the screen edge |
+| Native boot export | `passed`; `export_detail` empty |
+| Step A: `native_disk_outcome`, `native_disk_detail` | `passed`, empty |
+| Step A: `marker_native_disk` | `present` |
+| Step A: `native_disk_elapsed_seconds`, `native_disk_shutdown` | 147, `clean` |
+
+The two Step A pictures (`*-native-boot-01.png`, `-02.png`) show only the
+SeaBIOS line "Booting from ROM..." on a black screen (the first also has a
+cursor); they do not show the desktop. The serial log shows: `ntfs3` unknown,
+the host NTFS mounted via `fuse-ntfs-3g`, `root.disk` attached as `/dev/loop0`
+with three partitions, `TUNAOS_DESKTOP_CONTRACT_OK`, `WOOTC_MARKER=present`, and
+the host NTFS unmounted before power off. The builder log ends with
+`STATUS=SUCCESS`. The error logs hold only `failed to get xsave state` lines.
+
+So the `loop=` path and the short-read check ran in a passing Step A, and the
+run fits the 130m/155m limits. The job's wall-clock time is **not in the
+artifact**; the receipt's timers add up to 1,752 seconds (525 + 600 + 300 + 180
++ 147). **Step A is not a direct start**: no ESP, firmware entry, Secure Boot or
+BCD was involved. A direct start is **not run**, and the second done-when item of
+#953 stays open. Shared folders, app mapping and the virtualization-unavailable
+paths are not run. This run needed no code change.
 
 In run `52884018335`, that job stopped with a harness error: QEMU exited before
 the guest started. The helper's arguments used `-drive serial=`, which QEMU no

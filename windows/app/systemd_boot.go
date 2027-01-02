@@ -7,6 +7,9 @@ import (
 	"strings"
 )
 
+// deployerLoaderConf is the loader.conf of the installer chain.
+const deployerLoaderConf = "# wootc\ndefault wootc-deployer.conf\ntimeout 5\nconsole-mode keep\n"
+
 type systemdBootAssets struct {
 	loader       string
 	shim         string
@@ -82,7 +85,7 @@ func stageSystemdBoot(espPath, installDir string, asset systemdBootAssets, entry
 			return err
 		}
 	}
-	if err := os.WriteFile(filepath.Join(espPath, "loader", "loader.conf"), []byte("# wootc\ndefault wootc-deployer.conf\ntimeout 5\nconsole-mode keep\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(espPath, "loader", "loader.conf"), []byte(deployerLoaderConf), 0o644); err != nil {
 		return err
 	}
 	return os.WriteFile(filepath.Join(loaderEntries, "wootc-deployer.conf"), []byte(entry), 0o644)

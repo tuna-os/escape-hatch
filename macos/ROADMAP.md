@@ -142,6 +142,17 @@ The code is in [`macos-app/MacMove`](macos-app/MacMove), and the
       (`BOOTSAHI_MOVE_PROFILE`). The category list, the space slider and
       the Apple steps with pictures are not done.
 
+## Opt-in step counts ([#1136](https://github.com/tuna-os/escape-hatch/issues/1136))
+
+- [x] Counts of the steps that a person reaches, as in the Linux app
+      ([`docs/funnel.md`](../docs/funnel.md)). Off until the person says yes.
+      The code is `MediaWriterCore/Funnel.swift`, the tests are
+      `FunnelTests` and `AppFunnelTests`, and none of them sends. The start page has the switch.
+- [ ] Not counted: "try first", "replace the old system", the first start of
+      the new system and "go back". The app has no such step, or it
+      happens outside the run of the app.
+- [ ] CI confirms the build and the tests on a Mac.
+
 ## Later: "Try first" in a window
 
 [ADR 0004](docs/adr/0004-try-first-vm.md) proposes a Linux VM on macOS 13 or
@@ -152,8 +163,13 @@ later ([#1160](https://github.com/tuna-os/escape-hatch/issues/1160)). The
 proposal of Linux apps for the Mac's apps, and the person's choice
 (`TryVMApps.swift`), are there too. The app catalog has no data for each
 architecture, so the caller must say which Flatpaks have no build for the guest.
-That data is still missing. No app screen and no VM uses any of the three. No VM
-is built, and nothing has run on a real Mac. It does not change the Alpha gates
+That data is still missing. `TryVMPlan.swift` joins the pieces into a plan: the
+guest architecture and image (arm64 stays arm64, x86_64 becomes amd64, with no
+fallback to emulation, to another architecture or to an `-asahi` image), memory,
+CPUs, a 40 GB sparse disk, the shared folders and the chosen Flatpaks. It holds
+no carry-over share yet. No `Virtualization.framework` code, no app screen and
+no VM uses the plan or the other pieces. No VM is built, and nothing has run on
+a real Mac. It does not change the Alpha gates
 above.
 
 ## Catalog currency contract
