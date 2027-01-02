@@ -137,6 +137,8 @@ class Application(Adw.Application):
         self.window = MainWindow(self, flow, self.controller, self.modes, self.migrate_flow, self.migrate_controller,
                                  self.counts)
         self.router = Router(rules, flow, self.controller, self.modes, self.migrate_flow, self.migrate_controller)
+        if not self.fake_helper:
+            rules.when_loaded(self.migrate_controller.find_way_back)
         self.window.present()
         self.counts.send("app_open")
         if self.counts.should_ask:

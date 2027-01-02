@@ -89,14 +89,22 @@ way.
 
 ## T2 pilot (VM, non-gating)
 
-`t2-golden-path.yml` is a manual VM run of the single cell above
+`t2-golden-path.yml` is a VM run of the single cell above, started by hand or by a weekly schedule
 (tuna-os/bonito-gnome, from Windows, "switch and keep"). It gates nothing and
 does not count toward the hardware gate. Run 53198340582 was the first green
 cycle, on digest
 `sha256:38faea18986611070ec0344d404070f681c406e19664f03907da26e2b77ee17a`.
 
-The `t2-cost` artifact measures the job-minutes and wall-clock time of each
-cycle from now on. The pilot report needs at least 2 measured cycles.
+Run 53231506008 was the second green cycle and the first measured one. Its
+`t2-cost` artifact records 45.516666666666666 job-minutes, 49 billed minutes
+and 43.8 wall-clock minutes. The image digest of that run is in its plan
+output and record artifact; it is not in `t2-cost.json`, so it is not copied
+here.
+
+The `t2-cost` artifact measures each cycle from now on. The pilot report needs
+at least 2 measured cycles, so one more measured cycle is needed. A weekly
+schedule starts the cycles; it matches the 7-day evidence age in
+`t2_matrix.py`.
 
 Not done: interruption and go-back cells, the T3 hardware rotation, publishing
 results to Bootables, and the flake policy.

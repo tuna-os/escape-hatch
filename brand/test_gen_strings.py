@@ -20,6 +20,7 @@ spec.loader.exec_module(gen)
 CHOICE = {"name": "A name", "help": 'A "quoted" \\(help) text'}
 SHARED = {
     "startPage": {"title": "A title", "migrate": "A move", "write": "A write"},
+    "afterMove": {"goBack": "A way back", "removeOldSystem": 'A "removal"'},
     "labels": {"notTested": "A label", "preview": 'Another "label"'},
     "warnings": {
         "untested": "An untested warning",

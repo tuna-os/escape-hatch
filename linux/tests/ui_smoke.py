@@ -628,6 +628,36 @@ def scenario(app: Application, out: str):
     assert migrate.go_back_group.get_visible()
     assert migrate.go_back_row.get_title() == GLib.markup_escape_text(migrate.flow.go_back_title)
     assert migrate.remove_row.get_title() == GLib.markup_escape_text(migrate.flow.remove_title)
+    assert migrate.go_back_row.get_title() == GLib.markup_escape_text(strings.GO_BACK)
+    assert migrate.remove_row.get_title() == GLib.markup_escape_text(strings.REMOVE_OLD_SYSTEM)
+    # The opening page offers the same two rows, in the same order.
+    start_group, start_go_back, start_remove, _spinner = win.start_way_back
+    assert start_group.get_visible() and start_go_back.get_title() == migrate.go_back_row.get_title()
+    assert start_remove.get_visible() and start_remove.get_title() == migrate.remove_row.get_title()
+    # Where the flow does not take the way back (a dismissed password prompt),
+    # neither page offers it, and the confirmations do nothing.
+    migrate.flow.step = MigrateStep.UNAVAILABLE
+    migrate.flow._changed()
+    assert not start_group.get_visible() and not migrate.go_back_group.get_visible()
+    dialog = getattr(migrate, "go_back_dialog", None)
+    migrate.confirm_remove()
+    migrate.confirm_go_back()
+    assert not migrate.flow.planning_removal and getattr(migrate, "go_back_dialog", None) is dialog
+    migrate.flow.step = MigrateStep.CHOOSE
+    migrate.flow._changed()
+    assert start_group.get_visible() and migrate.go_back_group.get_visible()
+    # While the old system is planned, changed or probed, nothing leads away.
+    for field in ("planning_removal", "probing"):
+        setattr(migrate.flow, field, True)
+        migrate.flow._changed()
+        assert not migrate.back_to_start_button.get_sensitive()
+        assert not win.start_way_back[1].get_sensitive() and not migrate.go_back_row.get_sensitive()
+        if field == "planning_removal":
+            assert not migrate.other_computer_row.get_sensitive() and not win.move_row.get_sensitive()
+            assert migrate.offer_rows and not any(row.get_sensitive() for row in migrate.offer_rows)
+        setattr(migrate.flow, field, False)
+        migrate.flow._changed()
+    assert migrate.back_to_start_button.get_sensitive() and all(row.get_sensitive() for row in migrate.offer_rows)
     shot("7-migrate-way-back")
     # Remove reads the plan of the tool first; the button waits for two answers.
     os.environ["FAKE_HOST_WAY_BACK"] = "named"
@@ -664,6 +694,7 @@ def scenario(app: Application, out: str):
     del os.environ["FAKE_HOST_WAY_BACK"]
     migrate.flow.way_back_to = None
     migrate.flow._changed()
+    assert not win.start_way_back[0].get_visible()
     # An NVIDIA card (RTX 4090): Ohio, which has no driver for it, says so in
     # the list and again on the review page.
     ohio = [o.id for o in migrate.flow.visible_offers].index("ohio")
