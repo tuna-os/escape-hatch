@@ -88,7 +88,7 @@ It only reads; it never writes, arms or restarts anything.
 Without `--image`, it uses the `ManagedInstall` image, then `DefaultImage`.
 `assess --config FILE` checks a [bootstrap config](bootstrap-config.md) file and shows its plan.
 `install --config FILE` installs from such a file only for `try` or `switch-keep` (without BitLocker) with `confirm-each`: a person confirms and types the password ([how](bootstrap-config.md#install-from-a-file)). It is unproven on real Windows hardware. `switch-replace` and `unattended` are not supported.
-`assess --discover` and `install --discover` take the file from `\tunaos\bootstrap.json` on the one removable drive that has it; with none or with two, they fail with exit 30 (`config-not-found`, `config-multiple-found`). Unit tests only, unproven on real Windows hardware ([how](bootstrap-config.md#find-the-file-on-a-usb-stick)).
+`assess --discover` and `install --discover` take the file from `\tunaos\bootstrap.json` on the one removable drive that has it; with none or with two, they fail with exit 30 (`config-not-found`, `config-multiple-found`); a `tunaos` that is not a folder or a `bootstrap.json` that is a link or not a regular file is `config-unreadable`. Unit tests only, unproven on real Windows hardware ([how](bootstrap-config.md#find-the-file-on-a-usb-stick)).
 
 With `--json`, it writes one JSON object to standard output:
 

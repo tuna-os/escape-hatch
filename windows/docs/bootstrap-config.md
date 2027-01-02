@@ -23,7 +23,7 @@ The unattended fleet example does not run unattended yet.
 PXE and HTTP Boot delivery do not exist yet.
 [ADR 0005](../../docs/adr/0005-bootstrap-config-delivery-and-trust.md) proposes
 the delivery options, signing and machine matching. Of these, only the `match`
-check and the signature check of `assess --config`, and `install --config` for `try`, or `switch-keep` without BitLocker, with `confirm-each`, are built.
+check and the signature check of `assess --config`, `install --config` for `try`, or `switch-keep` without BitLocker, with `confirm-each`, and `--discover` (USB stick discovery on a running Windows, unit tests only) are built.
 The PXE-delivered example shows only the file.
 It names a custom image that does not exist. Use your own image and repository.
 
@@ -35,6 +35,9 @@ wootc-engine.exe assess --config bootstrap.json --json
 
 The command only reads. It does not write, arm or restart anything.
 You cannot use `--image` with `--config`.
+The result is the [`assess` result](group-policy.md#assess) with a `plan` object.
+The exit codes are the [same](group-policy.md#exit-codes).
+Group Policy limits win over the file.
 
 ### Find the file on a USB stick
 
@@ -56,9 +59,7 @@ on a drive is `config-unreadable`.
 
 You cannot use `--discover` with `--config` or `--image` (exit 2, before any drive is scanned).
 `install --discover` does the same for `install` ([below](#install-from-a-file)).
-The result is the [`assess` result](group-policy.md#assess) with a `plan` object.
-The exit codes are the [same](group-policy.md#exit-codes).
-Group Policy limits win over the file.
+The result, the exit codes and the Group Policy limits are the same as for `--config`, above.
 
 ## Fields
 
