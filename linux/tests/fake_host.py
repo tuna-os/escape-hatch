@@ -46,6 +46,11 @@ The app runs the real command lines (flatpak-spawn --host pkexec
                        partial (a field is missing) | mistyped | failed
                        (a full plan, but exit 1) | error (exits 1 with only
                        the reason on stderr)
+    FAKE_HOST_DROP_STATE  what `rebase --drop-state` finds on a package host: ok
+                       (default, /state and /composefs) | refused | empty
+    FAKE_HOST_LEFTOVER a path: while that file exists, a package move fails
+                       as a retry does over a partial install; --drop-state
+                       removes it
     FAKE_HOST_DELAY    seconds between output lines (default 0)
     FAKE_HOST_LOG      every invocation's argv is appended here as JSON
 """
@@ -380,6 +385,38 @@ def _status():
     return 0
 
 
+DROP_STATE_PHRASE = "drop state"  # drop_state::CONFIRMATION of the engine
+
+
+def _drop_state(dry_run):
+    """`--drop-state`: the plan first; a real run then reads the typed phrase
+    from stdin and removes the leftover only when it matches. Returns an exit
+    status to stop with, or None to go on with the move."""
+    leftover = os.environ.get("FAKE_HOST_LEFTOVER")
+    mode = os.environ.get("FAKE_HOST_DROP_STATE", "ok")
+    if mode == "refused":
+        _say(sys.stdout, "Drop state refused: the boot transaction at /var/lib/bootc-rebase/boot-txn.json "
+                         "is prepared and can still be resumed")
+        _say(sys.stderr, "Error: --drop-state refused: the boot transaction is prepared")
+        return 1
+    if mode == "empty":
+        _say(sys.stdout, "Drop state: no leftover state found; nothing to remove.")
+        return 0 if dry_run else None
+    _say(sys.stdout, "Drop state would permanently remove:")
+    for path in ([leftover] if leftover else ["/state", "/composefs"]):
+        _say(sys.stdout, f"  {path}")
+    _say(sys.stdout, "Left untouched: /home, /var and the files of the running system.")
+    if dry_run:
+        return 0
+    _say(sys.stdout, f"Type '{DROP_STATE_PHRASE}' to permanently remove the paths above: ")
+    if sys.stdin.readline().strip().lower() != DROP_STATE_PHRASE:
+        _say(sys.stderr, "Error: not confirmed: nothing was removed and the install did not start")
+        return 1
+    if leftover and os.path.exists(leftover):
+        os.remove(leftover)
+    return None
+
+
 def _package_rebase(image, rest):
     """The package -> ostree route: --plan, the --dry-run readiness report,
     and the real run with its `=== Step N/8 · … ===` banners."""
@@ -387,6 +424,10 @@ def _package_rebase(image, rest):
         _say(sys.stderr, "Error: no direct route from package to composefs")
         return 1
     rest = rest[2:]
+    drop = "--drop-state" in rest
+    rest = [arg for arg in rest if arg != "--drop-state"]
+    if drop and "--dry-run" in rest:
+        return _drop_state(dry_run=True)
     if rest == ["--plan"]:
         _say(sys.stdout, "Source: package-managed host (rpm database), not a bootc deployment")
         _say(sys.stdout, "Route: package -> ostree via PackageInstall (implemented)")
@@ -408,6 +449,12 @@ def _package_rebase(image, rest):
         return 2
     if not _root():
         _say(sys.stderr, "Error: This command must be run as root (e.g., using sudo).")
+        return 1
+    if drop and (stop := _drop_state(dry_run=False)) is not None:
+        return stop
+    leftover = os.environ.get("FAKE_HOST_LEFTOVER")
+    if leftover and os.path.exists(leftover):
+        _say(sys.stderr, "Error: /state/deploy is not empty; remove the partial install or use --drop-state")
         return 1
     _say(sys.stdout, "Route: package -> ostree via PackageInstall (implemented)")
     for n, title in enumerate(("Scan target image", f"Pull: {image}", "Boot snapshot: /boot",

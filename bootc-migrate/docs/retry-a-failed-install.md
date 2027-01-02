@@ -67,11 +67,26 @@ It refuses, and removes nothing, when:
 
 When no leftover state exists, it says so and the install goes on.
 
+### In the Linux app
+
+After a move fails on a package host, the failed page keeps "Try Again" first
+and adds a second, destructive-styled button: "Remove the failed attempt and
+try again". It is not offered on an image-based host. The app runs
+`bootc-rebase rebase --target-image IMAGE --target-backend ostree --drop-state
+--dry-run` without a password, and shows the paths it prints in a dialog. The
+dialog says they are removed for good, and that `/home`, `/var`, the old
+system's files and the `package-rollback/` snapshot are kept. A refusal is shown
+as it is, with no way to remove. Remove stays off until you type `drop state`;
+Cancel changes nothing. After that the app asks for your password and runs the
+same move as before with `--drop-state`, and it writes the phrase to the tool's
+stdin. The result is handled like any move. The dialog is tested against a fake
+host only: it is not proven on a real failed install, and no screenshot covers
+it yet.
+
 ## Full erase and discarding the old OS trees
 
 Neither is implemented yet. Today the old system's files stay until
 `bootc-rebase commit --apply` removes them after you verified the new system.
 There is no mode that erases the old system at once, and no mode that erases
-`/home` or `/var`. The app also has no confirmation dialog for `--drop-state`;
-the flag is CLI only. The [roadmap](../ROADMAP.md#m6--package-host-onboarding--engine-landed-exit-criteria-open)
+`/home` or `/var`. The [roadmap](../ROADMAP.md#m6--package-host-onboarding--engine-landed-exit-criteria-open)
 tracks both.

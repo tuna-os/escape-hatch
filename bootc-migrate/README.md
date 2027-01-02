@@ -239,7 +239,10 @@ still be resumed or may be armed to boot, or when something is mounted inside a
 path it would remove. The
 [retry guide](docs/retry-a-failed-install.md) gives every refusal and compares
 retry with backup, drop state and full erase. Full erase is not implemented
-yet, and the Linux app has no dialog for this flag yet.
+yet. The Linux app offers this flag after a failed move on a package host, as
+"Remove the failed attempt and try again": it lists the paths, asks you to type
+the phrase and then runs the move again with `--drop-state`. That dialog is
+not yet proven on a real failed install, and no screenshot covers it.
 
 ## Architecture
 
