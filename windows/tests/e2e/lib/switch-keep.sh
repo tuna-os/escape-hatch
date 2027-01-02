@@ -226,7 +226,11 @@ print("drive=" + a["drive"])
 print("message=" + ("yes" if m.strip() else "no"))
 print("raw=" + ("yes" if any(w in m.lower() for w in ("traceback", "efibootmgr:", "errno", "exception", "command not found")) else "no"))
 ' || echo parse=failed
-if efibootmgr -v | grep -q '^BootNext:'; then echo bootnext=set; else echo bootnext=none; fi
+if bv=$(efibootmgr -v); then
+    if printf '%s\n' "$bv" | grep -q '^BootNext:'; then echo bootnext=set; else echo bootnext=none; fi
+else
+    echo bootnext=unreadable
+fi
 echo SWK_DONE
 EOF
 )
@@ -253,6 +257,10 @@ swk_go_back_refusal() {
             && printf '%s\n' "$out" | grep -qx 'bootnext=none'; then
             continue
         fi
+        if printf '%s\n' "$out" | grep -qx 'bootnext=unreadable'; then
+            product_fail "Go back to Windows: the firmware could not be read to check that no restart was armed after the refusal ($kind entry)"
+            return 1
+        fi
         product_fail "Go back to Windows: with the Windows entry $kind it did not refuse in plain words ($state, drive found, no BootNext)"
         return 1
     done
@@ -265,16 +273,53 @@ swk_go_back_evidence() {
     capture_vm_diagnostics || true
 }
 
+# Guest scripts: network off, confirmed, and on again. Without nmcli the
+# interfaces other than lo are taken down and listed in a state file.
+# shellcheck disable=SC2016 # runs in the guest
+SWK_NET_OFF='st=${WOOTC_E2E_NET_STATE:-/run/wootc-e2e-net-down}
+if command -v nmcli >/dev/null 2>&1; then
+    nmcli networking off >/dev/null 2>&1
+    if [ "$(nmcli networking 2>/dev/null)" = disabled ]; then echo network=off; else echo network=failed; fi
+    exit 0
+fi
+names() { ip -o link show "$@" 2>/dev/null | awk -F": " "{print \$2}" | sed "s/@.*//" | grep -vx lo; }
+: > "$st" || { echo network=failed; exit 0; }
+names > "$st.all"
+while read -r dev; do
+    [ -n "$dev" ] || continue
+    echo "$dev" >> "$st"
+    ip link set "$dev" down >/dev/null 2>&1
+done < "$st.all"
+rm -f "$st.all"
+if [ -z "$(names up)" ] && ip -o link show up >/dev/null 2>&1; then echo network=off; else echo network=failed; fi
+exit 0'
+# shellcheck disable=SC2016
+SWK_NET_ON='st=${WOOTC_E2E_NET_STATE:-/run/wootc-e2e-net-down}
+if command -v nmcli >/dev/null 2>&1; then
+    nmcli networking on >/dev/null 2>&1
+elif [ -f "$st" ]; then
+    while read -r dev; do [ -n "$dev" ] && ip link set "$dev" up >/dev/null 2>&1; done < "$st"
+    rm -f "$st"
+fi
+exit 0'
+
 # swk_go_back_run — Go back with the network off, then the plain restart of
 # Windows. Returns 0 when Linux is up again at the end, 1 otherwise.
 swk_go_back_run() {
     local net after="$ARTIFACT_DIR/switch-keep-after-round-trip.txt" why deadline seen="" wait_secs
     wait_secs="${WOOTC_E2E_SWITCH_KEEP_BOOT_SECS:-900}"
-    net=$(swk_sh 'if command -v nmcli >/dev/null 2>&1 && nmcli networking off >/dev/null 2>&1; then echo network=off; else echo network=unchanged; fi' 60 || true)
-    case "$net" in
-        network=off) net="with the network off" ;;
-        *) net="with the network left as it was (nmcli is not in the guest)" ;;
-    esac
+    net=$(swk_sh "$SWK_NET_OFF" 60 || true)
+    if ! printf '%s\n' "$net" | grep -qx 'network=off'; then
+        swk_go_back_evidence
+        if printf '%s\n' "$net" | grep -qx 'network=failed'; then
+            product_fail "Go back to Windows: the offline condition could not be set, so the offline go back was not checked"
+        else
+            infra_fail "Go back to Windows: no answer when the network was switched off"
+        fi
+        swk_sh "$SWK_NET_ON" 60 || true
+        return 1
+    fi
+    net="with the network confirmed off"
     # The restart can end the guest agent's session before it answers.
     swk_sh '/var/usrlocal/bin/wootc-go-back-windows --go >/dev/null 2>&1; true' 60 || true
     if ! WOOTC_WINDOWS_WAIT_REPORT=warn qga_wait_windows "$wait_secs"; then
@@ -306,7 +351,7 @@ swk_go_back_run() {
         return 1
     fi
     # The network was switched off for this check only.
-    swk_sh 'command -v nmcli >/dev/null 2>&1 && nmcli networking on >/dev/null 2>&1; true' 60 || true
+    swk_sh "$SWK_NET_ON" 60 || true
     if ! swk_observe "$after"; then
         infra_fail "Go back to Windows: efibootmgr could not be read after the round trip"
         return 1

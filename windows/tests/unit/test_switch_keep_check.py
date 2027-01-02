@@ -25,6 +25,9 @@ path = lambda name: os.path.join(root, name)
 read = lambda name: open(path(name)).read().strip()
 args = sys.argv[1:]
 if args == ['-v']:
+    if os.path.exists(path('efi-fail-once')):
+        os.remove(path('efi-fail-once'))
+        sys.exit(1)
     print('BootCurrent: ' + read('current'))
     if os.path.exists(path('next')):
         print('BootNext: ' + read('next'))
@@ -38,6 +41,28 @@ elif len(args) == 2 and args[0] == '-o':
     open(path('order'), 'w').write(args[1])
 else:
     sys.exit(2)
+'''
+
+FAKE_NMCLI = '''#!/bin/sh
+echo "$*" >> "$FAKE/nmcli.log"
+case "$*" in
+    "networking off") [ -e "$FAKE/nmcli-stays-on" ] || echo disabled > "$FAKE/net" ;;
+    "networking on") echo enabled > "$FAKE/net" ;;
+    networking) cat "$FAKE/net" 2>/dev/null || echo enabled ;;
+esac
+'''
+
+FAKE_IP = '''#!/bin/sh
+echo "$*" >> "$FAKE/ip.log"
+up() { [ -e "$FAKE/ip-$1-down" ] || echo "$1"; }
+case "$*" in
+    "-o link show up") { echo "1: lo: <LOOPBACK>"; up eth0 | sed 's/.*/2: &: <UP>/'; [ -e "$FAKE/ip-lo-only" ] || up wlan0 | sed 's/.*/3: &: <UP>/'; } ;;
+    "-o link show") printf '1: lo: <LOOPBACK>\\n2: eth0: <UP>\\n3: wlan0@if9: <UP>\\n' ;;
+    "link set eth0 down") [ -e "$FAKE/ip-refuses" ] || touch "$FAKE/ip-eth0-down" ;;
+    "link set wlan0 down") [ -e "$FAKE/ip-refuses" ] || touch "$FAKE/ip-wlan0-down" ;;
+    "link set eth0 up") rm -f "$FAKE/ip-eth0-down" ;;
+    "link set wlan0 up") rm -f "$FAKE/ip-wlan0-down" ;;
+esac
 '''
 
 FAKE_SYSTEMCTL = '''#!/bin/sh
@@ -105,6 +130,7 @@ if [ -n "$EFIBOOTMGR" ]; then
         echo '{"state": "restarting", "drive": "found", "message": "The computer restarts into Windows now."}'
         exit 0
     fi
+    [ -e "$FAKE/go-back-efi-unreadable" ] && touch "$FAKE/efi-fail-once"
     [ -e "$FAKE/go-back-leaves-bootnext" ] && echo 0000 > "$FAKE/next"
     case "$("$EFIBOOTMGR" -v)" in *Microsoft*) state=entry-broken ;; *) state=entry-missing ;; esac
     message="Windows is not on this computer's startup list."
@@ -142,15 +168,16 @@ class SwitchKeepCheck(unittest.TestCase):
         (self.root / 'go-back').chmod(0o755)
         self.put('go-back.desktop', '')
         self.put('go-back.policy', '')
-        self.put('nmcli', '#!/bin/sh\necho "$*" >> "$FAKE/nmcli.log"\n')
-        (self.root / 'nmcli').chmod(0o755)
+        for name, body in (('nmcli', FAKE_NMCLI), ('ip', FAKE_IP)):
+            self.put(name, body)
+            (self.root / name).chmod(0o755)
 
     def put(self, name, text):
         (self.root / name).write_text(text)
 
     def check(self):
         env = dict(os.environ, PATH=f'{self.root}:{os.environ["PATH"]}', FAKE=str(self.root),
-                   LIB=str(LIB), ARTIFACT_DIR=str(self.root), WOOTC_E2E_SWITCH_KEEP_POLL_SECS='0',
+                   LIB=str(LIB), WOOTC_E2E_NET_STATE=str(self.root / 'net-down'), ARTIFACT_DIR=str(self.root), WOOTC_E2E_SWITCH_KEEP_POLL_SECS='0',
                    WOOTC_E2E_SWITCH_KEEP_UNIT_SECS='1', WOOTC_E2E_SWITCH_KEEP_BOOT_SECS='5')
         return subprocess.run(['bash', '-c', HARNESS], env=env, capture_output=True, text=True,
                               timeout=60).stdout
@@ -226,7 +253,8 @@ class SwitchKeepCheck(unittest.TestCase):
     def test_a_run_of_go_back_passes_with_the_network_off_and_a_round_trip(self):
         out = self.check()
         self.assertEqual(self.records(out, 'FAIL') + self.records(out, 'INFRA'), [])
-        self.assertEqual((self.root / 'nmcli.log').read_text().split('\n')[:2], ['networking off', 'networking on'])
+        self.assertEqual((self.root / 'nmcli.log').read_text().split('\n')[:3],
+                         ['networking off', 'networking', 'networking on'])
         self.assertEqual((self.root / 'restarts').read_text().split(), ['no-bootnext', 'had-bootnext'])
 
     def assert_go_back_stops_after(self, out, passes):
@@ -294,6 +322,45 @@ class SwitchKeepCheck(unittest.TestCase):
         self.assertEqual(self.passes(out), ['switch-keep-default', 'switch-keep-restart', 'switch-keep-go-back-refusal'])
         self.assertEqual(self.records(out, 'FAIL'), [])
         self.assertTrue(self.records(out, 'INFRA'), out)
+
+    def test_an_unreadable_firmware_in_the_refusal_check_is_a_product_failure(self):
+        self.put('go-back-efi-unreadable', '')
+        out = self.check()
+        self.assertEqual(self.passes(out), ['switch-keep-default', 'switch-keep-restart'])
+        self.assertTrue([line for line in self.records(out, 'FAIL') if 'firmware could not be read' in line], out)
+
+    def without_nmcli(self):
+        (self.root / 'nmcli').unlink()
+        self.assertNotIn('nmcli', subprocess.run(
+            ['bash', '-c', 'command -v nmcli'], env=dict(os.environ, PATH=f'{self.root}:/usr/bin:/bin'),
+            capture_output=True, text=True).stdout)
+
+    def test_without_nmcli_the_ip_fallback_confirms_offline_and_brings_the_links_back(self):
+        self.without_nmcli()
+        out = self.check()
+        self.assertEqual(self.passes(out), ALL_PASSES)
+        self.assertEqual(self.records(out, 'FAIL') + self.records(out, 'INFRA'), [])
+        log = (self.root / 'ip.log').read_text()
+        self.assertIn('link set eth0 down', log)
+        self.assertIn('link set wlan0 up', log)
+        self.assertFalse((self.root / 'ip-eth0-down').exists())
+        self.assertNotIn('link set lo', log)
+
+    def assert_offline_not_confirmed(self):
+        out = self.check()
+        self.assertEqual(self.passes(out), ['switch-keep-default', 'switch-keep-restart', 'switch-keep-go-back-refusal'])
+        self.assertTrue([line for line in self.records(out, 'FAIL') if 'offline' in line], out)
+        self.assertEqual(self.records(out, 'INFRA'), [])
+        self.assertEqual((self.root / 'restarts').read_text().split(), ['no-bootnext'])
+
+    def test_without_nmcli_and_with_links_that_stay_up_go_back_fails(self):
+        self.without_nmcli()
+        self.put('ip-refuses', '')
+        self.assert_offline_not_confirmed()
+
+    def test_a_network_that_nmcli_does_not_report_disabled_fails_go_back(self):
+        self.put('nmcli-stays-on', '')
+        self.assert_offline_not_confirmed()
 
     def later_restart(self):
         """A restart the run makes after the return used up BootNext."""

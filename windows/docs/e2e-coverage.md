@@ -169,9 +169,13 @@ Each check has its own verdict, and the run requires all three:
   action are installed. `--go` against an `EFIBOOTMGR` stub with no Windows entry,
   and with an inactive one, exits non-zero, gives a plain-language message, says
   the Windows drive is still found, shows no raw tool error, and leaves the real
-  BootNext unset.
-- `switch-keep-go-back`: with the guest network off (`nmcli networking off`,
-  when `nmcli` exists; the message says when it did not), `--go` starts Windows.
+  BootNext unset; a firmware that cannot be read fails this check.
+- `switch-keep-go-back`: with the guest network confirmed off, `--go` starts
+  Windows. The pass requires the confirmation: `nmcli networking off` and then
+  `nmcli networking` printing `disabled`, or, when `nmcli` is missing, every
+  interface except `lo` taken down with `ip link set` and `ip -o link show up`
+  listing only `lo`. When offline cannot be confirmed the check fails and does
+  not go on to the round trip. The network is turned on again afterwards.
 - `switch-keep-round-trip`: a plain Windows restart (`shutdown.exe /r /t 1 /f`)
   starts Linux again, with Linux first in BootOrder and no BootNext pending.
 
