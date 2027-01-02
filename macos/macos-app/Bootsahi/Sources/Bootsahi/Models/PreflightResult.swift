@@ -177,7 +177,7 @@ struct PreflightResult: Encodable, Equatable {
             try data.write(to: directory.appendingPathComponent("preflight.json"), options: .atomic)
             return true
         } catch {
-            NSLog("Bootsahi: could not write preflight.json: \(error)")
+            NSLog("Bootsahi: could not write preflight.json: %@", String(describing: error))
             return false
         }
     }

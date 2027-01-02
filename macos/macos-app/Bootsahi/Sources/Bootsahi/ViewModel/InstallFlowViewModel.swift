@@ -88,6 +88,10 @@ final class InstallFlowViewModel: ObservableObject {
         checkedHardware = hardware
     }
 
+    /// Where `start` writes preflight.json; fixtures point it at a temporary
+    /// directory so tests never write to the real Logs folder.
+    var preflightDirectory: URL = PreflightResult.defaultDirectory
+
     init(policy: ManagedPolicy = ManagedPolicy()) {
         self.policy = policy
     }
@@ -373,12 +377,12 @@ final class InstallFlowViewModel: ObservableObject {
 
     /// `startBundledBackend` with what it found, so tests can reach each refusal.
     func start(_ backend: InstallBackend?, environment: [String: String], effectiveUserID: uid_t = geteuid(),
-               preflightDirectory: URL = PreflightResult.defaultDirectory) {
+               preflightDirectory: URL? = nil) {
         // The button is disabled too; this covers every other way in.
         guard backup.isAnswered else { return }
         // Report only: a failed write never stops the install.
         PreflightResult.tryWrite(
-            to: preflightDirectory,
+            to: preflightDirectory ?? self.preflightDirectory,
             result: .build(profile: checkedProfile, hardware: checkedHardware, policy: policy,
                            selectedEntry: selectedEntry,
                            hasInstallBackend: backend?.canStart(effectiveUserID: effectiveUserID) ?? false,
@@ -551,6 +555,8 @@ final class InstallFlowViewModel: ObservableObject {
         backup: BackupAnswer = BackupAnswer()
     ) -> InstallFlowViewModel {
         let vm = InstallFlowViewModel(policy: policy)
+        vm.preflightDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("bootsahi-fixture-\(UUID().uuidString)", isDirectory: true)
         vm.step = step
         vm.catalog = catalog
         vm.selectedEntry = selectedEntry
