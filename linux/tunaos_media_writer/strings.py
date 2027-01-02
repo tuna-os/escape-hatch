@@ -297,7 +297,7 @@ QUIT_KEEP = _("Keep Working")
 QUIT = _("Quit")
 
 # Start page: pick a mode
-MODE_MIGRATE_SUBTITLE = _("Switch the system this computer runs. Your files stay.")
+MODE_MIGRATE_SUBTITLE = _("Switch the system this computer runs. The review step shows what is kept.")
 # The header bar title of the move pages: short, so it fits at 360 px.
 MIGRATE_PAGE_TITLE = _("Move Computer")
 MODE_WRITE_SUBTITLE = _("Make a USB stick that installs a new system on any computer")
@@ -307,7 +307,7 @@ BACK_TO_START = _("Back to the Start")
 # it is for, and leads to the other list.
 FOR_THIS_COMPUTER = _("For This Computer")
 FOR_OTHER_COMPUTER = _("For a Different Computer")
-THIS_COMPUTER_ROW_SUBTITLE = _("Switch to a new system without a USB stick. Your files stay.")
+THIS_COMPUTER_ROW_SUBTITLE = _("Switch to a new system without a USB stick")
 OTHER_COMPUTER_ROW_SUBTITLE = _("Put a system on a USB stick for a different computer")
 OTHER_COMPUTER_PC = _("Put one on a USB stick for an Intel or AMD PC. The stick also starts this computer, for a fresh install.")
 OTHER_COMPUTER_LISTED = _("Put one on a USB stick. The page of each system says which kinds of computer it runs on.")
@@ -564,8 +564,8 @@ SHEET_FAILS_OTHER = (
     _("If you find no previous entry, or it does not start, stop. {ask}"),
 )
 SHEET_CHANGES = _("Files and settings that you make or change in the new system may not be there after you go back.")
-SHEET_CHANGES_PACKAGE = _("Files in your home folder stay, because both systems use the same one. "
-                          "Other things that you change in the new system may not be there after you go back.")
+SHEET_CHANGES_PACKAGE = _("Files and settings that you make or change in the new system may not be there after you go back. "
+                          "Back up your files first.")
 SHEET_NEVER = (
     _("Do not remove the old system, in this app or with another tool."),
     _("Do not erase, format or repartition the drive, and do not install another system on it."),
@@ -651,7 +651,7 @@ MIGRATE_PERMISSION = _("Moving this computer needs your permission. Try again an
 # After a package host switched: the way back to the old system.
 MIGRATE_GO_BACK = _("Go Back to {name}")
 MIGRATE_GO_BACK_UNNAMED = _("Go Back to the Previous System")
-MIGRATE_GO_BACK_SUBTITLE = _("Use the system that this computer had before the move. Your files stay.")
+MIGRATE_GO_BACK_SUBTITLE = _("Use the system that this computer had before the move")
 MIGRATE_GO_BACK_CONFIRM_BODY = _("This computer restarts now and starts the previous system from then on. Save your work first. You will be asked for your password.")
 MIGRATE_GO_BACK_CONFIRM = _("Restart and Go Back")
 MIGRATE_GO_BACK_FAILED = _("Could not go back. When the computer starts, pick “Previous system” in the boot menu.")
