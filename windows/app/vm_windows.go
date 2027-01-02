@@ -385,14 +385,16 @@ func (a *App) runBuilderVM(ctx context.Context, cap VMCapability, state *VMState
 	return nil
 }
 
-// InstallPreviewForReal prepares target-matched native inputs without modifying
-// the VM image. Arming a host boot remains gated on the independent native
-// hardware, encryption, trust, recovery and same-image acceptance checks.
+// InstallPreviewForReal exports the VM disk's boot inputs read-only, then stages
+// them on the host ESP and arms a one-time direct start of the same disk. It
+// does not restart the PC and no screen calls it yet; the Secure Boot, storage
+// and recovery checks of promoteVMToDirectStart run first.
 func (a *App) InstallPreviewForReal(cfg InstallConfig) error {
-	if err := a.prepareVMNativeExport(); err != nil {
+	var export vmNativeExport
+	if err := a.exportVMNative(&export); err != nil {
 		return err
 	}
-	return fmt.Errorf("native boot inputs are exported and verified; native promotion is not armed: host storage, Secure Boot and recovery checks still need a verified handoff")
+	return a.promoteVMToDirectStart(export)
 }
 
 func haxmAvailable() bool {

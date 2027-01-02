@@ -9,11 +9,21 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
 
 const vmBootExportLimit = int64(512 << 20)
+
+// A signed shim, GRUB or MokManager is a few MiB; anything larger is not one.
+const vmBootChainFileLimit = int64(32 << 20)
+
+// The target-signed Secure Boot chain of the installed system. mmx64.efi is
+// optional because not every image ships a MokManager.
+var vmBootChainFiles = []string{"shimx64.efi", "grubx64.efi", "mmx64.efi"}
+
+func vmBootChainOptional(name string) bool { return name == "mmx64.efi" }
 
 // This record is separate from VMState: exporting a read-only disk cannot
 // change its clean-stop evidence, and export completion never arms native boot.
@@ -83,11 +93,15 @@ func cleanupVMPromotionStaging(root string) error {
 	return nil
 }
 
-// Only this fixed five-file transport is accepted. No guest path, link, device,
+// Only this fixed transport (five boot inputs, the target-signed shim and GRUB,
+// and an optional MokManager) is accepted. No guest path, link, device,
 // executable name or archive metadata is allowed to select a host destination.
 func unpackVMBootExport(source io.Reader, destination string, expected VMState, hostUUID string) (vmBootExportManifest, error) {
 	var manifest vmBootExportManifest
 	allowed := map[string]bool{"manifest.json": true, "entry.conf": true, "kernel": true, "initramfs": true, "native-initramfs": true}
+	for _, name := range vmBootChainFiles {
+		allowed[name] = true
+	}
 	observed := map[string]string{}
 	archive := tar.NewReader(io.LimitReader(source, vmBootExportLimit+1))
 	var total int64
@@ -101,6 +115,9 @@ func unpackVMBootExport(source io.Reader, destination string, expected VMState, 
 		}
 		if !allowed[header.Name] || observed[header.Name] != "" || header.Typeflag != tar.TypeReg || header.Size <= 0 || header.Size > vmBootExportLimit-total {
 			return manifest, fmt.Errorf("invalid installed boot export member")
+		}
+		if strings.HasSuffix(header.Name, ".efi") && header.Size > vmBootChainFileLimit {
+			return manifest, fmt.Errorf("installed boot export Secure Boot file exceeds bound")
 		}
 		if (header.Name == "manifest.json" || header.Name == "entry.conf") && header.Size > 64<<10 {
 			return manifest, fmt.Errorf("boot export metadata exceeds bound")
@@ -124,8 +141,10 @@ func unpackVMBootExport(source io.Reader, destination string, expected VMState, 
 		}
 		observed[header.Name] = fmt.Sprintf("%x", hash.Sum(nil))
 	}
-	if len(observed) != len(allowed) {
-		return manifest, fmt.Errorf("installed boot export is incomplete")
+	for name := range allowed {
+		if observed[name] == "" && !vmBootChainOptional(name) {
+			return manifest, fmt.Errorf("installed boot export is incomplete: %s", name)
+		}
 	}
 	data, err := os.ReadFile(filepath.Join(destination, "manifest.json"))
 	if err != nil {
@@ -138,10 +157,10 @@ func unpackVMBootExport(source io.Reader, destination string, expected VMState, 
 	if err := strictQMPDecode(data, &manifest); err != nil {
 		return manifest, err
 	}
-	if manifest.SchemaVersion != 1 || manifest.RunID != expected.RunID || manifest.InstallID != expected.InstallID || manifest.DiskID != expected.DiskID || manifest.Image != expected.Image || !vmGuestUUID.MatchString(manifest.RootUUID) || manifest.KernelVersion == "" || manifest.NativeReady || !manifest.NativeClosurePrepared || len(manifest.Files) != 4 {
+	if manifest.SchemaVersion != 1 || manifest.RunID != expected.RunID || manifest.InstallID != expected.InstallID || manifest.DiskID != expected.DiskID || manifest.Image != expected.Image || !vmGuestUUID.MatchString(manifest.RootUUID) || manifest.KernelVersion == "" || manifest.NativeReady || !manifest.NativeClosurePrepared || len(manifest.Files) != len(observed)-1 {
 		return manifest, fmt.Errorf("installed boot export identity or scope mismatch")
 	}
-	for name := range allowed {
+	for name := range observed {
 		if name != "manifest.json" && manifest.Files[name] != observed[name] {
 			return manifest, fmt.Errorf("installed boot export digest mismatch: %s", name)
 		}
@@ -157,6 +176,13 @@ func unpackVMBootExport(source io.Reader, destination string, expected VMState, 
 	if err := os.WriteFile(filepath.Join(destination, "native-entry.conf"), []byte(native), 0600); err != nil {
 		return manifest, err
 	}
+	grub, err := vmPhase2GrubConfig(string(entry), manifest.RootUUID, hostUUID)
+	if err != nil {
+		return manifest, err
+	}
+	if err := os.WriteFile(filepath.Join(destination, "grub.cfg"), []byte(grub), 0600); err != nil {
+		return manifest, err
+	}
 	return manifest, nil
 }
 
@@ -166,6 +192,16 @@ func vmNativeBootEntry(generic, rootUUID, hostUUID string) (string, error) {
 	if !vmGuestUUID.MatchString(rootUUID) || !hostUUIDPattern.MatchString(hostUUID) || hostUUID == strings.Repeat("0", 16) {
 		return "", fmt.Errorf("native boot needs measured root and host volume identities")
 	}
+	options, err := vmGenericBootOptions(generic, rootUUID)
+	if err != nil {
+		return "", err
+	}
+	return "title wootc native (same installed system)\nlinux /EFI/wootc/promotion/kernel\ninitrd /EFI/wootc/promotion/native-initramfs\noptions " + options + " wootc.host_uuid=" + strings.ToUpper(hostUUID) + " loop=/wootc/disks/root.disk\n", nil
+}
+
+// vmGenericBootOptions returns the options line of the one generic entry. It
+// refuses an entry that is ambiguous, already native, or has another root.
+func vmGenericBootOptions(generic, rootUUID string) (string, error) {
 	var options string
 	linux, initrd := 0, 0
 	for _, line := range strings.Split(generic, "\n") {
@@ -203,5 +239,52 @@ func vmNativeBootEntry(generic, rootUUID, hostUUID string) (string, error) {
 	if !rootSeen {
 		return "", fmt.Errorf("generic boot entry has no measured root UUID")
 	}
-	return "title wootc native (same installed system)\nlinux /EFI/wootc/promotion/kernel\ninitrd /EFI/wootc/promotion/native-initramfs\noptions " + options + " wootc.host_uuid=" + strings.ToUpper(hostUUID) + " loop=/wootc/disks/root.disk\n", nil
+	return options, nil
+}
+
+// vmGrubSafeOption is the alphabet of a kernel argument that may be written
+// unquoted into grub.cfg. Anything else could change what GRUB runs.
+var vmGrubSafeOption = regexp.MustCompile(`^[A-Za-z0-9_.,:=/@%+-]+$`)
+
+// vmPhase2GrubConfig is the menu of the signed GRUB on the host ESP: the same
+// Phase 2 menu the deployer writes (payload/deployer/deploy.sh), built from the
+// measured root and host volume, with generic options that a Secure Boot
+// kernel line cannot carry ($ expansions, quiet, rhgb) removed. The "# wootc"
+// first line is the ownership marker of esp_ownership.go.
+func vmPhase2GrubConfig(generic, rootUUID, hostUUID string) (string, error) {
+	if !hostUUIDPattern.MatchString(hostUUID) || hostUUID == strings.Repeat("0", 16) {
+		return "", fmt.Errorf("native boot needs measured root and host volume identities")
+	}
+	options, err := vmGenericBootOptions(generic, rootUUID)
+	if err != nil {
+		return "", err
+	}
+	var kept []string
+	for _, option := range strings.Fields(options) {
+		if strings.Contains(option, "$") || option == "quiet" || option == "rhgb" {
+			continue
+		}
+		if !vmGrubSafeOption.MatchString(option) {
+			return "", fmt.Errorf("generic boot option cannot be written safely into grub.cfg")
+		}
+		kept = append(kept, option)
+	}
+	label := bootMenuLabel(effectiveBranding())
+	kept = append(kept, "wootc.host_uuid="+strings.ToUpper(hostUUID), "loop=/wootc/disks/root.disk")
+	return fmt.Sprintf(`%s Phase 2 - boot installed system from root.disk
+set default=0
+set timeout=5
+
+menuentry "%s" {
+    linux /EFI/wootc/phase2-vmlinuz %s
+    initrd /EFI/wootc/phase2-initramfs.img
+}
+
+menuentry "Windows" {
+    insmod part_gpt
+    insmod chain
+    search --no-floppy --set=root --file /EFI/Microsoft/Boot/bootmgfw.efi
+    chainloader /EFI/Microsoft/Boot/bootmgfw.efi
+}
+`, wootcGrubOwnership, label, strings.Join(kept, " ")), nil
 }
