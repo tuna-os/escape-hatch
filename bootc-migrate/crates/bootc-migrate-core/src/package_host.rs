@@ -10,6 +10,7 @@
 //! table is tested without a machine. [`PackageHostFacts::gather`] reads the
 //! live system.
 
+use crate::esp_expansion::{EspPlan, EspUsage};
 use serde::Serialize;
 use std::path::Path;
 
@@ -92,6 +93,10 @@ pub struct PackageHostFacts {
     pub root_read_only: bool,
     pub free_root_bytes: Option<u64>,
     pub free_boot_bytes: Option<u64>,
+    /// The mounted ESP's size and use; `None` when it is not mounted.
+    pub esp: Option<EspUsage>,
+    /// An ESP is mounted, whether or not its size could be read.
+    pub esp_mounted: bool,
     /// Running package managers, as `name (pid N)`.
     pub package_managers_running: Vec<String>,
     /// pacman's lock file exists (pacman holds no process lock).
@@ -304,6 +309,57 @@ pub fn assess(facts: &PackageHostFacts, compressed_image_bytes: Option<u64>) -> 
                 ),
             ),
         });
+    }
+
+    // Advisory only. `assess` gates the package -> ostree route, which boots
+    // with GRUB and keeps kernels on /boot, so a small ESP must not block it.
+    // The ESP matters for a later ostree -> composefs conversion. An ESP
+    // mounted at /boot is already gated by the /boot free-space check.
+    if let Some(esp) = facts.esp {
+        let boot_set = crate::esp_expansion::ESTIMATED_BOOT_SET_BYTES;
+        let free = esp.free_bytes();
+        out.push(match crate::esp_expansion::plan(esp, boot_set, None) {
+            EspPlan::OperatorIntervention { grow_bytes, .. } => check(
+                "ESP free space",
+                Warning,
+                format!(
+                    "the {} ESP has {} free, which cannot hold two composefs boot sets \
+                     (about {} each: the target and one for the next update or rollback); \
+                     it needs to be {} larger. This does not block this migration, which \
+                     keeps kernels on /boot. It matters for a later ostree -> composefs \
+                     conversion, which keeps boot sets on the ESP. Grow the ESP by at \
+                     least {} with its PARTUUID and volume UUID unchanged before then. \
+                     The migration does not resize it.",
+                    size(esp.total_bytes),
+                    size(free),
+                    size(boot_set),
+                    size(grow_bytes),
+                    size(grow_bytes)
+                ),
+            ),
+            _ => check(
+                "ESP free space",
+                Ready,
+                format!(
+                    "{} free on the ESP (two boot sets of about {} fit)",
+                    size(free),
+                    size(boot_set)
+                ),
+            ),
+        });
+    }
+
+    if facts.esp_mounted && facts.esp.is_none() {
+        out.push(check(
+            "ESP free space",
+            Warning,
+            format!(
+                "free space on the ESP could not be read; a later ostree -> composefs \
+                 conversion keeps the target boot set on it (about {}) and one more for \
+                 the next update or rollback. This does not block this migration.",
+                size(crate::esp_expansion::ESTIMATED_BOOT_SET_BYTES)
+            ),
+        ));
     }
 
     out.push(match &facts.home {
@@ -631,6 +687,7 @@ impl PackageHostFacts {
                 .enabled
             })
             .flatten();
+        let esp_point = esp_mount_point(&mountinfo);
         PackageHostFacts {
             package_db,
             uefi,
@@ -642,6 +699,8 @@ impl PackageHostFacts {
             root_read_only: root_line.is_some_and(|m| m.options.split(',').any(|o| o == "ro")),
             free_root_bytes: crate::preflight::system_info::get_free_space("/").ok(),
             free_boot_bytes: crate::preflight::system_info::get_free_space("/boot").ok(),
+            esp: esp_point.and_then(|point| esp_usage(Path::new(point))),
+            esp_mounted: esp_point.is_some(),
             package_managers_running: running_package_managers(Path::new("/proc")),
             pacman_lock: Path::new("/var/lib/pacman/db.lck").exists(),
             selinux,
@@ -653,6 +712,37 @@ impl PackageHostFacts {
                 }
             }),
         }
+    }
+}
+
+/// Where the ESP is mounted: the first of `/efi`, `/boot/efi` and `/boot`
+/// that holds a vfat filesystem. The same places the host report looks in.
+pub(crate) fn esp_mount_point(mountinfo: &str) -> Option<&'static str> {
+    let mounts = parse_mountinfo(mountinfo);
+    ESP_MOUNT_CANDIDATES
+        .into_iter()
+        .find(|p| mount_at(&mounts, p).is_some_and(|m| m.fs_type == "vfat"))
+}
+
+const ESP_MOUNT_CANDIDATES: [&str; 3] = ["/efi", "/boot/efi", "/boot"];
+
+/// Size and use of the ESP mounted at `path`.
+fn esp_usage(path: &Path) -> Option<EspUsage> {
+    let st = rustix::fs::statvfs(path).ok()?;
+    Some(esp_usage_from_blocks(
+        st.f_frsize,
+        st.f_bsize,
+        st.f_blocks,
+        st.f_bfree,
+    ))
+}
+
+/// statvfs counts in fragments of `frsize` bytes (`bsize` when that is 0).
+fn esp_usage_from_blocks(frsize: u64, bsize: u64, blocks: u64, free_blocks: u64) -> EspUsage {
+    let block = if frsize > 0 { frsize } else { bsize };
+    EspUsage {
+        total_bytes: block.saturating_mul(blocks),
+        used_bytes: block.saturating_mul(blocks.saturating_sub(free_blocks)),
     }
 }
 
@@ -705,6 +795,8 @@ mod tests {
             root_read_only: false,
             free_root_bytes: Some(200 * GIB),
             free_boot_bytes: Some(GIB),
+            esp: None,
+            esp_mounted: false,
             package_managers_running: vec![],
             pacman_lock: false,
             selinux: SelinuxMode::Enforcing,
@@ -998,6 +1090,117 @@ mod tests {
             "MiB-scale sizes must not collapse into GiB: {:?}",
             c.detail
         );
+    }
+
+    #[test]
+    fn esp_short_of_a_second_boot_set_warns() {
+        let mut f = fedora();
+        f.esp = Some(EspUsage {
+            total_bytes: 500 * MIB,
+            used_bytes: 249 * MIB,
+        });
+        let checks = assess(&f, Some(4 * GIB));
+        let c = check_named(&checks, "ESP free space");
+        assert_eq!(c.verdict, Verdict::Warning);
+        f.esp = Some(EspUsage {
+            total_bytes: 1270 * MIB,
+            used_bytes: 249 * MIB,
+        });
+        let checks = assess(&f, Some(4 * GIB));
+        assert_eq!(verdict_of(&checks, "ESP free space"), Verdict::Ready);
+        f.esp = None;
+        assert!(
+            assess(&f, Some(4 * GIB))
+                .iter()
+                .all(|c| c.name != "ESP free space")
+        );
+    }
+
+    #[test]
+    fn esp_short_of_the_first_boot_set_warns() {
+        let mut f = fedora();
+        // 100 MiB ESP, as on many x86 machines: no room for one boot set.
+        f.esp = Some(EspUsage {
+            total_bytes: 100 * MIB,
+            used_bytes: 20 * MIB,
+        });
+        let checks = assess(&f, Some(4 * GIB));
+        assert_eq!(verdict_of(&checks, "ESP free space"), Verdict::Warning);
+        // One boot set fits exactly, but not two.
+        f.esp = Some(EspUsage {
+            total_bytes: 400 * MIB,
+            used_bytes: 188 * MIB,
+        });
+        let checks = assess(&f, Some(4 * GIB));
+        assert_eq!(verdict_of(&checks, "ESP free space"), Verdict::Warning);
+        // Less than one boot set.
+        f.esp = Some(EspUsage {
+            total_bytes: 400 * MIB,
+            used_bytes: 189 * MIB,
+        });
+        let checks = assess(&f, Some(4 * GIB));
+        assert_eq!(verdict_of(&checks, "ESP free space"), Verdict::Warning);
+    }
+
+    #[test]
+    fn small_esp_does_not_refuse_an_otherwise_ready_host() {
+        let mut f = fedora();
+        f.esp = Some(EspUsage {
+            total_bytes: 100 * MIB,
+            used_bytes: 20 * MIB,
+        });
+        let checks = assess(&f, Some(4 * GIB));
+        assert_ne!(decision(&checks), Verdict::Refused, "{}", render(&checks));
+        assert_eq!(decision(&checks), Verdict::Warning);
+    }
+
+    #[test]
+    fn esp_is_found_at_each_place_a_host_mounts_it() {
+        let line = |point: &str, fs: &str| {
+            format!("30 22 259:1 / {point} rw,relatime - {fs} /dev/nvme0n1p1 rw\n")
+        };
+        for (point, found) in [
+            ("/efi", Some("/efi")),
+            ("/boot/efi", Some("/boot/efi")),
+            ("/boot", Some("/boot")),
+            ("/mnt/usb", None),
+        ] {
+            let info = format!("{}{}", line("/", "ext4"), line(point, "vfat"));
+            assert_eq!(esp_mount_point(&info), found, "{point}");
+        }
+        // Only a vfat mount is an ESP.
+        let info = format!("{}{}", line("/", "xfs"), line("/boot", "ext4"));
+        assert_eq!(esp_mount_point(&info), None);
+        // `/efi` wins over `/boot/efi`, as in the host report.
+        let info = format!("{}{}", line("/boot/efi", "vfat"), line("/efi", "vfat"));
+        assert_eq!(esp_mount_point(&info), Some("/efi"));
+    }
+
+    #[test]
+    fn esp_usage_from_statvfs_counts_blocks_and_does_not_overflow() {
+        // 4096-byte blocks: 128000 blocks are 500 MiB, 63744 of them used.
+        assert_eq!(
+            esp_usage_from_blocks(4096, 512, 128_000, 128_000 - 63_744),
+            EspUsage {
+                total_bytes: 500 * MIB,
+                used_bytes: 249 * MIB
+            }
+        );
+        // No fragment size: the block size is used.
+        assert_eq!(esp_usage_from_blocks(0, 512, 2048, 2048).total_bytes, MIB);
+        let huge = esp_usage_from_blocks(u64::MAX, 1, u64::MAX, 0);
+        assert_eq!(huge.total_bytes, u64::MAX);
+        assert_eq!(huge.used_bytes, u64::MAX);
+    }
+
+    #[test]
+    fn unreadable_esp_space_warns_instead_of_skipping_the_check() {
+        let mut f = fedora();
+        f.esp_mounted = true;
+        let checks = assess(&f, Some(4 * GIB));
+        let c = check_named(&checks, "ESP free space");
+        assert_eq!(c.verdict, Verdict::Warning);
+        assert_eq!(decision(&checks), Verdict::Warning);
     }
 
     #[test]

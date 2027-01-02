@@ -222,6 +222,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 #endif
         controller = new StartupController(brand, connector);
         InstallButton.Content = InstallDisclosure.ActionLabel(brand) + "…";
+        ReviewSaveRecoverySheetButton.Content = RecoverySheet.Button;
+        ReviewRecoverySheetHint.Text = RecoverySheet.Hint;
         ShowPolicy();
         ModeChoice.SelectedIndex = modes.Initial == ShellMode.Write ? 1 : 0;
         ModeChoice.SelectionChanged += (_, _) => ShowMode();
@@ -1281,6 +1283,22 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         SaveRecoverySheetButton.IsEnabled = true;
     }
 
+    private async void ReviewSaveRecoverySheet_Click(object sender, RoutedEventArgs args)
+    {
+        ReviewSaveRecoverySheetButton.IsEnabled = false;
+        Show(ReviewRecoverySheetStatus, false);
+        var day = DateOnly.FromDateTime(DateTime.Now);
+        var result = await RecoverySheet.SaveAsync(
+            RecoverySheet.Text(brand, day, configuration?.SelectedImage, configuration?.SwitchKeep == true), day,
+            PickRecoverySheetPathAsync, (path, text) => File.WriteAllTextAsync(path, text));
+        if (result is not null)
+        {
+            ReviewRecoverySheetStatus.Text = result.Message;
+            Show(ReviewRecoverySheetStatus, true);
+        }
+        ReviewSaveRecoverySheetButton.IsEnabled = true;
+    }
+
     // The save dialog. The Windows App SDK picker also works in an elevated
     // process ("Run as administrator"); the WinRT FileSavePicker does not.
     // The screen gallery and the E2E drive have nobody to answer a dialog:
@@ -2165,6 +2183,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         Show(AppsPage, page == MigratePage.Apps);
         Show(AccountPage, page == MigratePage.Account);
         Show(ReviewPage, page == MigratePage.Review);
+        // A saved-file message belongs to the plan that was on screen.
+        if (page != MigratePage.Review) Show(ReviewRecoverySheetStatus, false);
         Show(ManagePage, page == MigratePage.Manage);
         Show(ProgressPanel, page == MigratePage.Progress);
         Show(DonePanel, page == MigratePage.Done);

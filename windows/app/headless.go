@@ -163,6 +163,7 @@ func headlessInstall(args []string) int {
 	managed := fs.Bool("managed", false, "take every choice from the ManagedInstall Group Policy (docs/group-policy.md)")
 	passwordStdin := fs.Bool("password-stdin", false, "with -managed: read the password from one line of standard input")
 	asJSON := fs.Bool("json", false, "with -managed or -config: print one JSON result object")
+	discover := fs.Bool("discover", false, `like -config, with the file \tunaos\bootstrap.json of the one removable drive that has it`)
 	configPath := fs.String("config", "", "bootstrap config file: mode try or switch-keep with confirm-each only; asks for the password (docs/bootstrap-config.md)")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -171,11 +172,18 @@ func headlessInstall(args []string) int {
 	// must not pass without a check of its file.
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
-	if set["config"] {
+	if *discover && set["config"] {
+		fmt.Fprintln(os.Stderr, "install: -discover finds the config file; remove -config")
+		if *asJSON {
+			writeJSONLine(os.Stdout, configBlockedResult("policy-flag-override"))
+		}
+		return 2
+	}
+	if set["config"] || *discover {
 		// Parsing stops at the first stray argument, so a flag after it
 		// would go unseen.
 		if fs.NArg() != 0 {
-			fmt.Fprintf(os.Stderr, "install: unexpected argument %q; -config takes one file and only -no-reboot and -json\n", fs.Arg(0))
+			fmt.Fprintf(os.Stderr, "install: unexpected argument %q; -config and -discover take one file and only -no-reboot and -json\n", fs.Arg(0))
 			if *asJSON {
 				writeJSONLine(os.Stdout, configBlockedResult("policy-flag-override"))
 			}
@@ -185,7 +193,7 @@ func headlessInstall(args []string) int {
 			return code
 		}
 		return runInstallConfig(headlessManagedDeps(),
-			installConfigOptions{path: *configPath, noReboot: *noReboot, json: *asJSON}, os.Stdout, os.Stderr)
+			installConfigOptions{path: *configPath, discover: *discover, noReboot: *noReboot, json: *asJSON}, os.Stdout, os.Stderr)
 	}
 	if *managed {
 		flags := managedInstallFlags{passwordStdin: *passwordStdin, json: *asJSON}

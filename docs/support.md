@@ -3,8 +3,9 @@
 ## If the computer is at risk, go back first
 
 If the new system does not work and you need your old one, go back before you
-ask for help. Use the instructions that you saved before the move ("Save
-Go-Back Instructions…" in the Linux app).
+ask for help. Use the instructions that you saved before the move: "Save
+Go-Back Instructions…" in the Linux app and in the macOS app, "Save these
+instructions" in the Windows app.
 
 - Do not remove the old system.
 - Do not erase, format or repartition the drive.
