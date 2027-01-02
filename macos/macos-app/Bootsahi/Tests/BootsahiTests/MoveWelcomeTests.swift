@@ -1,5 +1,6 @@
 import AppKit
 import MacMoveCore
+import MediaWriterCore
 import SwiftUI
 import XCTest
 @testable import Bootsahi
