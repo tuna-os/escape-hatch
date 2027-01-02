@@ -292,7 +292,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         answer();
         FunnelPrompt.IsOpen = false;
         ShowFunnel();
-        FunnelNotSaved.Message = funnel.Enabled ? FunnelText.YesNotSaved : funnel.StaleConsent ? FunnelText.NotSaved : FunnelText.NotSavedAsked;
+        FunnelNotSaved.Message = funnel.Enabled ? (funnel.AsksAgain ? FunnelText.YesNotSaved : FunnelText.YesNotSavedOff) : funnel.StaleConsent ? FunnelText.NotSaved : FunnelText.NotSavedAsked;
         FunnelNotSaved.IsOpen = funnel.Unsaved;
     }
 

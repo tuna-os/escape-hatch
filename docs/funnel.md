@@ -28,13 +28,17 @@ The names start with `app_` to keep them apart from the website's.
 | `app_download_finished` | That download ends well and the next stage starts. A failed download is not counted |
 | `app_preflight_pass` | The check of this computer lets the move go on. On a Mac: the check page. On Windows: the install check grants the plan |
 | `app_preflight_fail` | The check refuses, finds the system unfit, or cannot finish |
-| `app_keep_chosen` | The move is confirmed and keeps the old system. Every move of the Linux and Mac apps does; on Windows, "Switch now, keep" does |
+| `app_keep_chosen` | The move is confirmed and keeps the old system. Every move of the Linux and Mac apps does. On Windows only "Switch now, keep" without "Replace Windows" does, and today's Windows app does not offer that choice to people, so it sends none |
 | `app_move_finished` | The move ends well, before the restart. On a Mac: the install ends and the recovery steps start |
 | `app_move_failed` | The move fails |
 
 Not counted: "Try first" and "replace the old system", which the Linux and Mac
-apps do not offer. The Windows app offers them, and it does not count "Try first" or
-"Replace Windows": a move with "Replace Windows" is not counted as `app_keep_chosen`.
+apps do not offer. The Windows app offers them. A "Try first" move on Windows
+still sends `app_preflight_pass`, `app_move_finished` and `app_move_failed`, but
+never `app_keep_chosen`, and neither does "Replace Windows". The Windows app sets
+"Switch now, keep" only in its E2E drive mode, which never counts, so Windows
+sends no `app_keep_chosen` at all. Do not read those counts as nobody keeping
+Windows.
 The first start of the new system and "go back" happen outside this run of the
 app, so no app counts them.
 

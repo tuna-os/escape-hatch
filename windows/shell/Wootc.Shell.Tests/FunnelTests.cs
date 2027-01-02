@@ -115,6 +115,7 @@ public sealed class FunnelTests : IDisposable
             Assert.False(funnel.SetEnabled(share));
             Assert.False(funnel.ShouldAsk);
             Assert.True(funnel.Unsaved);
+            Assert.True(funnel.AsksAgain);
             Assert.Equal(share, funnel.Enabled);
             Assert.False(FunnelAnswers.Dismiss(funnel));
             Assert.Equal(share, funnel.Enabled);
@@ -151,20 +152,59 @@ public sealed class FunnelTests : IDisposable
     }
 
     [Fact]
+    public void AYesThatCannotBeStoredOverAnOldNoIsOffAtTheNextStart()
+    {
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Choice, "no\n");
+        var funnel = new Funnel(Choice, new Recorder());
+        Stream? held = null;
+        if (OperatingSystem.IsWindows())
+        {
+            held = new FileStream(Choice, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        }
+        else
+        {
+            if (!File.Exists("/dev/full")) return;
+            File.Delete(Choice);
+            File.CreateSymbolicLink(Choice, "/dev/full");
+        }
+        using (held)
+        {
+            Assert.False(funnel.SetEnabled(true));
+            Assert.True(funnel.Unsaved);
+            Assert.False(funnel.AsksAgain);
+            Assert.True(funnel.Enabled);
+            var next = new Funnel(Choice, new Recorder());
+            Assert.False(next.Enabled);
+            Assert.False(next.ShouldAsk);
+        }
+    }
+
+    [Fact]
     public async Task NoRequestStartsAfterTheOptOutReturned()
     {
-        for (int round = 0; round < 200; round++)
-        {
-            var recorder = new Recorder();
-            var funnel = On(recorder);
-            bool off = false, late = false;
-            recorder.OnSend = () => { if (Volatile.Read(ref off)) late = true; };
-            funnel.Send("app_open");
-            funnel.SetEnabled(false);
-            Volatile.Write(ref off, true);
-            await funnel.WaitAsync();
-            Assert.False(late);
-        }
+        var recorder = new Recorder();
+        var funnel = On(recorder);
+        var gate = new TaskCompletionSource();
+        funnel.BeforeRequest = () => gate.Task;
+        funnel.Send("app_open");
+        funnel.SetEnabled(false);
+        gate.SetResult();
+        await funnel.WaitAsync();
+        Assert.Empty(recorder.Steps);
+    }
+
+    [Fact]
+    public async Task ARequestThatWaitsAtTheGateIsSentWhileStillOn()
+    {
+        var recorder = new Recorder();
+        var funnel = On(recorder);
+        var gate = new TaskCompletionSource();
+        funnel.BeforeRequest = () => gate.Task;
+        funnel.Send("app_open");
+        gate.SetResult();
+        await funnel.WaitAsync();
+        Assert.Single(recorder.Steps);
     }
 
     [Fact]

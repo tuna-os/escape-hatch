@@ -80,6 +80,14 @@ public sealed class Funnel
     // reads an older choice. Counting still follows the answer in this run.
     public bool Unsaved { get { lock (sync) return unsaved; } }
 
+    // The last answer was not stored and no choice file or folder exists, so
+    // the next start asks again (the test of ShouldAsk). Otherwise an old file
+    // is read then, and anything but "yes" is off.
+    public bool AsksAgain { get { lock (sync) return unsaved && !File.Exists(path!) && !Directory.Exists(path!); } }
+
+    // For tests: runs after a request is built and before it may start.
+    internal Func<Task>? BeforeRequest;
+
     // An opt-out that could not be stored: the file may still say "yes" and
     // counting would resume at the next start. The view must tell the person.
     public bool StaleConsent { get { lock (sync) return staleConsent; } }
@@ -136,6 +144,7 @@ public sealed class Funnel
             using var request = new HttpRequestMessage(HttpMethod.Get, $"{Endpoint}?p=funnel/{name}&e=true");
             request.Headers.UserAgent.Clear();
             request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
+            if (BeforeRequest is { } gate) await gate().ConfigureAwait(false);
             Task<HttpResponseMessage> sending;
             // The check and the start of the request are one step under the
             // lock, so that no request starts after SetEnabled(false) returned.
@@ -174,6 +183,7 @@ public static class FunnelText
     public const string Switch = "Share step counts";
     public const string NotSaved = "Your choice to stop sharing could not be saved. Nothing is sent now, but sharing may start again the next time this app opens. Delete the file “%LocalAppData%\\Escape Hatch\\funnel” to keep it off.";
     public const string YesNotSaved = "Your choice to share could not be saved. Steps are counted until this app closes, and you will be asked again the next time it opens.";
+    public const string YesNotSavedOff = "Your choice to share could not be saved. Steps are counted until this app closes, and sharing is off again the next time it opens.";
     public const string NotSavedAsked = "Your choice to stop sharing could not be saved. Nothing is sent now, and you will be asked again the next time this app opens.";
     public const string SwitchSubtitle = "Only the names of the steps you reach. No files or names. The counting service sees your IP address.";
 }
