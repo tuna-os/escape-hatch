@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import MacMoveCore
 import MediaWriterCore
 
 /// Drives the wizard flow from DESIGN.md: welcome -> catalog -> disk-space
@@ -76,6 +77,21 @@ final class InstallFlowViewModel: ObservableObject {
     /// The organization's policy (ManagedPolicy): AllowedImages narrows the
     /// entries on offer, and DefaultImage preselects one.
     let policy: ManagedPolicy
+
+    /// What the check of this Mac found, for the preflight result. nil in
+    /// Drive mode and in tests that skip the check page.
+    private(set) var checkedProfile: MacProfile?
+    private(set) var checkedHardware: HardwareGate.Status?
+
+    /// Records the check page's findings before the install flow starts.
+    func recordCheck(profile: MacProfile?, hardware: HardwareGate.Status?) {
+        checkedProfile = profile
+        checkedHardware = hardware
+    }
+
+    /// Where `start` writes preflight.json; fixtures point it at a temporary
+    /// directory so tests never write to the real Logs folder.
+    var preflightDirectory: URL = PreflightResult.defaultDirectory
 
     init(policy: ManagedPolicy = ManagedPolicy()) {
         self.policy = policy
@@ -361,9 +377,17 @@ final class InstallFlowViewModel: ObservableObject {
     }
 
     /// `startBundledBackend` with what it found, so tests can reach each refusal.
-    func start(_ backend: InstallBackend?, environment: [String: String], effectiveUserID: uid_t = geteuid()) {
+    func start(_ backend: InstallBackend?, environment: [String: String], effectiveUserID: uid_t = geteuid(),
+               preflightDirectory: URL? = nil) {
         // The button is disabled too; this covers every other way in.
         guard backup.isAnswered else { return }
+        // Report only: a failed write never stops the install.
+        PreflightResult.tryWrite(
+            to: preflightDirectory ?? self.preflightDirectory,
+            result: .build(profile: checkedProfile, hardware: checkedHardware, policy: policy,
+                           selectedEntry: selectedEntry,
+                           hasInstallBackend: backend?.canStart(effectiveUserID: effectiveUserID) ?? false,
+                           driveMode: E2EDrive.isEnabled, backup: backup))
         guard let backend else {
             fail(.backendMissing, "The asahi-installer backend is not bundled. Set BOOTSAHI_BACKEND_MAIN for a development run.")
             return
@@ -532,6 +556,8 @@ final class InstallFlowViewModel: ObservableObject {
         backup: BackupAnswer = BackupAnswer()
     ) -> InstallFlowViewModel {
         let vm = InstallFlowViewModel(policy: policy)
+        vm.preflightDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("bootsahi-fixture-\(UUID().uuidString)", isDirectory: true)
         vm.step = step
         vm.catalog = catalog
         vm.selectedEntry = selectedEntry
