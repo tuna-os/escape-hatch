@@ -443,6 +443,20 @@ catalog_with() {
     [ "$(jq -c '[.apps[] | select(.app == "gimp") | .installed]' "$HOMEDIR/.config/wootc/bridge-apps.json")" = '[true]' ]
 }
 
+@test "detect-apps fails soft on a catalog with no entries or the wrong shape" {
+    mkdir -p "$TMP/host/Users/alice/AppData/Roaming/krita"
+    local body
+    for body in '{}' '{"version":1,"applications":[]}' '[]' 'null' '{"applications":{},"listedAnswers":[1,null,{"name":"no id"}]}'; do
+        catalog_with "$body"
+        detect_with '[{"displayName":"Krita"}]'
+        echo "$body: $output"
+        [ "$status" -eq 0 ]
+        [[ "$output" != *Traceback* ]]
+        [[ "$output" != *"bad array subscript"* ]]
+        [ "$(jq -c '[.apps[] | {app, flatpak, session}]' "$HOMEDIR/.config/wootc/bridge-apps.json")" = '[{"app":"krita","flatpak":"","session":"none"}]' ]
+    done
+}
+
 @test "detect-apps without the app catalog still records AppData apps and says why registry apps are missing" {
     mkdir -p "$TMP/host/Users/alice/AppData/Roaming/audacity" "$TMP/host/Users/alice/AppData/Roaming/Mozilla/Firefox"
     printf '[Profile0]\nPath=x\n' >"$TMP/host/Users/alice/AppData/Roaming/Mozilla/Firefox/profiles.ini"

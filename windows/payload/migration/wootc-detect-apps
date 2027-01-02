@@ -85,16 +85,26 @@ def text(value):
     return " ".join(str(value).split()) or "-"
 
 
-for app in catalog.get("applications", []):
+
+
+def entries(key):
+    items = catalog.get(key, []) if isinstance(catalog, dict) else []
+    return [i for i in items if isinstance(i, dict) and isinstance(i.get("id"), str) and i["id"]] \
+        if isinstance(items, list) else []
+
+
+for app in entries("applications"):
     session = app.get("portability", "signin")
     print("\t".join((text(app["id"]), text(app.get("flatpak", "")),
                      session if session in SESSIONS else "signin", text(app.get("note", "")))))
-for item in catalog.get("listedAnswers", []):
+for item in entries("listedAnswers"):
     print("\t".join((text(item["id"]), "-", "relink" if item.get("kind") == "web" else "none",
                      text(item.get("note", "")))))
 PY
     ) || { log "WARNING: the app catalog ${APP_CATALOG} cannot be read; apps are recorded without a Flatpak"; return 0; }
+    [[ -n "$rows" ]] || return 0
     while IFS=$'\t' read -r id flatpak session note; do
+        [[ -n "$id" ]] || continue
         [[ "$flatpak" == "-" ]] && flatpak=""
         [[ "$note" == "-" ]] && note=""
         cat_flatpak[$id]=$flatpak
@@ -380,8 +390,16 @@ except (OSError, ValueError, AttributeError):
     programs = []
     catalog = {}
 SESSIONS = {"portable", "signin", "none"}
-entries = [(app, False) for app in catalog.get("applications", [])]
-entries += [(item, True) for item in catalog.get("listedAnswers", [])]
+
+
+def catalog_entries(key):
+    items = catalog.get(key, []) if isinstance(catalog, dict) else []
+    return [i for i in items if isinstance(i, dict) and isinstance(i.get("id"), str)] \
+        if isinstance(items, list) else []
+
+
+entries = [(app, False) for app in catalog_entries("applications")]
+entries += [(item, True) for item in catalog_entries("listedAnswers")]
 for program in programs if isinstance(programs, list) else []:
     name = program.get("displayName", "") if isinstance(program, dict) else ""
     if not isinstance(name, str):
@@ -392,8 +410,10 @@ for program in programs if isinstance(programs, list) else []:
         continue
     best, best_length = None, 0
     for entry, listed in entries:
-        for alias in entry.get("match", {}).get("windowsDisplayName", []):
-            if len(alias) > best_length and re.search(
+        match = entry.get("match")
+        aliases = match.get("windowsDisplayName", []) if isinstance(match, dict) else []
+        for alias in aliases if isinstance(aliases, list) else []:
+            if isinstance(alias, str) and alias and len(alias) > best_length and re.search(
                     rf"(?<![a-z0-9]){re.escape(alias)}(?![a-z0-9])", lower):
                 best, best_length = (entry, listed), len(alias)
     if best is None:
@@ -404,7 +424,7 @@ for program in programs if isinstance(programs, list) else []:
     else:
         session = entry.get("portability", "signin")
         session = session if session in SESSIONS else "signin"
-    print("\t".join((entry["id"], "-" if listed else entry["flatpak"], session,
+    print("\t".join((entry["id"], "-" if listed else str(entry.get("flatpak") or "-"), session,
                      " ".join(entry.get("note", "Installed on Windows.").split()), name)))
 PY
 )
