@@ -739,7 +739,11 @@ fn run_package_composefs_preflight(args: &Args) -> Result<()> {
         }
         image_size
     };
-    let checks = package_host::assess(&package_host::PackageHostFacts::gather(), image_size);
+    let mut checks = package_host::assess(&package_host::PackageHostFacts::gather(), image_size);
+    // Composefs installs use systemd-boot and write kernels/initramfs to the
+    // ESP, not the legacy /boot partition. The route's own ESP capacity check
+    // runs after the target image is mounted; a small /boot must not refuse it.
+    checks.retain(|c| c.name != "/boot free space");
     print!("{}", package_host::render(&checks));
     println!();
     if !args.skip_preflight {

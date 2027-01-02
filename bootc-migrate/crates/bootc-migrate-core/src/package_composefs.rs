@@ -610,7 +610,349 @@ fn register_systemd_boot_entry(target_image: &str, esp: &Path) -> Result<()> {
     Ok(())
 }
 
+// ---- U-Boot file-backed EFI variables (Apple Silicon Aurora) -------------
+//
+// Aurora's U-Boot does not implement SetVariableRT: efivarfs is mounted
+// read-only and `efibootmgr --create` fails with EROFS. U-Boot instead loads
+// its variables from `ubootefi.var` on the ESP, so update that file directly
+// and preserve its CRC32.
+
+const UBOOTEFI_MAGIC: u64 = 0x0161_5669_6645_6255; // "UbEfiVa\1"
+const EFI_GLOBAL_GUID: [u8; 16] = [
+    0x61, 0xdf, 0xe4, 0x8b, 0xca, 0x93, 0xd2, 0x11, 0xaa, 0x0d, 0x00, 0xe0, 0x98, 0x03, 0x2b, 0x8c,
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct UBootVar {
+    attr: u32,
+    time: u64,
+    guid: [u8; 16],
+    name: String,
+    data: Vec<u8>,
+}
+
+fn crc32_ieee(data: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffffu32;
+    for byte in data {
+        crc ^= *byte as u32;
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+fn align8(n: usize) -> usize {
+    (n + 7) & !7
+}
+
+fn parse_ubootefi_var(bytes: &[u8]) -> Result<Vec<UBootVar>> {
+    if bytes.len() < 24 {
+        bail!("ubootefi.var is shorter than its 24-byte header");
+    }
+    let reserved = u64::from_le_bytes(bytes[0..8].try_into().unwrap());
+    let magic = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
+    let length = u32::from_le_bytes(bytes[16..20].try_into().unwrap()) as usize;
+    let crc = u32::from_le_bytes(bytes[20..24].try_into().unwrap());
+    if reserved != 0 || magic != UBOOTEFI_MAGIC {
+        bail!("ubootefi.var has an unrecognized header");
+    }
+    if length != bytes.len() {
+        bail!(
+            "ubootefi.var length field {length} differs from file size {}",
+            bytes.len()
+        );
+    }
+    if crc32_ieee(&bytes[24..]) != crc {
+        bail!("ubootefi.var CRC32 does not match its contents");
+    }
+    let mut entries = Vec::new();
+    let mut off = 24;
+    while off < bytes.len() {
+        if off + 32 > bytes.len() {
+            bail!("ubootefi.var has a truncated entry at offset {off}");
+        }
+        let data_len = u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap()) as usize;
+        let attr = u32::from_le_bytes(bytes[off + 4..off + 8].try_into().unwrap());
+        let time = u64::from_le_bytes(bytes[off + 8..off + 16].try_into().unwrap());
+        let mut guid = [0u8; 16];
+        guid.copy_from_slice(&bytes[off + 16..off + 32]);
+        let mut cur = off + 32;
+        let mut units = Vec::new();
+        loop {
+            if cur + 2 > bytes.len() {
+                bail!("ubootefi.var has an unterminated entry name at offset {off}");
+            }
+            let u = u16::from_le_bytes([bytes[cur], bytes[cur + 1]]);
+            cur += 2;
+            if u == 0 {
+                break;
+            }
+            units.push(u);
+        }
+        let name = String::from_utf16(&units)
+            .with_context(|| format!("ubootefi.var has an invalid name at offset {off}"))?;
+        let name_bytes = units.len() * 2 + 2;
+        let total = align8(32 + name_bytes + data_len);
+        if off + total > bytes.len() {
+            bail!("ubootefi.var entry {name} overruns the file");
+        }
+        let data = bytes[cur..cur + data_len].to_vec();
+        entries.push(UBootVar {
+            attr,
+            time,
+            guid,
+            name,
+            data,
+        });
+        off += total;
+    }
+    Ok(entries)
+}
+
+fn serialize_ubootefi_var(entries: &[UBootVar]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&0u64.to_le_bytes());
+    out.extend_from_slice(&UBOOTEFI_MAGIC.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    for entry in entries {
+        out.extend_from_slice(&(entry.data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&entry.attr.to_le_bytes());
+        out.extend_from_slice(&entry.time.to_le_bytes());
+        out.extend_from_slice(&entry.guid);
+        for unit in entry.name.encode_utf16() {
+            out.extend_from_slice(&unit.to_le_bytes());
+        }
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&entry.data);
+        while out.len() % 8 != 0 {
+            out.push(0);
+        }
+    }
+    let length = out.len() as u32;
+    let crc = crc32_ieee(&out[24..]);
+    out[16..20].copy_from_slice(&length.to_le_bytes());
+    out[20..24].copy_from_slice(&crc.to_le_bytes());
+    out
+}
+
+fn utf16z(text: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    for unit in text.encode_utf16() {
+        out.extend_from_slice(&unit.to_le_bytes());
+    }
+    out.extend_from_slice(&[0, 0]);
+    out
+}
+
+fn load_option_description(data: &[u8]) -> Result<(u32, String)> {
+    if data.len() < 6 {
+        bail!("EFI load option is truncated");
+    }
+    let attrs = u32::from_le_bytes(data[0..4].try_into().unwrap());
+    let rest = &data[6..];
+    let mut end = 0;
+    while end + 1 < rest.len() {
+        if rest[end] == 0 && rest[end + 1] == 0 {
+            break;
+        }
+        end += 2;
+    }
+    if end + 1 >= rest.len() {
+        bail!("EFI load option description is unterminated");
+    }
+    let desc = String::from_utf16(
+        &rest[..end]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect::<Vec<_>>(),
+    )
+    .context("EFI load option description is not UTF-16")?;
+    Ok((attrs, desc))
+}
+
+fn replace_loader_path(data: &[u8], path: &str) -> Result<Vec<u8>> {
+    if data.len() < 6 {
+        bail!("EFI load option is truncated");
+    }
+    let attrs = &data[0..4];
+    let fplen = u16::from_le_bytes(data[4..6].try_into().unwrap()) as usize;
+    let rest = &data[6..];
+    let mut desc_end = 0;
+    while desc_end + 1 < rest.len() {
+        if rest[desc_end] == 0 && rest[desc_end + 1] == 0 {
+            break;
+        }
+        desc_end += 2;
+    }
+    if desc_end + 1 >= rest.len() {
+        bail!("EFI load option description is unterminated");
+    }
+    let fp_start = desc_end + 2;
+    if fp_start + fplen > rest.len() {
+        bail!("EFI load option file path overruns its data");
+    }
+    let fp = &rest[fp_start..fp_start + fplen];
+    let mut kept = Vec::new();
+    let mut off = 0;
+    while off + 4 <= fp.len() {
+        let ty = fp[off];
+        let sub = fp[off + 1];
+        let len = u16::from_le_bytes([fp[off + 2], fp[off + 3]]) as usize;
+        if len < 4 || off + len > fp.len() {
+            bail!("EFI device path has an invalid node length");
+        }
+        if ty == 0x7f {
+            break;
+        }
+        if !(ty == 0x04 && sub == 0x04) {
+            kept.extend_from_slice(&fp[off..off + len]);
+        }
+        off += len;
+    }
+    let path_bytes = utf16z(path);
+    let node_len = 4 + path_bytes.len();
+    if node_len > u16::MAX as usize {
+        bail!("EFI loader path is too long");
+    }
+    let mut new_fp = kept;
+    new_fp.extend_from_slice(&[0x04, 0x04]);
+    new_fp.extend_from_slice(&(node_len as u16).to_le_bytes());
+    new_fp.extend_from_slice(&path_bytes);
+    new_fp.extend_from_slice(&[0x7f, 0xff, 0x04, 0x00]);
+    if new_fp.len() > u16::MAX as usize {
+        bail!("EFI device path is too long");
+    }
+    let desc = utf16z("Linux Boot Manager");
+    let mut out = Vec::new();
+    out.extend_from_slice(attrs);
+    out.extend_from_slice(&(new_fp.len() as u16).to_le_bytes());
+    out.extend_from_slice(&desc);
+    out.extend_from_slice(&new_fp);
+    Ok(out)
+}
+
+fn ubootefi_boot_order(entries: &[UBootVar]) -> Result<Vec<u16>> {
+    let order = entries
+        .iter()
+        .find(|e| e.name == "BootOrder" && e.guid == EFI_GLOBAL_GUID)
+        .ok_or_else(|| anyhow!("ubootefi.var has no BootOrder variable"))?;
+    if order.data.len() % 2 != 0 {
+        bail!("ubootefi.var BootOrder has an odd length");
+    }
+    Ok(order
+        .data
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect())
+}
+
+fn ubootefi_loader_path(data: &[u8]) -> Result<String> {
+    if data.len() < 6 {
+        bail!("EFI load option is truncated");
+    }
+    let fplen = u16::from_le_bytes(data[4..6].try_into().unwrap()) as usize;
+    let rest = &data[6..];
+    let mut desc_end = 0;
+    while desc_end + 1 < rest.len() {
+        if rest[desc_end] == 0 && rest[desc_end + 1] == 0 {
+            break;
+        }
+        desc_end += 2;
+    }
+    let fp = &rest[desc_end + 2..desc_end + 2 + fplen];
+    let mut off = 0;
+    while off + 4 <= fp.len() {
+        let ty = fp[off];
+        let sub = fp[off + 1];
+        let len = u16::from_le_bytes([fp[off + 2], fp[off + 3]]) as usize;
+        if len < 4 || off + len > fp.len() {
+            bail!("EFI device path has an invalid node length");
+        }
+        if ty == 0x7f {
+            break;
+        }
+        if ty == 0x04 && sub == 0x04 {
+            let units: Vec<u16> = fp[off + 4..off + len]
+                .chunks_exact(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .take_while(|u| *u != 0)
+                .collect();
+            return Ok(String::from_utf16(&units).context("EFI loader path is not UTF-16")?);
+        }
+        off += len;
+    }
+    bail!("EFI load option has no file path node")
+}
+
+fn efivarfs_is_writable() -> bool {
+    let Ok(mounts) = fs::read_to_string("/proc/mounts") else {
+        return false;
+    };
+    mounts.lines().any(|line| {
+        let mut fields = line.split_whitespace();
+        let _src = fields.next();
+        let target = fields.next();
+        let _fstype = fields.next();
+        let opts = fields.next().unwrap_or_default();
+        target == Some("/sys/firmware/efi/efivars") && opts.split(',').any(|o| o == "rw")
+    })
+}
+
+fn update_ubootefi_var(esp: &Path) -> Result<String> {
+    let path = esp.join("ubootefi.var");
+    let bytes = fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+    let mut entries = parse_ubootefi_var(&bytes)?;
+    let order = ubootefi_boot_order(&entries)?;
+    let first = *order
+        .first()
+        .ok_or_else(|| anyhow!("ubootefi.var BootOrder is empty"))?;
+    let name = format!("Boot{first:04x}");
+    let entry = entries
+        .iter_mut()
+        .find(|e| e.name == name && e.guid == EFI_GLOBAL_GUID)
+        .ok_or_else(|| anyhow!("ubootefi.var BootOrder names {name}, which has no variable"))?;
+    let loader = format!("\\EFI\\systemd\\systemd-boot{}.efi", efi_arch_suffix());
+    let (_, desc) = load_option_description(&entry.data)?;
+    entry.data = replace_loader_path(&entry.data, &loader)?;
+    println!("[nvram] updating ESP ubootefi.var {name} (was {desc:?}) to load {loader}");
+    // Verify the rewritten entry is readable before touching the ESP file.
+    let new_bytes = serialize_ubootefi_var(&entries);
+    let reparse = parse_ubootefi_var(&new_bytes)?;
+    let first_after = *ubootefi_boot_order(&reparse)?
+        .first()
+        .ok_or_else(|| anyhow!("rewritten ubootefi.var has an empty BootOrder"))?;
+    let entry_after = reparse
+        .iter()
+        .find(|e| e.name == format!("Boot{first_after:04x}") && e.guid == EFI_GLOBAL_GUID)
+        .ok_or_else(|| anyhow!("rewritten ubootefi.var lost Boot{first_after:04x}"))?;
+    let got = ubootefi_loader_path(&entry_after.data)?;
+    if got != loader {
+        bail!("rewritten ubootefi.var loader path is {got}, expected {loader}");
+    }
+    if !esp.join(loader.trim_start_matches('\\')).is_file() {
+        bail!(
+            "systemd-boot loader path {loader} does not exist on the ESP at {}",
+            esp.display()
+        );
+    }
+    let tmp = esp.join("ubootefi.var.tmp");
+    fs::write(&tmp, &new_bytes).with_context(|| format!("writing {}", tmp.display()))?;
+    fs::File::open(&tmp)?.sync_all()?;
+    fs::rename(&tmp, &path).with_context(|| format!("replacing {}", path.display()))?;
+    let readback = fs::read(&path)?;
+    if readback != new_bytes {
+        bail!("ubootefi.var read-back does not match the rewritten bytes");
+    }
+    Ok(format!("{first:04X}"))
+}
+
 fn ensure_systemd_boot_first(target_image: &str, esp: &Path) -> Result<String> {
+    if !efivarfs_is_writable() && esp.join("ubootefi.var").is_file() {
+        return update_ubootefi_var(esp);
+    }
     let mut nvram = read_nvram(target_image)?;
     let find_entry = |nvram: &str| {
         crate::ostree_install::esp_resident::parse_systemd_boot_entry_id(nvram).or_else(|| {
@@ -800,6 +1142,11 @@ fn backup_source_boot(esp: &Path) -> Result<(PathBuf, Option<String>)> {
                 .with_context(|| format!("backing up ESP {name} before the composefs install"))?;
         }
     }
+    let ubootefi = esp.join("ubootefi.var");
+    if ubootefi.is_file() {
+        fs::copy(&ubootefi, backup_dir.join("esp/ubootefi.var"))
+            .context("backing up ESP ubootefi.var before the composefs install")?;
+    }
     let stage2 = esp.join("m1n1/boot.bin");
     let hash = if stage2.is_file() {
         let digest = sha256_file(&stage2)?;
@@ -851,6 +1198,11 @@ fn restore_source_boot(backup_dir: &Path, esp: &Path) -> Result<()> {
         if saved.exists() {
             copy_tree_backup(&saved, &dst, false)?;
         }
+    }
+    let saved_ubootefi = backup_dir.join("esp/ubootefi.var");
+    if saved_ubootefi.is_file() {
+        fs::copy(&saved_ubootefi, esp.join("ubootefi.var"))
+            .context("restoring ESP ubootefi.var")?;
     }
     let saved_stage2 = backup_dir.join("m1n1-boot.bin");
     let stage2 = esp.join("m1n1/boot.bin");
@@ -1504,6 +1856,68 @@ mod tests {
         assert!(!dtb_abi_compatible(Some(1), Some(2)));
         assert!(dtb_abi_compatible(Some(2), Some(1)));
         assert!(dtb_abi_compatible(None, Some(2)));
+    }
+
+    #[test]
+    fn ubootefi_var_round_trips_and_rewrites_the_loader_path() {
+        let boot_data = {
+            // Boot0003-like load option: HD node + old file path node + end.
+            let mut d = Vec::new();
+            d.extend_from_slice(&1u32.to_le_bytes());
+            let hd = hex_bytes(
+                "04012a00040000007642bf020000000000f40100000000002d3ea747d06b7748adbf4477a3fa85460202",
+            );
+            let old_path = utf16z("\\EFI\\fedora\\shimaa64.efi");
+            let mut fp = hd.clone();
+            fp.extend_from_slice(&[0x04, 0x04]);
+            fp.extend_from_slice(&((4 + old_path.len()) as u16).to_le_bytes());
+            fp.extend_from_slice(&old_path);
+            fp.extend_from_slice(&[0x7f, 0xff, 0x04, 0x00]);
+            d.extend_from_slice(&(fp.len() as u16).to_le_bytes());
+            d.extend_from_slice(&utf16z("Fedora"));
+            d.extend_from_slice(&fp);
+            d
+        };
+        let entries = vec![
+            UBootVar {
+                attr: 7,
+                time: 0,
+                guid: EFI_GLOBAL_GUID,
+                name: "BootOrder".into(),
+                data: vec![3, 0, 0, 0, 1, 0, 2, 0],
+            },
+            UBootVar {
+                attr: 7,
+                time: 0,
+                guid: EFI_GLOBAL_GUID,
+                name: "Boot0003".into(),
+                data: boot_data,
+            },
+        ];
+        let bytes = serialize_ubootefi_var(&entries);
+        let parsed = parse_ubootefi_var(&bytes).unwrap();
+        assert_eq!(parsed, entries);
+        let rewritten =
+            replace_loader_path(&parsed[1].data, "\\EFI\\systemd\\systemd-bootaa64.efi").unwrap();
+        assert_eq!(
+            ubootefi_loader_path(&rewritten).unwrap(),
+            "\\EFI\\systemd\\systemd-bootaa64.efi"
+        );
+        let (attrs, desc) = load_option_description(&rewritten).unwrap();
+        assert_eq!(attrs, 1);
+        assert_eq!(desc, "Linux Boot Manager");
+        // The ESP hard-drive node must be preserved.
+        let hd = hex_bytes(
+            "04012a00040000007642bf020000000000f40100000000002d3ea747d06b7748adbf4477a3fa85460202",
+        );
+        assert!(rewritten.windows(hd.len()).any(|w| w == hd));
+    }
+
+    fn hex_bytes(text: &str) -> Vec<u8> {
+        (0..text.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+            .collect()
     }
 
     #[test]
