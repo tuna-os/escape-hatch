@@ -738,10 +738,10 @@ On U-Boot firmware (Aurora on Apple Silicon), `efivarfs` is mounted read-only
 and `efibootmgr` writes fail with `EROFS`. U-Boot keeps its variables in
 `ubootefi.var` on the ESP. Package rollback (`package_rollback::run_undo`) now
 restores the saved `BootOrder` by editing that file when `efivarfs` is read-only
-and the file exists; it writes a temporary file and renames it, and keeps
-`ubootefi.var.bak`. Everywhere else it still runs `efibootmgr --bootorder`. The
-ESP snapshot includes `ubootefi.var`, and a restore puts it back over the new
-one.
+and the file exists on the ESP (`/boot`, `/boot/efi` or `/efi`); it writes a
+temporary file and renames it, and keeps `ubootefi.var.bak`. Everywhere else it
+still runs `efibootmgr --bootorder`. The ESP snapshot includes `ubootefi.var`,
+and a restore replaces the new one with a synced temporary file and a rename.
 
 Open and unproven: `ensure_systemd_boot_entry` and `put_grub_first` still call
 `efibootmgr`, and no run on real Apple Silicon hardware or a U-Boot VM has shown

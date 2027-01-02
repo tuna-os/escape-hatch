@@ -3102,7 +3102,18 @@ fn restore_esp(snapshot_dir: &Path, esp: &Path) -> Result<Vec<String>> {
         if let Some(parent) = dst.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::copy(&src, &dst).with_context(|| format!("restoring {}", dst.display()))?;
+        if rel == crate::uboot_efivars::FILE_NAME {
+            // Replace the live firmware variable store atomically: a failed
+            // copy must not leave it truncated.
+            let tmp = dst.with_file_name(format!("{}.tmp", crate::uboot_efivars::FILE_NAME));
+            fs::copy(&src, &tmp).with_context(|| format!("staging {}", tmp.display()))?;
+            fs::File::open(&tmp)
+                .and_then(|file| file.sync_all())
+                .with_context(|| format!("syncing {}", tmp.display()))?;
+            fs::rename(&tmp, &dst).with_context(|| format!("replacing {}", dst.display()))?;
+        } else {
+            fs::copy(&src, &dst).with_context(|| format!("restoring {}", dst.display()))?;
+        }
         sync_file_and_parents(&dst, esp)?;
         restored.push(rel);
     }
@@ -4340,6 +4351,14 @@ mod tests {
         fs::write(esp.join("ubootefi.var"), b"after").unwrap();
         assert_eq!(restore_esp(&snap, &esp).unwrap(), ["ubootefi.var"]);
         assert_eq!(fs::read(esp.join("ubootefi.var")).unwrap(), b"before");
+        assert!(!esp.join("ubootefi.var.tmp").exists());
+        assert_eq!(fs::read(esp.join("other")).unwrap(), b"x");
+
+        // With no file on the ESP the snapshot is still restored.
+        fs::remove_file(esp.join("ubootefi.var")).unwrap();
+        assert_eq!(restore_esp(&snap, &esp).unwrap(), ["ubootefi.var"]);
+        assert_eq!(fs::read(esp.join("ubootefi.var")).unwrap(), b"before");
+        assert!(!esp.join("ubootefi.var.tmp").exists());
     }
 
     #[test]

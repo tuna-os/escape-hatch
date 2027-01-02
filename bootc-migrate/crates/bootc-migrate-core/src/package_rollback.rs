@@ -960,13 +960,29 @@ pub fn boot_order_command(boot_order: &str) -> Vec<String> {
     ]
 }
 
+/// Directories that may be the ESP, in the order to look. `bootc-rebase
+/// undo` passes `/boot`, and the ESP of such a system can be mounted at
+/// `/boot/efi` or at `/efi`.
+pub fn uboot_esp_candidates(boot_root: &Path) -> Vec<PathBuf> {
+    let mut candidates = vec![boot_root.to_path_buf(), boot_root.join("efi")];
+    if boot_root == Path::new("/boot") {
+        candidates.push(PathBuf::from("/efi"));
+    }
+    candidates
+}
+
 /// The `ubootefi.var` to edit instead of running `efibootmgr`, when efivarfs
-/// is read-only and the ESP (`boot_root` itself or its `efi` directory) holds it.
-pub fn uboot_var_file(proc_mounts: &str, boot_root: &Path) -> Option<PathBuf> {
-    [boot_root.to_path_buf(), boot_root.join("efi")]
-        .into_iter()
+/// is read-only and the first of `candidates` that holds it is an ESP.
+pub fn uboot_var_file_in(proc_mounts: &str, candidates: &[PathBuf]) -> Option<PathBuf> {
+    candidates
+        .iter()
         .find(|esp| crate::uboot_efivars::use_file_backend(proc_mounts, esp))
-        .and_then(|esp| crate::uboot_efivars::var_file_path(&esp))
+        .and_then(|esp| crate::uboot_efivars::var_file_path(esp))
+}
+
+/// The `ubootefi.var` for `boot_root` (see [`uboot_esp_candidates`]).
+pub fn uboot_var_file(proc_mounts: &str, boot_root: &Path) -> Option<PathBuf> {
+    uboot_var_file_in(proc_mounts, &uboot_esp_candidates(boot_root))
 }
 
 /// `ubootefi.var` bytes with `BootOrder` set to a saved `efibootmgr` order
@@ -1641,6 +1657,40 @@ mod tests {
         fs::create_dir(nested.path().join("efi")).unwrap();
         fs::copy(&file, nested.path().join("efi/ubootefi.var")).unwrap();
         assert!(uboot_var_file(ro, nested.path()).is_some());
+
+        // `undo` passes /boot; the ESP may be at /boot/efi or at /efi.
+        let boot = Path::new("/boot");
+        assert_eq!(
+            uboot_esp_candidates(boot),
+            [boot, Path::new("/boot/efi"), Path::new("/efi")]
+        );
+        assert_eq!(
+            uboot_esp_candidates(esp),
+            [esp.to_path_buf(), esp.join("efi")]
+        );
+        let efi_esp = tempdir().unwrap();
+        fs::copy(&file, efi_esp.path().join("ubootefi.var")).unwrap();
+        let candidates = [
+            PathBuf::from("/boot"),
+            PathBuf::from("/boot/efi"),
+            efi_esp.path().to_path_buf(),
+        ];
+        for (mounts, candidates, want) in [
+            (
+                ro,
+                &candidates[..],
+                Some(efi_esp.path().join("ubootefi.var")),
+            ),
+            (rw, &candidates[..], None),
+            (ro, &candidates[..2], None),
+            (
+                ro,
+                &[esp.to_path_buf(), efi_esp.path().to_path_buf()][..],
+                Some(file.clone()),
+            ),
+        ] {
+            assert_eq!(uboot_var_file_in(mounts, candidates), want);
+        }
 
         restore_boot_order_file(&file, "0002,0001").unwrap();
         let after = VarFile::parse(&fs::read(&file).unwrap()).unwrap();
