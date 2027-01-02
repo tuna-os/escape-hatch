@@ -7,16 +7,19 @@ one path of ADR 0003. The job exists when the catalog has the entry. The
 not choose what a VM runs.
 
 Usage: t2_matrix.py CATALOG.json [RESULTS.json]
+       t2_matrix.py cost JOBS.json
        t2_matrix.py record JOB_DIGEST DIGEST_BEFORE DIGEST_AFTER E2E_RESULT FLAKE JOBS.json EVIDENCE_DIR MANIFEST.json
 
 A result is {listing, startingOS, path, digest, passed, finishedAt}, from a VM.
 It is not evidence from real hardware. `record` prints a list of one result, or
 nothing when the run says nothing about the image (see `verdict`). JOBS.json is
-the job list of the run from the GitHub API. EVIDENCE_DIR is the evidence
+the job list of the run from the GitHub API. `cost` prints what the completed
+jobs of that list took. EVIDENCE_DIR is the evidence
 artifact of the E2E job. MANIFEST.json is the raw manifest of the job digest.
 """
 
 import json
+import math
 import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -146,7 +149,32 @@ def record(digest, before, after, passed, now, booted=None, manifest=None):
              "digest": digest, "passed": passed, "finishedAt": now.isoformat()}]
 
 
+def cost(jobs):
+    """The time of the completed jobs of a run. A job still running is skipped.
+
+    Billed minutes round up per job, as GitHub bills. The pilot sizes the
+    matrix from this. It is VM evidence, and it gates nothing.
+    """
+    rows, starts, ends = [], [], []
+    for job in jobs["jobs"]:
+        if not job.get("started_at") or not job.get("completed_at"):
+            continue
+        start = datetime.fromisoformat(job["started_at"])
+        end = datetime.fromisoformat(job["completed_at"])
+        starts.append(start)
+        ends.append(end)
+        rows.append({"name": job["name"], "conclusion": job.get("conclusion"),
+                     "minutes": (end - start).total_seconds() / 60})
+    return {"gating": False, "evidence": "vm", "jobs": rows,
+            "job_minutes": sum(r["minutes"] for r in rows),
+            "billed_minutes": sum(math.ceil(r["minutes"]) for r in rows),
+            "wall_clock_minutes": (max(ends) - min(starts)).total_seconds() / 60 if rows else 0}
+
+
 if __name__ == "__main__":
+    if sys.argv[1] == "cost":
+        print(json.dumps(cost(json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))), indent=2))
+        sys.exit()
     if sys.argv[1] == "record":
         digest, before, after, e2e_result, flake, jobs, evidence_dir, manifest = sys.argv[2:]
         passed = verdict(e2e_result, json.loads(Path(jobs).read_text(encoding="utf-8")), flake,

@@ -244,6 +244,40 @@ class Verdict(unittest.TestCase):
         self.assertIsNone(m.verdict("failure", api_jobs("failure"), "", []))
 
 
+def job(name, start, end, conclusion="success"):
+    return {"name": name, "conclusion": conclusion, "started_at": start, "completed_at": end}
+
+
+JOBS = {"jobs": [job("plan", "2027-01-10T00:00:00Z", "2027-01-10T00:00:30Z"),
+                 job("e2e", "2027-01-10T00:01:00Z", "2027-01-10T00:31:01Z", "failure"),
+                 {"name": "record", "conclusion": None, "started_at": "2027-01-10T00:32:00Z", "completed_at": None}]}
+
+
+class Cost(unittest.TestCase):
+    def test_totals_and_rounding_per_job(self):
+        cost = m.cost(JOBS)
+        self.assertEqual(["plan", "e2e"], [j["name"] for j in cost["jobs"]])
+        self.assertEqual(["success", "failure"], [j["conclusion"] for j in cost["jobs"]])
+        self.assertEqual([0.5, 30 + 1 / 60], [j["minutes"] for j in cost["jobs"]])
+        self.assertAlmostEqual(30.5 + 1 / 60, cost["job_minutes"])
+        self.assertEqual(1 + 31, cost["billed_minutes"])
+        self.assertAlmostEqual(31.0166666, cost["wall_clock_minutes"], places=4)
+        self.assertFalse(cost["gating"])
+        self.assertEqual("vm", cost["evidence"])
+
+    def test_no_completed_job_costs_nothing(self):
+        cost = m.cost({"jobs": JOBS["jobs"][2:]})
+        self.assertEqual((0, 0, 0), (cost["job_minutes"], cost["billed_minutes"], cost["wall_clock_minutes"]))
+
+    def test_the_command_prints_the_cost(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "jobs.json"
+            path.write_text(json.dumps(JOBS), encoding="utf-8")
+            out = subprocess.run([sys.executable, str(Path(m.__file__)), "cost", str(path)],
+                                 check=True, capture_output=True, text=True).stdout
+        self.assertEqual(32, json.loads(out)["billed_minutes"])
+
+
 class Wiring(unittest.TestCase):
     """The names that the workflows and the script must share."""
 
@@ -267,6 +301,14 @@ class Wiring(unittest.TestCase):
         source = self.read("t2-golden-path.yml")
         self.assertNotIn("if: needs.e2e.result == 'failure'", source)
         self.assertIn('skopeo inspect --raw "docker://${IMAGE%:*}@$DIGEST"', source)
+
+    def test_the_record_job_uploads_the_cost_even_without_a_result(self):
+        source = self.read("t2-golden-path.yml")
+        self.assertIn("t2_matrix.py cost", source)
+        self.assertIn("name: t2-cost-${{ github.run_id }}-${{ github.run_attempt }}", source)
+        upload = source[source.index("uses: actions/upload-artifact", source.index("Measure the cost")):]
+        self.assertNotIn("written", upload.split("- ")[0])
+        self.assertLess(source.index("t2_matrix.py cost"), source.index("t2_matrix.py record \"$DIGEST\""))
 
 
 if __name__ == "__main__":
