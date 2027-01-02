@@ -5,7 +5,7 @@
 //! a [`Host`], and the parsers take text, so tests need no root and no disk. A
 //! fact that cannot be read or parsed is `None`, never a default. The readers
 //! are tested on sample output only: they have not run against a real disk.
-//! Nothing calls them yet.
+//! Only `side_by_side_apply` calls them, and nothing calls that yet.
 
 use std::path::Path;
 use std::process::Command;
