@@ -1138,6 +1138,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             Show(ProgressBackButton, failed);
             ProgressBackButton.IsEnabled = failed;
             if (moveFocus) ProgressBackButton.Focus(FocusState.Programmatic);
+            Show(GetHelpButton, failed);
             Show(CancelInstallButton, !failed);
             // Cancel can be disabled when the page opens, and then cannot take
             // focus: it takes it once it can be used.
@@ -1323,6 +1324,70 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         requestedPage = MigratePage.Review;
         await installGate.LeaveFailureAsync();
         UpdateInstallGate();
+    }
+
+    // Get Help on the failed install page: the whole draft, then the person
+    // chooses. Nothing is sent from here; Open on GitHub only opens the form.
+    private async void GetHelp_Click(object sender, RoutedEventArgs args)
+    {
+        if (installGate is not { CanLeaveFailure: true, Progress: { } progress }) return;
+        var grant = installGate.Grant;
+        var image = configuration?.Images.FirstOrDefault(candidate => candidate.ImageRef == grant?.ImageRef);
+        var draft = HelpRequest.Build(progress, brand, image);
+        var body = new StackPanel { Spacing = 12 };
+        var draftText = new TextBox { Text = draft.Text, IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 240 };
+        AutomationProperties.SetAutomationId(draftText, "HelpDraft");
+        AutomationProperties.SetName(draftText, "The draft of your request for help");
+        body.Children.Add(draftText);
+        for (int index = 0; index < HelpRequest.Guidance.Count; index++)
+        {
+            var line = new TextBlock { Text = HelpRequest.Guidance[index], TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetAutomationId(line, $"HelpGuidance{index}");
+            body.Children.Add(line);
+        }
+        var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        AutomationProperties.SetAutomationId(status, "HelpStatus");
+        AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+        void Say(string text) { status.Text = text; status.Visibility = Visibility.Visible; }
+        var open = new Button { Content = HelpRequest.OpenButton };
+        AutomationProperties.SetAutomationId(open, "HelpOpen");
+        open.Click += async (_, _) =>
+        {
+#if NATIVE_GALLERY
+            bool unattended = true;
+#else
+            bool unattended = driveMode;
+#endif
+            if (unattended) return;
+            try { if (!await Windows.System.Launcher.LaunchUriAsync(new Uri(draft.Url))) Say(HelpRequest.BrowserFailed); }
+            catch (Exception) { Say(HelpRequest.BrowserFailed); }
+        };
+        var save = new Button { Content = HelpRequest.SaveButton };
+        AutomationProperties.SetAutomationId(save, "HelpSave");
+        save.Click += async (_, _) =>
+        {
+            save.IsEnabled = false;
+            try
+            {
+                var day = DateOnly.FromDateTime(DateTime.Now);
+                if (await PickRecoverySheetPathAsync(HelpRequest.FileName(day)) is { Length: > 0 } path)
+                {
+                    await File.WriteAllTextAsync(path, draft.FileText);
+                    Say(HelpRequest.Saved(path));
+                }
+            }
+            catch (Exception) { Say(HelpRequest.SaveFailed); }
+            save.IsEnabled = true;
+        };
+        body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { open, save } });
+        body.Children.Add(status);
+        var dialog = new ContentDialog
+        {
+            Title = HelpRequest.DialogTitle, Content = new ScrollViewer { Content = body, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
+            CloseButtonText = HelpRequest.CloseButton, DefaultButton = ContentDialogButton.Close, XamlRoot = Content.XamlRoot, Style = DialogStyle,
+        };
+        AutomationProperties.SetAutomationId(dialog, "HelpDialog");
+        await dialog.ShowAsync();
     }
 
     // Reboot Later leaves the prepared restart in place, as the legacy app does.

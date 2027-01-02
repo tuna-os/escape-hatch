@@ -1476,7 +1476,30 @@ mod tests {
         assert!(run_undo(&state, &boot, true, false).is_ok());
         // A removal that stopped after it freed the space on /boot.
         fs::remove_dir_all(boot.join(ROLLBACK_DIR)).unwrap();
-        assert!(run_undo(&state, &boot, true, false).is_err());
+        let err = run_undo(&state, &boot, true, false).unwrap_err();
+        // The Linux app matches this text to tell the person plainly.
+        assert!(err.to_string().contains("the previous system cannot start"));
+    }
+
+    #[test]
+    fn undo_refuses_a_missing_rollback_entry_with_the_text_the_app_matches() {
+        let root = tempdir().unwrap();
+        let boot = root.path().join("boot");
+        let state = root.path().join("state");
+        fs::create_dir_all(boot.join("loader/entries")).unwrap();
+        fs::write(boot.join("vmlinuz"), "k").unwrap();
+        fs::write(boot.join("initramfs"), "i").unwrap();
+        fs::write(
+            boot.join("loader/entries/old.conf"),
+            "title Old\nversion 1\nlinux /vmlinuz\ninitrd /initramfs\noptions rw\n",
+        )
+        .unwrap();
+        snapshot_source_boot(&boot, &state, pmos_source(), "rw", None).unwrap();
+        let err = run_undo(&state, &boot, true, false).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("package rollback entry is missing")
+        );
     }
 
     /// A staged entry the undo command cannot name is a rollback that

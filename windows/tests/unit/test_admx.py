@@ -20,7 +20,7 @@ NS = {'p': admx.NS}
 # The registry value names app/managed_policy.go reads.
 ENGINE_SOURCE = (ROOT / 'app/managed_policy.go').read_text(encoding='utf-8')
 ENGINE_NAMES = set(re.findall(r'^\s*policy[A-Za-z]+\s*=\s*"([A-Za-z]+)"', ENGINE_SOURCE, re.M))
-ROOT_VALUES = {'DisableMigrate', 'DisableWriteMedia', 'DefaultImage', 'DiskSizeGB'}
+ROOT_VALUES = {'DisableMigrate', 'DisableWriteMedia', 'DefaultImage', 'DiskSizeGB', 'BootstrapPublicKey'}
 MANAGED_VALUES = {'Enabled', 'Image', 'Username', 'Hostname', 'PasswordFile', 'RebootPolicy'}
 
 
@@ -53,7 +53,7 @@ class GroupPolicyTemplates(unittest.TestCase):
 
                 policies = tree.findall('p:policies/p:policy', NS)
                 self.assertEqual({p.get('name') for p in policies},
-                                 {'DisableMigrate', 'DisableWriteMedia', 'AllowedImages', 'DefaultImage', 'DiskSizeGB', 'ManagedInstall'})
+                                 {'DisableMigrate', 'DisableWriteMedia', 'AllowedImages', 'DefaultImage', 'DiskSizeGB', 'BootstrapPublicKey', 'ManagedInstall'})
                 for item in policies:
                     self.assertEqual(item.get('class'), 'Machine')
                     self.assertIn(item.get('key'), (key, key + '\\ManagedInstall'))

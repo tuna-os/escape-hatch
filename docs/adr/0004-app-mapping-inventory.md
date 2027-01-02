@@ -1,7 +1,7 @@
 # ADR 0004: one app catalog, and an inventory that stays on the computer
 
-- Status: proposed (2027-01-01). No code changes with this record. Items 1
-  and 2 of the order of work are done since.
+- Status: proposed (2027-01-01). No screen changes with this record. Items 1
+  to 3 of the order of work are done since.
 - Issue: [#1162](https://github.com/tuna-os/escape-hatch/issues/1162)
 
 ## Context
@@ -15,8 +15,8 @@ Where a run checked something, the record names the run.
 | Map | Today |
 |---|---|
 | [`app-flatpaks.json`](../../windows/app/data/app-flatpaks.json) | 34 apps, matched on Windows program names. The Windows app offers a choice per app, and the deployer installs the chosen Flatpaks. `wootc-detect-apps` reads it too. |
-| [`apps.json`](../../bootc-migrate/catalog/apps.json), the shared catalog | 36 apps, with rpm, deb, pacman, Windows and macOS names. The Mac import reads it. Its Rust reader, `bootc_migrate_core::app_mapping`, has no caller outside its own module. |
-| `flatpak_id` in [`software_report.rs`](../../bootc-migrate/crates/bootc-migrate-core/src/software_report.rs) | 22 package names for the package-host software report. 10 of its Flatpaks, all GNOME apps, are not in the shared catalog. The [catalog README](../../bootc-migrate/catalog/README.md) says that the report uses the catalog. It does not. |
+| [`apps.json`](../../bootc-migrate/catalog/apps.json), the shared catalog | 37 apps, with rpm, deb, pacman, Windows and macOS names, and for each whether the Flatpak is the same app or a replacement. A separate list for answers without a Flatpak (web version, no equivalent) is empty. The Mac import reads it, and so does the software report, through its Rust reader `bootc_migrate_core::app_mapping`. |
+| `flatpak_id` in [`software_report.rs`](../../bootc-migrate/crates/bootc-migrate-core/src/software_report.rs) | 22 package names for the package-host software report. The report asks the catalog first and falls back to this table. 10 of its Flatpaks, all GNOME apps, are not in the shared catalog. |
 | AppData scan in [`wootc-detect-apps`](../../windows/payload/migration/wootc-detect-apps) | Its own list of folders and Flatpaks, and a browser detector that maps Edge to Chrome. So a Windows move does map Edge, although `app-flatpaks.json` does not. |
 | `map_candidates` in [`wootc-apply-look`](../../windows/payload/migration/wootc-apply-look) | Program and shortcut names to launchers, to restore taskbar pins and desktop shortcuts (it copies the launcher into `~/Desktop`). It installs nothing. |
 
@@ -190,10 +190,10 @@ Each item is one PR or more.
 2. **Done.** Remove the app IDs from every file of the Windows repair bundle,
    with a test that puts them in the deployer logs and in
    `recovery-verdict.json`. Name app lists in [Get help](../support.md).
-3. Add `relation` and the `web` and `none` list to the catalog and its Rust
-   reader, with tests. The reader refuses unknown fields, so both change
-   together. **This is next.**
-4. Settle Teams, PuTTY and Edge. Move the Windows table and the AppData maps to
+3. **Done.** Add `relation` and the `web` and `none` list to the catalog and its
+   Rust reader, with tests. The reader refuses unknown fields, so both changed
+   together. The listed-answer list is empty until item 4.
+4. **This is next.** Settle Teams, PuTTY and Edge. Move the Windows table and the AppData maps to
    the catalog, and add the test for `map_candidates`, for pins and
    desktop shortcuts.
 5. Add the apps of `flatpak_id` to the catalog, and make the software report

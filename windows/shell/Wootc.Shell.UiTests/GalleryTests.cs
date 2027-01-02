@@ -279,6 +279,15 @@ public sealed class GalleryTests
                 await Task.Delay(60);
                 await Capture(failed, "install-failed", "ProgressBack", await failed.Reach("ProgressBack"));
                 Assert.False(failed.Find("ProgressBack").Properties.IsOffscreen.ValueOrDefault, "Back is out of view with keyboard focus on it");
+                // Get Help shows the whole draft and does not send it.
+                await failed.Press("GetHelp");
+                await failed.WaitFor("HelpDraft", element => !element.Properties.IsOffscreen.ValueOrDefault, 10);
+                Assert.False(string.IsNullOrEmpty(failed.Find("HelpDraft").Patterns.Value.Pattern.Value.ValueOrDefault), "The Get Help draft is empty");
+                await failed.WaitFor("HelpOpen");
+                await failed.WaitFor("HelpSave");
+                await Capture(failed, "install-failed-help", "HelpOpen", []);
+                Keyboard.Type(VirtualKeyShort.ESCAPE);
+                await failed.WaitFor("ProgressBack", element => element.IsEnabled);
                 await failed.Press("ProgressBack");
                 await failed.WaitFor("ReviewBack", element => element.IsEnabled);
                 await failed.WaitFor("ReviewBack", element => element.Properties.HasKeyboardFocus.ValueOrDefault, 10);
@@ -417,7 +426,7 @@ public sealed class GalleryTests
             Directory.CreateDirectory(Output);
             File.WriteAllText(Path.Combine(Output, "gallery.json"), JsonSerializer.Serialize(new { source = "recorded fixtures (shell/Wootc.Shell.Gallery)", shots }, new JsonSerializerOptions { WriteIndented = true }));
         }
-        string[] screens = ["startup", "system", "apps", "account", "review", "install-confirm", "progress", "done-mok-guide", "done", "done-restart-failed", "install-failed", "writer", "writer-untested", "usb-start", "usb-choose", "usb-own-image", "usb-this-computer", "usb-systems", "usb-systems-rows", "usb-system", "usb-confirm", "usb-building", "usb-writing", "usb-done", "interrupted", "manage", "manage-uninstall-confirm", "linux-window", "recovery", "startup-high-contrast"];
+        string[] screens = ["startup", "system", "apps", "account", "review", "install-confirm", "progress", "done-mok-guide", "done", "done-restart-failed", "install-failed", "install-failed-help", "writer", "writer-untested", "usb-start", "usb-choose", "usb-own-image", "usb-this-computer", "usb-systems", "usb-systems-rows", "usb-system", "usb-confirm", "usb-building", "usb-writing", "usb-done", "interrupted", "manage", "manage-uninstall-confirm", "linux-window", "recovery", "startup-high-contrast"];
         Assert.Equal(screens, shots.Select(shot => shot.Screen));
         foreach (var shot in shots) Assert.True(new FileInfo(Path.Combine(Output, shot.File)).Length > 0);
     }

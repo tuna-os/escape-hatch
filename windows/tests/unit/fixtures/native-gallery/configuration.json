@@ -866,6 +866,7 @@
     "allowedImages": [],
     "defaultImage": "",
     "diskSizeGB": 0,
+    "bootstrapPublicKey": "",
     "managedInstall": {
       "enabled": false,
       "image": "",

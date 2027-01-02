@@ -10,6 +10,10 @@ Nothing is skipped: a missing part fails the run. HOME and XDG_DATA_HOME are
 temporary folders. virtiofsd run as root also needs CAP_DAC_READ_SEARCH, which a
 container does not have by default.
 
+The programs, the firmware, the display and the folder for the temporary files
+can be chosen. linux-try-vm.yml runs this inside the Flatpak sandbox with its
+own QEMU and virtiofsd, `--display gtk` and a genisoimage that runs outside it.
+
     python3 tests/try_vm_boot_e2e.py [--image FILE]
 """
 
@@ -19,6 +23,7 @@ import http.client
 import os
 import re
 import secrets
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -165,7 +170,7 @@ def boot(work: str, options: argparse.Namespace, children: list[subprocess.Popen
     assert sha256(image) == IMAGE_SHA256, "the guest image does not match the publisher's checksum"
 
     disk = try_vm.create_disk(DISK_BYTES)
-    run("qemu-img", "convert", "-n", "-f", "qcow2", "-O", "raw", image, disk)
+    run(options.qemu_img, "convert", "-n", "-f", "qcow2", "-O", "raw", image, disk)
 
     host_token, guest_token, outside_token = (secrets.token_hex(16) for _ in range(3))
     for name in ("rw", "ro"):
@@ -188,7 +193,7 @@ def boot(work: str, options: argparse.Namespace, children: list[subprocess.Popen
     write(os.path.join(folders["seed"], "user-data"), script)
     write(os.path.join(folders["seed"], "meta-data"), f"instance-id: {secrets.token_hex(8)}\n")
     seed = os.path.join(work, "seed.iso")
-    run("genisoimage", "-quiet", "-output", seed, "-volid", "cidata", "-joliet", "-rock", folders["seed"])
+    run(*shlex.split(options.genisoimage), "-quiet", "-output", seed, "-volid", "cidata", "-joliet", "-rock", folders["seed"])
 
     for share, daemon in zip((writable, read_only), plan.virtiofsd, strict=True):
         log = os.path.join(work, f"{share.tag}.log")
@@ -196,7 +201,8 @@ def boot(work: str, options: argparse.Namespace, children: list[subprocess.Popen
         wait_until_ready(os.path.join(folders["run"], f"{share.tag}.sock"), log, child)
 
     argv = list(plan.qemu)
-    argv[argv.index("-display") + 1] = "none"  # a runner has no display server
+    if options.display == "none":
+        argv[argv.index("-display") + 1] = "none"
     serial = os.path.join(work, "serial.log")
     argv += ["-drive", f"file={seed},format=raw,if=virtio,readonly=on",
              "-serial", f"file:{serial}", "-monitor", "none", "-no-reboot"]
@@ -231,10 +237,17 @@ def main() -> int:
     parser.add_argument("--qemu", default="/usr/bin/qemu-system-x86_64")
     parser.add_argument("--virtiofsd", default="/usr/libexec/virtiofsd")
     parser.add_argument("--firmware", default="/usr/share/edk2/ovmf/OVMF.stateless.fd")
+    parser.add_argument("--qemu-img", default="qemu-img")
+    parser.add_argument("--genisoimage", default="genisoimage",
+                        help="a command line; it may start the tool outside a sandbox")
+    parser.add_argument("--display", choices=("none", "gtk"), default="none",
+                        help="gtk keeps the planned window and needs a display server")
+    parser.add_argument("--work-dir", help="where the temporary files go; a sandbox and a host that "
+                        "both see this path can pass files to each other")
     parser.add_argument("--image", help="an already downloaded copy of the guest image")
     options = parser.parse_args()
     children: list[subprocess.Popen] = []
-    with tempfile.TemporaryDirectory(prefix="tryvm-") as work:
+    with tempfile.TemporaryDirectory(prefix="tryvm-", dir=options.work_dir) as work:
         passed = False
         try:
             boot(work, options, children)

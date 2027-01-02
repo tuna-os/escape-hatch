@@ -8,6 +8,10 @@ Go-Back Instructions…" in the Linux app).
 
 - Do not remove the old system.
 - Do not erase, format or repartition the drive.
+- If "Go Back" in the app says that the start entry for the old system is
+  missing or incomplete, nothing was changed and the computer did not restart.
+  The app has not checked whether the files of the old system are complete.
+  Stop, and ask for help with "Get Help" on that page.
 - If the instructions do not work, stop. Leave the drive unchanged and ask for
   help from a phone or another computer.
 
@@ -68,6 +72,15 @@ The Mac report holds only versions, the Mac model, the step that failed,
 check results and error codes. It holds no log and no message text.
 
 ### Windows app
+
+After an installation stopped, choose **Get Help** on the page that says so.
+The window shows the whole draft of an issue: the step where it stopped, what
+the app knows about Windows, and what you expected. The draft holds no error
+text, file names or names of people. Nothing is sent until you choose **Open on
+GitHub** and then **Submit new issue**. With no GitHub account, choose **Open on
+GitHub**, then **Sign up**, and come back to the same link. To send it later or
+from a phone, choose **Save Draft** and copy the file to the phone. If the
+computer is at risk, go back to Windows first.
 
 The Windows app has a repair folder only after an installation did not finish.
 
