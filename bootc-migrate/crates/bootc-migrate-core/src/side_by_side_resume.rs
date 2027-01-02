@@ -51,6 +51,10 @@ pub struct SavedPlan {
     /// Where the new partitions go.
     pub new_esp: Partition,
     pub new_root: Partition,
+    /// The GUIDs of all partitions the disk had before the move, the old root
+    /// included. Any other partition that is not a new one of the plan did not
+    /// come from the move.
+    pub partitions_before: Vec<String>,
 }
 
 /// What is on the computer now. `None` is a fact that could not be read.
@@ -104,6 +108,20 @@ pub enum Step {
     Refused(String),
 }
 
+impl Partition {
+    /// The same partition: GUIDs are equal whatever their case.
+    fn is(&self, other: &Partition) -> bool {
+        self.id.eq_ignore_ascii_case(&other.id)
+            && self.start == other.start
+            && self.sectors == other.sectors
+    }
+}
+
+/// Whether two partition GUIDs are the same, whatever their case.
+pub(crate) fn same_id(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
+}
+
 impl SavedPlan {
     /// The plan for a computer that nothing has changed yet.
     pub fn new(
@@ -113,6 +131,7 @@ impl SavedPlan {
         root: Partition,
         new_esp: NewPartition,
         new_root: NewPartition,
+        partitions_before: Vec<String>,
     ) -> Result<Self, String> {
         let shrink = shrink_plan(min_fs_bytes, HEADROOM_MIB)
             .ok_or("the smallest filesystem size is not usable")?;
@@ -138,6 +157,7 @@ impl SavedPlan {
             root,
             new_esp: place(new_esp, esp_start),
             new_root: place(new_root, root_start),
+            partitions_before,
         };
         plan.check()?;
         Ok(plan)
@@ -197,10 +217,18 @@ impl SavedPlan {
         let [old, esp, new] = [&self.root.id, &self.new_esp.id, &self.new_root.id];
         refuse(
             ![old, esp, new].iter().any(|id| id.is_empty())
-                && old != esp
-                && old != new
-                && esp != new,
+                && !same_id(old, esp)
+                && !same_id(old, new)
+                && !same_id(esp, new),
             "the partitions do not each have their own identity",
+        )?;
+        let before = &self.partitions_before;
+        refuse(
+            before.iter().any(|id| same_id(id, old))
+                && !before
+                    .iter()
+                    .any(|id| id.is_empty() || same_id(id, esp) || same_id(id, new)),
+            "the partitions from before the move do not fit the plan",
         )
     }
 }
@@ -244,7 +272,7 @@ fn decide(plan: &SavedPlan, seen: &Observed) -> Result<Option<Action>, String> {
     if unexpected {
         return Err("the disk has a partition that the move did not make".into());
     }
-    if root.id != plan.root.id || root.start != plan.root.start {
+    if !same_id(&root.id, &plan.root.id) || root.start != plan.root.start {
         return Err("the old root partition is not the one in the plan".into());
     }
     let planned_fs = plan.shrink.fs_mib * MIB;
@@ -297,8 +325,8 @@ fn decide(plan: &SavedPlan, seen: &Observed) -> Result<Option<Action>, String> {
         }));
     }
 
-    if esp.as_ref().is_some_and(|p| p != &plan.new_esp)
-        || new_root.as_ref().is_some_and(|p| p != &plan.new_root)
+    if esp.as_ref().is_some_and(|p| !p.is(&plan.new_esp))
+        || new_root.as_ref().is_some_and(|p| !p.is(&plan.new_root))
     {
         return Err("a new partition is not the one in the plan".into());
     }
@@ -341,6 +369,7 @@ mod tests {
             },
             new_partition("esp", 512),
             new_partition("new", 8192),
+            vec!["old".into(), "other".into()],
         )
         .unwrap()
     }
@@ -433,6 +462,14 @@ mod tests {
             assert_eq!(got, Step::Next(action), "after {done} actions");
         }
         assert_eq!(next_step(&plan(), &after(6)), Step::Done);
+    }
+
+    #[test]
+    fn guids_are_compared_without_regard_to_case() {
+        let mut seen = after(5);
+        seen.root.as_mut().unwrap().id = "OLD".into();
+        other(&mut seen.new_esp).id = "ESP".into();
+        assert_eq!(next_step(&plan(), &seen), Step::Next(actions()[5].clone()));
     }
 
     #[test]
@@ -571,6 +608,7 @@ mod tests {
                     id: "new".into(),
                     sectors,
                 },
+                plan().partitions_before,
             )
         };
         let made = with_root(8192 * SECTORS_PER_MIB).unwrap();
@@ -629,6 +667,7 @@ mod tests {
                 plan().root,
                 new_partition("esp", 512),
                 new_partition("new", 8192),
+                plan().partitions_before,
             )
             .unwrap();
             let mut seen = untouched();
@@ -646,7 +685,7 @@ mod tests {
     #[test]
     fn a_plan_that_was_changed_or_cannot_work_is_refused() {
         type Edit = fn(&mut SavedPlan);
-        let cases: [(&str, Edit); 19] = [
+        let cases: [(&str, Edit); 22] = [
             ("header over 16 MiB", |p| {
                 p.original_mapping_sectors -= 1;
                 p.original_fs_bytes -= 512;
@@ -677,6 +716,11 @@ mod tests {
             ("small root", |p| p.new_root.sectors -= SECTORS_PER_MIB),
             ("too big", |p| p.new_root.sectors = 90 * GIB_SECTORS),
             ("same id", |p| p.new_root.id = "old".into()),
+            ("same id in another case", |p| p.new_root.id = "OLD".into()),
+            ("old root not before", |p| p.partitions_before.clear()),
+            ("new root before", |p| {
+                p.partitions_before.push("NEW".into())
+            }),
         ];
         for (name, edit) in cases {
             let mut changed = plan();

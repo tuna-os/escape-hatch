@@ -91,6 +91,7 @@ jobs:
           - 'macos/scripts/test-backend-contract.sh'
           - 'windows/app/boot_txn_test.go'
           - 'windows/app/data_partition_test.go'
+          - 'windows/app/esp_deployer_restore_test.go'
           - 'windows/app/esp_ownership_test.go'
           - 'windows/app/esp_phase2_test.go'
           - 'windows/app/helpers_test.go'

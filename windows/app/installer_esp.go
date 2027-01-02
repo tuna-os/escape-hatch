@@ -160,10 +160,11 @@ func setupSignedChain(espPath string, cfg InstallConfig, changed func(string)) e
 	espPtr, _ := syscall.UTF16PtrFromString(espPath)
 	if err := windows.GetDiskFreeSpaceEx(espPtr, &freeBytes, nil, nil); err == nil {
 		const slack = 4 << 20
-		if int64(freeBytes) < need+slack {
+		free := creditOverwritten(espPath, int64(freeBytes), signedChainDestinations)
+		if free < need+slack {
 			return fmt.Errorf("the EFI system partition is too small: it has %d MB free but the "+
 				"Linux starter needs %d MB. This PC's boot partition is too small for %s",
-				freeBytes>>20, (need+slack)>>20, productName())
+				free>>20, (need+slack)>>20, productName())
 		}
 	}
 
