@@ -400,6 +400,14 @@ struct Args {
     /// state unless asked to.
     #[arg(long)]
     de_migrate: bool,
+
+    /// Package-host installs only: before installing, remove the leftovers
+    /// of a failed earlier attempt (/state, /composefs and the route's
+    /// partial metadata) so the retry needs no manual `rm -rf`. Lists the
+    /// paths and asks for a typed confirmation first; with --dry-run it only
+    /// lists them. Never touches /home or /var.
+    #[arg(long)]
+    drop_state: bool,
 }
 
 /// Run the standalone bootloader action through the shared rebase controller.
@@ -510,6 +518,15 @@ fn clean_up_on_signal() -> Result<()> {
     Ok(())
 }
 
+/// `--drop-state` removes the leftovers of a package-host install, so any
+/// other source is refused before anything else runs.
+fn check_drop_state_route(drop_state: bool, from: Backend) -> Result<()> {
+    if drop_state && from != Backend::Package {
+        bail!("--drop-state is only for package-host installs, not for a {from} host");
+    }
+    Ok(())
+}
+
 fn execute_rebase(args: &Args) -> Result<()> {
     if args.dry_run {
         clean_up_on_signal()?;
@@ -523,6 +540,7 @@ fn execute_rebase(args: &Args) -> Result<()> {
         "auto" => default_target_backend(from),
         other => parse_backend(other)?,
     };
+    check_drop_state_route(args.drop_state, from)?;
 
     let Some(r) = route(from, to) else {
         if from == Backend::Package && to == Backend::Composefs {
@@ -617,6 +635,14 @@ fn execute_rebase(args: &Args) -> Result<()> {
 /// shared alongside-install engine with the live `/` bound at `/target`.
 fn run_package_install_preflight(args: &Args) -> Result<()> {
     use bootc_migrate_core::package_host::{self, Verdict};
+    // Before the readiness report: the leftovers of the failed attempt fill
+    // the disk, and the Free space check must see the space this frees.
+    if args.drop_state {
+        if !args.dry_run {
+            check_root_privilege()?;
+        }
+        run_drop_state(args.dry_run)?;
+    }
     let image_size = match bootc_migrate_core::registry::image_compressed_size(&args.target_image) {
         Ok(n) => Some(n),
         Err(e) => {
@@ -682,6 +708,38 @@ fn run_package_install_preflight(args: &Args) -> Result<()> {
         accept_cross_base: args.accept_cross_base,
     }
     .run()
+}
+
+/// `--drop-state`: show what a retry removes, then remove it after the typed
+/// confirmation. A refusal or a missing confirmation stops the re-base.
+fn run_drop_state(dry_run: bool) -> Result<()> {
+    use bootc_migrate_core::drop_state;
+    let plan = drop_state::plan_host()?;
+    print!("{}", plan.render());
+    if let Some(why) = &plan.refusal {
+        bail!("--drop-state refused: {why}");
+    }
+    if dry_run || plan.paths.is_empty() {
+        return Ok(());
+    }
+    use std::io::Write;
+    print!(
+        "Type '{}' to permanently remove the paths above: ",
+        drop_state::CONFIRMATION
+    );
+    std::io::stdout().flush().context("flushing prompt")?;
+    let mut answer = String::new();
+    std::io::stdin()
+        .read_line(&mut answer)
+        .context("reading confirmation from stdin")?;
+    if !drop_state::confirmed(&answer) {
+        bail!("not confirmed: nothing was removed and the install did not start");
+    }
+    // The host can change while the prompt waits: remove only what was shown.
+    if drop_state::plan_host()? != plan {
+        bail!("the host changed while waiting for the confirmation; nothing was removed");
+    }
+    drop_state::execute(&plan)
 }
 
 fn main() {
@@ -1172,6 +1230,27 @@ mod tests {
         match Cli::parse_from(["bootc-rebase", "commit", "--apply", "--yes", "--force"]).command {
             Some(Commands::Commit(args)) => assert!(args.apply && args.yes && args.force),
             other => panic!("expected Commands::Commit, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn drop_state_is_off_unless_asked() {
+        assert!(
+            !Cli::parse_from(["bootc-rebase", "-t", "img"])
+                .rebase_args
+                .drop_state
+        );
+        let cli = Cli::parse_from(["bootc-rebase", "-t", "img", "--drop-state"]);
+        assert!(cli.rebase_args.drop_state);
+    }
+
+    #[test]
+    fn drop_state_is_refused_off_a_package_host() {
+        assert!(check_drop_state_route(true, Backend::Package).is_ok());
+        assert!(check_drop_state_route(false, Backend::Ostree).is_ok());
+        for from in [Backend::Ostree, Backend::Composefs] {
+            let err = check_drop_state_route(true, from).unwrap_err().to_string();
+            assert!(err.contains("only for package-host"), "{err}");
         }
     }
 

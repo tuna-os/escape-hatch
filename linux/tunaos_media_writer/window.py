@@ -20,7 +20,7 @@ from .controller import Controller, DriveChoice
 from .custom_image import default_signer
 from .flow import ARM, DriveDestination, FileDestination, Flow, Notice, Part, Source, Stage, Step, error_text, load_request
 from .funnel import Funnel
-from .migrate import (RUN_STAGE_COUNT, BackupState, MigrateFlow, MigrateStep, Offer, RemovalPlan,
+from .migrate import (RUN_STAGE_COUNT, WAY_BACK_STEPS, BackupState, MigrateFlow, MigrateStep, Offer, RemovalPlan,
                       Unavailable)
 from .migrate_controller import MigrateController
 from .modes import Mode, Modes
@@ -236,22 +236,36 @@ class MainWindow(Adw.ApplicationWindow):
         modes.connect(self._render_mode)
         self._render_drives(controller.drives)
         self._render(flow)
+        migrate_flow.connect(self._render_way_back_change)
+        self.migrate.render_way_back(*self.start_way_back)
         self._render_mode(modes.mode)
         self._apply_policy()  # until the policy is here, no mode takes a click
         flow.rules.when_loaded(self._apply_policy)
 
+    def _render_way_back_change(self, flow: MigrateFlow) -> None:
+        self.migrate.render_way_back(*self.start_way_back)
+        self._sensitize_mode_rows()
+
+    def _sensitize_mode_rows(self) -> None:
+        # No move to another mode while the old system is being changed or a probe runs.
+        flow = self.migrate.flow
+        idle = not (flow.busy or flow.planning_removal or flow.probing)
+        for mode, row in self.mode_rows.items():
+            row.set_sensitive(idle and self.modes.allows(mode))
+        for mode, row in ((Mode.MIGRATE, self.move_row), (Mode.WRITE, self.migrate.other_computer_row)):
+            row.set_sensitive(idle and self.modes.allows(mode))
+
     # -- the organization's policy -----------------------------------
     def _apply_policy(self) -> None:
         rules = self.flow.rules
+        self._sensitize_mode_rows()
         for mode, row in self.mode_rows.items():
             allowed = self.modes.allows(mode)
-            row.set_sensitive(allowed)
             if rules.loaded and not allowed:
                 row.set_subtitle(strings.TURNED_OFF)
         # The rows that lead from one list of systems to the other.
         for mode, row in ((Mode.MIGRATE, self.move_row), (Mode.WRITE, self.migrate.other_computer_row)):
             allowed = self.modes.allows(mode)
-            row.set_sensitive(allowed)
             if rules.loaded and not allowed:
                 row.set_subtitle(strings.TURNED_OFF)
         self.systems_row.set_visible(not rules.limited)
@@ -278,6 +292,8 @@ class MainWindow(Adw.ApplicationWindow):
             group.add(row)
             self.mode_rows[mode] = row
         box.append(group)
+        self.start_way_back = self.migrate.build_way_back()
+        box.append(self.start_way_back[0])
         counting = Adw.PreferencesGroup(visible=self.counts.available)
         self.funnel_row = Adw.SwitchRow(title=strings.FUNNEL_SWITCH, subtitle=strings.FUNNEL_SWITCH_SUBTITLE,
                                         active=self.counts.enabled)
@@ -1497,20 +1513,8 @@ class MigratePages:
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, margin_top=24, margin_bottom=24,
                       margin_start=12, margin_end=12)
-        # After a package host switched: the way back, above the offers.
-        self.go_back_group = Adw.PreferencesGroup(visible=False)
-        self.go_back_row = Adw.ActionRow(subtitle=strings.MIGRATE_GO_BACK_SUBTITLE, activatable=True)
-        self.go_back_row.add_prefix(Gtk.Image(icon_name="edit-undo-symbolic"))
-        self.go_back_row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
-        self.go_back_row.connect("activated", lambda *_: self.confirm_go_back())
-        self.go_back_group.add(self.go_back_row)
-        self.remove_row = Adw.ActionRow(subtitle=strings.MIGRATE_REMOVE_SUBTITLE, activatable=True)
-        self.remove_row.add_prefix(Gtk.Image(icon_name="user-trash-symbolic"))
-        self.remove_spinner = Adw.Spinner(visible=False)  # while the plan is read
-        self.remove_row.add_suffix(self.remove_spinner)
-        self.remove_row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
-        self.remove_row.connect("activated", lambda *_: self.confirm_remove())
-        self.go_back_group.add(self.remove_row)
+        # After a move that kept the old system: the way back, above the offers.
+        self.go_back_group, self.go_back_row, self.remove_row, self.remove_spinner = self.build_way_back()
         box.append(self.go_back_group)
         box.append(_label(strings.MIGRATE_CHOOSE_TITLE, "title-1"))
         box.append(_label(strings.MIGRATE_CHOOSE_DESCRIPTION, "dim-label"))
@@ -1547,7 +1551,8 @@ class MigratePages:
         self.start_stack.add_named(_scrolled(box), "choose")
 
         page, header = _page("m-start", strings.MIGRATE_PAGE_TITLE, self.start_stack, can_pop=False)
-        header.pack_start(_start_button(self.window.modes))
+        self.back_to_start_button = _start_button(self.window.modes)
+        header.pack_start(self.back_to_start_button)
         header.pack_end(_menu_button())
         return page
 
@@ -1789,6 +1794,41 @@ class MigratePages:
         page, _header = _page("m-failed", strings.MIGRATE_PAGE_TITLE, self.failed_status, can_pop=False)
         return page
 
+    def build_way_back(self) -> tuple[Adw.PreferencesGroup, Adw.ActionRow, Adw.ActionRow, Adw.Spinner]:
+        """"Go back", then "Remove the old system": the same two rows on the
+        opening page and on the list of systems."""
+        group = Adw.PreferencesGroup(visible=False)
+        go_back = Adw.ActionRow(subtitle=strings.MIGRATE_GO_BACK_SUBTITLE, activatable=True)
+        go_back.add_prefix(Gtk.Image(icon_name="edit-undo-symbolic"))
+        go_back.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
+        go_back.connect("activated", lambda *_: self.confirm_go_back())
+        group.add(go_back)
+        remove = Adw.ActionRow(subtitle=strings.MIGRATE_REMOVE_SUBTITLE, activatable=True)
+        remove.add_prefix(Gtk.Image(icon_name="user-trash-symbolic"))
+        spinner = Adw.Spinner(visible=False)  # while the plan is read
+        remove.add_suffix(spinner)
+        remove.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
+        remove.connect("activated", lambda *_: self.confirm_remove())
+        group.add(remove)
+        return group, go_back, remove, spinner
+
+    def render_way_back(self, group: Adw.PreferencesGroup, go_back: Adw.ActionRow, remove: Adw.ActionRow,
+                         spinner: Adw.Spinner) -> None:
+        flow = self.flow
+        # Only where the flow accepts the way back: not after the password
+        # prompt of a full probe was dismissed, nor during a move.
+        shown = flow.way_back_to is not None and flow.step in WAY_BACK_STEPS
+        group.set_visible(shown)
+        go_back.set_title(GLib.markup_escape_text(flow.go_back_title))
+        go_back.set_subtitle(GLib.markup_escape_text(flow.go_back_subtitle))
+        idle = not (flow.busy or flow.planning_removal or flow.probing)
+        go_back.set_sensitive(idle)
+        remove.set_visible(shown and flow.way_back_to.removable)
+        remove.set_title(GLib.markup_escape_text(flow.remove_title))
+        remove.set_subtitle(GLib.markup_escape_text(flow.remove_subtitle))
+        remove.set_sensitive(idle)
+        spinner.set_visible(flow.planning_removal or flow.removing)
+
     # -- the picked system's look ------------------------------------
     def _restyle(self) -> None:
         """Dark or light mode, or high contrast, changed."""
@@ -1816,6 +1856,9 @@ class MigratePages:
             for tile in self.picked_logos:
                 tile.show_offer(flow.selected)
         self._apply_brand()
+        self.render_way_back(self.go_back_group, self.go_back_row, self.remove_row, self.remove_spinner)
+        self.back_to_start_button.set_sensitive(not (flow.busy or flow.planning_removal or flow.probing))
+        self._sensitize_offers()
         entering = step is not self._rendered_step
         self._rendered_step = step
         name = flow.selected.title if flow.selected else ""
@@ -1826,13 +1869,6 @@ class MigratePages:
             self.probe_again_button.set_visible(flow.unavailable is Unavailable.PERMISSION)
             self.start_stack.set_visible_child_name("unavailable")
         elif step is MigrateStep.CHOOSE:
-            self.go_back_group.set_visible(flow.way_back_to is not None)
-            self.go_back_row.set_title(GLib.markup_escape_text(flow.go_back_title))
-            self.go_back_row.set_sensitive(not (flow.busy or flow.planning_removal))
-            self.remove_row.set_visible(flow.way_back_to is not None and flow.way_back_to.removable)
-            self.remove_row.set_title(GLib.markup_escape_text(flow.remove_title))
-            self.remove_row.set_sensitive(not (flow.busy or flow.planning_removal))
-            self.remove_spinner.set_visible(flow.planning_removal or flow.removing)
             refused = flow.usb_only_offer
             self.usb_only_group.set_visible(refused is not None)
             if refused is not None:
@@ -1840,6 +1876,7 @@ class MigratePages:
                     strings.MIGRATE_USB_ONLY_TITLE.format(name=refused.title)))
                 self.usb_only_row.set_subtitle(GLib.markup_escape_text(flow.usb_only_reason))
             self._fill_offers(flow.visible_offers)
+            self._sensitize_offers()
             self.start_stack.set_visible_child_name("choose")
         elif step is MigrateStep.CHECKING:
             self.review_title.set_title(name)
@@ -1891,6 +1928,13 @@ class MigratePages:
         if notice is not None:
             # Plain text: a notice can name a system as its listing does.
             self.window.toasts.add_toast(Adw.Toast(title=notice, use_markup=False))
+
+    def _sensitize_offers(self) -> None:
+        # No new check or move while the old system is being changed.
+        idle = not (self.flow.busy or self.flow.planning_removal)
+        for row in self.offer_rows:
+            row.set_sensitive(idle)
+        self.usb_only_button.set_sensitive(idle)
 
     def _fill_offers(self, offers: list[Offer]) -> None:
         """The system a link named on top, tagged. Then the proven systems;
@@ -1953,6 +1997,7 @@ class MigratePages:
             if offer == link:
                 group = self.linked_group
             group.add(row)
+            row.set_sensitive(not (self.flow.busy or self.flow.planning_removal))
             self.offer_rows.append(row)
             self._offer_groups.append(group)
 
@@ -2221,11 +2266,16 @@ class MigratePages:
             message = strings.HELP_SAVE_FAILED
         toasts.add_toast(Adw.Toast(title=message))
 
+    def _changing(self) -> bool:
+        flow = self.flow
+        return flow.busy or flow.planning_removal or flow.probing
+
     def confirm_go_back(self) -> None:
         """Ask before going back: it restarts the computer."""
-        if self.flow.way_back_to is None or self.flow.busy or self.flow.planning_removal:
+        if (self.flow.way_back_to is None or self.flow.step not in WAY_BACK_STEPS or self.flow.busy
+                or self.flow.planning_removal or self.flow.probing):
             return
-        dialog = Adw.AlertDialog(heading=self.flow.go_back_title, body=self.flow.go_back_confirm_body)
+        dialog = Adw.AlertDialog(heading=self.flow.go_back_heading, body=self.flow.go_back_confirm_body)
         dialog.add_response("cancel", strings.CANCEL)
         dialog.add_response("go-back", strings.MIGRATE_GO_BACK_CONFIRM)
         dialog.set_response_appearance("go-back", Adw.ResponseAppearance.DESTRUCTIVE)
@@ -2233,7 +2283,7 @@ class MigratePages:
         dialog.set_close_response("cancel")
 
         def responded(_dialog, response):
-            if response == "go-back" and self.flow.step is MigrateStep.CHOOSE:
+            if response == "go-back" and self.flow.step in WAY_BACK_STEPS and not self._changing():
                 self.controller.go_back()
 
         dialog.connect("response", responded)
@@ -2243,14 +2293,15 @@ class MigratePages:
     def confirm_remove(self) -> None:
         """Read what removing would delete, then ask: it cannot be undone."""
         way_back = self.flow.way_back_to
-        if way_back is None or not way_back.removable or self.flow.busy or self.flow.planning_removal:
+        if (way_back is None or not way_back.removable or self.flow.step not in WAY_BACK_STEPS
+                or self._changing()):
             return
         self.controller.plan_removal(self._show_removal)
 
     def _show_removal(self, plan: RemovalPlan | None, problem: str) -> None:
-        if self.flow.step is not MigrateStep.CHOOSE or self.flow.way_back_to is None:
+        if self.flow.step not in WAY_BACK_STEPS or self.flow.way_back_to is None or self._changing():
             return
-        dialog = Adw.AlertDialog(heading=self.flow.remove_title,
+        dialog = Adw.AlertDialog(heading=self.flow.remove_heading,
                                  body=problem if plan is None else strings.MIGRATE_REMOVE_CONFIRM_BODY)
         dialog.add_response("cancel", strings.MIGRATE_REMOVE_CLOSE if plan is None else strings.CANCEL)
         dialog.set_default_response("cancel")
@@ -2309,7 +2360,7 @@ class MigratePages:
                 "remove", accept.get_active() and (have.get_active() or skip.get_active())))
 
         def responded(_dialog, response):
-            if response == "remove" and self.flow.step is MigrateStep.CHOOSE:
+            if response == "remove" and self.flow.step in WAY_BACK_STEPS and not self._changing():
                 self.controller.remove_previous(loss_accepted=accept.get_active(),
                                                 backup_answered=have.get_active() or skip.get_active())
 

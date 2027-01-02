@@ -1,8 +1,8 @@
 //! Where to continue the set-up step of the move beside the old system (#889,
 //! step 3 of docs/side-by-side.md) after a stop between two of its actions.
 //!
-//! [`next_step`] is pure: it runs no command and writes nothing. Nothing calls
-//! it yet. It does not cover a power loss inside `resize2fs` or inside a
+//! [`next_step`] is pure: it runs no command and writes nothing. Only
+//! `side_by_side_apply` calls it, and nothing calls that yet. It does not cover a power loss inside `resize2fs` or inside a
 //! partition table write.
 
 use serde::{Deserialize, Serialize};
@@ -164,7 +164,7 @@ impl SavedPlan {
     }
 
     /// A saved plan is read from a file, so it is checked before each use.
-    fn check(&self) -> Result<(), String> {
+    pub(crate) fn check(&self) -> Result<(), String> {
         let refuse = |ok: bool, why: &str| ok.then_some(()).ok_or_else(|| why.to_string());
         refuse(
             shrink_plan(self.min_fs_bytes, HEADROOM_MIB) == Some(self.shrink),
