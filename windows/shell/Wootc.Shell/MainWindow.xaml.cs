@@ -1654,6 +1654,13 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             AutomationProperties.SetAutomationId(line, $"InstallDisclosure{index}");
             lines.Children.Add(line);
         }
+        var summary = PreflightSummary.For(BrandIdentity.ForScreens(brand, picked), grant, newVolume);
+        foreach (var (text, id) in new[] { (summary.Kept, "InstallSummaryKept"), (summary.GoBack, "InstallSummaryGoBack"), (summary.PowerLoss, "InstallSummaryPowerLoss") })
+        {
+            var line = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetAutomationId(line, id);
+            lines.Children.Add(line);
+        }
         var dialog = new ContentDialog
         {
             Title = "Ready to install", Content = new ScrollViewer { Content = lines, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, PrimaryButtonText = disclosure.Action, CloseButtonText = disclosure.Cancel,

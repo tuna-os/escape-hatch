@@ -65,7 +65,7 @@ public static class PreflightResult
 
         var backupObject = backup.ToPreflight();
 
-        bool replace = grant?.ReplaceWindows == true;
+        var summary = PreflightSummary.For(brand, grant, newVolume);
         return new JsonObject
         {
             ["schemaVersion"] = 1,
@@ -74,10 +74,10 @@ public static class PreflightResult
             ["backup"] = backupObject,
             ["summary"] = new JsonObject
             {
-                ["willChange"] = new JsonArray(InstallDisclosure.DataSafety(brand, replace, newVolume)),
-                ["kept"] = new JsonArray(InstallProgressText.Calm(false, brand)),
-                ["goBack"] = new JsonArray(MigrateFlow.WayBack(brand, grant?.SwitchKeep == true)),
-                ["powerLoss"] = PowerLoss,
+                ["willChange"] = new JsonArray(summary.WillChange),
+                ["kept"] = new JsonArray(summary.Kept),
+                ["goBack"] = new JsonArray(summary.GoBack),
+                ["powerLoss"] = summary.PowerLoss,
             },
             ["verdict"] = Verdict(checks, backupObject),
         };
