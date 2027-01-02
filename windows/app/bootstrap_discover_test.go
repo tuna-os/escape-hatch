@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -163,5 +165,52 @@ func TestInstallDiscoverRefusesConflictsBeforeScanning(t *testing.T) {
 		if code := headlessInstall(args); code != 2 {
 			t.Errorf("%v: code %d, want 2", args, code)
 		}
+	}
+}
+
+// A removable drive with no disk in it must not stop the search of the next one.
+func TestDiscoverBootstrapConfigSkipsDrivesWithNoMedia(t *testing.T) {
+	noMedia := errors.New("the device is not ready")
+	withFile := discoverRoots(t, true)
+	full, _ := withFile()
+	empty := t.TempDir()
+	emptyDrive := filepath.Join(empty, "tunaos")
+	gone := t.TempDir()
+	goneFile := filepath.Join(gone, "tunaos", "bootstrap.json")
+	if err := os.MkdirAll(filepath.Dir(goneFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	realLstat, realNoMedia := discoverLstat, discoverNoMedia
+	t.Cleanup(func() { discoverLstat, discoverNoMedia = realLstat, realNoMedia })
+	discoverNoMedia = func(err error) bool { return errors.Is(err, noMedia) }
+	discoverLstat = func(path string) (fs.FileInfo, error) {
+		if path == emptyDrive || path == goneFile {
+			return nil, &fs.PathError{Op: "lstat", Path: path, Err: noMedia}
+		}
+		return realLstat(path)
+	}
+	// The no-media drive comes first, and one drive loses its media between the two checks.
+	for name, roots := range map[string][]string{
+		"no media at tunaos":       {empty, full[0]},
+		"media gone at bootstrap":  {gone, full[0]},
+		"all drives without media": {empty, gone},
+	} {
+		path, reason, err := discoverBootstrapConfig(func() ([]string, error) { return roots, nil })
+		if name == "all drives without media" {
+			if reason != reasonConfigNotFound || err == nil {
+				t.Errorf("%s: %q %v", name, reason, err)
+			}
+			continue
+		}
+		if reason != "" || err != nil || path != filepath.Join(full[0], "tunaos", "bootstrap.json") {
+			t.Errorf("%s: path %q reason %q err %v", name, path, reason, err)
+		}
+	}
+	// Any other error still refuses, so a drive that cannot be read is not skipped.
+	discoverLstat = func(path string) (fs.FileInfo, error) {
+		return nil, &fs.PathError{Op: "lstat", Path: path, Err: errors.New("access denied")}
+	}
+	if _, reason, _ := discoverBootstrapConfig(func() ([]string, error) { return []string{empty}, nil }); reason != reasonConfigUnreadable {
+		t.Errorf("other error: %q", reason)
 	}
 }

@@ -50,6 +50,10 @@ unproven on real Windows hardware. It fails with exit 30 and no plan when:
 - two or more removable drives have it (`config-multiple-found`; neither file is read);
 - `tunaos` is not a folder, or `bootstrap.json` is a link or not a regular file (`config-unreadable`).
 
+A removable drive with no disk in it (an empty card reader, or a stick pulled out during the scan)
+counts as a drive without the file, and the search goes on to the next drive. Any other read error
+on a drive is `config-unreadable`.
+
 You cannot use `--discover` with `--config` or `--image` (exit 2, before any drive is scanned).
 `install --discover` does the same for `install` ([below](#install-from-a-file)).
 The result is the [`assess` result](group-policy.md#assess) with a `plan` object.

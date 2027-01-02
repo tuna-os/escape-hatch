@@ -18,6 +18,27 @@ const (
 	reasonConfigMultipleFound = "config-multiple-found"
 )
 
+// discoverLstat and discoverNoMedia are variables so that tests can stand in
+// for a removable drive with no disk in it.
+var (
+	discoverLstat   = os.Lstat
+	discoverNoMedia = noMediaError
+)
+
+// lstatOnStick reports whether path is absent. A missing path and a drive with
+// no media (or media that went away during the call) both count as absent: an
+// empty card reader must not stop the search of the drives after it.
+func lstatOnStick(path string) (fs.FileInfo, bool, error) {
+	info, err := discoverLstat(path)
+	if err == nil {
+		return info, false, nil
+	}
+	if errors.Is(err, fs.ErrNotExist) || discoverNoMedia(err) {
+		return nil, true, nil
+	}
+	return nil, false, err
+}
+
 // discoverBootstrapConfig finds the one bootstrap file on the removable
 // drives. It returns a reason code and an error when there is not exactly one.
 func discoverBootstrapConfig(roots func() ([]string, error)) (string, string, error) {
@@ -31,8 +52,8 @@ func discoverBootstrapConfig(roots func() ([]string, error)) (string, string, er
 	var found []string
 	for _, drive := range list {
 		dir := filepath.Join(drive, "tunaos")
-		info, err := os.Lstat(dir)
-		if errors.Is(err, fs.ErrNotExist) {
+		info, absent, err := lstatOnStick(dir)
+		if absent {
 			continue
 		}
 		if err != nil {
@@ -42,8 +63,8 @@ func discoverBootstrapConfig(roots func() ([]string, error)) (string, string, er
 			return "", reasonConfigUnreadable, fmt.Errorf("%s is not a folder", dir)
 		}
 		path := filepath.Join(dir, "bootstrap.json")
-		info, err = os.Lstat(path)
-		if errors.Is(err, fs.ErrNotExist) {
+		info, absent, err = lstatOnStick(path)
+		if absent {
 			continue
 		}
 		if err != nil {

@@ -2,7 +2,11 @@
 
 package main
 
-import "golang.org/x/sys/windows"
+import (
+	"errors"
+
+	"golang.org/x/sys/windows"
+)
 
 // windowsRemovableRoots lists the removable drives, A to Z.
 func windowsRemovableRoots() ([]string, error) {
@@ -25,4 +29,21 @@ func windowsRemovableRoots() ([]string, error) {
 		}
 	}
 	return roots, nil
+}
+
+// noMediaError reports whether err says the drive has no usable disk in it: an
+// empty card reader or a stick that was pulled out.
+func noMediaError(err error) bool {
+	for _, code := range []windows.Errno{
+		windows.ERROR_NOT_READY,
+		windows.ERROR_NO_MEDIA_IN_DRIVE,
+		windows.ERROR_DEVICE_NOT_CONNECTED,
+		windows.ERROR_UNRECOGNIZED_MEDIA,
+		windows.ERROR_UNRECOGNIZED_VOLUME,
+	} {
+		if errors.Is(err, code) {
+			return true
+		}
+	}
+	return false
 }
