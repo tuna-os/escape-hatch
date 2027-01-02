@@ -1,10 +1,12 @@
 import MediaWriterCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The last page before the install backend starts: what can be lost, what to
 /// copy, and a confirmed copy or a waiver. Neither choice is preselected.
 struct BackupConfirmView: View {
     @EnvironmentObject var flow: InstallFlowViewModel
+    @State private var goBackSaveNote: String?
 
     private var name: String { flow.selectedTitle ?? Strings.newSystem }
 
@@ -44,6 +46,15 @@ struct BackupConfirmView: View {
                 case .notAnswered:
                     EmptyView()
                 }
+
+                Divider()
+                HStack {
+                    Button(Strings.goBackSaveButton, action: saveGoBackSheet)
+                        .accessibilityLabel(Text(Strings.goBackSaveButton))
+                    Text(goBackSaveNote ?? Strings.goBackSaveHint)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
             }
             .fixedSize(horizontal: false, vertical: true)
             .padding(Metrics.sectionSpacing)
@@ -54,6 +65,22 @@ struct BackupConfirmView: View {
                 .primaryAction()
                 .disabled(!flow.backup.isAnswered)
                 .accessibilityLabel(Text(Strings.moveStart(name: name)))
+        }
+    }
+
+    private func saveGoBackSheet() {
+        let result = GoBackSheet.save(text: GoBackSheet.text(target: name), pick: {
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = GoBackSheet.filename
+            panel.allowedContentTypes = [.plainText]
+            panel.canCreateDirectories = true
+            guard panel.runModal() == .OK else { return nil }
+            return panel.url
+        })
+        switch result {
+        case .saved: goBackSaveNote = Strings.goBackSaved
+        case .failed: goBackSaveNote = Strings.goBackSaveFailed
+        case .cancelled: break
         }
     }
 
