@@ -87,6 +87,11 @@ stays the default for the restart trial. A PC below 6 GB RAM is not offered the
 runtime setup. This fallback is unit-tested only (Go tests in `windows/app`, xUnit
 in `Wootc.Shell.Tests`): a real Windows PC without virtualization is not run,
 shared folders, app mapping in "Try first" and the direct start (Step B) are not run.
+The source for the direct start now exists: the export carries the image's
+target-signed shim and GRUB, and `InstallPreviewForReal` runs the host preflight,
+stages the ESP and arms a one-time boot entry through `boot_txn.go`
+(unit-tested on a temporary ESP and a simulated BCD store; not run on Windows;
+no button calls it yet).
 
 CI builds a test-signed VM runtime (`windows-vm-runtime.yml`) and keeps it as a
 short-lived artifact. It also checks that runtime on a hosted Windows runner and

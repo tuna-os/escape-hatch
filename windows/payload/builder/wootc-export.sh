@@ -60,26 +60,80 @@ export_boot_inputs() {
         case "$resolved" in "$boot_root"/*) ;; *) failed 'boot artifact escapes its partition' ;; esac
         [ -f "$resolved" ] && [ ! -L "$boot_root$path" ] || failed 'boot artifact is not a regular installed file'
     done
-    total=$(( $(stat -c %s "$boot_root$kernel") + $(stat -c %s "$boot_root$initramfs") + $(stat -c %s "$entry") ))
+    locate_secure_boot_chain
+    total=$(( $(stat -c %s "$boot_root$kernel") + $(stat -c %s "$boot_root$initramfs") + $(stat -c %s "$entry") + $(stat -c %s "$chain_shim") + $(stat -c %s "$chain_grub") ))
+    [ -z "$chain_mm" ] || total=$((total + $(stat -c %s "$chain_mm")))
     [ "$total" -le 536805376 ] || failed 'installed boot inputs exceed size limit'
     prepare_native_initramfs
     [ "$((total + $(stat -c %s "$export_root/bundle/native-initramfs")))" -le 536805376 ] || failed 'installed boot export exceeds size limit'
     cp "$boot_root$kernel" "$export_root/bundle/kernel"
     cp "$boot_root$initramfs" "$export_root/bundle/initramfs"
     cp "$entry" "$export_root/bundle/entry.conf"
+    cp "$chain_shim" "$export_root/bundle/shimx64.efi"
+    cp "$chain_grub" "$export_root/bundle/grubx64.efi"
+    [ -z "$chain_mm" ] || cp "$chain_mm" "$export_root/bundle/mmx64.efi"
     kernel_hash=$(sha256sum "$export_root/bundle/kernel"); kernel_hash=${kernel_hash%% *}
     initramfs_hash=$(sha256sum "$export_root/bundle/initramfs"); initramfs_hash=${initramfs_hash%% *}
     entry_hash=$(sha256sum "$export_root/bundle/entry.conf"); entry_hash=${entry_hash%% *}
     native_hash=$(sha256sum "$export_root/bundle/native-initramfs"); native_hash=${native_hash%% *}
+    shim_hash=$(sha256sum "$export_root/bundle/shimx64.efi"); shim_hash=${shim_hash%% *}
+    grub_hash=$(sha256sum "$export_root/bundle/grubx64.efi"); grub_hash=${grub_hash%% *}
+    mm_hash=""
+    if [ -n "$chain_mm" ]; then
+        mm_hash=$(sha256sum "$export_root/bundle/mmx64.efi"); mm_hash=${mm_hash%% *}
+    fi
     jq -nc --arg run "$RUN_ID" --arg install "$INSTALL_ID" --arg image "$IMAGE" \
         --arg disk "$EXPORT_DISK_ID" --arg root "$root_uuid" --arg kernel "$kernel_hash" \
         --arg initramfs "$initramfs_hash" --arg entry "$entry_hash" --arg native "$native_hash" --arg version "$kver" \
-        '{schemaVersion:1,runId:$run,installId:$install,image:$image,diskId:$disk,rootUuid:$root,kernelVersion:$version,nativeReady:false,nativeClosurePrepared:true,files:{kernel:$kernel,initramfs:$initramfs,"entry.conf":$entry,"native-initramfs":$native}}' > "$export_root/bundle/manifest.json"
+        --arg shim "$shim_hash" --arg grub "$grub_hash" --arg mm "$mm_hash" \
+        '{schemaVersion:1,runId:$run,installId:$install,image:$image,diskId:$disk,rootUuid:$root,kernelVersion:$version,nativeReady:false,nativeClosurePrepared:true,files:({kernel:$kernel,initramfs:$initramfs,"entry.conf":$entry,"native-initramfs":$native,"shimx64.efi":$shim,"grubx64.efi":$grub} + (if $mm != "" then {"mmx64.efi":$mm} else {} end))}' > "$export_root/bundle/manifest.json"
     [ -c /dev/virtio-ports/wootc.export ] || failed 'private boot export channel unavailable'
-    tar -C "$export_root/bundle" -cf /dev/virtio-ports/wootc.export manifest.json entry.conf kernel initramfs native-initramfs
+    set -- manifest.json entry.conf kernel initramfs native-initramfs shimx64.efi grubx64.efi
+    [ -z "$chain_mm" ] || set -- "$@" mmx64.efi
+    tar -C "$export_root/bundle" -cf /dev/virtio-ports/wootc.export "$@"
     emit 'STATUS=SUCCESS'
     trap - EXIT
     stop_vm
+}
+
+# The installed deployment's own Microsoft-signed shim and target-signed GRUB
+# (plus MokManager when it ships one). Secure Boot's shim_lock refuses a
+# target kernel behind any other shim, so the host ESP needs this pair.
+# The lookup order is the one of payload/deployer/deploy.sh.
+locate_secure_boot_chain() {
+    [ -n "$deployment" ] || failed 'installed deployment is unavailable'
+    chain_shim="" chain_grub="" chain_mm="" chain_vendor=""
+    for dir in "$deployment"/usr/lib/bootupd/updates/EFI/*/ "$deployment"/usr/lib/ostree-boot/efi/EFI/*/; do
+        [ -d "$dir" ] || continue
+        if [ -f "${dir}shimx64.efi" ] && [ -f "${dir}grubx64.efi" ]; then
+            chain_shim="${dir}shimx64.efi" chain_grub="${dir}grubx64.efi"
+            chain_vendor=${dir%/}
+            chain_vendor=${chain_vendor##*/}
+            break
+        fi
+    done
+    if [ -z "$chain_grub" ] && [ -d "$deployment/usr/lib/efi/grub2" ]; then
+        chain_grub=$(find "$deployment/usr/lib/efi/grub2" -type f -name grubx64.efi -print -quit 2>/dev/null || true)
+        if [ -n "$chain_grub" ]; then
+            chain_vendor=${chain_grub%/grubx64.efi}
+            chain_vendor=${chain_vendor##*/}
+            chain_shim=""
+            [ ! -d "$deployment/usr/lib/efi/shim" ] ||
+                chain_shim=$(find "$deployment/usr/lib/efi/shim" -type f -path "*/EFI/$chain_vendor/shimx64.efi" -print -quit 2>/dev/null || true)
+        fi
+    fi
+    [ -n "$chain_shim" ] && [ -n "$chain_grub" ] || failed 'installed system has no target-signed shim and grub'
+    chain_mm="$deployment/usr/lib/bootupd/updates/EFI/$chain_vendor/mmx64.efi"
+    if [ ! -f "$chain_mm" ] && [ -d "$deployment/usr/lib/efi/shim" ]; then
+        chain_mm=$(find "$deployment/usr/lib/efi/shim" -type f -path "*/EFI/$chain_vendor/mmx64.efi" -print -quit 2>/dev/null || true)
+    fi
+    [ -f "$chain_mm" ] || chain_mm=""
+    for chain_file in "$chain_shim" "$chain_grub" "$chain_mm"; do
+        [ -n "$chain_file" ] || continue
+        [ -f "$chain_file" ] && [ ! -L "$chain_file" ] || failed 'secure boot file is not a regular installed file'
+        resolved=$(readlink -f "$chain_file")
+        case "$resolved" in "$deployment"/*) ;; *) failed 'secure boot file escapes the deployment' ;; esac
+    done
 }
 
 # For an image with no NTFS driver (EL10 has no ntfs3 and ships no ntfs-3g):

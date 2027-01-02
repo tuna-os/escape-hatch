@@ -90,7 +90,7 @@ signature check and the hardware and ESP checks come after the shrink.
 | `power` | `assess` reports battery state. No battery refusal found. Unreadable power settings are refused (`recordPriorPowerState`) | Missing as a check. (dev) a keep-plugged-in line once the backend runs |
 | `system-state` | Refused: no administrator rights, an account that the install is for that is not the signed-in desktop user or cannot be verified (`verifiedPrimaryUsername`), Windows older than 10 1809 (setup program), organization policy (`gatePolicy`), an existing install (`leaseNewInstall`), an untrusted state folder, an image that fails its signature check (`checkCatalogImage`), an uninstall entry of another product. `assess` reports a pending restart and hibernation; no refusal found for them | Organization policy can turn off the install (`ManagedPolicy`). No installer backend. (dev) only images with a trusted signer are offered (`isOfferable`); refused without admin rights or when the backend does not start. `MacMove`: refused below macOS 13.5 on Apple silicon, in a virtual Mac outside Drive mode, or when that is unknown; local snapshot note |
 | backup | The install confirmation asks: a confirmed copy or a waiver. Managed, headless and command-line installs ask nothing. The answer goes into the result (`preflight.json`, report only). Unproven on a VM or hardware | (dev) the last page before the backend starts asks: a confirmed copy or a waiver. The model caution stays. Drive mode gives its own answer (`setBackup`). The answer goes into the result (`preflight.json`, report only). Unproven: needs macOS CI, opened screenshots and hardware |
-| summary | Disclosures, and the result holds the plain-language summary (report only, from the same texts). No common summary screen. For "Replace Windows" and a new volume, the confirmation says that the partitions change | (dev) a plan page. No common summary |
+| summary | Disclosures, and the result holds the plain-language summary (from the same texts). The install confirmation shows the four parts (what changes, what is kept, how to go back, power loss); unproven on a VM or hardware. For "Replace Windows" and a new volume, the confirmation says that the partitions change | (dev) a plan page. No common summary |
 
 ### Linux
 
@@ -137,7 +137,7 @@ be read, or does not allow the image (`system-state`).
 
 Each of these is later work:
 
-- The apps make the result and show the summary.
+- The apps make the result and show the summary. The Windows install confirmation shows it (unproven on a VM or hardware); the macOS and Linux summary screens, verdict gating, #1129-#1131, hardware proof and the newcomer test remain open.
 - The Linux app writes it before a move, report only
   and unproven on hardware: it does not gate on the verdict, and the checks it
   cannot read (`disk-space`, `secure-boot`, `architecture`, `ram`, `network`, and

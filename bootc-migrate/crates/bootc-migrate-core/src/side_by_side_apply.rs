@@ -10,8 +10,8 @@
 //! Every command, the LUKS passphrase and the install go through an
 //! [`Executor`], so tests need no root and no disk. [`Live`] runs the real
 //! commands. It is tested against fake runners only and has **not run against
-//! a real disk**. Nothing calls it yet, and [`Live`] cannot install: the
-//! `Action::Install` step is not built.
+//! a real disk**. Nothing calls it yet. [`Live`] installs only when it has an
+//! [`InstallConfig`] ([`Live::with_install`]).
 
 use std::fmt;
 use std::io::{Read, Write};
@@ -58,9 +58,11 @@ pub trait Executor: Host {
     /// The passphrase of the old root. `None`: it is not known.
     fn passphrase(&self) -> Option<Passphrase>;
     /// `Action::Install`: format the two new partitions, hide the old ESP, run
-    /// `bootc install` on them and write the install record. `esp` and `root`
-    /// are partition GUIDs.
-    fn install(&self, esp: &str, root: &str) -> Result<(), String>;
+    /// `bootc install` on them and write the install record at `dev.record`.
+    /// `esp` and `root` are partition GUIDs.
+    fn install(&self, dev: &Devices, esp: &str, root: &str) -> Result<(), String>;
+    /// Write the file that says the install is complete, atomically.
+    fn write_install_record(&self, path: &Path) -> Result<(), String>;
 }
 
 /// Why [`run`] stopped before the end.
@@ -152,7 +154,7 @@ pub fn apply_action(host: &dyn Executor, dev: &Devices, action: &Action) -> Resu
         }
         Action::AddEsp(new) => add_partition(host, dev.disk, new, ESP_TYPE)?,
         Action::AddRoot(new) => add_partition(host, dev.disk, new, ROOT_TYPE)?,
-        Action::Install { esp, root } => host.install(esp, root)?,
+        Action::Install { esp, root } => host.install(dev, esp, root)?,
     }
     Ok(())
 }
@@ -230,6 +232,8 @@ struct Entry {
     node: String,
     start: u64,
     uuid: Option<String>,
+    #[serde(rename = "type")]
+    kind: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -311,6 +315,17 @@ fn reread(host: &dyn Executor, disk: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The number of the partition at `node` on `disk`.
+fn partition_number(node: &str, disk: &str) -> Result<u32, String> {
+    node.strip_prefix(disk)
+        .filter(|rest| !rest.is_empty())
+        .map(|rest| rest.trim_start_matches('p'))
+        .filter(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|digits| digits.parse::<u32>().ok())
+        .filter(|n| *n != 0)
+        .ok_or_else(|| format!("the number of {node} cannot be read"))
+}
+
 fn shrink_partition(
     host: &dyn Executor,
     dev: &Devices,
@@ -324,15 +339,7 @@ fn shrink_partition(
         .iter()
         .find(|p| p.uuid.as_deref().is_some_and(|u| same_id(u, id)))
         .ok_or_else(|| format!("partition {id} is not in the partition table"))?;
-    let number = entry
-        .node
-        .strip_prefix(dev.disk)
-        .filter(|rest| !rest.is_empty())
-        .map(|rest| rest.trim_start_matches('p'))
-        .filter(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
-        .and_then(|digits| digits.parse::<u32>().ok())
-        .filter(|n| *n != 0)
-        .ok_or_else(|| format!("the number of {} cannot be read", entry.node))?;
+    let number = partition_number(&entry.node, dev.disk)?;
     let size = to_table_sectors(sectors, scale, "the size")?;
     let script = format!("start={}, size={size}\n", entry.start);
     // The kernel does not take a new table while the partition is in use.
@@ -372,6 +379,311 @@ fn shrink_partition(
             "{why}; and the mapping was not opened again: {also}"
         )),
     }
+}
+
+/// What the install needs besides the two partitions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallConfig {
+    /// The image that `bootc install` installs. It must be in the local
+    /// container storage already.
+    pub target_image: String,
+    /// The name of the new root's LUKS mapping, for `/dev/mapper/<name>`.
+    pub new_mapper: String,
+    /// Where the new root is mounted while `bootc install` runs.
+    pub mount_dir: String,
+    /// Kernel arguments on top of the one that unlocks the new root.
+    pub extra_kargs: Vec<String>,
+}
+
+/// A name that is safe as an argument: no option, no path, no space.
+fn is_plain_name(name: &str) -> bool {
+    !name.is_empty()
+        && !matches!(name, "." | "..")
+        && !name.starts_with('-')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+}
+
+/// A value that is one argument of a command: not empty, not an option, and
+/// no space or control character.
+fn is_plain_arg(value: &str) -> bool {
+    !value.is_empty()
+        && !value.starts_with('-')
+        && !value.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// A directory that goes into a comma-separated `--mount` option: absolute,
+/// without a comma, a space or a control character, and without an empty,
+/// `.` or `..` component.
+fn is_mount_dir(dir: &str) -> bool {
+    let trimmed = dir.trim_end_matches('/');
+    !dir.chars()
+        .any(|c| c == ',' || c.is_whitespace() || c.is_control())
+        && trimmed
+            .strip_prefix('/')
+            .is_some_and(|rest| rest.split('/').all(|c| !matches!(c, "" | "." | "..")))
+}
+
+impl InstallConfig {
+    fn check(&self) -> Result<(), String> {
+        if !is_plain_arg(&self.target_image) {
+            return Err(format!("{:?} is not an image name", self.target_image));
+        }
+        if !is_plain_name(&self.new_mapper) {
+            return Err(format!("{:?} is not a mapping name", self.new_mapper));
+        }
+        if !is_mount_dir(&self.mount_dir) {
+            return Err(format!("{:?} is not a mount directory", self.mount_dir));
+        }
+        if let Some(karg) = self.extra_kargs.iter().find(|k| !is_plain_arg(k)) {
+            return Err(format!("{karg:?} is not a kernel argument"));
+        }
+        Ok(())
+    }
+}
+
+/// The nodes of the new partitions, and the numbers of the other ESPs.
+struct InstallTargets {
+    esp: String,
+    root: String,
+    old_esps: Vec<u32>,
+}
+
+fn install_targets(
+    host: &dyn Executor,
+    disk: &str,
+    esp: &str,
+    root: &str,
+) -> Result<InstallTargets, String> {
+    let (table, _) = read_table(host, disk)?;
+    let node_of = |id: &str, what: &str| {
+        table
+            .partitions
+            .iter()
+            .find(|p| p.uuid.as_deref().is_some_and(|u| same_id(u, id)))
+            .map(|p| p.node.clone())
+            .ok_or_else(|| format!("the new {what} {id} is not in the partition table"))
+    };
+    let mut old_esps = Vec::new();
+    for entry in &table.partitions {
+        let is_esp = entry
+            .kind
+            .as_deref()
+            .is_some_and(|k| k.eq_ignore_ascii_case(ESP_TYPE));
+        let is_new = entry.uuid.as_deref().is_some_and(|u| same_id(u, esp));
+        if is_esp && !is_new {
+            old_esps.push(partition_number(&entry.node, disk)?);
+        }
+    }
+    Ok(InstallTargets {
+        esp: node_of(esp, "ESP")?,
+        root: node_of(root, "root")?,
+        old_esps,
+    })
+}
+
+/// `Action::Install`: the new root and ESP are formatted, `bootc install` runs
+/// on them with the old ESPs hidden from the kernel, and the record is written
+/// only when everything was cleaned up. Every refusal comes before the first
+/// change. After the LUKS container is opened, the hidden ESPs, the mounts and
+/// the mapping are put back also when the install fails.
+fn install_beside(
+    host: &dyn Executor,
+    dev: &Devices,
+    config: &InstallConfig,
+    esp: &str,
+    root: &str,
+) -> Result<(), String> {
+    config.check()?;
+    if !is_guid(esp) || !is_guid(root) {
+        return Err("the new partitions are not named by GUIDs".into());
+    }
+    if same_id(esp, root) {
+        return Err("the new ESP and the new root are the same partition".into());
+    }
+    let passphrase = need_passphrase(host)?;
+    let targets = install_targets(host, dev.disk, esp, root)?;
+    let mapping = format!("/dev/mapper/{}", config.new_mapper);
+    match host.exists(Path::new(&mapping)) {
+        Some(false) => {}
+        Some(true) => return Err(format!("{mapping} exists already")),
+        None => return Err(format!("it is not known whether {mapping} exists")),
+    }
+    input_command(
+        host,
+        "cryptsetup",
+        &[
+            "luksFormat",
+            "--batch-mode",
+            "--type",
+            "luks2",
+            "--key-file",
+            "-",
+            &targets.root,
+        ],
+        passphrase.as_bytes(),
+    )?;
+    input_command(
+        host,
+        "cryptsetup",
+        &["open", "--key-file", "-", &targets.root, &config.new_mapper],
+        passphrase.as_bytes(),
+    )?;
+    drop(passphrase);
+
+    let mut mounted = Mounts::default();
+    let installed = install_opened(host, dev, config, &targets, &mapping, &mut mounted);
+    let cleaned = mounted.undo(host, dev.disk, config);
+    match (installed, cleaned) {
+        (Ok(()), Ok(())) => host.write_install_record(dev.record),
+        (Err(why), Ok(())) => Err(why),
+        (Ok(()), Err(why)) => Err(format!("the install ran, and the clean-up failed: {why}")),
+        (Err(why), Err(also)) => Err(format!("{why}; and the clean-up failed: {also}")),
+    }
+}
+
+/// What [`install_opened`] changed, for the clean-up.
+#[derive(Default)]
+struct Mounts {
+    hidden: Vec<u32>,
+    root: bool,
+    boot: bool,
+}
+
+impl Mounts {
+    /// Put everything back. It goes on after a failure and reports all of them.
+    fn undo(&self, host: &dyn Executor, disk: &str, config: &InstallConfig) -> Result<(), String> {
+        let mut failed: Vec<String> = Vec::new();
+        let mut note = |step: Result<Output, String>| {
+            if let Err(why) = step {
+                failed.push(why);
+            }
+        };
+        for number in &self.hidden {
+            let number = number.to_string();
+            note(command(host, "partx", &["-a", "--nr", &number, disk], &[0]));
+        }
+        if !self.hidden.is_empty() {
+            note(command(host, "udevadm", &["settle"], &[0]));
+        }
+        let dir = config.mount_dir.trim_end_matches('/');
+        if self.boot {
+            note(command(host, "umount", &[&format!("{dir}/boot")], &[0]));
+        }
+        if self.root {
+            note(command(host, "umount", &[dir], &[0]));
+        }
+        note(command(
+            host,
+            "cryptsetup",
+            &["close", &config.new_mapper],
+            &[0],
+        ));
+        if failed.is_empty() {
+            Ok(())
+        } else {
+            Err(failed.join("; "))
+        }
+    }
+}
+
+fn install_opened(
+    host: &dyn Executor,
+    dev: &Devices,
+    config: &InstallConfig,
+    targets: &InstallTargets,
+    mapping: &str,
+    mounted: &mut Mounts,
+) -> Result<(), String> {
+    let uuid = command(host, "cryptsetup", &["luksUUID", &targets.root], &[0])?
+        .stdout
+        .trim()
+        .to_string();
+    if !is_guid(&uuid) {
+        return Err(format!("{uuid:?} is not the UUID of the new root"));
+    }
+    command(host, "mkfs.btrfs", &["-f", mapping], &[0])?;
+    command(host, "mkfs.vfat", &["-F32", &targets.esp], &[0])?;
+    let dir = config.mount_dir.trim_end_matches('/');
+    let boot = format!("{dir}/boot");
+    command(host, "mkdir", &["-p", dir], &[0])?;
+    command(host, "mount", &[mapping, dir], &[0])?;
+    mounted.root = true;
+    // The boot directory is made on the new root, below its mount point.
+    command(host, "mkdir", &["-p", &boot], &[0])?;
+    command(host, "mount", &[&targets.esp, &boot], &[0])?;
+    mounted.boot = true;
+    for number in &targets.old_esps {
+        command(
+            host,
+            "partx",
+            &["-d", "--nr", &number.to_string(), dev.disk],
+            &[0],
+        )?;
+        mounted.hidden.push(*number);
+    }
+    if !targets.old_esps.is_empty() {
+        command(host, "udevadm", &["settle"], &[0])?;
+    }
+    let mount = format!("type=bind,src={dir},dst=/target,bind-propagation=rslave");
+    let unlock = format!("rd.luks.name={uuid}=root");
+    let mut args: Vec<&str> = vec![
+        "run",
+        "--pull=never",
+        "--rm",
+        "--privileged",
+        "--pid=host",
+        "--security-opt",
+        "label=disable",
+        "-v",
+        "/dev:/dev",
+        "-v",
+        "/sys:/sys",
+        "-v",
+        "/var/tmp:/var/tmp",
+        "-v",
+        "/var/lib/containers:/var/lib/containers",
+        "--mount",
+        &mount,
+        &config.target_image,
+        "bootc",
+        "install",
+        "to-filesystem",
+        "--composefs-backend",
+        "--bootloader",
+        "systemd",
+        "--generic-image",
+        "--skip-fetch-check",
+        "--karg",
+        &unlock,
+    ];
+    for karg in &config.extra_kargs {
+        args.push("--karg");
+        args.push(karg);
+    }
+    args.push("/target");
+    command(host, "podman", &args, &[0])?;
+    Ok(())
+}
+
+/// Write the install record: a private temporary file next to it, synced and
+/// renamed, and then the directory synced.
+fn write_record(path: &Path) -> Result<(), String> {
+    let dir = path
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let failed = |what: &str, e: std::io::Error| format!("{what} {}: {e}", path.display());
+    let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|e| failed("cannot write", e))?;
+    file.write_all(b"installed\n")
+        .and_then(|()| file.as_file().sync_all())
+        .map_err(|e| failed("cannot write", e))?;
+    file.persist(path)
+        .map_err(|e| failed("cannot save", e.error))?;
+    std::fs::File::open(dir)
+        .and_then(|d| d.sync_all())
+        .map_err(|e| failed("cannot sync the directory of", e))
 }
 
 /// Save the plan as JSON. The write is atomic and never replaces a saved plan:
@@ -421,15 +733,27 @@ pub fn load_plan(path: &Path) -> Result<SavedPlan, String> {
     Ok(plan)
 }
 
-/// The real computer. The install is not built: [`Executor::install`] refuses.
+/// The real computer. [`Executor::install`] refuses until [`Live`] has an
+/// [`InstallConfig`].
 #[derive(Debug)]
 pub struct Live {
     passphrase: Passphrase,
+    install: Option<InstallConfig>,
 }
 
 impl Live {
     pub fn new(passphrase: Passphrase) -> Self {
-        Self { passphrase }
+        Self {
+            passphrase,
+            install: None,
+        }
+    }
+
+    pub fn with_install(passphrase: Passphrase, install: InstallConfig) -> Self {
+        Self {
+            passphrase,
+            install: Some(install),
+        }
     }
 }
 
@@ -473,8 +797,16 @@ impl Executor for Live {
         Some(Passphrase::new(self.passphrase.as_bytes().to_vec()))
     }
 
-    fn install(&self, _esp: &str, _root: &str) -> Result<(), String> {
-        Err("the install step is not built".into())
+    fn install(&self, dev: &Devices, esp: &str, root: &str) -> Result<(), String> {
+        let config = self
+            .install
+            .as_ref()
+            .ok_or("the install is not configured: there is no image to install")?;
+        install_beside(self, dev, config, esp, root)
+    }
+
+    fn write_install_record(&self, path: &Path) -> Result<(), String> {
+        write_record(path)
     }
 }
 
@@ -765,7 +1097,12 @@ mod tests {
             self.passphrase.map(|p| Passphrase::new(p.to_vec()))
         }
 
-        fn install(&self, esp: &str, root: &str) -> Result<(), String> {
+        fn write_install_record(&self, _path: &Path) -> Result<(), String> {
+            self.disk.borrow_mut().installed = true;
+            Ok(())
+        }
+
+        fn install(&self, _dev: &Devices, esp: &str, root: &str) -> Result<(), String> {
             self.log.borrow_mut().push(format!("install {esp} {root}"));
             if self.install_fails {
                 return Err("no space".into());
@@ -1403,7 +1740,339 @@ mod tests {
         assert!(live.run("no-such-program-for-the-move", &[]).is_none());
         assert_eq!(live.exists(Path::new("/")), Some(true));
         assert_eq!(live.passphrase().unwrap().as_bytes(), b"pw");
-        // The installer is not built.
-        assert!(live.install(ESP, NEW).is_err());
+        // Without an install configuration, it refuses.
+        assert!(live.install(&dev(), ESP, NEW).is_err());
+    }
+
+    const LUKS: &str = "55555555-5555-4555-8555-555555555555";
+
+    /// A disk with an old ESP (1), the old root (2) and the two new partitions.
+    struct Bench {
+        log: RefCell<Vec<String>>,
+        inputs: RefCell<Vec<(String, Vec<u8>)>>,
+        fail: Option<&'static str>,
+        passphrase: bool,
+        mapper_exists: Option<bool>,
+        table: String,
+        records: RefCell<Vec<String>>,
+    }
+
+    impl Bench {
+        fn new() -> Self {
+            let part = |n: u32, kind: &str, id: &str| {
+                format!(
+                    r#"{{"node": "/dev/vda{n}", "start": {}, "size": 2048, "type": "{kind}", "uuid": "{}"}}"#,
+                    n * 4096,
+                    id.to_ascii_uppercase()
+                )
+            };
+            let parts = [
+                part(1, ESP_TYPE, OTHER),
+                part(2, ROOT_TYPE, ROOT),
+                part(3, ESP_TYPE, ESP),
+                part(4, ROOT_TYPE, NEW),
+            ];
+            Self {
+                log: RefCell::default(),
+                inputs: RefCell::default(),
+                fail: None,
+                passphrase: true,
+                mapper_exists: Some(false),
+                table: format!(
+                    r#"{{"partitiontable": {{"label": "gpt", "unit": "sectors", "sectorsize": 512, "partitions": [{}]}}}}"#,
+                    parts.join(",")
+                ),
+                records: RefCell::default(),
+            }
+        }
+
+        fn exec(&self, program: &str, args: &[&str], input: &[u8]) -> Option<Output> {
+            let key = format!("{program} {}", args.join(" "));
+            self.log.borrow_mut().push(key.clone());
+            if !input.is_empty() {
+                self.inputs.borrow_mut().push((key.clone(), input.to_vec()));
+            }
+            if self.fail.is_some_and(|f| key.starts_with(f)) {
+                return Some(Output {
+                    code: Some(5),
+                    stdout: String::new(),
+                    stderr: "boom".into(),
+                });
+            }
+            out(
+                0,
+                match program {
+                    "sfdisk" => &self.table,
+                    "cryptsetup" if args[0] == "luksUUID" => LUKS,
+                    _ => "",
+                },
+            )
+        }
+
+        fn count(&self, prefix: &str) -> usize {
+            self.log
+                .borrow()
+                .iter()
+                .filter(|l| l.starts_with(prefix))
+                .count()
+        }
+
+        /// The commands that changed something, after the table read.
+        fn changes(&self) -> Vec<String> {
+            self.log
+                .borrow()
+                .iter()
+                .filter(|l| {
+                    !l.starts_with("sfdisk --json") && !l.starts_with("cryptsetup luksUUID")
+                })
+                .cloned()
+                .collect()
+        }
+    }
+
+    impl Host for Bench {
+        fn run(&self, program: &str, args: &[&str]) -> Option<Output> {
+            self.exec(program, args, &[])
+        }
+
+        fn exists(&self, _path: &Path) -> Option<bool> {
+            self.mapper_exists
+        }
+    }
+
+    impl Executor for Bench {
+        fn run_with_input(&self, program: &str, args: &[&str], input: &[u8]) -> Option<Output> {
+            self.exec(program, args, input)
+        }
+
+        fn passphrase(&self) -> Option<Passphrase> {
+            self.passphrase.then(|| Passphrase::new(PASS.to_vec()))
+        }
+
+        fn install(&self, _dev: &Devices, _esp: &str, _root: &str) -> Result<(), String> {
+            unreachable!("the bench runs install_beside directly")
+        }
+
+        fn write_install_record(&self, path: &Path) -> Result<(), String> {
+            self.records.borrow_mut().push(path.display().to_string());
+            Ok(())
+        }
+    }
+
+    fn config() -> InstallConfig {
+        InstallConfig {
+            target_image: "localhost/ohio:latest".into(),
+            new_mapper: "newroot".into(),
+            mount_dir: "/run/move/target".into(),
+            extra_kargs: vec!["console=ttyS0".into()],
+        }
+    }
+
+    fn install_on(bench: &Bench, config: &InstallConfig) -> Result<(), String> {
+        install_beside(bench, &dev(), config, ESP, NEW)
+    }
+
+    const PODMAN: &str = "podman run --pull=never --rm --privileged --pid=host --security-opt label=disable -v /dev:/dev -v /sys:/sys -v /var/tmp:/var/tmp -v /var/lib/containers:/var/lib/containers --mount type=bind,src=/run/move/target,dst=/target,bind-propagation=rslave localhost/ohio:latest bootc install to-filesystem --composefs-backend --bootloader systemd --generic-image --skip-fetch-check --karg rd.luks.name=55555555-5555-4555-8555-555555555555=root --karg console=ttyS0 /target";
+
+    const SETUP: [&str; 11] = [
+        "cryptsetup luksFormat --batch-mode --type luks2 --key-file - /dev/vda4",
+        "cryptsetup open --key-file - /dev/vda4 newroot",
+        "mkfs.btrfs -f /dev/mapper/newroot",
+        "mkfs.vfat -F32 /dev/vda3",
+        "mkdir -p /run/move/target",
+        "mount /dev/mapper/newroot /run/move/target",
+        "mkdir -p /run/move/target/boot",
+        "mount /dev/vda3 /run/move/target/boot",
+        "partx -d --nr 1 /dev/vda",
+        "udevadm settle",
+        PODMAN,
+    ];
+
+    const CLEANUP: [&str; 5] = [
+        "partx -a --nr 1 /dev/vda",
+        "udevadm settle",
+        "umount /run/move/target/boot",
+        "umount /run/move/target",
+        "cryptsetup close newroot",
+    ];
+
+    #[test]
+    fn the_install_runs_its_commands_in_order_and_then_writes_the_record() {
+        let bench = Bench::new();
+        install_on(&bench, &config()).unwrap();
+        let want: Vec<&str> = SETUP.iter().chain(&CLEANUP).copied().collect();
+        assert_eq!(bench.changes(), want);
+        assert_eq!(*bench.records.borrow(), [RECORD]);
+        let inputs = bench.inputs.borrow();
+        assert_eq!(inputs.len(), 2);
+        assert!(inputs.iter().all(|(_, input)| input == PASS));
+    }
+
+    #[test]
+    fn a_failed_step_cleans_up_what_it_did_and_writes_no_record() {
+        // Each case: the command that fails, and how many of SETUP had run.
+        let cases = [
+            ("mkfs.btrfs", 3, vec![CLEANUP[4]]),
+            ("mkfs.vfat", 4, vec![CLEANUP[4]]),
+            ("mount /dev/mapper", 6, vec![CLEANUP[4]]),
+            ("mount /dev/vda3", 8, vec![CLEANUP[3], CLEANUP[4]]),
+            ("partx -d", 9, vec![CLEANUP[2], CLEANUP[3], CLEANUP[4]]),
+            ("podman", 11, CLEANUP.to_vec()),
+        ];
+        for (fail, ran, cleanup) in cases {
+            let mut bench = Bench::new();
+            bench.fail = Some(fail);
+            let err = install_on(&bench, &config()).unwrap_err();
+            assert!(
+                err.contains("boom") || err.contains("failed"),
+                "{fail}: {err}"
+            );
+            let want: Vec<&str> = SETUP[..ran].iter().chain(&cleanup).copied().collect();
+            assert_eq!(bench.changes(), want, "{fail}");
+            assert!(bench.records.borrow().is_empty(), "{fail}");
+        }
+    }
+
+    #[test]
+    fn a_failed_clean_up_is_an_error_and_writes_no_record() {
+        for fail in [
+            "partx -a",
+            "umount /run/move/target/boot",
+            "cryptsetup close",
+        ] {
+            let mut bench = Bench::new();
+            bench.fail = Some(fail);
+            let err = install_on(&bench, &config()).unwrap_err();
+            assert!(err.contains("clean-up"), "{fail}: {err}");
+            // The other clean-up steps still ran.
+            assert_eq!(bench.count("cryptsetup close"), 1, "{fail}");
+            assert!(bench.records.borrow().is_empty(), "{fail}");
+        }
+    }
+
+    #[test]
+    fn the_install_refuses_before_any_change() {
+        type Setup = fn(&mut Bench, &mut InstallConfig);
+        let cases: [(&str, Setup); 23] = [
+            ("no image", |_, c| c.target_image.clear()),
+            ("an option as image", |_, c| c.target_image = "--rm".into()),
+            ("a space in the image", |_, c| {
+                c.target_image = "a b".into();
+            }),
+            ("a control character in the image", |_, c| {
+                c.target_image = "a\0b".into();
+            }),
+            ("a dot as mapping name", |_, c| c.new_mapper = ".".into()),
+            ("two dots as mapping name", |_, c| {
+                c.new_mapper = "..".into()
+            }),
+            ("a relative mount directory", |_, c| {
+                c.mount_dir = "run/move".into();
+            }),
+            ("the root as mount directory", |_, c| {
+                c.mount_dir = "//".into();
+            }),
+            ("a comma in the mount directory", |_, c| {
+                c.mount_dir = "/run/a,b".into();
+            }),
+            ("a space in the mount directory", |_, c| {
+                c.mount_dir = "/run/a b".into();
+            }),
+            ("a newline in the mount directory", |_, c| {
+                c.mount_dir = "/run/a\nb".into();
+            }),
+            ("a dot in the mount directory", |_, c| {
+                c.mount_dir = "/run/./a".into();
+            }),
+            ("dots in the mount directory", |_, c| {
+                c.mount_dir = "/run/../a".into();
+            }),
+            ("an empty mount directory component", |_, c| {
+                c.mount_dir = "/run//a".into();
+            }),
+            ("an empty kernel argument", |_, c| {
+                c.extra_kargs = vec![String::new()];
+            }),
+            ("an option as kernel argument", |_, c| {
+                c.extra_kargs = vec!["--help".into()];
+            }),
+            ("a space in a kernel argument", |_, c| {
+                c.extra_kargs = vec!["a b".into()];
+            }),
+            ("a newline in a kernel argument", |_, c| {
+                c.extra_kargs = vec!["a\nb".into()];
+            }),
+            ("no mapping name", |_, c| c.new_mapper.clear()),
+            ("a path as mapping name", |_, c| c.new_mapper = "a/b".into()),
+            ("no passphrase", |b, _| b.passphrase = false),
+            ("the mapping exists", |b, _| b.mapper_exists = Some(true)),
+            ("unknown mapping", |b, _| b.mapper_exists = None),
+        ];
+        for (name, setup) in cases {
+            let mut bench = Bench::new();
+            let mut config = config();
+            setup(&mut bench, &mut config);
+            assert!(install_on(&bench, &config).is_err(), "{name}");
+            assert!(bench.changes().is_empty(), "{name}: {:?}", bench.changes());
+            assert!(bench.records.borrow().is_empty(), "{name}");
+        }
+        // One partition named as both the ESP and the root, also in another
+        // case.
+        for root in [ESP.to_string(), ESP.to_ascii_lowercase()] {
+            let bench = Bench::new();
+            let why = install_beside(&bench, &dev(), &config(), &ESP.to_ascii_uppercase(), &root)
+                .unwrap_err();
+            assert!(why.contains("same partition"), "{why}");
+            assert!(bench.changes().is_empty(), "{:?}", bench.changes());
+        }
+        // A new partition that is not in the table, and a number that cannot
+        // be read.
+        let bench = Bench::new();
+        assert!(
+            install_beside(
+                &bench,
+                &dev(),
+                &config(),
+                ESP,
+                ROOT.replace('1', "9").as_str()
+            )
+            .is_err()
+        );
+        let mut bench = Bench::new();
+        bench.table = bench.table.replace("/dev/vda1", "/dev/sda1");
+        assert!(install_on(&bench, &config()).is_err());
+        assert!(bench.changes().is_empty());
+    }
+
+    #[test]
+    fn a_plain_run_without_an_install_configuration_refuses_the_install() {
+        let live = Live::new(Passphrase::new(PASS.to_vec()));
+        let why = live.install(&dev(), ESP, NEW).unwrap_err();
+        assert!(why.contains("not configured"), "{why}");
+        let live = Live::with_install(Passphrase::new(PASS.to_vec()), config());
+        assert!(format!("{live:?}").contains("localhost/ohio"));
+        assert!(!format!("{live:?}").contains("correct horse"));
+    }
+
+    #[test]
+    fn the_install_record_is_written_atomically_and_privately() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("installed");
+        let live = Live::new(Passphrase::new(PASS.to_vec()));
+        live.write_install_record(&path).unwrap();
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .starts_with("installed")
+        );
+        // Writing it again replaces it, and no temporary file is left.
+        live.write_install_record(&path).unwrap();
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0);
+        let missing = dir.path().join("no-such-dir").join("installed");
+        assert!(live.write_install_record(&missing).is_err());
+        assert!(!missing.exists());
     }
 }

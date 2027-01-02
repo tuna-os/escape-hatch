@@ -22,13 +22,27 @@ disk. Status on 2027-01-01: **not run**. This plan comes from reading the source
 |---|---|---|
 | Export of the kernel, the generic initramfs, the boot entry and a native initramfs, from a read-only disk | `payload/builder/wootc-export.sh`, operation `export-boot` | Unit tests cover its refusals, its choice of the kernel version and its NTFS driver. Run `53101491067` ran it on a disk: `failed` |
 | Host side of the export: clean stop required, disk released, space check, journal `promotion.json` | `app/vm_promotion_windows.go` (`prepareVMNativeExport`) | The `windows-prepare` job calls it. Run `53070015906`: `failed` at the runtime check, before the helper VM. Run `53101491067`: passed that check; the helper failed |
-| Check of the export and the native entry `native-entry.conf` | `app/vm_promotion.go` (`unpackVMBootExport`, `vmNativeBootEntry`) | Unit tests only |
+| Check of the export, the native entry `native-entry.conf`, and the Phase 2 `grub.cfg` | `app/vm_promotion.go` (`unpackVMBootExport`, `vmNativeBootEntry`, `vmPhase2GrubConfig`) | Unit tests only |
+| Target-signed shim, GRUB and optional MokManager in the export | `payload/builder/wootc-export.sh` (`locate_secure_boot_chain`), same lookup order as `deploy.sh` | Unit tests of the lookup and its refusals. Not run on a real disk |
+| Host preflight, ESP staging and arming of the boot entry | `app/vm_promotion_host.go`, `app/vm_promotion_windows.go` (`promoteVMToDirectStart`) | Unit tests on a temporary ESP and the simulated BCD store. Not run on Windows |
 | Attach of `root.disk` in the initramfs | `platform/dracut/99wootc-boot` | Used by the deployer path. Not run with a VM-prepared disk |
-| Boot entry transaction in Windows | `app/boot_txn.go` | Used for the deployer path. Not connected to the export |
+| Boot entry transaction in Windows | `app/boot_txn.go` | Used for the deployer path. `promoteVMToDirectStart` now calls it for the export; not run |
 | A file that survives a second VM boot | `app/vm_prepare_marker_test.go` | Runs `53007585997`, `53070015906` and `53101491067` |
 
-`InstallPreviewForReal` (`app/vm_windows.go`) runs the export and then refuses.
-It changes no ESP and no firmware entry.
+`InstallPreviewForReal` (`app/vm_windows.go`) runs the export and then
+`promoteVMToDirectStart`. That refuses unless the disk is cleanly stopped and
+released, the PC starts in UEFI mode, no restart or hibernation is pending, Fast
+Startup is off and the NTFS host volume is not BitLocker-encrypted. It then
+guards the ESP against foreign bootloader files (`EFI\fedora`, `EFI\redhat`)
+and too little space, stages the target-signed shim and GRUB, the kernel, the
+native initramfs and the Phase 2 `grub.cfg`, registers the recovery tasks, and
+prepares and arms a one-time boot entry for `\EFI\fedora\shimx64.efi`
+(`direct-start-armed` in `promotion.json`). It records the disk as deployed in
+`state.json`, so a Windows start before the first direct start offers Continue.
+A failure before the entry is confirmed removes the recovery tasks, `armed.json`,
+`bcd-guid.txt` and that record again. It does not restart the PC and no
+screen calls it. All of this is source and unit-tested only: **not run** on
+Windows.
 
 ## What is missing
 
@@ -43,10 +57,10 @@ It changes no ESP and no firmware entry.
   no `ntfs3` module and no `ntfs-3g`. The helper now adds its own `ntfs-3g`;
   unproven until a run. Step A needed a `passed` export, which run `53171617429` gave. Runs
   `53198823022` and `53206875183` then passed Step A (below).
-- Nothing puts `native-entry.conf`, the kernel or the native initramfs on the ESP.
-- No decision for the Secure Boot chain of the installed kernel on this path.
-- No preflight of the ESP space, BitLocker, Fast Startup or the volume state for
-  a promotion.
+- The staging of the kernel, the native initramfs and the Secure Boot chain on
+  the ESP exists in source (above) and has never run on a PC. The chain is the
+  installed image's own, so whether its shim trusts the kernel is **unproven**.
+- No button or screen starts the promotion, and nothing restarts the PC.
 - No record of the first direct boot, and no check of it in Windows.
 - Not known: whether Linux can use the sparse `root.disk` that the VM path makes.
 
