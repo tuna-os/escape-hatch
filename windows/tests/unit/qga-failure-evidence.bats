@@ -101,3 +101,26 @@ setup() {
     run qga_print_failures 1
     [[ "$output" == *"raw acknowledgment text"* ]]
 }
+
+@test "cleanup prints the failure evidence on a failed exit and stays silent on success" {
+    echo "raw acknowledgment text" > "$EVIDENCE"
+    for rc in 1 0; do
+        run bash -c '
+            wootc_result_abort() { :; }; wootc_report_failure() { :; }; run_state() { :; }
+            cache_downloaded_iso() { :; }; container() { :; }
+            capture_vm_diagnostics() { :; }; host_stop_vm() { :; }
+            own_kernel_print_diagnosis() { :; }
+            DOCKER=container VIDEO_STARTED=false KEEP_CONTAINER=false STAGE1=false
+            ARTIFACT_DIR="$1"
+            eval "$(sed -n "/^qga_print_failures() {/,/^}/p;/^cleanup() {/,/^}/p" "$2")"
+            (exit "$3")
+            cleanup' _ "$ARTIFACT_DIR" "$ROOT/tests/e2e/run-e2e.sh" "$rc"
+        if [ "$rc" -ne 0 ]; then
+            [ "$status" -eq 1 ]
+            [[ "$output" == *"raw acknowledgment text"* ]]
+        else
+            [ "$status" -eq 0 ]
+            [ -z "$output" ]
+        fi
+    done
+}

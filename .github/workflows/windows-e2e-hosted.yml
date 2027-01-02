@@ -1092,7 +1092,7 @@ jobs:
       # What the harness saw when it could not observe the guest (#1241).
       # It is guest text: no workflow command runs from it.
       - name: Show QGA failure evidence
-        if: always() && steps.safe_logs.outcome == 'success'
+        if: failure() && steps.safe_logs.outcome == 'success'
         run: |
           run_id=$(sed -n 's/^run_id=//p' /tmp/evidence/run-e2e.current 2>/dev/null | head -1 || true)
           record="/tmp/evidence/$run_id/qga-failures.log"
