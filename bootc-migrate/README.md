@@ -227,7 +227,9 @@ The route uses this contract:
 A failed install can leave `/ostree`, `/state` or `/composefs` behind, and the
 next run then refuses. `bootc-rebase rebase --drop-state` removes that leftover
 state and installs again, without a manual `rm -rf`. It works on package-host
-routes only. With `--dry-run` it only lists the paths. It removes only
+routes only. With `--dry-run` it lists the paths and removes nothing, asks
+nothing and needs no root; the dry-run preflight then carries on with the
+leftovers still in place and can still refuse because of them. It removes only
 `/ostree`, `/state`, `/composefs`, and `boot-transaction.json` and
 `package-install-report.json` under `/var/lib/bootc-rebase`. It keeps `/home`,
 `/var`, the old system's files and the `package-rollback/` snapshot. It asks

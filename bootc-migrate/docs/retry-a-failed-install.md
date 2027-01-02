@@ -19,8 +19,10 @@ implemented. One is not.
 Run the same `bootc-rebase rebase` command again, without `--drop-state`. The
 run reads the boot transaction journal. It resumes a transaction that it can
 resume. It refuses when the leftover state blocks the install, for example when
-`/state/deploy` is not empty. Nothing is deleted, and the pre-install boot
-backup and the `package-rollback/` snapshot stay in place.
+`/ostree/deploy/default/deploy` already holds a deployment, or when the journal
+shows an interrupted cutover that cannot be resumed (the message then offers
+`--force`). Nothing is deleted, and the pre-install boot backup and the
+`package-rollback/` snapshot stay in place.
 
 ## Drop state
 
@@ -31,12 +33,17 @@ readiness report, so the space that it frees counts in the free-space check.
 1. It plans the removal. The list is closed: `/ostree`, `/state`, `/composefs`,
    and `boot-transaction.json` and `package-install-report.json` under
    `/var/lib/bootc-rebase`. Only paths that exist are listed.
-2. It prints the list. With `--dry-run` it stops here, needs no root and removes
-   nothing.
+2. It prints the list. With `--dry-run` it goes no further in this step: it
+   asks nothing, needs no root and removes nothing. The dry-run preflight then
+   carries on as usual, with the leftovers still in place. That preflight can
+   still refuse because of them, for example on an existing
+   `/ostree/deploy/default/deploy` or on a boot transaction that it cannot
+   resume. The plain list shows what a real run would remove.
 3. Otherwise it asks you to type `drop state` (case does not matter). Any other
    answer, or no answer, removes nothing and does not start the install.
 4. It plans again. If the host changed while it waited, it removes nothing.
-5. It removes the listed paths, then the install starts as usual.
+5. It removes the listed paths, then the install preflight and the install run
+   as usual.
 
 It keeps `/home`, `/var`, the files of the running system and the
 `package-rollback/` snapshot and boot backups under `/var/lib/bootc-rebase`.
