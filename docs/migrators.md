@@ -51,12 +51,22 @@ trial. This is unproven (unit tests only, no Windows run).
 
 Where each control sits today, read from the code:
 
-- Linux: the "Go back" and "Remove" rows (`MIGRATE_GO_BACK*` and
-  `MIGRATE_REMOVE_PREVIOUS*` in `linux/tunaos_media_writer/strings.py`) sit in
-  one group on the migrate choose page (`MigrateStep.CHOOSE` in
-  `linux/tunaos_media_writer/window.py`). The app opens to its start page, and
-  a person reaches that page with "Move This Computer to a New System". The
-  group shows only when a way back exists. The "Remove" row is hidden after
+- Linux: the rows "Go back" and "Remove the old system" carry the shared names
+  (`GO_BACK` and `REMOVE_OLD_SYSTEM`, from `brand/strings.json`); the subtitle
+  and the confirmation heading name the old system
+  (`linux/tunaos_media_writer/strings.py`). The same group sits on the start
+  page the app opens to (`MainWindow._build_start()` in
+  `linux/tunaos_media_writer/window.py`) and on the migrate choose page
+  (`MigrateStep.CHOOSE`). After the policy loads with migration allowed, the
+  app reads `bootc-rebase status` without a password
+  (`MigrateController.find_way_back()`), so the start page shows the group
+  when that status reports a way back. That status does not report the way
+  back after ostree to ostree (it needs `bootc status --json`, which the app
+  does not run on start), so there the group shows on the choose page only.
+  The new names and the start page placement are unproven on a VM: there is
+  no run yet. Unit tests cover the flow and the controller, and the UI smoke
+  test covers the rows. The group shows only when a way back exists. The
+  "Remove the old system" row is hidden after
   ostree to composefs, where `parse_way_back()` sets `removable=False`, and
   after a move from ostree to ostree, where `parse_bootc_way_back()` does. The
   confirmation before "Remove" already lists what is deleted and kept, says
@@ -94,7 +104,9 @@ The target, as the maintainer set it on 2026-12-31:
 The PRs that reach the target, in order:
 
 1. Linux: rename the "Go back" and "Remove" rows to the shared names, and show
-   both on the page the app opens to when a way back exists.
+   both on the page the app opens to when a way back exists. The code is done
+   (see above); it is not run on a VM, and ostree to ostree still shows the
+   rows on the choose page only.
 2. Windows: give the Linux-side tools after a move the shared names and the
    same order, "Go back" then "Remove the old system", and name the Windows
    app's Manage page controls to match. Blocked by

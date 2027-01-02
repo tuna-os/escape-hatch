@@ -12,6 +12,8 @@ public static class SwitchStrings
     public const string StartTitle = "What would you like to do?";
     public const string MigrateMode = "Move This Computer to a New System";
     public const string WriteMode = "Write a USB Installer";
+    public const string GoBack = "Go back";
+    public const string RemoveOldSystem = "Remove the old system";
     public const string NotTested = "Not tested";
     public const string Preview = "Preview";
     public const string UntestedWarning = "This system is not tested. It may not install or start.";
