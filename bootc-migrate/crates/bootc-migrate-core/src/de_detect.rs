@@ -20,7 +20,7 @@
 
 use crate::de_migrate::{self, DesktopEnvironment};
 use anyhow::{Context, Result};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::fs;
 use std::path::Path;
@@ -41,7 +41,7 @@ pub struct DesktopEvidence {
 }
 
 /// The verdict for one filesystem root.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind", content = "desktop")]
 pub enum DesktopDetection {
     /// Exactly one known desktop, or several with a display manager naming

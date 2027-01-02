@@ -12,12 +12,16 @@ use std::process::Command;
 use crate::image_signature::VerifiedTarget;
 use crate::scan::ProbeFiles;
 
-/// Set to `1` to scan a locally stored target image instead of streaming it
-/// from the registry. Off by default.
+/// A locally stored target image is scanned instead of streamed from the
+/// registry unless this is `0`.
 pub const LOCAL_SCAN_ENV: &str = "BOOTC_MIGRATE_LOCAL_SCAN";
 
 pub(crate) fn enabled() -> bool {
-    std::env::var(LOCAL_SCAN_ENV).is_ok_and(|v| v == "1")
+    enabled_for(std::env::var(LOCAL_SCAN_ENV).ok().as_deref())
+}
+
+fn enabled_for(setting: Option<&str>) -> bool {
+    setting != Some("0")
 }
 
 /// The `sha256:…` part of a `repo@sha256:…` reference.
@@ -100,18 +104,30 @@ mod tests {
     }
 
     #[test]
+    fn local_scan_is_on_unless_set_to_zero() {
+        for (setting, want) in [
+            (None, true),
+            (Some("1"), true),
+            (Some(""), true),
+            (Some("0"), false),
+        ] {
+            assert_eq!(enabled_for(setting), want, "{setting:?}");
+        }
+    }
+
+    #[test]
     fn pinned_digest_is_the_part_after_the_at() {
         assert_eq!(pinned_digest("ghcr.io/x/y@sha256:aaa"), Some("sha256:aaa"));
         assert_eq!(pinned_digest("ghcr.io/x/y:latest"), None);
     }
 
     /// Needs root, podman and the target image in rootful storage; CI runs it
-    /// with `BOOTC_MIGRATE_LOCAL_SCAN=1` (bootc-migrate-e2e-tests.yml).
+    /// (bootc-migrate-e2e-tests.yml).
     #[test]
     #[ignore]
     fn live_local_scan_with_rootful_podman() {
         assert!(rustix::process::geteuid().is_root(), "run as root");
-        assert!(enabled(), "set {LOCAL_SCAN_ENV}=1");
+        assert!(enabled(), "unset {LOCAL_SCAN_ENV}=0");
         let image = std::env::var("BOOTC_MIGRATE_LOCAL_SCAN_TEST_IMAGE")
             .unwrap_or_else(|_| "ghcr.io/projectbluefin/dakota:stable".to_string());
         crate::image_signature::verify_target(&image).expect("verify_target");

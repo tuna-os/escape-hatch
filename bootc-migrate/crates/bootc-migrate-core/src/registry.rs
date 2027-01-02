@@ -295,73 +295,79 @@ pub fn extract_paths_into_dir_with(
     let total = layers
         .iter()
         .fold(0u64, |sum, l| sum.saturating_add(layer_size(l)));
-    let mut progress = ScanProgress::new(total);
+    let progress = ScanProgress::new(total, layers.len());
 
-    for_each_layer(&endpoint, layers, scratch.path(), &mut |layer, fetched| {
-        let (blob_path, listing) = match fetched {
-            Ok(fetched) => fetched,
-            Err(e) => {
-                let digest = layer["digest"].as_str().unwrap_or("with no digest");
-                eprintln!("Warning: skipping layer {digest} of {image_ref}: {e:#}");
-                skipped += 1;
-                progress.add(layer_size(layer));
-                return Ok(());
-            }
-        };
+    for_each_layer(
+        &endpoint,
+        layers,
+        scratch.path(),
+        Some(&progress),
+        &mut |layer, fetched| {
+            let (blob_path, listing) = match fetched {
+                Ok(fetched) => fetched,
+                Err(e) => {
+                    let digest = layer["digest"].as_str().unwrap_or("with no digest");
+                    eprintln!("Warning: skipping layer {digest} of {image_ref}: {e:#}");
+                    skipped += 1;
+                    progress.layer_done(Some(layer_size(layer)));
+                    return Ok(());
+                }
+            };
 
-        // ostree-exported layers (fedora-bootc, the base layers of every
-        // rpm-ostree-built image) store each file once under
-        // sysroot/ostree/repo/objects and put its real path in the archive
-        // as a hard link to it. Extracting the path alone then fails ("Cannot
-        // hard link"), so the link targets are extracted alongside, into a
-        // per-layer staging directory that keeps them out of `dst_root`.
-        let extra = per_layer(&listing);
-        let mut layer_paths: Vec<&str> = paths.to_vec();
-        layer_paths.extend(extra.iter().map(String::as_str));
-        let paths = layer_paths.as_slice();
-        let link_targets = hardlink_targets_from_listing(&listing, paths);
-        let staging = scratch.path().join("staging");
-        let _ = fs::remove_dir_all(&staging);
-        fs::create_dir_all(&staging)?;
-        // `layer_member_args` prefixes the member list with a `--`
-        // end-of-options marker. `link_targets` are read from the untrusted
-        // image's own tar listing, so a crafted hard-link target that begins
-        // with `-` (e.g. `--to-command=…`) must reach tar as a member name,
-        // never as an option that would execute while the image is scanned.
-        let members = layer_member_args(paths, &link_targets);
-        // tar exits non-zero when a member is absent from this layer, which
-        // is the common case, so its status is deliberately not checked.
-        let _ = Command::new("tar")
-            .arg("-xaf")
-            .arg(&blob_path)
-            .arg("-C")
-            .arg(&staging)
-            .args(["--overwrite", "--no-same-owner"])
-            .args(&members)
-            .stderr(std::process::Stdio::null())
-            .status();
-        for path in paths {
-            let src = staging.join(path);
-            if fs::symlink_metadata(&src).is_err() {
-                continue;
-            }
-            let dst = dst_root.join(path);
-            if let Some(parent) = dst.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            // Later layers overwrite earlier ones, whole files and whole
-            // directory contents alike (`-a` keeps links and modes).
-            let _ = Command::new("cp")
-                .args(["-a", "-f", "-T"])
-                .arg(&src)
-                .arg(&dst)
+            // ostree-exported layers (fedora-bootc, the base layers of every
+            // rpm-ostree-built image) store each file once under
+            // sysroot/ostree/repo/objects and put its real path in the archive
+            // as a hard link to it. Extracting the path alone then fails ("Cannot
+            // hard link"), so the link targets are extracted alongside, into a
+            // per-layer staging directory that keeps them out of `dst_root`.
+            let extra = per_layer(&listing);
+            let mut layer_paths: Vec<&str> = paths.to_vec();
+            layer_paths.extend(extra.iter().map(String::as_str));
+            let paths = layer_paths.as_slice();
+            let link_targets = hardlink_targets_from_listing(&listing, paths);
+            let staging = scratch.path().join("staging");
+            let _ = fs::remove_dir_all(&staging);
+            fs::create_dir_all(&staging)?;
+            // `layer_member_args` prefixes the member list with a `--`
+            // end-of-options marker. `link_targets` are read from the untrusted
+            // image's own tar listing, so a crafted hard-link target that begins
+            // with `-` (e.g. `--to-command=…`) must reach tar as a member name,
+            // never as an option that would execute while the image is scanned.
+            let members = layer_member_args(paths, &link_targets);
+            // tar exits non-zero when a member is absent from this layer, which
+            // is the common case, so its status is deliberately not checked.
+            let _ = Command::new("tar")
+                .arg("-xaf")
+                .arg(&blob_path)
+                .arg("-C")
+                .arg(&staging)
+                .args(["--overwrite", "--no-same-owner"])
+                .args(&members)
                 .stderr(std::process::Stdio::null())
                 .status();
-        }
-        let _ = fs::remove_file(&blob_path);
-        progress.add(layer_size(layer));
-        Ok(())
-    })?;
+            for path in paths {
+                let src = staging.join(path);
+                if fs::symlink_metadata(&src).is_err() {
+                    continue;
+                }
+                let dst = dst_root.join(path);
+                if let Some(parent) = dst.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                // Later layers overwrite earlier ones, whole files and whole
+                // directory contents alike (`-a` keeps links and modes).
+                let _ = Command::new("cp")
+                    .args(["-a", "-f", "-T"])
+                    .arg(&src)
+                    .arg(&dst)
+                    .stderr(std::process::Stdio::null())
+                    .status();
+            }
+            let _ = fs::remove_file(&blob_path);
+            progress.layer_done(None);
+            Ok(())
+        },
+    )?;
     Ok(skipped)
 }
 
@@ -397,6 +403,7 @@ fn for_each_layer(
     endpoint: &RegistryEndpoint,
     layers: &[serde_json::Value],
     scratch: &Path,
+    progress: Option<&ScanProgress>,
     apply: &mut dyn FnMut(&serde_json::Value, FetchedLayer) -> Result<()>,
 ) -> Result<()> {
     let fetch = |index: usize| -> FetchedLayer {
@@ -404,7 +411,7 @@ fn for_each_layer(
             .as_str()
             .ok_or_else(|| anyhow!("the manifest gives no digest for it"))?;
         let blob = scratch.join(format!("layer-{index}.blob"));
-        endpoint.download_blob(digest, &blob)?;
+        endpoint.download_blob_tracked(digest, &blob, progress)?;
         let listing = layer_listing(&blob);
         Ok((blob, listing))
     };
@@ -434,40 +441,126 @@ fn for_each_layer(
     })
 }
 
-/// Reports how much of an image a scan has read, as `[scan] 42%` lines on
-/// stderr. A scan reads every layer, which takes minutes on a slow connection.
+/// Reports how much of an image a scan has read, as throttled
+/// `[scan] 42% layer 3/12 512.0/1200.0 MiB ETA 1m05s` lines on stderr. A scan
+/// reads every layer, which takes minutes on a slow connection. Download
+/// threads report bytes as they arrive, so the value is shared.
 struct ScanProgress {
     total: u64,
-    done: u64,
-    percent: Option<u64>,
+    layers: usize,
+    started: std::time::Instant,
+    state: std::sync::Mutex<ProgressState>,
 }
 
+#[derive(Default)]
+struct ProgressState {
+    downloaded: u64,
+    skipped: u64,
+    layers_done: usize,
+    last_key: Option<(u64, usize)>,
+    last_report: Option<Duration>,
+}
+
+/// The least time between two progress lines, except for the last one.
+const SCAN_PROGRESS_INTERVAL: Duration = Duration::from_secs(1);
+
+const MIB: f64 = 1024.0 * 1024.0;
+
 impl ScanProgress {
-    fn new(total: u64) -> Self {
-        let mut progress = Self {
+    fn new(total: u64, layers: usize) -> Self {
+        let progress = Self {
             total,
-            done: 0,
-            percent: None,
+            layers,
+            started: std::time::Instant::now(),
+            state: Default::default(),
         };
-        progress.add(0);
+        progress.update(|_| {});
         progress
     }
 
-    fn add(&mut self, bytes: u64) {
-        self.done = self.done.saturating_add(bytes);
-        if let Some(percent) = self.advance() {
-            eprintln!("[scan] {percent}%");
+    /// Bytes of a blob that arrived.
+    fn add_bytes(&self, bytes: u64) {
+        self.update(|s| s.downloaded = s.downloaded.saturating_add(bytes));
+    }
+
+    /// Bytes counted for a download attempt that failed and will be fetched
+    /// again, or given up.
+    fn rollback(&self, bytes: u64) {
+        self.update(|s| s.downloaded = s.downloaded.saturating_sub(bytes));
+    }
+
+    /// A layer is applied. `skipped` is the size of a layer that could not be
+    /// read: it counts as passed, so that the percentage still reaches 100.
+    fn layer_done(&self, skipped: Option<u64>) {
+        self.update(|s| {
+            s.layers_done += 1;
+            s.skipped = s.skipped.saturating_add(skipped.unwrap_or(0));
+        });
+    }
+
+    fn update(&self, change: impl FnOnce(&mut ProgressState)) {
+        let Ok(mut state) = self.state.lock() else {
+            return;
+        };
+        change(&mut state);
+        if let Some(line) = self.report(&mut state, self.started.elapsed()) {
+            eprintln!("{line}");
         }
     }
 
-    /// The percentage to report, or `None` when it did not change.
-    fn advance(&mut self) -> Option<u64> {
-        let percent = (u128::from(self.done) * 100).checked_div(u128::from(self.total))?;
+    /// The line to print at `elapsed` since the scan began, or `None` when
+    /// nothing changed or the last line is too recent.
+    fn report(&self, state: &mut ProgressState, elapsed: Duration) -> Option<String> {
+        let passed = state.downloaded.saturating_add(state.skipped);
+        let percent = (u128::from(passed) * 100).checked_div(u128::from(self.total))?;
         let percent = u64::try_from(percent.min(100)).ok()?;
-        (self.percent != Some(percent)).then(|| {
-            self.percent = Some(percent);
-            percent
-        })
+        let key = (percent, state.layers_done);
+        if state.last_key == Some(key) {
+            return None;
+        }
+        let finished = percent == 100 && state.layers_done >= self.layers;
+        let recent = state
+            .last_report
+            .is_some_and(|last| elapsed.saturating_sub(last) < SCAN_PROGRESS_INTERVAL);
+        if recent && !finished {
+            return None;
+        }
+        state.last_key = Some(key);
+        state.last_report = Some(elapsed);
+        let mut line = format!(
+            "[scan] {percent}% layer {}/{} {:.1}/{:.1} MiB",
+            state.layers_done.min(self.layers),
+            self.layers,
+            passed as f64 / MIB,
+            self.total as f64 / MIB,
+        );
+        if let Some(eta) = estimate_remaining(
+            state.downloaded,
+            self.total - passed.min(self.total),
+            elapsed,
+        ) {
+            line.push_str(&format!(" ETA {}", format_eta(eta)));
+        }
+        Some(line)
+    }
+}
+
+/// How long the `remaining` bytes take at the rate the `downloaded` bytes
+/// arrived in `elapsed`. `None` while there is no rate to go by.
+fn estimate_remaining(downloaded: u64, remaining: u64, elapsed: Duration) -> Option<Duration> {
+    if downloaded == 0 || remaining == 0 || elapsed.is_zero() {
+        return None;
+    }
+    let seconds = remaining as f64 * elapsed.as_secs_f64() / downloaded as f64;
+    Duration::try_from_secs_f64(seconds.ceil()).ok()
+}
+
+fn format_eta(eta: Duration) -> String {
+    let s = eta.as_secs();
+    match s {
+        0..60 => format!("{s}s"),
+        60..3600 => format!("{}m{:02}s", s / 60, s % 60),
+        _ => format!("{}h{:02}m", s / 3600, s % 3600 / 60),
     }
 }
 
@@ -1443,10 +1536,20 @@ impl RegistryEndpoint {
     /// bootloaders and kernel modules that are installed as root, so a
     /// mismatch is an error, never a warning.
     fn download_blob(&self, digest: &str, dst: &Path) -> Result<()> {
+        self.download_blob_tracked(digest, dst, None)
+    }
+
+    /// [`Self::download_blob`] that reports the bytes it reads to `progress`.
+    fn download_blob_tracked(
+        &self,
+        digest: &str,
+        dst: &Path,
+        progress: Option<&ScanProgress>,
+    ) -> Result<()> {
         // Refuse up front rather than fetch something we cannot check.
         sha256_digest_hex(digest)?;
         let mut attempt = 1;
-        while let Err(e) = self.try_download_blob(digest, dst) {
+        while let Err(e) = self.try_download_blob(digest, dst, progress) {
             // Never leave a blob that failed verification where a later
             // step could pick it up.
             let _ = fs::remove_file(dst);
@@ -1461,7 +1564,30 @@ impl RegistryEndpoint {
 
     /// One attempt to fetch a blob into `dst` and check its digest. The digest
     /// is computed on the way, so it needs no second read of the file.
-    fn try_download_blob(&self, digest: &str, dst: &Path) -> Result<()> {
+    /// Bytes counted for an attempt that fails are taken back from `progress`.
+    fn try_download_blob(
+        &self,
+        digest: &str,
+        dst: &Path,
+        progress: Option<&ScanProgress>,
+    ) -> Result<()> {
+        let mut counted = 0u64;
+        let result = self.stream_blob(digest, dst, progress, &mut counted);
+        if result.is_err()
+            && let Some(progress) = progress
+        {
+            progress.rollback(counted);
+        }
+        result
+    }
+
+    fn stream_blob(
+        &self,
+        digest: &str,
+        dst: &Path,
+        progress: Option<&ScanProgress>,
+        counted: &mut u64,
+    ) -> Result<()> {
         use std::io::Write;
         let response = Get {
             url: &format!("{}/v2/{}/blobs/{digest}", self.base_url, self.repo),
@@ -1489,6 +1615,10 @@ impl RegistryEndpoint {
             hasher.update(&buf[..n]);
             file.write_all(&buf[..n])
                 .with_context(|| format!("failed to write {}", dst.display()))?;
+            if let Some(progress) = progress {
+                *counted += n as u64;
+                progress.add_bytes(n as u64);
+            }
         }
         verify_sha256(digest, &to_hex(&hasher.finalize()))
     }
@@ -1888,17 +2018,70 @@ mod tests {
     }
 
     #[test]
-    fn scan_progress_reports_each_percentage_once() {
-        let mut p = ScanProgress::new(1000);
-        assert_eq!(p.percent, Some(0));
-        p.done = 5;
-        assert_eq!(p.advance(), None);
-        p.done = 500;
-        assert_eq!(p.advance(), Some(50));
+    fn scan_progress_reports_layers_bytes_and_eta_throttled() {
+        let mib = 1024 * 1024;
+        let p = ScanProgress::new(0, 4);
+        let mut st = ProgressState::default();
+        // No size to go by: nothing to report.
+        assert_eq!(p.report(&mut st, Duration::ZERO), None);
+
+        let p = ScanProgress::new(1000 * mib, 4);
+        let mut st = ProgressState::default();
+        assert_eq!(
+            p.report(&mut st, Duration::ZERO).unwrap(),
+            "[scan] 0% layer 0/4 0.0/1000.0 MiB"
+        );
+        // Unchanged, and a change inside the throttle interval, print nothing.
+        assert_eq!(p.report(&mut st, Duration::from_secs(5)), None);
+        st.downloaded = 100 * mib;
+        assert_eq!(p.report(&mut st, Duration::from_millis(500)), None);
+        // 100 MiB in 10 s leaves 900 MiB: 90 s.
+        assert_eq!(
+            p.report(&mut st, Duration::from_secs(10)).unwrap(),
+            "[scan] 10% layer 0/4 100.0/1000.0 MiB ETA 1m30s"
+        );
+        st.layers_done = 1;
+        st.skipped = 400 * mib;
+        assert_eq!(
+            p.report(&mut st, Duration::from_secs(20)).unwrap(),
+            "[scan] 50% layer 1/4 500.0/1000.0 MiB ETA 1m40s"
+        );
+        // The last line is never throttled, and has no ETA.
+        st.downloaded = 600 * mib;
+        st.layers_done = 4;
+        assert_eq!(
+            p.report(&mut st, Duration::from_millis(20_100)).unwrap(),
+            "[scan] 100% layer 4/4 1000.0/1000.0 MiB"
+        );
         // A manifest can understate its sizes.
-        p.done = 5000;
-        assert_eq!(p.advance(), Some(100));
-        assert_eq!(ScanProgress::new(0).advance(), None);
+        st.downloaded = 5000 * mib;
+        assert_eq!(p.report(&mut st, Duration::from_secs(60)), None);
+    }
+
+    #[test]
+    fn scan_progress_takes_back_bytes_of_a_failed_attempt() {
+        let p = ScanProgress::new(1000, 1);
+        p.add_bytes(300);
+        p.rollback(300);
+        p.rollback(1);
+        assert_eq!(p.state.lock().unwrap().downloaded, 0);
+    }
+
+    #[test]
+    fn eta_is_formatted_in_its_largest_units() {
+        for (secs, want) in [(5, "5s"), (65, "1m05s"), (3600, "1h00m"), (7320, "2h02m")] {
+            assert_eq!(format_eta(Duration::from_secs(secs)), want);
+        }
+        assert_eq!(estimate_remaining(0, 10, Duration::from_secs(1)), None);
+        assert_eq!(estimate_remaining(1, u64::MAX, Duration::MAX), None);
+        assert_eq!(
+            estimate_remaining(1, u64::MAX, Duration::from_secs(u64::MAX)),
+            None
+        );
+        assert_eq!(
+            estimate_remaining(10, 30, Duration::from_secs(2)),
+            Some(Duration::from_secs(6))
+        );
     }
 
     #[test]
@@ -2579,6 +2762,34 @@ lrwxrwxrwx root/root         0 2026-09-01 00:00 etc/os-release -> ../usr/lib/os-
         url
     }
 
+    /// A blob that fails its digest check leaves no bytes counted; one that
+    /// passes leaves its size.
+    #[test]
+    fn blob_download_counts_bytes_and_rolls_back_failed_attempts() {
+        let good = b"good layer".to_vec();
+        let good_digest = format!("sha256:{}", sha256_hex(&good));
+        let bad_digest = format!("sha256:{}", sha256_hex(b"expected"));
+        let endpoint = RegistryEndpoint {
+            base_url: serve_blobs(vec![
+                (good_digest.clone(), 0, good.clone()),
+                (bad_digest.clone(), 0, b"corrupt".to_vec()),
+            ]),
+            repo: "org/image".into(),
+            reference: "latest".into(),
+            bearer: None,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let progress = ScanProgress::new(1000, 2);
+        endpoint
+            .download_blob_tracked(&bad_digest, &dir.path().join("bad"), Some(&progress))
+            .unwrap_err();
+        assert_eq!(progress.state.lock().unwrap().downloaded, 0);
+        endpoint
+            .download_blob_tracked(&good_digest, &dir.path().join("good"), Some(&progress))
+            .unwrap();
+        assert_eq!(progress.state.lock().unwrap().downloaded, good.len() as u64);
+    }
+
     /// Layers that finish out of order are still applied in manifest order,
     /// and a layer that is missing or corrupt is an error for that layer only.
     #[test]
@@ -2607,14 +2818,20 @@ lrwxrwxrwx root/root         0 2026-09-01 00:00 etc/os-release -> ../usr/lib/os-
         };
         let scratch = tempfile::tempdir().unwrap();
         let mut seen = Vec::new();
-        for_each_layer(&endpoint, &layers, scratch.path(), &mut |_, fetched| {
-            seen.push(fetched.ok().map(|(blob, _)| {
-                let body = fs::read_to_string(&blob).unwrap();
-                fs::remove_file(&blob).unwrap();
-                body
-            }));
-            Ok(())
-        })
+        for_each_layer(
+            &endpoint,
+            &layers,
+            scratch.path(),
+            None,
+            &mut |_, fetched| {
+                seen.push(fetched.ok().map(|(blob, _)| {
+                    let body = fs::read_to_string(&blob).unwrap();
+                    fs::remove_file(&blob).unwrap();
+                    body
+                }));
+                Ok(())
+            },
+        )
         .unwrap();
         let mut want: Vec<_> = (0..count).map(|i| Some(format!("layer {i}"))).collect();
         want[1] = None;
