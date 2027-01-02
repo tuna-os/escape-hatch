@@ -259,35 +259,45 @@ fn read_route(p: &StatusPaths) -> (Option<String>, Option<String>) {
     if let Some((route, image)) = read_report_route(&p.migrate_report) {
         return (Some(route), image);
     }
-    if let Ok(text) = std::fs::read_to_string(&p.package_composefs_report)
-        && let Ok(v) = serde_json::from_str::<serde_json::Value>(&text)
-    {
-        let image = v
-            .get("target_image")
-            .and_then(|r| r.as_str())
-            .map(str::to_string);
-        return (Some(PACKAGE_COMPOSEFS_ROUTE.to_string()), image);
-    }
-    if let Ok(text) = std::fs::read_to_string(&p.package_install_report)
-        && let Ok(v) = serde_json::from_str::<serde_json::Value>(&text)
-    {
-        let image = v
-            .get("target_image")
-            .and_then(|r| r.as_str())
-            .map(str::to_string);
-        return (Some(PACKAGE_INSTALL_ROUTE.to_string()), image);
-    }
-    if let Ok(text) = std::fs::read_to_string(&p.ostree_install_report)
-        && let Ok(v) = serde_json::from_str::<serde_json::Value>(&text)
-    {
-        let image = v
-            .get("target_image")
-            .and_then(|r| r.as_str())
-            .map(str::to_string);
-        return (Some(OSTREE_INSTALL_ROUTE.to_string()), image);
+    if let Some((route, path)) = install_reports(p).into_iter().next() {
+        let image = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .and_then(|v| v.get("target_image")?.as_str().map(str::to_string));
+        return (Some(route.to_string()), image);
     }
     (None, None)
 }
+/// Readable install reports, newest first by modification time. Install
+/// reports carry no timestamp; a host that took several install routes must
+/// show the latest one. Ties keep the listed order.
+fn install_reports(p: &StatusPaths) -> Vec<(&'static str, &Path)> {
+    let mut found: Vec<_> = [
+        (PACKAGE_COMPOSEFS_ROUTE, &p.package_composefs_report),
+        (PACKAGE_INSTALL_ROUTE, &p.package_install_report),
+        (OSTREE_INSTALL_ROUTE, &p.ostree_install_report),
+    ]
+    .into_iter()
+    .filter_map(|(route, path)| {
+        let text = std::fs::read_to_string(path).ok()?;
+        serde_json::from_str::<serde_json::Value>(&text).ok()?;
+        let mtime = std::fs::metadata(path).ok()?.modified().ok()?;
+        Some((route, path.as_path(), mtime))
+    })
+    .collect();
+    found.sort_by_key(|a| std::cmp::Reverse(a.2));
+    found.into_iter().map(|(r, p, _)| (r, p)).collect()
+}
+
+/// Package-route reports (`PackageInstall`, `ComposefsInstall`), newest first.
+fn package_reports(p: &StatusPaths) -> Vec<serde_json::Value> {
+    install_reports(p)
+        .into_iter()
+        .filter(|(route, _)| *route != OSTREE_INSTALL_ROUTE)
+        .filter_map(|(_, path)| serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok())
+        .collect()
+}
+
 /// Whether the staged migrate report is newer than the install report that
 /// [`read_route`] would show instead. A host that went composefs -> ostree can
 /// still hold an older migrate report in the staged `/var`. Install reports
@@ -326,11 +336,11 @@ fn read_report_route(path: &Path) -> Option<(String, Option<String>)> {
 }
 
 fn read_source_distro(p: &StatusPaths) -> Option<String> {
-    if let Ok(text) = std::fs::read_to_string(&p.package_install_report)
-        && let Ok(v) = serde_json::from_str::<serde_json::Value>(&text)
-        && let Some(s) = v.get("source_distro").and_then(|s| s.as_str())
+    if let Some(s) = package_reports(p)
+        .iter()
+        .find_map(|v| v.get("source_distro")?.as_str().map(str::to_string))
     {
-        return Some(s.to_string());
+        return Some(s);
     }
     for path in ["/sysroot/etc/os-release", "/sysroot/usr/lib/os-release"] {
         if let Ok(content) = std::fs::read_to_string(path) {
@@ -350,11 +360,11 @@ fn read_source_distro(p: &StatusPaths) -> Option<String> {
 }
 
 fn read_rollback_entry(p: &StatusPaths) -> Option<String> {
-    if let Ok(text) = std::fs::read_to_string(&p.package_install_report)
-        && let Ok(v) = serde_json::from_str::<serde_json::Value>(&text)
-        && let Some(r) = v.get("rollback_entry").and_then(|r| r.as_str())
+    if let Some(r) = package_reports(p)
+        .iter()
+        .find_map(|v| v.get("rollback_entry")?.as_str().map(str::to_string))
     {
-        return Some(r.to_string());
+        return Some(r);
     }
     for dir in [
         &p.entries_dir,
@@ -387,9 +397,9 @@ fn read_rollback_entry(p: &StatusPaths) -> Option<String> {
             }
         }
     }
-    if let Ok(text) = std::fs::read_to_string(&p.package_install_report)
-        && let Ok(v) = serde_json::from_str::<serde_json::Value>(&text)
-        && v.get("boot_snapshot_dir").is_some()
+    if package_reports(p)
+        .iter()
+        .any(|v| v.get("boot_snapshot_dir").is_some())
     {
         return Some("Previous system".to_string());
     }
@@ -532,6 +542,8 @@ pub fn render(s: &StatusState) -> String {
         }
     } else if s.route.as_deref() == Some(PACKAGE_INSTALL_ROUTE) {
         out.push_str(&format!("  Report: {PACKAGE_INSTALL_REPORT}\n"));
+    } else if s.route.as_deref() == Some(PACKAGE_COMPOSEFS_ROUTE) {
+        out.push_str(&format!("  Report: {PACKAGE_COMPOSEFS_REPORT}\n"));
     }
     out
 }
@@ -734,6 +746,46 @@ mod tests {
             s.target_image.as_deref(),
             Some("ghcr.io/tuna-os/yellowfin:latest")
         );
+        let text = render(&s);
+        assert!(
+            text.contains(&format!("Report: {PACKAGE_COMPOSEFS_REPORT}")),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn package_composefs_report_supplies_source_and_rollback() {
+        let dir = tempdir().unwrap();
+        let p = paths(dir.path());
+        std::fs::write(
+            &p.package_composefs_report,
+            r#"{"target_image": "t:1", "source_distro": "Debian 13", "rollback_entry": "Previous system (Debian 13)"}"#,
+        )
+        .unwrap();
+        let s = gather_from(&p);
+        assert_eq!(s.source_distro.as_deref(), Some("Debian 13"));
+        assert_eq!(
+            s.rollback_entry.as_deref(),
+            Some("Previous system (Debian 13)")
+        );
+    }
+
+    #[test]
+    fn newest_install_report_sets_the_route() {
+        let dir = tempdir().unwrap();
+        let p = paths(dir.path());
+        std::fs::write(&p.package_composefs_report, r#"{"target_image": "old:t"}"#).unwrap();
+        std::fs::write(&p.ostree_install_report, r#"{"target_image": "new:t"}"#).unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        std::fs::File::options()
+            .write(true)
+            .open(&p.package_composefs_report)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        let s = gather_from(&p);
+        assert_eq!(s.route.as_deref(), Some(OSTREE_INSTALL_ROUTE), "{s:?}");
+        assert_eq!(s.target_image.as_deref(), Some("new:t"));
     }
 
     #[test]
@@ -859,7 +911,11 @@ mod tests {
         const STAGED: &str = "ostree -> composefs via CoreMigration";
         const OSTREE: &str = "ostree=/ostree/boot.1/default/a/0\n";
         const COMPOSEFS: &str = "composefs=abc\n";
-        for install_route in [OSTREE_INSTALL_ROUTE, PACKAGE_INSTALL_ROUTE] {
+        for install_route in [
+            OSTREE_INSTALL_ROUTE,
+            PACKAGE_INSTALL_ROUTE,
+            PACKAGE_COMPOSEFS_ROUTE,
+        ] {
             // (staged_at minus the install report's mtime, cmdline, staged wins)
             for (offset, cmdline, want_staged) in [
                 (60_i64, OSTREE, true),
@@ -868,10 +924,10 @@ mod tests {
             ] {
                 let dir = tempdir().unwrap();
                 let p = paths(dir.path());
-                let install = if install_route == OSTREE_INSTALL_ROUTE {
-                    &p.ostree_install_report
-                } else {
-                    &p.package_install_report
+                let install = match install_route {
+                    OSTREE_INSTALL_ROUTE => &p.ostree_install_report,
+                    PACKAGE_INSTALL_ROUTE => &p.package_install_report,
+                    _ => &p.package_composefs_report,
                 };
                 std::fs::write(install, r#"{"target_image": "old:t"}"#).unwrap();
                 let installed_at = std::fs::metadata(install)
