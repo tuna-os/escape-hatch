@@ -81,6 +81,59 @@ def test_with_kvm_folders_can_be_shared_made_read_only_and_revoked(tmp_path, mon
         app.window.close()
 
 
+def _chooser_result(dialog_error=None, path=None):
+    """A FileDialog whose select_folder_finish fails with `dialog_error`, or returns a folder at `path`."""
+    from gi.repository import Gio, GLib, Gtk
+
+    class Dialog:
+        def select_folder_finish(self, _result):
+            if dialog_error is not None:
+                raise GLib.Error.new_literal(Gtk.DialogError.quark(), "chooser", dialog_error)
+            return Gio.File.new_for_path(path)
+
+    return Dialog()
+
+
+class _Toasts:
+    """Stands in for the Adw.ToastOverlay, which has no getter for what it shows."""
+
+    def __init__(self):
+        self.titles = []
+
+    def add_toast(self, toast):
+        self.titles.append(toast.get_title())
+
+
+def test_a_chooser_that_fails_says_so_and_a_dismissed_one_stays_silent(tmp_path, monkeypatch):
+    from gi.repository import Gtk
+
+    app = make_app(tmp_path, monkeypatch, enabled=True)
+    try:
+        pages = app.window.migrate
+        pages.show_try_first()
+        pages.try_toasts = toasts = _Toasts()
+        pages._on_try_folder_chosen(_chooser_result(Gtk.DialogError.DISMISSED), None)
+        assert toasts.titles == [] and try_vm.shares() == []
+        pages._on_try_folder_chosen(_chooser_result(Gtk.DialogError.FAILED), None)
+        assert toasts.titles == [strings.TRY_VM_SHARE_FAILED] and try_vm.shares() == []
+    finally:
+        app.window.close()
+
+
+def test_a_chosen_folder_goes_to_the_rules_as_it_is(tmp_path, monkeypatch):
+    app = make_app(tmp_path, monkeypatch, enabled=True)
+    docs = tmp_path / "home" / "docs"
+    docs.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    try:
+        pages = app.window.migrate
+        pages.show_try_first()
+        pages._on_try_folder_chosen(_chooser_result(path=str(docs)), None)
+        assert [s.path for s in try_vm.shares()] == [str(docs)]
+    finally:
+        app.window.close()
+
+
 class _Switch:
     def __init__(self, active):
         self.active = active

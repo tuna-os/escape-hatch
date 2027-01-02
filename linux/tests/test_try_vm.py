@@ -592,6 +592,31 @@ def test_a_socket_alone_is_not_ready(tmp_path):
         try_vm.start_vm(vm_plan(tmp_path, 1), log_dir=str(tmp_path), ready_timeout=0.2, spawner=only_socket)
 
 
+def test_a_start_cancelled_while_a_daemon_is_not_ready_stops_what_it_began(tmp_path):
+    first, second = Fake(), Fake()
+    spawn = spawner(tmp_path, [first, second], ready=False)
+    polls = []
+
+    def cancelled():
+        polls.append(1)
+        return len(polls) > 3  # the daemon started and never got ready
+
+    with pytest.raises(try_vm.VmCancelled):
+        try_vm.start_vm(vm_plan(tmp_path), log_dir=str(tmp_path), ready_timeout=30, spawner=spawn,
+                        cancelled=cancelled)
+    assert len(spawn.started) == 1 and "terminate" in first.calls
+
+
+def test_a_start_cancelled_before_qemu_stops_every_daemon(tmp_path):
+    daemons = [Fake(), Fake()]
+    spawn = spawner(tmp_path, [*daemons, Fake()])
+    with pytest.raises(try_vm.VmCancelled):
+        try_vm.start_vm(vm_plan(tmp_path), log_dir=str(tmp_path), spawner=spawn,
+                        cancelled=lambda: len(spawn.started) == 2)
+    assert [argv[0] for argv in spawn.started] == ["/b/virtiofsd", "/b/virtiofsd"]
+    assert all("terminate" in d.calls for d in daemons)
+
+
 def test_qemu_that_does_not_start_stops_every_daemon(tmp_path):
     daemons = [Fake(), Fake()]
     spawn = spawner(tmp_path, [*daemons, FileNotFoundError("qemu")])

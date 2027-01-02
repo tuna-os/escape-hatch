@@ -190,10 +190,14 @@ class TryVmController:
             return False
         runtime = self._runtime()
         with self._lock:
+            if self.state in (State.STARTING, State.RUNNING):
+                return False
             self._stop_requested = False
+            self.state, self.message = State.STARTING, ""
+            # Started under the lock, so shutdown never sees a worker that is made but not yet running.
             self._worker = threading.Thread(target=self._run, args=(runtime,), daemon=True)
-        self._set(State.STARTING)
-        self._worker.start()
+            self._worker.start()
+        self._post(self._notify)
         return True
 
     def _run(self, runtime: Runtime) -> None:
@@ -209,7 +213,7 @@ class TryVmController:
                 self.check = plan
                 self._set(State.FAILED, plan.reason)
                 return
-            session = self._start_vm(plan, log_dir=log_dir)
+            session = self._start_vm(plan, log_dir=log_dir, cancelled=self._cancelled)
             with self._lock:
                 self._session = session
                 stop_now = self._stop_requested
@@ -226,6 +230,8 @@ class TryVmController:
                 self._set(State.STOPPED)
             else:
                 self._set(State.FAILED, strings.TRY_VM_EXITED)
+        except try_vm.VmCancelled:  # stop or shutdown came while starting; start_vm stopped what it had begun
+            self._set(State.STOPPED)
         except try_vm.ShareError as error:  # a stored folder no longer passes the rules
             self._set(State.FAILED, share_error_text(error))
         except Exception as error:  # noqa: BLE001 - whatever it is, the person sees a failed start
@@ -242,8 +248,12 @@ class TryVmController:
             if socket_dir is not None:
                 shutil.rmtree(socket_dir, ignore_errors=True)
 
+    def _cancelled(self) -> bool:
+        with self._lock:
+            return self._stop_requested
+
     def stop(self) -> None:
-        """Asks the VM to stop; a start in progress stops as soon as it is up."""
+        """Asks the VM to stop; a start in progress is cancelled."""
         with self._lock:
             if self.state not in (State.STARTING, State.RUNNING):
                 return
@@ -260,11 +270,13 @@ class TryVmController:
             print(f"try vm: stop: {error}")
 
     def shutdown(self) -> None:
-        """Window closes: stops every process and waits for the worker."""
+        """Window closes: stops every process and waits until the worker is done,
+        also when it is still starting: start_vm sees the cancel within 0.1 s and
+        stops what it began, and stopping a process is bounded by its grace time."""
         with self._lock:
             self._stop_requested = True
             session, worker = self._session, self._worker
         if session is not None:
             self._stop_session(session)
         if worker is not None and worker.is_alive():
-            worker.join(timeout=try_vm.STOP_GRACE_SECONDS * 4)
+            worker.join()

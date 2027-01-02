@@ -1,5 +1,6 @@
 import subprocess
 import threading
+import time
 
 import pytest
 
@@ -56,7 +57,7 @@ class FakeStart:
         self.sessions = []
         self.plans = []
 
-    def __call__(self, plan, *, log_dir):
+    def __call__(self, plan, *, log_dir, cancelled=lambda: False):
         self.plans.append(plan)
         if self.error:
             raise self.error
@@ -213,7 +214,7 @@ def test_a_stop_while_starting_stops_the_session_when_it_is_up():
     release = threading.Event()
     inner = FakeStart()
 
-    def slow(plan, *, log_dir):
+    def slow(plan, *, log_dir, cancelled):
         release.wait(5)
         return inner(plan, log_dir=log_dir)
 
@@ -233,6 +234,45 @@ def test_shutdown_stops_a_running_session():
     ctl.shutdown()
     assert start.sessions[0].qemu.stopped.is_set()
     assert ctl.state is tvc.State.STOPPED
+
+
+def test_shutdown_during_a_blocked_start_returns_only_after_the_start_is_cleaned_up():
+    """start_vm can wait 30 s for virtiofsd; shutdown cancels it and waits for its cleanup."""
+    entered, cleaned = threading.Event(), threading.Event()
+
+    def blocked(plan, *, log_dir, cancelled):
+        entered.set()
+        while not cancelled():
+            time.sleep(0.01)
+        time.sleep(0.2)  # stopping what it had started takes a moment
+        cleaned.set()
+        raise try_vm.VmCancelled("start cancelled")
+
+    states = []
+    ctl = controller(blocked, states=states)
+    ctl.start()
+    assert entered.wait(5)
+    ctl.shutdown()
+    assert cleaned.is_set() and not ctl._worker.is_alive()
+    assert ctl.state is tvc.State.STOPPED
+    assert [s for s, _ in states] == [tvc.State.STARTING, tvc.State.STOPPED]
+
+
+def test_stop_cancels_a_blocked_start():
+    entered = threading.Event()
+
+    def blocked(plan, *, log_dir, cancelled):
+        entered.set()
+        while not cancelled():
+            time.sleep(0.01)
+        raise try_vm.VmCancelled("start cancelled")
+
+    ctl = controller(blocked)
+    ctl.start()
+    assert entered.wait(5)
+    ctl.stop()
+    wait_for(ctl, tvc.State.STOPPED)
+    assert ctl.message == ""
 
 
 def test_shutdown_without_a_session_does_nothing():

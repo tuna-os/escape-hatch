@@ -317,6 +317,10 @@ READY_LINE = "Waiting for vhost-user socket connection"
 STOP_GRACE_SECONDS = 5.0
 
 
+class VmCancelled(RuntimeError):
+    """start_vm stopped because `cancelled` said so, with every process it had started already stopped."""
+
+
 class VmError(RuntimeError):
     """A VM process failed to start, exited early or was not ready in time."""
 
@@ -391,9 +395,12 @@ def _socket_of(daemon: list[str]) -> str:
     return daemon[daemon.index("--socket-path") + 1]
 
 
-def _wait_ready(process: Process, socket: str, log: str, deadline: float) -> None:
+def _wait_ready(process: Process, socket: str, log: str, deadline: float,
+                cancelled: Callable[[], bool] = lambda: False) -> None:
     """Does not connect to the socket: virtiofsd serves one connection only."""
     while True:
+        if cancelled():
+            raise VmCancelled("start cancelled")
         if process.poll() is not None:
             raise VmError(f"virtiofsd exited with {process.returncode}")
         try:
@@ -409,25 +416,32 @@ def _wait_ready(process: Process, socket: str, log: str, deadline: float) -> Non
 
 
 def start_vm(plan: LaunchPlan, *, log_dir: str, ready_timeout: float = 30.0,
-             spawner: Spawner = _spawn, grace: float = STOP_GRACE_SECONDS) -> VmSession:
+             spawner: Spawner = _spawn, grace: float = STOP_GRACE_SECONDS,
+             cancelled: Callable[[], bool] = lambda: False) -> VmSession:
     """Starts every virtiofsd, waits until each is ready, then starts QEMU.
 
     Logs go to `log_dir`/virtiofsd-N.log and qemu.log. VmError, with every
     process already started stopped, when a daemon exits early or is not ready
-    in `ready_timeout` seconds, or when QEMU does not start.
+    in `ready_timeout` seconds, or when QEMU does not start. VmCancelled, in the
+    same way, when `cancelled()` turns true: it is checked before each process
+    starts and every 0.1 s while a daemon is not ready.
     """
     started: list[Process] = []
     try:
         for index, argv in enumerate(plan.virtiofsd):
+            if cancelled():
+                raise VmCancelled("start cancelled")
             log = os.path.join(log_dir, f"virtiofsd-{index}.log")
             try:
                 started.append(spawner(argv, log))
             except OSError as error:
                 raise VmError(f"virtiofsd did not start: {error}") from error
-            _wait_ready(started[-1], _socket_of(argv), log, time.monotonic() + ready_timeout)
+            _wait_ready(started[-1], _socket_of(argv), log, time.monotonic() + ready_timeout, cancelled)
         for daemon in started:  # the first may have exited while the second started
             if daemon.poll() is not None:
                 raise VmError(f"virtiofsd exited with {daemon.returncode}")
+        if cancelled():
+            raise VmCancelled("start cancelled")
         try:
             qemu = spawner(plan.qemu, os.path.join(log_dir, "qemu.log"))
         except OSError as error:

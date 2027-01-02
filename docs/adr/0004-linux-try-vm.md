@@ -109,7 +109,10 @@ and `virtiofsd` fall back to `/app/bin/qemu-system-x86_64` and
 `/app/libexec/virtiofsd` when present; the disk to `try_vm.disk_path()`), and
 runs `start_vm` on a worker thread. Its state is stopped, starting, running or
 failed. Stopping, a closed window and app shutdown stop QEMU and every
-`virtiofsd`; folders cannot change while the VM runs. Only its default
+`virtiofsd`; folders cannot change while the VM runs. A stop or a shutdown
+during the start cancels `start_vm` (it looks within 0.1 s, stops what it began
+and raises `VmCancelled`), and shutdown returns only after the worker is done.
+Only its default
 `post` needs GLib, so the unit tests (`tests/test_try_vm_controller.py`) use
 fake preflight, fake `start_vm` and fake processes.
 
