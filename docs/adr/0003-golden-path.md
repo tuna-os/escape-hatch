@@ -87,6 +87,20 @@ neutral until a person picks a system
 limits what we may claim to newcomers. The apps list all systems in the same
 way.
 
+## T2 pilot (VM, non-gating)
+
+`t2-golden-path.yml` is a manual VM run of the single cell above
+(tuna-os/bonito-gnome, from Windows, "switch and keep"). It gates nothing and
+does not count toward the hardware gate. Run 53198340582 was the first green
+cycle, on digest
+`sha256:38faea18986611070ec0344d404070f681c406e19664f03907da26e2b77ee17a`.
+
+The `t2-cost` artifact measures the job-minutes and wall-clock time of each
+cycle from now on. The pilot report needs at least 2 measured cycles.
+
+Not done: interruption and go-back cells, the T3 hardware rotation, publishing
+results to Bootables, and the flake policy.
+
 ## Consequences
 
 - No new system is marketed to newcomers until the golden path passes.
