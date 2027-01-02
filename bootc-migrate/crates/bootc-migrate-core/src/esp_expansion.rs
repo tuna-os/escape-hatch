@@ -31,6 +31,12 @@ pub struct EspUsage {
     pub used_bytes: u64,
 }
 
+impl EspUsage {
+    pub fn free_bytes(&self) -> u64 {
+        self.total_bytes.saturating_sub(self.used_bytes)
+    }
+}
+
 /// Where a partition sits on the GPT, in 512-byte sectors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct PartitionSpan {
@@ -39,8 +45,10 @@ pub struct PartitionSpan {
 }
 
 impl PartitionSpan {
-    fn end_sector(&self) -> u64 {
-        self.start_sector + self.sectors
+    /// The first sector after the partition; `None` when it does not fit in
+    /// a `u64`, which no real GPT entry does.
+    fn end_sector(&self) -> Option<u64> {
+        self.start_sector.checked_add(self.sectors)
     }
 }
 
@@ -71,11 +79,39 @@ pub enum EspPlan {
         new_boot_sectors: u64,
     },
     /// No automatic way to find the space. `grow_bytes` is the least to add.
-    OperatorIntervention { grow_bytes: u64, reason: String },
+    OperatorIntervention {
+        grow_bytes: u64,
+        reason: OperatorReason,
+    },
 }
 
+/// Why the space cannot be found without the operator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum OperatorReason {
+    LayoutUnknown,
+    NoBootPartition,
+    BootNotAdjacent,
+    BootTooFull,
+    /// The GPT entries do not describe a layout that can be computed with.
+    InvalidLayout,
+}
+
+impl std::fmt::Display for OperatorReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::LayoutUnknown => "the partition layout is unknown",
+            Self::NoBootPartition => "there is no /boot partition to take space from",
+            Self::BootNotAdjacent => "/boot does not directly follow the ESP",
+            Self::BootTooFull => "/boot cannot give up enough space",
+            Self::InvalidLayout => "the partition table entries are not usable",
+        })
+    }
+}
+
+/// `value` rounded up to a multiple of `to`; `u64::MAX` rather than an
+/// overflow.
 fn round_up(value: u64, to: u64) -> u64 {
-    value.div_ceil(to) * to
+    value.div_ceil(to).saturating_mul(to)
 }
 
 /// The ESP size that holds what it holds now plus the boot sets.
@@ -97,34 +133,42 @@ pub fn plan(esp: EspUsage, boot_set_bytes: u64, layout: Option<EspLayout>) -> Es
     let grow = grow_bytes(esp, boot_set_bytes);
     if grow == 0 {
         return EspPlan::Sufficient {
-            free_bytes: esp.total_bytes.saturating_sub(esp.used_bytes),
+            free_bytes: esp.free_bytes(),
         };
     }
-    let operator = |reason: &str| EspPlan::OperatorIntervention {
+    let operator = |reason| EspPlan::OperatorIntervention {
         grow_bytes: grow,
-        reason: reason.to_string(),
+        reason,
     };
     let Some(layout) = layout else {
-        return operator("the partition layout is unknown");
+        return operator(OperatorReason::LayoutUnknown);
     };
     let Some(boot) = layout.boot else {
-        return operator("there is no /boot partition to take space from");
+        return operator(OperatorReason::NoBootPartition);
     };
-    if boot.span.start_sector != layout.esp.end_sector() {
-        return operator("/boot does not directly follow the ESP");
+    let (Some(esp_end), Some(boot_end)) = (layout.esp.end_sector(), boot.span.end_sector()) else {
+        return operator(OperatorReason::InvalidLayout);
+    };
+    if boot.span.start_sector != esp_end {
+        return operator(OperatorReason::BootNotAdjacent);
     }
-    let keep_boot = round_up(boot.used_bytes + BOOT_SHRINK_MARGIN_BYTES, MIB);
-    let keep_boot_sectors = keep_boot / SECTOR;
-    let grow_sectors = grow / SECTOR;
-    if boot.span.sectors < keep_boot_sectors + grow_sectors {
-        return operator("/boot cannot give up enough space");
+    // The ESP ends, and `/boot` starts, on a 1 MiB boundary, whatever the
+    // alignment of the entries now. Growing by whole sectors and rounding the
+    // new boundary up can only make the ESP larger than asked.
+    let grow_sectors = grow.div_ceil(SECTOR);
+    let new_boot_start_sector = round_up(esp_end.saturating_add(grow_sectors), ALIGN_SECTORS);
+    let keep_boot_sectors = round_up(
+        boot.used_bytes.saturating_add(BOOT_SHRINK_MARGIN_BYTES),
+        MIB,
+    ) / SECTOR;
+    // `/boot` keeps its end; what is left after the new start must hold its
+    // data plus the margin.
+    let new_boot_sectors = boot_end.saturating_sub(new_boot_start_sector);
+    if new_boot_start_sector == u64::MAX || new_boot_sectors < keep_boot_sectors {
+        return operator(OperatorReason::BootTooFull);
     }
-    let new_esp_sectors = layout.esp.sectors + grow_sectors;
-    let new_boot_start_sector = layout.esp.start_sector + new_esp_sectors;
-    let new_boot_sectors = boot.span.end_sector() - new_boot_start_sector;
-    debug_assert_eq!(new_boot_start_sector % ALIGN_SECTORS, 0);
     EspPlan::ShrinkBootAndGrow {
-        new_esp_sectors,
+        new_esp_sectors: new_boot_start_sector - layout.esp.start_sector,
         new_boot_start_sector,
         new_boot_sectors,
     }
@@ -235,7 +279,10 @@ mod tests {
         assert_eq!(new_boot_start_sector, 674 * ALIGN_SECTORS);
         // /boot keeps its end and all of its data.
         let boot = layout.boot.unwrap().span;
-        assert_eq!(new_boot_start_sector + new_boot_sectors, boot.end_sector());
+        assert_eq!(
+            new_boot_start_sector + new_boot_sectors,
+            boot.end_sector().unwrap()
+        );
         assert!(new_boot_sectors * SECTOR >= 100 * MIB);
         assert_eq!(new_boot_start_sector % ALIGN_SECTORS, 0);
     }
@@ -248,17 +295,97 @@ mod tests {
         let mut gap = apple_layout(100);
         gap.boot.as_mut().unwrap().span.start_sector += ALIGN_SECTORS;
         for (layout, why) in [
-            (no_boot, "no /boot partition"),
-            (gap, "directly follow"),
-            (apple_layout(900), "cannot give up"),
+            (Some(no_boot), OperatorReason::NoBootPartition),
+            (Some(gap), OperatorReason::BootNotAdjacent),
+            (Some(apple_layout(900)), OperatorReason::BootTooFull),
+            (None, OperatorReason::LayoutUnknown),
         ] {
-            match plan(e, ESTIMATED_BOOT_SET_BYTES, Some(layout)) {
-                EspPlan::OperatorIntervention { reason, .. } => {
-                    assert!(reason.contains(why), "{reason}");
-                }
+            match plan(e, ESTIMATED_BOOT_SET_BYTES, layout) {
+                EspPlan::OperatorIntervention { reason, .. } => assert_eq!(reason, why),
                 other => panic!("expected operator intervention, got {other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn unaligned_esp_start_aligns_boot_up() {
+        // A valid GPT entry: the ESP starts at sector 40 and /boot follows it.
+        let mut layout = apple_layout(100);
+        layout.esp.start_sector = 40;
+        layout.esp.sectors = 500 * ALIGN_SECTORS;
+        layout.boot.as_mut().unwrap().span.start_sector = 40 + 500 * ALIGN_SECTORS;
+        let boot_end = layout.boot.unwrap().span.end_sector().unwrap();
+        let EspPlan::ShrinkBootAndGrow {
+            new_esp_sectors,
+            new_boot_start_sector,
+            new_boot_sectors,
+        } = plan(esp(500, 249), ESTIMATED_BOOT_SET_BYTES, Some(layout))
+        else {
+            panic!("expected a shrink and grow plan");
+        };
+        assert_eq!(new_boot_start_sector % ALIGN_SECTORS, 0);
+        // The ESP still starts at sector 40 and ends where /boot now starts.
+        assert_eq!(40 + new_esp_sectors, new_boot_start_sector);
+        assert!(new_esp_sectors * SECTOR >= 673 * MIB);
+        assert_eq!(new_boot_start_sector + new_boot_sectors, boot_end);
+    }
+
+    #[test]
+    fn alignment_is_counted_in_what_boot_keeps() {
+        // ESP at sector 40 ends 512 bytes past a mebibyte boundary, so the
+        // grown ESP ends one mebibyte further on than the bare sum.
+        let unaligned = |boot_sectors| {
+            let mut layout = apple_layout(100);
+            layout.esp.start_sector = 40;
+            layout.boot.as_mut().unwrap().span.start_sector = 40 + 500 * ALIGN_SECTORS;
+            layout.boot.as_mut().unwrap().span.sectors = boot_sectors;
+            plan(esp(500, 249), ESTIMATED_BOOT_SET_BYTES, Some(layout))
+        };
+        // 100 MiB of data and the 64 MiB margin, 173 MiB of growth, and the
+        // sectors the alignment takes, less one.
+        let keep_and_grow = (164 + 173) * ALIGN_SECTORS;
+        assert_eq!(
+            unaligned(keep_and_grow + ALIGN_SECTORS - 41),
+            EspPlan::OperatorIntervention {
+                grow_bytes: 173 * MIB,
+                reason: OperatorReason::BootTooFull
+            }
+        );
+        assert!(matches!(
+            unaligned(keep_and_grow + ALIGN_SECTORS - 40),
+            EspPlan::ShrinkBootAndGrow { .. }
+        ));
+    }
+
+    #[test]
+    fn extreme_values_do_not_overflow() {
+        let e = esp(500, 249);
+        let mut huge_used = apple_layout(100);
+        huge_used.boot.as_mut().unwrap().used_bytes = u64::MAX - 10;
+        let mut far_end = apple_layout(100);
+        far_end.esp.start_sector = u64::MAX - 10;
+        far_end.boot.as_mut().unwrap().span.start_sector = u64::MAX;
+        let mut huge_esp = apple_layout(100);
+        huge_esp.esp.sectors = u64::MAX - ALIGN_SECTORS;
+        huge_esp.boot.as_mut().unwrap().span.start_sector = huge_esp.esp.end_sector().unwrap();
+        for (layout, why) in [
+            (huge_used, OperatorReason::BootTooFull),
+            (far_end, OperatorReason::InvalidLayout),
+            (huge_esp, OperatorReason::InvalidLayout),
+        ] {
+            match plan(e, ESTIMATED_BOOT_SET_BYTES, Some(layout)) {
+                EspPlan::OperatorIntervention { reason, .. } => assert_eq!(reason, why),
+                other => panic!("expected operator intervention, got {other:?}"),
+            }
+        }
+        let full = EspUsage {
+            total_bytes: 500 * MIB,
+            used_bytes: u64::MAX,
+        };
+        assert!(matches!(
+            plan(full, u64::MAX, None),
+            EspPlan::OperatorIntervention { .. }
+        ));
     }
 
     #[test]
