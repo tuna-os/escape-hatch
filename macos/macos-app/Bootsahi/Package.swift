@@ -31,6 +31,7 @@ let package = Package(
             resources: [
                 .copy("Resources/catalog.json"),
                 .copy("Resources/supported-models.json"),
+                .copy("Resources/apps.json"),
             ]
         ),
         .testTarget(

@@ -278,6 +278,13 @@ const TARGET_OWNED_PREFIXES: &[&str] = &[
 /// as a whole path, because `default.target.wants/` is a user's to keep.
 const DEFAULT_TARGET: &str = "systemd/system/default.target";
 
+/// The link that starts the login screen. The host's link names the host's own
+/// login screen, which the target often does not have (Aurora's
+/// `plasmalogin.service` on a GNOME image), and the machine then stops with no
+/// login. The target's link wins when the target ships one; a target that ships
+/// none keeps the host's.
+const DISPLAY_MANAGER: &str = "systemd/system/display-manager.service";
+
 /// Files that tools regenerate from the installed packages. They are never
 /// a user's work, so the target's copy wins and no sidecar is kept.
 const GENERATED_PREFIXES: &[&str] = &[
@@ -346,8 +353,9 @@ pub fn plan_etc(states: &[EtcPathState], inventory: &PackageEtcInventory) -> Pac
             adjusted.push(state);
             continue;
         }
-        let target_owned =
-            state.path == DEFAULT_TARGET || has_prefix(&state.path, TARGET_OWNED_PREFIXES);
+        let target_owned = state.path == DEFAULT_TARGET
+            || (state.path == DISPLAY_MANAGER && state.in_target_default)
+            || has_prefix(&state.path, TARGET_OWNED_PREFIXES);
         let generated = has_prefix(&state.path, GENERATED_PREFIXES);
         if state.in_current && (target_owned || generated) {
             let class = inventory.classify(&state.path);
@@ -1027,6 +1035,36 @@ mod tests {
             parse_pacman_verify(output),
             BTreeSet::from(["ssh/sshd_config".into()])
         );
+    }
+
+    #[test]
+    fn the_targets_login_screen_wins_when_it_ships_one() {
+        let inventory = PackageEtcInventory {
+            complete: true,
+            ..Default::default()
+        };
+        for (in_target_default, expect_target) in [(true, true), (false, false)] {
+            let states = [EtcPathState {
+                path: DISPLAY_MANAGER.into(),
+                in_source_default: false,
+                in_target_default,
+                in_current: true,
+                user_modified: true,
+            }];
+            let plan = plan_etc(&states, &inventory);
+            assert_eq!(
+                plan.policy
+                    .take_target
+                    .contains(&DISPLAY_MANAGER.to_string()),
+                expect_target,
+                "target ships a link: {in_target_default}"
+            );
+            assert_eq!(
+                plan.policy.carried.contains(&DISPLAY_MANAGER.to_string()),
+                !expect_target,
+                "target ships a link: {in_target_default}"
+            );
+        }
     }
 
     #[test]

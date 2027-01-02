@@ -83,6 +83,8 @@ github.com/tuna-os/tacklebox v0.2.1-0.20270101104118-1217a1d52acd h1:Gi1xvCkzRWm
 github.com/tuna-os/tacklebox v0.2.1-0.20270101104118-1217a1d52acd/go.mod h1:SNufo3CqFU1gSa0Sa0nU49bgDwuiwo5bFI4lq61Kc5U=
 github.com/tuna-os/tacklebox v0.2.1-0.20270102065010-e2229f3c3a72 h1:JS/BZXB0qYG7wrjA4Y2Pf81vAmBNuBDdK5QIHeEKs+U=
 github.com/tuna-os/tacklebox v0.2.1-0.20270102065010-e2229f3c3a72/go.mod h1:/k+BXuIgAOYIrz5i8pKc1dpLwRYOlJjZuFOdADDXhrk=
+github.com/tuna-os/tacklebox v0.2.1-0.20270102074426-52f12c26e0df h1:ykOKlkHkQucNl2sVI99Oise3O/BKsV9C9VWgLONhf4g=
+github.com/tuna-os/tacklebox v0.2.1-0.20270102074426-52f12c26e0df/go.mod h1:/k+BXuIgAOYIrz5i8pKc1dpLwRYOlJjZuFOdADDXhrk=
 github.com/yuin/goldmark v1.8.2 h1:kEGpgqJXdgbkhcOgBxkC0X0PmoPG1ZyoZ117rDVp4zE=
 github.com/yuin/goldmark v1.8.2/go.mod h1:ip/1k0VRfGynBgxOz0yCqHrbZXhcjxyuS66Brc7iBKg=
 golang.org/x/crypto v0.61.0 h1:+NM0C+V6ik1W6g+IfnOCluS/oMe9xRcsUPWL5QRmLqU=

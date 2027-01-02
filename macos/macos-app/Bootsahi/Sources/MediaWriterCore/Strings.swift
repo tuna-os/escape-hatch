@@ -72,7 +72,7 @@ public enum Strings {
             + "\n\n" + goBackToMacOS
     }
     public static func moveFailedTitle(name: String) -> String { String(localized: "Moving to \(name) failed") }
-    public static let moveFailedBody = String(localized: "The move stopped before it finished. If you ask for help, copy the text in the details.")
+    public static let moveFailedBody = String(localized: "The move stopped before it finished. Choose Get Help to ask for help.")
     /// The guide the recovery steps continue in, on a phone.
     public static let macRecoveryURL = URL(string: "https://tunaos.org/docs/bootc-installer-asahi/gui-walkthrough#6-finish-in-recoveryos")!
 

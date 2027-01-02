@@ -47,9 +47,10 @@ final class MoveListingTests: XCTestCase {
         guard case .moves(let moves) = try HelperEvent.parse(line: line) else { return XCTFail("not a moves event") }
         XCTAssertEqual(moves, [
             MoveListing(id: "bluefin", listing: "ublue-os/bluefin", macImageRef: "ghcr.io/x/y:z",
+                        linuxImageRef: "other",
                         listed: .init(displayName: "Bluefin", logo: "https://raw.githubusercontent.com/a.svg",
-                                      logoDark: "", color: "#3550ec", preview: true)),
-            MoveListing(id: "other", listing: "", macImageRef: nil, listed: nil),
+                                      logoDark: "", color: "#3550ec", preview: true, architectures: ["amd64"])),
+            MoveListing(id: "other", listing: "", macImageRef: nil, linuxImageRef: "l", listed: nil),
         ])
     }
 
