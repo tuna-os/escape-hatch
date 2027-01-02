@@ -97,6 +97,7 @@ earlier success on the commit does not cover the scheduled run:
 | `windows-e2e-matrix.yml`, `windows-e2e-nightly.yml`, `windows-e2e-gui.yml` | They test image tags that move, and the scheduled cells differ from the default dispatch. |
 | `windows-e2e-own-kernel.yml`, `windows-e2e-stage1.yml` | They test an image tag that moves (`dakota:stable`). |
 | `windows-e2e-gui-games.yml` | It tests an image tag that moves (`yellowfin:gnome`). |
+| `t2-golden-path.yml` | It tests an image tag that moves (`bonito:gnome`). |
 | `iso-builder-ci.yml`, `iso-builder-catalog-refresh.yml`, `bootc-migrate-catalog.yml`, `bootc-migrate-upstream-drift-canary.yml`, `catalog-intake.yml`, `sibling-pins.yml`, `govulncheck.yml`, `fork-sync.yml` | They check registries, advisories or other repositories. |
 | `auto-release.yml`, `iso-builder-ci-reaper.yml`, `iso-builder-strict-runs.yml`, `screenshots.yml`, `windows-soak-ledger.yml` | They act on the state of runs and releases. |
 

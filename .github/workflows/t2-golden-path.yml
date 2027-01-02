@@ -3,10 +3,14 @@ name: T2 golden path
 # One VM run of the golden-path cell of ADR 0003 (#1163): tuna-os/bonito-gnome,
 # from Windows, "switch and keep", amd64. The result is an artifact that names
 # the image digest. Nothing gates on it. It uses the script install path, not
-# the Windows GUI. A VM result is not evidence from real hardware. Manual only.
+# the Windows GUI. A VM result is not evidence from real hardware.
 
 on:
   workflow_dispatch:
+  # The schedule is the pilot cadence, once every 7 days (MAX_AGE in
+  # t2_matrix.py). It gates nothing.
+  schedule:
+    - cron: '41 12 * * 1'
 
 permissions:
   contents: read
