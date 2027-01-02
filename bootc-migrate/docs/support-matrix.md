@@ -43,6 +43,11 @@ Reference runs used below. The first two ran `e2e-tests.yml` in
 - `main` 53190971696 (2027-01-01): a single-cell dispatch of the Debian
   package cell, `package/debian-cloud` to `quay.io/fedora/fedora-bootc:43`
   (ext4, package-install), green.
+- `main` 53195210121 (2027-01-01): a single-cell dispatch of
+  `bootc-migrate-e2e-single.yml`, Fedora Cloud to `quay.io/fedora/fedora-bootc:43`
+  (btrfs, package-install), green. The Linux app's Flatpak came from run
+  53192176158. Cited only for `commit` from the app with the removal plan
+  dialog.
 
 Non-gating cells disagree between runs (image-swap, opensuse, one tunaOS
 cell each flipped). A status changes only on a new `main` run. When you
@@ -63,7 +68,7 @@ Source of truth for the table shape:
 | composefs → composefs | ImageSwap | **RED** for `dakota -> utah`; **UNPROVEN** for `dakota -> ohio` | `dakota -> utah` red on main 33891928677, green on PR 36215098705. The matrix has no `dakota -> ohio` cell; green on branch `fix/firstboot-order-cycle` (signal only) with the first-boot ordering fix (#552): 51031090479, 51039441319 |
 | ostree → ostree | OstreeDeploy | **PROVEN** | `bluefin ostree re-base` green on main 33891928677 (gating) |
 | composefs → ostree | OstreeInstall | **RED** for `dakota -> fedora-bootc`; **UNPROVEN** for `dakota -> bluefin` | `dakota -> fedora-bootc` red on main 33891928677 and on PR 36215098705, untriaged. The matrix has no `dakota -> bluefin` cell; with commit green on branch `test/linux-migration-combined` (signal only): 50983380292 |
-| package → ostree | PackageInstall | **PROVEN** (non-gating) for Fedora Cloud, Ubuntu Cloud and Debian Cloud to `fedora-bootc:43`, and for Fedora Workstation to Bluefin; **PROVEN** from the Linux app for Fedora Cloud to Bonito with `undo` or `commit` | the Fedora Cloud and Ubuntu Cloud `fedora-bootc:43` cells green on main 51069946214 (2026-12-22), 52440730114 and 52616253091 (2026-12-29), and in all 11 `main` runs that ran them from 2026-12-19 to 2026-12-29. The Workstation cell is green on main 52846261707 (2026-12-30), a single-cell dispatch, with mislabels under `/var/home/linuxbrew` allowed (#972); it was red on main 51034481926 (2026-12-22) and 52616253091 (2026-12-29), before that allowance. The Debian Cloud cell is green on main 53190971696 (2027-01-01), a single-cell dispatch. Fedora Cloud to Bonito, moved from the app, is green on main: then `undo` 52837887212, or `commit` 52837909269 (2026-12-30) |
+| package → ostree | PackageInstall | **PROVEN** (non-gating) for Fedora Cloud, Ubuntu Cloud and Debian Cloud to `fedora-bootc:43`, and for Fedora Workstation to Bluefin; **PROVEN** from the Linux app for Fedora Cloud to Bonito with `undo` or `commit`; **PROVEN** from the Linux app for `commit` with the removal plan dialog on Fedora Cloud to `fedora-bootc:43` (btrfs) | the Fedora Cloud and Ubuntu Cloud `fedora-bootc:43` cells green on main 51069946214 (2026-12-22), 52440730114 and 52616253091 (2026-12-29), and in all 11 `main` runs that ran them from 2026-12-19 to 2026-12-29. The Workstation cell is green on main 52846261707 (2026-12-30), a single-cell dispatch, with mislabels under `/var/home/linuxbrew` allowed (#972); it was red on main 51034481926 (2026-12-22) and 52616253091 (2026-12-29), before that allowance. The Debian Cloud cell is green on main 53190971696 (2027-01-01), a single-cell dispatch. Fedora Cloud to Bonito, moved from the app, is green on main: then `undo` 52837887212, or `commit` 52837909269 (2026-12-30). Fedora Cloud to `fedora-bootc:43` (btrfs): `commit` from the app with the removal plan dialog is green on main 53195210121 (2027-01-01), a single-cell dispatch; reclaim after a reboot, the removal interruption cells and the refusal fixtures are unproven |
 
 What RED means for the red pairs: nobody triaged the failure, so
 this file makes no claim about *why*. The image-swap red does not prove
@@ -106,7 +111,7 @@ A green UEFI/ext4 row does not promote btrfs, XFS, or BIOS.
 A **PROVEN** row here covers the move, the boot of the target, and a one-shot
 boot of `Previous system` in a VM. It does not cover `bootc-rebase undo` or
 `commit`: the matrix cells do not run them. Runs 52837887212 and 52837909269
-ran them from the Linux app, on Fedora Cloud to Bonito. Fedora Cloud on ext4 has no cell and stays
+ran them from the Linux app, on Fedora Cloud to Bonito. Run 53195210121, green on main, ran `commit` from the app with the removal plan dialog on one cell (2027-01-01, Fedora Cloud to `fedora-bootc:43`, btrfs, package host). Reclaim after a reboot, the removal interruption cells and the refusal fixtures are unproven. Fedora Cloud on ext4 has no cell and stays
 **UNPROVEN**.
 
 Package-host readiness allows only UEFI and btrfs/XFS/ext4. It refuses LVM roots, and
