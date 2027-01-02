@@ -27,6 +27,8 @@ final class AppModeModel: ObservableObject {
         case tryCheck
         /// Which system, folders and apps the Try VM gets (TrySetupView).
         case trySetup
+        /// The Try VM's window (TryVMView).
+        case tryVM
         case install
         case write
         /// The organization's policy turns off both modes.
@@ -67,6 +69,9 @@ final class AppModeModel: ObservableObject {
     /// What the host probe read for the Try check. nil until `checkThisMac` ends.
     @Published private(set) var tryHost: TryVMHostProbe?
     private let collectTryHost: @Sendable () -> TryVMHostProbe
+    /// The plan and folder bookmarks the Try window starts from. Set when the
+    /// setup leads on, nil otherwise.
+    @Published private(set) var tryVM: TryVMSession?
     /// The opt-in step counts (docs/funnel.md). Off until the person says yes.
     let funnel: Funnel
     @Published private(set) var sharesStepCounts: Bool
@@ -77,11 +82,13 @@ final class AppModeModel: ObservableObject {
          hasInstallBackend: Bool = true,
          macProfile: MacProfile? = nil,
          tryHost: TryVMHostProbe? = nil,
+         tryVM: TryVMSession? = nil,
          funnel: Funnel = .unavailable,
          collectProfile: @escaping @Sendable () -> MacProfile = { MacProfileCollector.live().collect() },
          collectTryHost: @escaping @Sendable () -> TryVMHostProbe = { TryVMHostProbe.live() }) {
         self.macProfile = macProfile
         self.tryHost = tryHost
+        self.tryVM = tryVM
         self.collectTryHost = collectTryHost
         self.funnel = funnel
         sharesStepCounts = funnel.enabled
@@ -93,6 +100,7 @@ final class AppModeModel: ObservableObject {
             self.screen = .turnedOff
         case .install where policy.disableMigrate, .installCheck where policy.disableMigrate,
              .tryCheck where policy.disableMigrate, .trySetup where policy.disableMigrate,
+             .tryVM where policy.disableMigrate || tryVM == nil,
              .write where policy.disableWriteMedia:
             self.screen = .chooser
         default:
@@ -180,6 +188,21 @@ final class AppModeModel: ObservableObject {
     func leaveTrySetup() {
         guard screen == .trySetup else { return }
         screen = .tryCheck
+    }
+
+    /// From the setup, with the plan the person made. The window starts nothing
+    /// by itself.
+    func openTryVM(plan: TryVMPlan, bookmarks: [String: Data]) {
+        guard screen == .trySetup, !policy.disableMigrate else { return }
+        tryVM = TryVMSession(plan: plan, bookmarks: bookmarks)
+        screen = .tryVM
+    }
+
+    /// Back to the setup, never while a VM is on (the window says so).
+    func leaveTryVM() {
+        guard screen == .tryVM else { return }
+        tryVM = nil
+        screen = .trySetup
     }
 
     /// Reads this Mac once. The probes run commands, so off the main thread.

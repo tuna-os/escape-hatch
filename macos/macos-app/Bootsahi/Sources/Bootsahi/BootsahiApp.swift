@@ -170,6 +170,8 @@ struct AppRootView: View {
             case .installCheck: InstallCheckView()
             case .tryCheck: TryCheckView()
             case .trySetup: TrySetupView()
+            case .tryVM:
+                if let session = app.tryVM { TryVMView(session: session) } else { ModeChooserView() }
             case .install: ContentView()
             case .write: WriteRootView()
             case .turnedOff: TurnedOffView()
