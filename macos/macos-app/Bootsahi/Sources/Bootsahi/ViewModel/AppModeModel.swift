@@ -23,6 +23,8 @@ final class AppModeModel: ObservableObject {
         case chooser
         /// Can this Mac do it, and what will happen (InstallCheckView).
         case installCheck
+        /// Can this Mac try Linux in a window (TryCheckView).
+        case tryCheck
         case install
         case write
         /// The organization's policy turns off both modes.
@@ -60,6 +62,9 @@ final class AppModeModel: ObservableObject {
     /// What the probes read on this Mac (`checkThisMac`). nil until they end.
     @Published private(set) var macProfile: MacProfile?
     private let collectProfile: @Sendable () -> MacProfile
+    /// What the host probe read for the Try check. nil until `checkThisMac` ends.
+    @Published private(set) var tryHost: TryVMHostProbe?
+    private let collectTryHost: @Sendable () -> TryVMHostProbe
     /// The opt-in step counts (docs/funnel.md). Off until the person says yes.
     let funnel: Funnel
     @Published private(set) var sharesStepCounts: Bool
@@ -69,9 +74,13 @@ final class AppModeModel: ObservableObject {
     init(screen: Screen = .chooser, policy: ManagedPolicy = ManagedPolicy(),
          hasInstallBackend: Bool = true,
          macProfile: MacProfile? = nil,
+         tryHost: TryVMHostProbe? = nil,
          funnel: Funnel = .unavailable,
-         collectProfile: @escaping @Sendable () -> MacProfile = { MacProfileCollector.live().collect() }) {
+         collectProfile: @escaping @Sendable () -> MacProfile = { MacProfileCollector.live().collect() },
+         collectTryHost: @escaping @Sendable () -> TryVMHostProbe = { TryVMHostProbe.live() }) {
         self.macProfile = macProfile
+        self.tryHost = tryHost
+        self.collectTryHost = collectTryHost
         self.funnel = funnel
         sharesStepCounts = funnel.enabled
         self.collectProfile = collectProfile
@@ -81,6 +90,7 @@ final class AppModeModel: ObservableObject {
         case _ where policy.turnsOffApp:
             self.screen = .turnedOff
         case .install where policy.disableMigrate, .installCheck where policy.disableMigrate,
+             .tryCheck where policy.disableMigrate,
              .write where policy.disableWriteMedia:
             self.screen = .chooser
         default:
@@ -143,15 +153,41 @@ final class AppModeModel: ObservableObject {
     }
 
     func backToStart() {
-        guard screen == .installCheck else { return }
+        guard screen == .installCheck || screen == .tryCheck else { return }
         screen = .chooser
+    }
+
+    /// From the check page: can this Mac try Linux in a window?
+    func openTryCheck() {
+        guard screen == .installCheck, !policy.disableMigrate else { return }
+        screen = .tryCheck
+    }
+
+    func leaveTryCheck() {
+        guard screen == .tryCheck else { return }
+        screen = .installCheck
     }
 
     /// Reads this Mac once. The probes run commands, so off the main thread.
     func checkThisMac() async {
-        guard macProfile == nil else { return }
-        let collect = collectProfile
-        macProfile = await Task.detached(priority: .userInitiated) { collect() }.value
+        if macProfile == nil {
+            let collect = collectProfile
+            macProfile = await Task.detached(priority: .userInitiated) { collect() }.value
+        }
+        if tryHost == nil {
+            let collect = collectTryHost
+            tryHost = await Task.detached(priority: .userInitiated) { collect() }.value
+        }
+    }
+
+    /// Whether this Mac can try Linux in a window, and what to offer when it
+    /// can't. nil while the check runs.
+    func tryEligibility(hardware: HardwareGate.Status) -> TryVMEligibility? {
+        guard let profile = macProfile, let host = tryHost,
+              let check = compatibility(hardware: hardware) else { return nil }
+        return TryVMEligibility.evaluate(profile, virtualizationSupported: host.virtualizationSupported,
+                                         memoryBytes: host.memoryBytes, freeDiskBytes: host.freeDiskBytes,
+                                         compatibility: check)
     }
 
     /// What the check page says: whether and how Linux will work on this
@@ -203,7 +239,7 @@ final class AppModeModel: ObservableObject {
     /// The writer needs no hardware gate: it runs on any Mac this app runs
     /// on. Only the organization's policy can turn it off.
     func chooseWrite() {
-        guard screen == .chooser || screen == .installCheck, writeChoice == .available else { return }
+        guard screen == .chooser || screen == .installCheck || screen == .tryCheck, writeChoice == .available else { return }
         screen = .write
     }
 
