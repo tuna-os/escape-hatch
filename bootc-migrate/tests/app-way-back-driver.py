@@ -45,6 +45,7 @@ from tunaos_media_writer.window import Gtk  # noqa: E402
 TIMEOUT = 180
 CHECK_TIMEOUT = 1200  # reads the target image over the network
 MOVE_TIMEOUT = 5400  # pulls and installs it
+WAY_BACK_LOOKUP_TIMEOUT = 30  # the start page asks `bootc-rebase status`
 
 
 def capture(window, path: str) -> None:
@@ -171,12 +172,44 @@ def scenario(app, action: str, out: str, result: dict):
     # No mode takes a click until the organization's policy is read. An earlier
     # ask opens nothing and probes nothing, and the app stays at "probing".
     yield lambda: win.flow.rules.loaded
+    # The start page's lookup (`bootc-rebase status`, no password) starts when
+    # the policy loads and has no flag for its end: wait for its answer.
+    # `bootc-rebase status` cannot report a way back after ostree to ostree.
+    lookup_end = time.monotonic() + WAY_BACK_LOOKUP_TIMEOUT
+    yield lambda: migrate.flow.way_back_to is not None or time.monotonic() > lookup_end
+    yield settled()
+    # A fresh install asks first about the funnel: its modal dialog would cover
+    # the pictures.
+    funnel = getattr(win, "funnel_dialog", None)
+    if funnel is not None and funnel.get_mapped():
+        funnel.close()
+        yield lambda: not funnel.get_mapped()
+        yield settled()
+    capture(win, os.path.join(out, "app-start.png"))
+    start_way_back = migrate.flow.way_back_to
+    if start_way_back is None:
+        print("start page: the status reports no way back; checked after the probe", flush=True)
+    else:
+        rows = win.start_way_back
+        if not rows[0].get_visible() or not rows[1].get_visible():
+            result["fail"] = "the start page hides the way back that the status reports"
+            return
+        if rows[2].get_visible() != start_way_back.removable:
+            result["fail"] = "the start page's Remove the old system row does not follow what the way back allows"
+            return
+        print(f"start go-back row: {rows[1].get_title()}", flush=True)
+        if rows[2].get_visible():
+            print(f"start remove row: {rows[2].get_title()}", flush=True)
     win.modes.set(Mode.MIGRATE)
     migrate.controller.enter()
     yield lambda: flow.step not in (MigrateStep.PROBING,)
     if flow.step is not MigrateStep.CHOOSE:
         reason = flow.unavailable_message if flow.unavailable else ""
         result["fail"] = f"probe ended at {flow.step.value}: {reason}"
+        return
+    if start_way_back is None and flow.way_back_to is not None and flow.way_back_to.command != "bootc-rollback":
+        # Only ostree to ostree (`bootc-rollback`) has no way back in the status.
+        result["fail"] = f"the start page found no way back, but the probe did: {flow.way_back_to.command}"
         return
     capture(win, os.path.join(out, "app-choose.png"))
     if flow.way_back_to is None or not migrate.go_back_group.get_visible():
