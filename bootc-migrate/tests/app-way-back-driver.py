@@ -73,12 +73,22 @@ def settled():
     return lambda: time.monotonic() > end
 
 
-def dialog_shot(win, out: str, name: str):
+def scroll_to_bottom(dialog):
+    """Scroll the scroller of the dialog's extra child to its end."""
+    scroller = dialog.get_extra_child()
+    yield settled()  # the scroller has its size only after a layout
+    adjustment = scroller.get_vadjustment()
+    adjustment.set_value(adjustment.get_upper() - adjustment.get_page_size())
+    yield settled()
+
+
+def dialog_shot(win, out: str, name: str, against: str = "app-choose.png"):
     """Capture the window with its open dialog as `name`. With no browser on
     the display, a frame can be seconds late (run 52783029080: the picture was
-    the page behind the dialog), so wait until it differs from app-choose.png."""
+    the page behind the dialog), so wait until it differs from `against`
+    (app-choose.png, or the dialog's top when the shot is of its bottom)."""
     path = os.path.join(out, name)
-    with open(os.path.join(out, "app-choose.png"), "rb") as page:
+    with open(os.path.join(out, against), "rb") as page:
         behind = page.read()
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
@@ -214,8 +224,35 @@ def scenario(app, action: str, out: str, result: dict):
         if not dialog.has_response("remove"):  # refused, or no plan
             result["fail"] = f"remove is not offered: {dialog.get_body()}"
             return
+        # The plan and the answers sit in one scroller capped in height: the
+        # first picture ends above the kept paths, the loss and the backup.
+        yield from scroll_to_bottom(dialog)
+        yield from dialog_shot(win, out, "app-remove-dialog-bottom.png", against="app-remove-dialog.png")
+        # Cancel first: nothing starts, and the way back is still offered.
+        dialog.emit("response", "cancel")
+        dialog.force_close()
+        yield settled()
+        if flow.removing or flow.planning_removal:
+            result["fail"] = "cancelling the dialog started the removal"
+            return
+        if flow.way_back_to is None or not migrate.go_back_group.get_visible():
+            result["fail"] = "cancelling the dialog took away the way back"
+            return
+        first = dialog
+        migrate.remove_row.emit("activated")
+        yield lambda: not flow.planning_removal
+        dialog = getattr(migrate, "remove_dialog", None)
+        if dialog is None or dialog is first or not dialog.has_response("remove"):
+            result["fail"] = f"remove is not offered again: {notices[-1] if notices else 'no notice'}"
+            return
         accept, have_backup, _skip = migrate.remove_checks
+        if dialog.get_response_enabled("remove"):
+            result["fail"] = "the remove button works before any answer"
+            return
         accept.set_active(True)
+        if dialog.get_response_enabled("remove"):
+            result["fail"] = "the remove button works without a backup answer"
+            return
         have_backup.set_active(True)
         if not dialog.get_response_enabled("remove"):
             result["fail"] = "the remove button stays off after both answers"
