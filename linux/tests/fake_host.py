@@ -11,6 +11,8 @@ The app runs the real command lines (flatpak-spawn --host pkexec
                        missing (no bootc on the host)
     FAKE_HOST_BOOTED   the booted image (default ghcr.io/ublue-os/bluefin:stable)
     FAKE_HOST_STAGED   the image of a staged deployment (default none)
+    FAKE_HOST_PREVIOUS the image of the rollback deployment (default none)
+    FAKE_HOST_ROLLBACK exit status of `bootc rollback` (default 0)
     FAKE_HOST_PKEXEC   ok (default) | dismiss
     FAKE_HOST_SOURCE   what bootc-rebase detects without a booted deployment:
                        unknown (default) | package (a Fedora/Ubuntu/Arch host)
@@ -32,6 +34,11 @@ The app runs the real command lines (flatpak-spawn --host pkexec
                        stderr) | boot-txn-settled (a complete one)
     FAKE_HOST_UNDO     ok (default) | fail | entry-missing | files-missing
                        (the two refusals of `undo` before it changes anything)
+    FAKE_HOST_REBASE_ROLLBACK  ok (default) | fail | entry-missing |
+                       boot-unreadable | firmware-lost | removed | no-uefi |
+                       already-old (the refusals of `bootc-rebase rollback`
+                       before it changes the boot order; fail is the
+                       efibootmgr error)
     FAKE_HOST_COMMIT   ok (default) | fail
     FAKE_HOST_PLAN     what `bootc-rebase commit --plan-json` answers: ok
                        (default) | unnamed (no old system name) | refused
@@ -105,6 +112,11 @@ def bootc(args):
     mode = os.environ.get("FAKE_HOST_BOOTC", "bootc")
     if mode == "missing":
         raise FileNotFoundError  # as if there were no bootc
+    if args == ["rollback"]:
+        if not _root():
+            _say(sys.stderr, "ERROR Rollback: This command must be executed as the root user")
+            return 1
+        return int(os.environ.get("FAKE_HOST_ROLLBACK", "0"))
     if args != ["status", "--json"]:
         return 2
     if mode == "package":
@@ -123,9 +135,11 @@ def bootc(args):
         booted["composefs"] = {"verity": "0"}
 
     staged = os.environ.get("FAKE_HOST_STAGED")
+    previous = os.environ.get("FAKE_HOST_PREVIOUS")
     print(json.dumps({
         "apiVersion": "org.containers.bootc/v1", "kind": "BootcHost",
-        "status": {"booted": booted, "staged": entry(staged) if staged else None},
+        "status": {"booted": booted, "staged": entry(staged) if staged else None,
+                   "rollback": entry(previous) if previous else None, "rollbackQueued": False},
     }))
     return 0
 
@@ -166,8 +180,21 @@ def bootc_rebase(args):
         if not _root():
             _say(sys.stderr, "Error: This command must be run as root (e.g., using sudo).")
             return 1
-        if os.environ.get("FAKE_HOST_UNDO") == "fail":
-            _say(sys.stderr, "Error: efibootmgr failed")
+        refusal = {
+            "fail": "efibootmgr failed",
+            "entry-missing": "No OSTree boot entry (loader/entries/ostree-*.conf) found in /boot, "
+                             "/sysroot/boot or the old system's own /boot partition.",
+            "boot-unreadable": "cannot read the old system's /boot partition UUID=boot: wrong fs type",
+            "firmware-lost": "the firmware did not keep the new Fedora boot entry; the boot order is unchanged",
+            "no-uefi": "rollback requires UEFI firmware.",
+            "already-old": "already booted on OSTree — nothing to rollback.",
+            "removed": "/sysroot/ostree not found — commit has already removed the OSTree deployment. "
+                       "Rollback is not possible after commit.",
+        }.get(os.environ.get("FAKE_HOST_REBASE_ROLLBACK", ""))
+        if refusal is None and os.environ.get("FAKE_HOST_UNDO") == "fail":
+            refusal = "efibootmgr failed"
+        if refusal:
+            _say(sys.stderr, f"Error: {refusal}")
             return 1
         _say(sys.stdout, "Successfully set UEFI BootOrder to: 0001,0000")
         return 0

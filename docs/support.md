@@ -74,6 +74,8 @@ check results and error codes. It holds no log and no message text.
 ### Windows app
 
 After an installation stopped, choose **Get Help** on the page that says so.
+The page that opens after a restart, and the page of an interrupted
+installation, have the same button.
 The window shows the whole draft of an issue: the step where it stopped, what
 the app knows about Windows, and what you expected. The draft holds no error
 text, file names or names of people. Nothing is sent until you choose **Open on

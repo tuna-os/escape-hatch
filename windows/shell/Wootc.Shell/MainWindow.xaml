@@ -217,6 +217,7 @@
         <CheckBox x:Name="RemoveMovedLinux" Visibility="Collapsed" AutomationProperties.AutomationId="RemoveMovedLinux" />
         <TextBlock x:Name="MaintenanceStatus" TextWrapping="Wrap" AutomationProperties.AutomationId="MaintenanceStatus" />
         <StackPanel x:Name="MaintenanceButtons" Spacing="8" />
+        <Button x:Name="MaintenanceGetHelp" Content="Get Help" Visibility="Collapsed" HorizontalAlignment="Left" Click="MaintenanceGetHelp_Click" AutomationProperties.AutomationId="MaintenanceGetHelp" />
       </StackPanel>
     </StackPanel>
 

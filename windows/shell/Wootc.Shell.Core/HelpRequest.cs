@@ -89,6 +89,84 @@ public static class HelpRequest
             ["old-system"] = OldSystem,
             ["new-system"] = BrandIdentity.SystemName(brand, image),
         };
+        return Assemble(title, values);
+    }
+
+    // Manage, Recovery and Interrupted offer help when an installation stopped
+    // or, on Manage, when an action on the page failed.
+    public static bool OfferedOnMaintenance(StartupRoute route, StartupSnapshot? snapshot, MaintenanceGate? gate) => route switch
+    {
+        StartupRoute.Recovery or StartupRoute.Interrupted => snapshot is not null,
+        StartupRoute.Manage => snapshot is not null && (snapshot.LastRun?.State == "failed" || gate?.State == MaintenanceGateState.Failed),
+        _ => false,
+    };
+
+    public const string ActionStopped = "An action on this page did not finish";
+    public const string ActionTitle = "Something did not finish on this page";
+
+    // What did not finish, in the app's words, by the action that failed.
+    public static string ActionSentence(string? action) => action switch
+    {
+        MaintenanceActions.Uninstall => "Removing the installed system did not finish",
+        MaintenanceActions.RestoreWindowsBoot => "Restoring the Windows startup did not finish",
+        MaintenanceActions.RepairBoot => "Repairing the startup did not finish",
+        MaintenanceActions.TryAgain => "Trying the installation again did not finish",
+        MaintenanceActions.BootLinux => "Restarting into the installed system did not finish",
+        MaintenanceActions.MoveLinux => "Moving the installed system did not finish",
+        _ => ActionStopped,
+    };
+
+    // The draft of a stopped installation or a failed action found at startup.
+    // Only the app's own sentences go in: never the engine's error, verdict,
+    // log, gate reason, boot check lines, a path or an image reference. The
+    // step is named only when stepLabel knows the id (it returns null if not).
+    public static HelpDraft? BuildMaintenance(StartupRoute route, StartupSnapshot? snapshot, MaintenanceGate? gate, Branding brand, Func<string, string?> stepLabel)
+    {
+        ArgumentNullException.ThrowIfNull(brand);
+        ArgumentNullException.ThrowIfNull(stepLabel);
+        if (!OfferedOnMaintenance(route, snapshot, gate)) return null;
+        bool installStopped = route != StartupRoute.Manage || snapshot!.LastRun?.State == "failed";
+        string title;
+        string step;
+        if (installStopped)
+        {
+            title = MaintenanceText.RecoveryTitle(null, brand);
+            step = "The installation stopped";
+            string id = StoppedStepId(snapshot!);
+            if (id.Length != 0 && stepLabel(id) is { Length: > 0 } label) step += $" at this step: {label}";
+        }
+        else
+        {
+            title = ActionTitle;
+            step = ActionSentence(gate?.LastAction);
+        }
+        string safety = route == StartupRoute.Recovery ? MaintenanceText.Safe : SafetyUnknown;
+        if (gate?.Boot is { } boot) safety += " " + MaintenanceText.BootState(boot.BootState, brand);
+        var values = new Dictionary<string, string>
+        {
+            ["stopped"] = step,
+            ["app-said"] = $"{title}\n\n{step}",
+            ["old-starts"] = safety,
+            ["old-system"] = OldSystem,
+            ["new-system"] = BrandIdentity.SystemName(brand, null),
+        };
+        return Assemble(title, values);
+    }
+
+    // The step id that the failed run, the verdict or the interrupted summary names, in that order.
+    private static string StoppedStepId(StartupSnapshot snapshot)
+    {
+        if (snapshot.LastRun is { State: "failed" } failed)
+        {
+            string id = !string.IsNullOrEmpty(failed.PhaseId) ? failed.PhaseId : failed.Phase ?? "";
+            if (id.Length != 0) return id;
+        }
+        if (!string.IsNullOrEmpty(snapshot.Recovery?.PhaseId)) return snapshot.Recovery.PhaseId;
+        return snapshot.InstallRecovery?.StoppedAtStep ?? "";
+    }
+
+    private static HelpDraft Assemble(string title, Dictionary<string, string> values)
+    {
         // A catalog name has no fixed length: cut the values until the link fits.
         int limit = 1000;
         string url;

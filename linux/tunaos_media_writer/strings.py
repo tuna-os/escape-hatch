@@ -481,6 +481,8 @@ MIGRATE_STAGES = (
 MIGRATE_DONE_TITLE = _("Restart to finish")
 MIGRATE_DONE_BODY = _("{name} starts the next time this computer restarts.")
 MIGRATE_WAY_BACK = _("Your current system stays in the boot menu as the previous entry. Pick it there to go back.")
+# From ostree to ostree, the app goes back with `bootc rollback`.
+MIGRATE_WAY_BACK_BOOTC = _("Your current system stays on this computer. To go back, open this app in the new system and choose “Go Back”. It also stays in the boot menu as the previous entry.")
 # From ostree to composefs, the old system starts through the firmware.
 MIGRATE_WAY_BACK_COMPOSEFS = _("Your current system stays on this computer. To go back, open this app in the new system and choose “Go Back”.")
 # From composefs to ostree, the new system starts once (BootNext) until the move is
@@ -557,6 +559,12 @@ SHEET_STARTS_OTHER = (
     _("Restart the computer. In the boot menu, pick the previous entry, which is your old system."),
     _("If you see no boot menu, or no previous entry, follow the next section."),
 )
+# From ostree to ostree, the app goes back with `bootc rollback`.
+SHEET_STARTS_BOOTC = (
+    _("Open Escape Hatch in the new system. Install it again if it is not there."),
+    _("Choose “Go Back” above the list of systems, and confirm. The computer restarts."),
+    _("If there is no “Go Back”, follow the next section."),
+)
 SHEET_FAILS_OTHER = (
     _("Restart the computer. In the boot menu, pick the previous entry, which is your old system."),
     _("If you see no boot menu, try the firmware boot menu. The key differs between computers; "
@@ -564,6 +572,9 @@ SHEET_FAILS_OTHER = (
     _("If you find no previous entry, or it does not start, stop. {ask}"),
 )
 SHEET_CHANGES = _("Files and settings that you make or change in the new system may not be there after you go back.")
+SHEET_CHANGES_BOOTC = _("Going back starts the old system with its own settings in /etc. Settings that you change in /etc in the new system do not come along. "
+                        "Files and data in /var are shared by both systems, so the old system sees what the new one did there. "
+                        "The new system may have changed them in a way that the old one cannot read.")
 SHEET_CHANGES_PACKAGE = _("Files and settings that you make or change in the new system may not be there after you go back. "
                           "Back up your files first.")
 SHEET_NEVER = (
@@ -653,9 +664,21 @@ MIGRATE_GO_BACK = _("Go Back to {name}")
 MIGRATE_GO_BACK_UNNAMED = _("Go Back to the Previous System")
 MIGRATE_GO_BACK_SUBTITLE = _("Use the system that this computer had before the move")
 MIGRATE_GO_BACK_CONFIRM_BODY = _("This computer restarts now and starts the previous system from then on. Save your work first. You will be asked for your password.")
+MIGRATE_GO_BACK_CONFIRM_BODY_BOOTC = _("This computer restarts now and starts the previous system from then on. Save your work first. You will be asked for your password. "
+                                       "The previous system has its own settings in /etc, so changes to /etc in the new system do not come along. "
+                                       "Files and data in /var are shared by both systems.")
 MIGRATE_GO_BACK_CONFIRM = _("Restart and Go Back")
 MIGRATE_GO_BACK_FAILED = _("Could not go back. When the computer starts, pick “Previous system” in the boot menu.")
 MIGRATE_GO_BACK_ENTRY_MISSING = _("Go Back could not run, because the start entry for the old system is missing or incomplete. Nothing was changed and the computer did not restart. The app has not checked whether the files of the old system are complete. Do not remove the old system, and do not erase, format or repartition the drive. Ask for help: open “Get Help” on this page, or read docs/support.md.")
+MIGRATE_GO_BACK_ALREADY_REMOVED = _("Go Back could not run, because the old system is no longer on this computer: it was already removed. Nothing was changed and the computer did not restart. Do not erase, format or repartition the drive. Ask for help: open “Get Help” on this page, or read docs/support.md.")
+MIGRATE_GO_BACK_NEEDS_UEFI = _("Go Back could not run, because this computer did not start in UEFI mode, and Go Back needs that. Nothing was changed and the computer did not restart. Do not erase, format or repartition the drive. Ask for help: open “Get Help” on this page, or read docs/support.md.")
+MIGRATE_GO_BACK_ALREADY_OLD = _("Go Back is not needed: this computer has already started the old system. Nothing was changed and the computer did not restart.")
+# `bootc rollback` (after a move from ostree to ostree) sets the next start and
+# changes nothing else; the restart is a second step. Each failure says which
+# system starts next.
+MIGRATE_PREVIOUS_SYSTEM_PLAIN = _("the previous system")
+MIGRATE_BOOTC_ROLLBACK_FAILED = _("Could not go back. Nothing was changed: the system that runs now starts again when this computer restarts. You can try again.")
+MIGRATE_BOOTC_ROLLBACK_NOT_RESTARTED = _("Going back is set, but this computer did not restart. It starts {name} the next time it restarts. Save your work, then restart it yourself.")
 MIGRATE_ROLLBACK_FAILED = _("Could not go back. Open the boot menu of the computer when it starts, and pick the previous system there.")
 MIGRATE_GO_BACK_PERMISSION = _("Going back needs your password. Try again and confirm when asked.")
 # ... or remove the old system for good (`bootc-rebase commit`).
