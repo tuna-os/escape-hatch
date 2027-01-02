@@ -400,6 +400,14 @@ struct Args {
     /// state unless asked to.
     #[arg(long)]
     de_migrate: bool,
+
+    /// Package-host installs only: before installing, remove the leftovers
+    /// of a failed earlier attempt (/state, /composefs and the route's
+    /// partial metadata) so the retry needs no manual `rm -rf`. Lists the
+    /// paths and asks for a typed confirmation first; with --dry-run it only
+    /// lists them. Never touches /home or /var.
+    #[arg(long)]
+    drop_state: bool,
 }
 
 /// Run the standalone bootloader action through the shared rebase controller.
@@ -577,6 +585,9 @@ fn execute_rebase(args: &Args) -> Result<()> {
     bootc_migrate_core::rebase_controller::validate_target_image(&args.target_image)?;
     bootc_migrate_core::image_signature::verify_target(&args.target_image)?;
 
+    if args.drop_state && from != Backend::Package {
+        bail!("--drop-state is only for package-host installs");
+    }
     if from == Backend::Package {
         return run_package_install_preflight(args);
     }
@@ -674,6 +685,9 @@ fn run_package_install_preflight(args: &Args) -> Result<()> {
     if !args.dry_run {
         check_root_privilege()?;
     }
+    if args.drop_state {
+        run_drop_state(args.dry_run)?;
+    }
     bootc_migrate_core::ostree_install::PackageInstallConfig {
         target_image: &args.target_image,
         dry_run: args.dry_run,
@@ -682,6 +696,40 @@ fn run_package_install_preflight(args: &Args) -> Result<()> {
         accept_cross_base: args.accept_cross_base,
     }
     .run()
+}
+
+/// `--drop-state`: show what a retry removes, then remove it after the typed
+/// confirmation. A refusal or a missing confirmation stops the re-base.
+fn run_drop_state(dry_run: bool) -> Result<()> {
+    use bootc_migrate_core::drop_state;
+    let booted_from_composefs = std::fs::read_to_string("/proc/cmdline")
+        .is_ok_and(|c| c.split_whitespace().any(|a| a.starts_with("composefs=")));
+    let plan = drop_state::plan(
+        std::path::Path::new("/"),
+        std::path::Path::new(bootc_migrate_core::package_rollback::STATE_DIR),
+        booted_from_composefs,
+    );
+    print!("{}", plan.render());
+    if let Some(why) = &plan.refusal {
+        bail!("--drop-state refused: {why}");
+    }
+    if dry_run || plan.paths.is_empty() {
+        return Ok(());
+    }
+    use std::io::Write;
+    print!(
+        "Type '{}' to permanently remove the paths above: ",
+        drop_state::CONFIRMATION
+    );
+    std::io::stdout().flush().context("flushing prompt")?;
+    let mut answer = String::new();
+    std::io::stdin()
+        .read_line(&mut answer)
+        .context("reading confirmation from stdin")?;
+    if !drop_state::confirmed(&answer) {
+        bail!("not confirmed: nothing was removed and the install did not start");
+    }
+    drop_state::execute(&plan)
 }
 
 fn main() {
@@ -1173,6 +1221,17 @@ mod tests {
             Some(Commands::Commit(args)) => assert!(args.apply && args.yes && args.force),
             other => panic!("expected Commands::Commit, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn drop_state_is_off_unless_asked() {
+        assert!(
+            !Cli::parse_from(["bootc-rebase", "-t", "img"])
+                .rebase_args
+                .drop_state
+        );
+        let cli = Cli::parse_from(["bootc-rebase", "-t", "img", "--drop-state"]);
+        assert!(cli.rebase_args.drop_state);
     }
 
     #[test]
