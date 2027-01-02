@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Go Back to Windows
+Name=Go back
 Comment=Restart into Windows. Your files and apps here stay, and you can come back
 Exec=/var/usrlocal/bin/wootc-go-back-windows
 Icon=system-reboot

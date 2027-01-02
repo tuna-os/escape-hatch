@@ -277,7 +277,7 @@ public static class MaintenanceText
         $"\n\nWindows and your files stay as they are. You can still start Windows from the startup menu.";
     public static string MoveFailed(Branding brand, string error) => $"{brand.Name} could not be moved, and nothing was changed: " + error;
     public const string Reinstall = "Reinstall";
-    public static string Uninstall(Branding brand) => $"Uninstall {brand.Name}";
+    public static string Uninstall(Branding brand) => SwitchStrings.GoBack;
     public const string Close = "Close";
 
     // The uninstall confirmation, from the engine's grant: what it observed,

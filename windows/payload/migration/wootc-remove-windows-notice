@@ -148,7 +148,7 @@ def notify():
         bus.signal_subscribe("org.freedesktop.Notifications", "org.freedesktop.Notifications",
                              signal, "/org/freedesktop/Notifications", None,
                              Gio.DBusSignalFlags.NONE, on_signal)
-    actions = ["default", _("Remove Windows…"), "remove", _("Remove Windows…"),
+    actions = ["default", _("Remove the old system"), "remove", _("Remove the old system"),
                "not-now", _("Not Now")]
     hints = {"desktop-entry": GLib.Variant("s", "wootc-go-native"),
              "urgency": GLib.Variant("y", 1)}
@@ -157,7 +157,7 @@ def notify():
         "org.freedesktop.Notifications", "Notify",
         GLib.Variant("(susssasa{sv}i)", (
             _("Move Fully to Linux"), 0, "drive-harddisk",
-            _("You Can Remove Windows Now"),
+            _("You can remove the old system"),
             _("Linux works well on this computer. Remove Windows to give its space to Linux. "
               "Your files are copied to Linux first."),
             actions, hints, 0)),

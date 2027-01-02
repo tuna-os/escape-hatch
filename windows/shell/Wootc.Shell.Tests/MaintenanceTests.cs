@@ -200,6 +200,7 @@ public sealed class MaintenanceScreenTests
         Assert.Equal(@"D:\wootc\disks\root.disk (64 GB)", Line(after, "ManageCardTitle"));
         Assert.Equal("Fixture OS boot verified", Line(after, "ManageInstalledTitle"));
         Assert.True(Enabled(after, "UninstallLinux"));
+        Assert.Equal(SwitchStrings.GoBack, Assert.Single(after.Buttons, button => button.Id == "UninstallLinux").Label);
         Assert.True(Enabled(after, "RestartIntoLinux"));
         Assert.False(Enabled(after, "ReadInstallation"));
         Assert.True(after.OfferDeleteData);

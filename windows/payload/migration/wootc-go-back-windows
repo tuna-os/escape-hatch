@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# /var/usrlocal/bin/wootc-go-back-windows — "Go Back to Windows" (#1164).
+# /var/usrlocal/bin/wootc-go-back-windows — "Go back" (#1164).
 # Tells the Windows boot entry to start once (firmware BootNext) and restarts.
 # BootOrder is not changed. It works offline. When there is no Windows drive or
 # no working entry, or BootNext cannot be set and read back, nothing restarts
@@ -178,12 +178,12 @@ def build_gui():
 
     class Win(Adw.ApplicationWindow):
         def __init__(self, app):
-            super().__init__(application=app, title=_("Go Back to Windows"),
+            super().__init__(application=app, title=_("Go back"),
                              default_width=520, width_request=360, height_request=294)
             view = Adw.ToolbarView()
             view.add_top_bar(Adw.HeaderBar())
             self.text = Gtk.Label(wrap=True, xalign=0, selectable=True)
-            self.button = Gtk.Button(label=_("Restart and Go Back"), halign=Gtk.Align.CENTER,
+            self.button = Gtk.Button(label=_("Go back"), halign=Gtk.Align.CENTER,
                                      css_classes=["suggested-action", "pill"])
             self.button.connect("clicked", lambda _button: self.start())
             body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,

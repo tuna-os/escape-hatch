@@ -87,7 +87,7 @@ public static class RecoverySheet
 
         Section("How to go back to Windows");
         Paragraph(FromGuide("RestartWindows"));
-        Paragraph($"When {name} works, you can also open Go Back to Windows from your apps there.");
+        Paragraph($"When {name} works, you can also open Go back from your apps there.");
         Paragraph($"If that does not work: restart. {bootMenu}");
         Paragraph($"To remove {name}, start Windows, open {app}, choose {MaintenanceScreen.ReadDetails}, then {MaintenanceText.Uninstall(shown)}. " +
             $"Your Linux files stay unless you tick {MaintenanceText.DeleteData}. " +
