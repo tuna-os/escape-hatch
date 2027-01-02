@@ -236,6 +236,14 @@ public sealed class DiagnosticReportTests : IDisposable
         Assert.Equal("owner <redacted> on <redacted> now", DiagnosticReport.Scrub("owner q on h now", "nobody-here", "nobody-host", ["q", "h"]));
     }
 
+    [Fact]
+    public void ScrubRemovesACommonWordNameTheCallerSupplies()
+    {
+        Assert.Equal("login <redacted> on <redacted> then <redacted>",
+            DiagnosticReport.Scrub("login bob on box then default", "bob", "box", ["default"]));
+        Assert.Equal("user <redacted> here", DiagnosticReport.Scrub("user default here", "default", "box"));
+    }
+
     [Theory]
     [InlineData("peer ::ffff:192.0.2.1 closed")]
     [InlineData("peer 64:ff9b::192.0.2.33 closed")]

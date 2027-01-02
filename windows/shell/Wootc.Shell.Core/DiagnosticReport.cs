@@ -244,19 +244,21 @@ public sealed record DiagnosticReport(string Text)
         // A NUL would hide text from the rules and end a preview early.
         text = text.Replace("\0", "");
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (user is null && computer is null)
+        // The names of this computer are not the caller's choice: "root" stays readable.
+        bool explicitNames = user is not null || computer is not null;
+        if (!explicitNames)
         {
             user = System.Environment.UserName;
             computer = System.Environment.MachineName;
         }
         // A name the caller supplies may be one character long (a valid Linux user name).
-        Learn(names, user, 1);
-        Learn(names, AccountPart(user), 1);
-        Learn(names, SanitizeUsername(user), 1);
-        Learn(names, computer, 1);
-        Learn(names, SanitizeHostname(computer), 1);
+        Learn(names, user, explicitNames);
+        Learn(names, AccountPart(user), explicitNames);
+        Learn(names, SanitizeUsername(user), explicitNames);
+        Learn(names, computer, explicitNames);
+        Learn(names, SanitizeHostname(computer), explicitNames);
         if (known is not null)
-            foreach (string? name in known) Learn(names, name, 1);
+            foreach (string? name in known) Learn(names, name, supplied: true);
         foreach (var (pattern, redactOnly) in NameRules)
             if (!redactOnly)
                 foreach (Match match in pattern.Matches(text))
@@ -331,11 +333,14 @@ public sealed record DiagnosticReport(string Text)
     // Punctuation that ends a name in running text is not part of it.
     private static readonly char[] NameEdge = [' ', '\t', '\r', '\n', '"', '\'', '.', ',', ';', ':', '!', '?', '(', ')', '[', ']', '{', '}'];
 
-    private static void Learn(HashSet<string> known, string? name, int minLength = 2)
+    // A supplied name is the caller's own: it may be one character long or a
+    // common word such as "default", a valid Linux user name. A name found in
+    // log text must be two characters and not a common word.
+    private static void Learn(HashSet<string> known, string? name, bool supplied = false)
     {
         if (name is null) return;
         name = name.Trim(NameEdge);
-        if (name.Length < minLength || CommonNames.Contains(name.ToLowerInvariant())) return;
+        if (name.Length < (supplied ? 1 : 2) || name == Redacted || (!supplied && CommonNames.Contains(name.ToLowerInvariant()))) return;
         known.Add(name);
         // A full name also goes by its parts.
         foreach (string word in name.Split(' ', StringSplitOptions.RemoveEmptyEntries))
