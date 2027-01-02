@@ -53,7 +53,7 @@ type NativeConfigurationSnapshot struct {
 	// list a drive: the BitLocker gate refuses each one.
 	StorageBlockedReason string `json:"storageBlockedReason"`
 	// DetectedApps are the Windows programs with a Flathub counterpart
-	// (app-flatpaks.json), one per Flatpak. The engine fills it on Windows
+	// (app-catalog.json), one per Flatpak. The engine fills it on Windows
 	// after the storage observation; it is never null on the wire.
 	DetectedApps         []DetectedApp `json:"detectedApps"`
 	OriginalUserCaptured bool          `json:"originalUserCaptured"`

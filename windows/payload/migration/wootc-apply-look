@@ -115,50 +115,101 @@ PYEOF
 # map_candidates <exe> <name> — echo space-separated candidate .desktop ids
 # (without the .desktop suffix), most-preferred first. Matches on the Windows
 # target exe, falling back to whole words in the shortcut's friendly name so UWP
-# pins (which have no TargetPath) still resolve.
+# pins (which have no TargetPath) still resolve. It picks from the launchers
+# that are installed (resolve_desktop), so the list is not the catalog: it
+# names, for each program, the Flatpak that the shared app catalog installs
+# (bootc-migrate/catalog/apps.json) first, then the same app from the image.
+# tests/unit/apply-look.bats checks every Windows program of the catalog.
 map_candidates() {
     local exe="$1" name="${2,,}" c=""
     case "$exe" in
         firefox.exe)              c="org.mozilla.firefox firefox" ;;
-        chrome.exe)               c="com.google.Chrome google-chrome google-chrome-stable chromium" ;;
-        msedge.exe|microsoftedge*.exe) c="com.microsoft.Edge microsoft-edge com.google.Chrome org.mozilla.firefox" ;;
+        chrome.exe)               c="com.google.Chrome google-chrome google-chrome-stable org.chromium.Chromium chromium" ;;
+        chromium.exe)             c="org.chromium.Chromium chromium" ;;
+        msedge.exe|microsoftedge*.exe) c="com.google.Chrome com.microsoft.Edge microsoft-edge org.mozilla.firefox" ;;
         brave.exe)                c="com.brave.Browser brave-browser" ;;
+        vivaldi.exe)              c="com.vivaldi.Vivaldi vivaldi-stable vivaldi" ;;
         opera.exe)                c="com.opera.Opera opera" ;;
         code.exe)                 c="com.visualstudio.code code code-oss" ;;
+        gimp*.exe)                c="org.gimp.GIMP gimp" ;;
+        krita.exe)                c="org.kde.krita krita" ;;
+        inkscape.exe)             c="org.inkscape.Inkscape inkscape" ;;
+        blender.exe)              c="org.blender.Blender blender" ;;
+        audacity.exe)             c="org.audacityteam.Audacity audacity" ;;
+        handbrake.exe)            c="fr.handbrake.ghb ghb handbrake" ;;
+        qbittorrent.exe)          c="org.qbittorrent.qBittorrent qbittorrent" ;;
         discord.exe|update.exe)   [[ "$name" == *discord* ]] && c="com.discordapp.Discord discord" ;;
         spotify.exe)              c="com.spotify.Client spotify" ;;
         slack.exe)                c="com.slack.Slack slack" ;;
         teams.exe|ms-teams.exe)   c="com.github.IsmaelMartinez.teams_for_linux teams-for-linux" ;;
         telegram.exe)             c="org.telegram.desktop telegram-desktop" ;;
         signal.exe)               c="org.signal.Signal signal-desktop" ;;
+        element.exe)              c="im.riot.Riot element-desktop" ;;
+        bitwarden.exe)            c="com.bitwarden.desktop bitwarden" ;;
         thunderbird.exe)          c="org.mozilla.Thunderbird thunderbird" ;;
         zoom.exe)                 c="us.zoom.Zoom Zoom zoom" ;;
         obs64.exe|obs32.exe|obs.exe) c="com.obsproject.Studio obs" ;;
         steam.exe)                c="com.valvesoftware.Steam steam" ;;
+        epicgameslauncher.exe)    c="com.heroicgameslauncher.hgl heroic" ;;
+        minecraftlauncher.exe)    c="com.mojang.Minecraft minecraft-launcher" ;;
         vlc.exe)                  c="org.videolan.VLC vlc" ;;
+        soffice.exe)              c="org.libreoffice.LibreOffice libreoffice-startcenter" ;;
         winword.exe)              c="org.libreoffice.LibreOffice-writer libreoffice-writer org.libreoffice.LibreOffice" ;;
         excel.exe)                c="org.libreoffice.LibreOffice-calc libreoffice-calc org.libreoffice.LibreOffice" ;;
         powerpnt.exe)             c="org.libreoffice.LibreOffice-impress libreoffice-impress org.libreoffice.LibreOffice" ;;
         acrord32.exe|acrobat.exe) c="org.gnome.Evince org.gnome.Papers evince" ;;
-        notepad.exe|notepad++.exe) c="org.gnome.TextEditor org.gnome.gedit gedit" ;;
-        wt.exe|windowsterminal.exe|cmd.exe|powershell.exe) c="org.gnome.Ptyxis org.gnome.Console org.gnome.Terminal konsole" ;;
+        7zfm.exe|7zg.exe|winrar.exe) c="org.gnome.FileRoller file-roller" ;;
+        notepad++.exe)            c="com.notepadqq.Notepadqq notepadqq org.gnome.TextEditor org.gnome.gedit gedit" ;;
+        notepad.exe)              c="org.gnome.TextEditor org.gnome.gedit gedit" ;;
+        sublime_text.exe)         c="com.sublimetext.three sublime-text" ;;
+        git-gui.exe|gitk.exe)     c="org.gnome.gitg gitg" ;;
+        wt.exe|windowsterminal.exe|cmd.exe|powershell.exe|putty.exe) c="app.devsuite.Ptyxis org.gnome.Ptyxis org.gnome.Console org.gnome.Terminal konsole" ;;
         explorer.exe|"")          : ;;  # generic shell target — resolve by name below
     esac
     if [[ -z "$c" ]]; then
         # Whole words only: "1password" must not match word.
         case " $name " in
             *[!a-z0-9]firefox[!a-z0-9]*)   c="org.mozilla.firefox firefox" ;;
+            *[!a-z0-9]chromium[!a-z0-9]*)  c="org.chromium.Chromium chromium" ;;
             *[!a-z0-9]chrome[!a-z0-9]*)    c="com.google.Chrome google-chrome" ;;
-            *[!a-z0-9]edge[!a-z0-9]*)      c="com.microsoft.Edge microsoft-edge" ;;
+            *[!a-z0-9]edge[!a-z0-9]*)      c="com.google.Chrome com.microsoft.Edge microsoft-edge" ;;
+            *[!a-z0-9]brave[!a-z0-9]*)     c="com.brave.Browser brave-browser" ;;
+            *[!a-z0-9]vivaldi[!a-z0-9]*)   c="com.vivaldi.Vivaldi vivaldi-stable vivaldi" ;;
+            *[!a-z0-9]opera[!a-z0-9]*)     c="com.opera.Opera opera" ;;
             *[!a-z0-9]whatsapp[!a-z0-9]*)  c="com.rtosta.zapzap io.github.mimbrero.WhatsAppDesktop" ;;
             *[!a-z0-9]telegram[!a-z0-9]*)  c="org.telegram.desktop telegram-desktop" ;;
+            *[!a-z0-9]signal[!a-z0-9]*)    c="org.signal.Signal signal-desktop" ;;
             *[!a-z0-9]spotify[!a-z0-9]*)   c="com.spotify.Client spotify" ;;
             *[!a-z0-9]discord[!a-z0-9]*)   c="com.discordapp.Discord discord" ;;
-            *[!a-z0-9]outlook[!a-z0-9]*|*[!a-z0-9]mail[!a-z0-9]*) c="org.mozilla.Thunderbird thunderbird" ;;
+            *[!a-z0-9]slack[!a-z0-9]*)     c="com.slack.Slack slack" ;;
+            *[!a-z0-9]teams[!a-z0-9]*)     c="com.github.IsmaelMartinez.teams_for_linux teams-for-linux" ;;
+            *[!a-z0-9]zoom[!a-z0-9]*)      c="us.zoom.Zoom Zoom zoom" ;;
+            *[!a-z0-9]element[!a-z0-9]*)   c="im.riot.Riot element-desktop" ;;
+            *[!a-z0-9]bitwarden[!a-z0-9]*) c="com.bitwarden.desktop bitwarden" ;;
+            *[!a-z0-9]outlook[!a-z0-9]*|*[!a-z0-9]mail[!a-z0-9]*|*[!a-z0-9]thunderbird[!a-z0-9]*) c="org.mozilla.Thunderbird thunderbird" ;;
             *[!a-z0-9]word[!a-z0-9]*)      c="org.libreoffice.LibreOffice-writer libreoffice-writer" ;;
             *[!a-z0-9]excel[!a-z0-9]*)     c="org.libreoffice.LibreOffice-calc libreoffice-calc" ;;
             *[!a-z0-9]powerpoint[!a-z0-9]*) c="org.libreoffice.LibreOffice-impress libreoffice-impress" ;;
+            *[!a-z0-9]libreoffice[!a-z0-9]*) c="org.libreoffice.LibreOffice libreoffice-startcenter" ;;
+            *[!a-z0-9]acrobat[!a-z0-9]*|*[!a-z0-9]adobe[!a-z0-9]reader[!a-z0-9]*) c="org.gnome.Evince org.gnome.Papers evince" ;;
+            *[!a-z0-9]7[!a-z0-9]zip[!a-z0-9]*|*[!a-z0-9]winrar[!a-z0-9]*) c="org.gnome.FileRoller file-roller" ;;
+            *[!a-z0-9]putty[!a-z0-9]*)     c="app.devsuite.Ptyxis org.gnome.Ptyxis org.gnome.Console org.gnome.Terminal konsole" ;;
+            *[!a-z0-9]notepad++[!a-z0-9]*) c="com.notepadqq.Notepadqq notepadqq org.gnome.TextEditor org.gnome.gedit gedit" ;;
+            *[!a-z0-9]sublime[!a-z0-9]text[!a-z0-9]*) c="com.sublimetext.three sublime-text" ;;
+            *[!a-z0-9]visual[!a-z0-9]studio[!a-z0-9]code[!a-z0-9]*) c="com.visualstudio.code code code-oss" ;;
+            *[!a-z0-9]git[!a-z0-9]*)       c="org.gnome.gitg gitg" ;;
+            *[!a-z0-9]gimp[!a-z0-9]*)      c="org.gimp.GIMP gimp" ;;
+            *[!a-z0-9]krita[!a-z0-9]*)     c="org.kde.krita krita" ;;
+            *[!a-z0-9]inkscape[!a-z0-9]*)  c="org.inkscape.Inkscape inkscape" ;;
+            *[!a-z0-9]blender[!a-z0-9]*)   c="org.blender.Blender blender" ;;
+            *[!a-z0-9]audacity[!a-z0-9]*)  c="org.audacityteam.Audacity audacity" ;;
+            *[!a-z0-9]vlc[!a-z0-9]*)       c="org.videolan.VLC vlc" ;;
+            *[!a-z0-9]handbrake[!a-z0-9]*) c="fr.handbrake.ghb ghb handbrake" ;;
+            *[!a-z0-9]obs[!a-z0-9]studio[!a-z0-9]*) c="com.obsproject.Studio obs" ;;
+            *[!a-z0-9]qbittorrent[!a-z0-9]*) c="org.qbittorrent.qBittorrent qbittorrent" ;;
             *[!a-z0-9]steam[!a-z0-9]*)     c="com.valvesoftware.Steam steam" ;;
+            *[!a-z0-9]epic[!a-z0-9]games[!a-z0-9]launcher[!a-z0-9]*) c="com.heroicgameslauncher.hgl heroic" ;;
+            *[!a-z0-9]minecraft[!a-z0-9]*) c="com.mojang.Minecraft minecraft-launcher" ;;
             *[!a-z0-9]file?explorer[!a-z0-9]*|*[!a-z0-9]explorer[!a-z0-9]*) c="org.gnome.Nautilus org.kde.dolphin nautilus" ;;
         esac
     fi
@@ -166,7 +217,12 @@ map_candidates() {
 }
 
 # desktop_dirs — where installed .desktop files live (system, user, flatpak).
+# WOOTC_DESKTOP_DIRS, a colon-separated list, replaces them (tests use it).
 desktop_dirs() {
+    if [[ -n "${WOOTC_DESKTOP_DIRS:-}" ]]; then
+        tr ':' '\n' <<<"$WOOTC_DESKTOP_DIRS"
+        return
+    fi
     printf '%s\n' \
         /usr/share/applications \
         /usr/local/share/applications \

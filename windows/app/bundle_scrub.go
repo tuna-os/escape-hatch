@@ -185,9 +185,10 @@ func appIDPattern(sources map[string]string) *regexp.Regexp {
 			ids = append(ids, regexp.QuoteMeta(id))
 		}
 	}
-	// The embedded table always parses; a test reads it.
-	table, _ := embeddedAppFlatpaks()
-	for _, app := range table.Apps {
+	// The embedded catalog always parses; a test reads it. Every application
+	// counts, Edge included: the catalog maps it to Chrome.
+	catalog, _ := embeddedAppCatalog()
+	for _, app := range catalog.Applications {
 		add(app.Flatpak)
 	}
 	var selection AppsHandoff

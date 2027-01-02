@@ -72,7 +72,7 @@ public class NativeConfigurationSnapshot
 
     /// <summary>
     /// DetectedApps are the Windows programs with a Flathub counterpart
-    /// (app-flatpaks.json), one per Flatpak. The engine fills it on Windows
+    /// (app-catalog.json), one per Flatpak. The engine fills it on Windows
     /// after the storage observation; it is never null on the wire.
     /// </summary>
     [JsonPropertyName("detectedApps")]
@@ -281,7 +281,7 @@ public class ManagedInstallPolicy
 
 /// <summary>
 /// DetectedApp is one Windows program the engine found in the Uninstall
-/// registry keys that has a Flatpak in app-flatpaks.json. Name is the Linux
+/// registry keys that has a Flatpak in app-catalog.json. Name is the Linux
 /// app that gets installed; DisplayName is the Windows program it replaces.
 /// </summary>
 public class DetectedApp

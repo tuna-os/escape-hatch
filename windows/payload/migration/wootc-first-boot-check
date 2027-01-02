@@ -391,12 +391,18 @@ def files(copied):
 
 
 def app_names():
-    """{Flatpak id: name} from the app map that the deployer staged, or {}."""
+    """{Flatpak id: name} from the app catalog that the deployer staged, or {}.
+
+    Two entries can share a Flatpak (Edge and Chrome); the first one names it.
+    """
     here = os.path.dirname(os.path.realpath(__file__))
     try:
-        with open(os.path.join(here, "..", "lib", "wootc", "app-flatpaks.json"),
+        with open(os.path.join(here, "..", "lib", "wootc", "app-catalog.json"),
                   encoding="utf-8") as stream:
-            return {app["flatpak"]: app["name"] for app in json.load(stream)["apps"]}
+            names = {}
+            for app in json.load(stream)["applications"]:
+                names.setdefault(app["flatpak"], app["name"])
+            return names
     except (OSError, ValueError, KeyError, TypeError):
         return {}
 

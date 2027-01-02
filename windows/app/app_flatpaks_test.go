@@ -11,64 +11,112 @@ import (
 )
 
 // The E2E seeds these DisplayNames under HKCU\...\Uninstall and asserts the
-// Flatpaks land in the target. If the table loses one of them, the release
+// Flatpaks land in the target. If the catalog loses one of them, the release
 // gate would install nothing and this is the first place that says so.
-func TestEmbeddedAppFlatpaksTableCarriesTheSeededApps(t *testing.T) {
-	table, err := embeddedAppFlatpaks()
+func TestEmbeddedAppCatalogCarriesTheSeededApps(t *testing.T) {
+	catalog, err := embeddedAppCatalog()
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]string{"gimp": "org.gimp.GIMP", "inkscape": "org.inkscape.Inkscape", "audacity": "org.audacityteam.Audacity"}
-	for _, app := range table.Apps {
-		if id, ok := want[app.Key]; ok {
+	for _, app := range catalog.Applications {
+		if id, ok := want[app.ID]; ok {
 			if app.Flatpak != id {
-				t.Errorf("%s maps to %s, want %s", app.Key, app.Flatpak, id)
+				t.Errorf("%s maps to %s, want %s", app.ID, app.Flatpak, id)
 			}
-			delete(want, app.Key)
+			delete(want, app.ID)
 		}
 	}
 	if len(want) != 0 {
-		t.Fatalf("app-flatpaks.json lacks %v", want)
+		t.Fatalf("app-catalog.json lacks %v", want)
 	}
 }
 
 // Every Windows 11 machine lists Microsoft Edge in HKLM\...\Uninstall. A
 // match for it would check a browser install by default for every person.
-func TestEmbeddedAppFlatpaksNeverMatchesEdge(t *testing.T) {
-	table, err := embeddedAppFlatpaks()
+// The catalog still maps Edge to Chrome for the other readers.
+func TestEmbeddedAppCatalogNeverOffersEdge(t *testing.T) {
+	catalog, err := embeddedAppCatalog()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := detectAppsFromDisplayNames(table, []string{"Microsoft Edge", "Microsoft Edge WebView2 Runtime", "Microsoft Edge Update"}); len(got) != 0 {
+	mapped := false
+	for _, app := range catalog.Applications {
+		mapped = mapped || (app.ID == edgeAppID && app.Flatpak == "com.google.Chrome")
+	}
+	if !mapped {
+		t.Fatal("the catalog no longer maps edge to com.google.Chrome")
+	}
+	if got := detectAppsFromDisplayNames(catalog, []string{"Microsoft Edge", "Microsoft Edge WebView2 Runtime", "Microsoft Edge Update"}); len(got) != 0 {
 		t.Fatalf("an Edge entry offers %+v", got)
+	}
+	// Google Chrome itself is still offered, also after an Edge entry.
+	got := detectAppsFromDisplayNames(catalog, []string{"Microsoft Edge", "Google Chrome"})
+	if len(got) != 1 || got[0].Flatpak != "com.google.Chrome" || got[0].DisplayName != "Google Chrome" {
+		t.Fatalf("Chrome after Edge: %+v", got)
 	}
 }
 
-func TestParseAppFlatpaksRefusesAMisreadableTable(t *testing.T) {
-	valid := `{"schemaVersion":1,"apps":[{"key":"gimp","name":"GIMP","flatpak":"org.gimp.GIMP","match":["gimp"]}]}`
-	if _, err := parseAppFlatpaks([]byte(valid)); err != nil {
-		t.Fatalf("valid table refused: %v", err)
+// Every Flatpak of the catalog stays known to bundle_scrub.go, which removes
+// app IDs from the repair bundle, and every entry has a name to show.
+func TestEmbeddedAppCatalogNamesEveryEntry(t *testing.T) {
+	catalog, err := embeddedAppCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range append(append([]appCatalogEntry{}, catalog.Applications...), catalog.ListedAnswers...) {
+		if strings.TrimSpace(entry.Name) == "" {
+			t.Errorf("%s has no name", entry.ID)
+		}
+	}
+	pattern := appIDPattern(map[string]string{})
+	if pattern == nil {
+		t.Fatal("no app ID pattern")
+	}
+	for _, app := range catalog.Applications {
+		if !pattern.MatchString("flatpak installed: " + app.Flatpak) {
+			t.Errorf("the repair bundle scrub does not know %s", app.Flatpak)
+		}
+	}
+}
+
+func TestParseAppCatalogRefusesAMisreadableCatalog(t *testing.T) {
+	valid := `{"version":1,"applications":[{"id":"gimp","name":"GIMP","relation":"same","flatpak":"org.gimp.GIMP","portability":"portable","note":"n","match":{"windowsDisplayName":["gimp"],"rpm":[],"deb":[],"pacman":[]}}]}`
+	if _, err := parseAppCatalog([]byte(valid)); err != nil {
+		t.Fatalf("valid catalog refused: %v", err)
+	}
+	listed := `,"listedAnswers":[{"id":"whatsapp","name":"WhatsApp","kind":"web","url":"https://web.whatsapp.com","note":"n","match":{"windowsDisplayName":["whatsapp"],"rpm":[],"deb":[],"pacman":[]}}]}`
+	if _, err := parseAppCatalog([]byte(strings.TrimSuffix(valid, "}") + listed)); err != nil {
+		t.Fatalf("catalog with a listed answer refused: %v", err)
+	}
+	// Chromium has no Windows name, and the catalog still offers it.
+	if _, err := parseAppCatalog([]byte(strings.Replace(valid, `["gimp"]`, `[]`, 1))); err != nil {
+		t.Fatalf("an application without a Windows alias refused: %v", err)
 	}
 	for name, table := range map[string]string{
-		"schema":         strings.Replace(valid, `"schemaVersion":1`, `"schemaVersion":2`, 1),
-		"empty":          `{"schemaVersion":1,"apps":[]}`,
-		"unknown-field":  strings.Replace(valid, `"name":"GIMP"`, `"name":"GIMP","flathub":true`, 1),
-		"not-an-id":      strings.Replace(valid, `org.gimp.GIMP`, `gimp`, 1),
-		"uppercase":      strings.Replace(valid, `["gimp"]`, `["GIMP"]`, 1),
-		"blank-match":    strings.Replace(valid, `["gimp"]`, `[" "]`, 1),
-		"no-match":       strings.Replace(valid, `["gimp"]`, `[]`, 1),
-		"no-name":        strings.Replace(valid, `"name":"GIMP"`, `"name":""`, 1),
-		"duplicate-key":  strings.Replace(valid, `]}`, `,{"key":"gimp","name":"GIMP","flatpak":"org.gimp.GIMP","match":["gimp"]}]}`, 1),
-		"trailing-array": `[` + valid + `]`,
+		"version":          strings.Replace(valid, `"version":1`, `"version":2`, 1),
+		"empty":            `{"version":1,"applications":[]}`,
+		"unknown-field":    strings.Replace(valid, `"name":"GIMP"`, `"name":"GIMP","flathub":true`, 1),
+		"not-an-id":        strings.Replace(valid, `org.gimp.GIMP`, `gimp`, 1),
+		"uppercase":        strings.Replace(valid, `["gimp"]`, `["GIMP"]`, 1),
+		"blank-alias":      strings.Replace(valid, `["gimp"]`, `[" "]`, 1),
+		"no-name":          strings.Replace(valid, `"name":"GIMP"`, `"name":""`, 1),
+		"control-in-name":  strings.Replace(valid, `"name":"GIMP"`, `"name":"GI\u0007MP"`, 1),
+		"no-flatpak":       strings.Replace(valid, `"flatpak":"org.gimp.GIMP",`, ``, 1),
+		"duplicate-id":     strings.Replace(valid, `]}`, `,`+strings.TrimPrefix(strings.TrimSuffix(valid, "]}"), `{"version":1,"applications":[`)+`]}`, 1),
+		"listed-flatpak":   strings.TrimSuffix(valid, "}") + strings.Replace(listed, `"kind":"web"`, `"kind":"web","flatpak":"org.example.Web"`, 1),
+		"listed-duplicate": strings.TrimSuffix(valid, "}") + strings.Replace(listed, `"id":"whatsapp"`, `"id":"gimp"`, 1),
+		"trailing-array":   `[` + valid + `]`,
+		"trailing-data":    valid + valid,
 	} {
-		if _, err := parseAppFlatpaks([]byte(table)); err == nil {
+		if _, err := parseAppCatalog([]byte(table)); err == nil {
 			t.Errorf("%s: accepted %s", name, table)
 		}
 	}
 }
 
 func TestDetectAppsFromDisplayNames(t *testing.T) {
-	table, err := embeddedAppFlatpaks()
+	catalog, err := embeddedAppCatalog()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,20 +141,59 @@ func TestDetectAppsFromDisplayNames(t *testing.T) {
 		{"non-matching", []string{"Microsoft Office Professional Plus 2021", "Logitech Options", "Windows Subsystem for Linux", "", "   "}, []DetectedApp{}},
 		{"part-of-a-word", []string{"TeamSpeak", "Adobe Photoshop Elements", "Logitech Options", "SteamCMD2", "2Zoom"}, []DetectedApp{}},
 		{"whole-words", []string{"Microsoft Teams", "Element", "7-Zip 23.01 (x64)", "Notepad++ (64-bit x64)"}, []DetectedApp{
-			{Flatpak: "com.microsoft.Teams", Name: "Microsoft Teams", DisplayName: "Microsoft Teams"},
+			{Flatpak: "com.github.IsmaelMartinez.teams_for_linux", Name: "Teams for Linux", DisplayName: "Microsoft Teams"},
 			{Flatpak: "im.riot.Riot", Name: "Element", DisplayName: "Element"},
 			{Flatpak: "org.gnome.FileRoller", Name: "File Roller", DisplayName: "7-Zip 23.01 (x64)"},
 			{Flatpak: "com.notepadqq.Notepadqq", Name: "Notepadqq", DisplayName: "Notepad++ (64-bit x64)"},
 		}},
+		// PuTTY and Teams follow the shared catalog, not the old Windows table.
+		{"settled-by-the-catalog", []string{"PuTTY release 0.81 (64-bit)", "Microsoft Teams classic"}, []DetectedApp{
+			{Flatpak: "app.devsuite.Ptyxis", Name: "Ptyxis", DisplayName: "PuTTY release 0.81 (64-bit)"},
+			{Flatpak: "com.github.IsmaelMartinez.teams_for_linux", Name: "Teams for Linux", DisplayName: "Microsoft Teams classic"},
+		}},
+		// A listed answer has no Flatpak, and Edge is never offered.
+		{"no-flatpak", []string{"WhatsApp", "Microsoft Edge"}, []DetectedApp{}},
+		// Whole words only: "Logitech Options" holds git, not as a word.
+		{"git-as-a-word", []string{"Git version 2.43.0", "GitHub Desktop"}, []DetectedApp{{Flatpak: "org.gnome.gitg", Name: "Gitg", DisplayName: "Git version 2.43.0"}}},
 		{"later-position", []string{"Steamworks for Steam"}, []DetectedApp{{Flatpak: "com.valvesoftware.Steam", Name: "Steam", DisplayName: "Steamworks for Steam"}}},
 		{"none", nil, []DetectedApp{}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			got := detectAppsFromDisplayNames(table, test.names)
+			got := detectAppsFromDisplayNames(catalog, test.names)
 			if got == nil || !reflect.DeepEqual(got, test.want) {
 				t.Fatalf("detected %#v, want %#v", got, test.want)
 			}
 		})
+	}
+}
+
+func TestDetectAppsTakesTheLongestWholeWordAlias(t *testing.T) {
+	entry := func(id, flatpak string, aliases ...string) appCatalogEntry {
+		var app appCatalogEntry
+		app.ID, app.Name, app.Flatpak = id, id, flatpak
+		app.Match.WindowsDisplayName = aliases
+		return app
+	}
+	listed := entry("web", "", "visual studio code web")
+	listed.Kind = "web"
+	catalog := appCatalog{
+		Applications: []appCatalogEntry{
+			entry("short", "org.example.Short", "visual studio"),
+			entry("long", "org.example.Long", "visual studio code"),
+			entry("none", "org.example.None"),
+		},
+		ListedAnswers: []appCatalogEntry{listed},
+	}
+	for display, want := range map[string]string{
+		"Microsoft Visual Studio Code (User)": "org.example.Long",
+		"Microsoft Visual Studio 2022":        "org.example.Short",
+		// A listed answer with the longest alias wins, and offers nothing.
+		"Visual Studio Code Web": "",
+	} {
+		got := detectAppsFromDisplayNames(catalog, []string{display})
+		if want == "" && len(got) != 0 || want != "" && (len(got) != 1 || got[0].Flatpak != want) {
+			t.Errorf("%q detected %+v, want %q", display, got, want)
+		}
 	}
 }
 

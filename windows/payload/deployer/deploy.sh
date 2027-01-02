@@ -3383,9 +3383,9 @@ QGAEOF
 
     install -m755 /usr/lib/wootc/migration/wootc-detect-apps \
         "$DEPLOY_ROOT/var/usrlocal/bin/wootc-detect-apps"
-    if ! install -D -m644 /usr/lib/wootc/migration/lib/app-flatpaks.json \
-            "$DEPLOY_ROOT/var/usrlocal/lib/wootc/app-flatpaks.json"; then
-        err "  [WARN] app-flatpaks.json not staged — wootc-detect-apps will not match Windows programs"
+    if ! install -D -m644 /usr/lib/wootc/migration/lib/app-catalog.json \
+            "$DEPLOY_ROOT/var/usrlocal/lib/wootc/app-catalog.json"; then
+        err "  [WARN] app-catalog.json not staged — wootc-detect-apps will not match Windows programs"
     fi
     install -m755 /usr/lib/wootc/migration/wootc-office-bridge \
         "$DEPLOY_ROOT/var/usrlocal/bin/wootc-office-bridge"
@@ -4092,7 +4092,7 @@ GRUBEOF
     # labels /etc/wootc with the receipt in it. Fails soft per app.
     log "  verify: installing the selected Windows apps' Flatpaks"
     install_selected_flatpaks /mnt/ntfs/wootc/install/apps.json \
-        /usr/lib/wootc/migration/lib/app-flatpaks.json "$IMAGE" \
+        /usr/lib/wootc/migration/lib/app-catalog.json "$IMAGE" \
         "$(flatpak_target_var /mnt/verify "$DEPLOY_ROOT")" "$DEPLOY_ROOT/etc" \
         /mnt/ntfs/wootc/install/flatpak-install.json
     vstage "flatpaks-done"
