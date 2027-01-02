@@ -17,7 +17,9 @@ dr-xr-xr-x root, and the user got EACCES saving into it (probe 44889931801).
 clear removes READONLY from every directory under each folder, never from a
 file (Windows does enforce it on files) and never through a link (ntfs3
 shows junctions as symlinks). It first records each directory and its
-original attributes in <host>/wootc/folder-flags.json, written atomically;
+original attributes in <host>/wootc/folder-flags.json, written atomically by
+wootc-ntfs-state-write so the file keeps the Windows security descriptor of
+state.json (no Linux-written file may sit in C:\\wootc with ntfs3's default one);
 when the record cannot be written, nothing is cleared. restore puts READONLY
 back on every recorded directory and removes the record. It runs at shutdown
 (wootc-umount-user-dirs) and at the start of every boot
@@ -34,11 +36,13 @@ import errno
 import json
 import os
 import struct
+import subprocess
 import sys
 
 XATTR = os.environ.get("WOOTC_NTFS_ATTRIB_XATTR", "system.ntfs_attrib")
 READONLY = 0x1
 STATE_NAME = "folder-flags.json"
+TEMPLATE_NAME = "state.json"
 
 
 def say(message):
@@ -68,7 +72,13 @@ def load(path):
 
 
 def save(path, entries):
-    """Replace the record atomically: a crash leaves the old one or the new one."""
+    """Replace the record atomically: a crash leaves the old one or the new one.
+
+    The record is written by wootc-ntfs-state-write with the Windows security
+    descriptor of state.json: a file Linux creates itself gets ntfs3's default
+    descriptor, which Windows' state-trust check refuses. Without the helper or
+    the template the write fails and nothing is recorded.
+    """
     directory = os.path.dirname(path)
     if not entries:
         try:
@@ -81,13 +91,14 @@ def save(path, entries):
                      "wootc puts the flag back at shutdown and at the next boot.",
             "folders": [{"path": rel, "attributes": "0x%08x" % fa} for rel, fa in sorted(entries.items())],
         }
-        partial = path + ".partial"
-        with open(partial, "w", encoding="utf-8") as stream:
-            json.dump(data, stream, indent=1)
-            stream.write("\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(partial, path)
+        template = os.path.join(directory, TEMPLATE_NAME)
+        result = subprocess.run(
+            ["wootc-ntfs-state-write", template, path],
+            input=json.dumps(data, indent=1) + "\n", text=True,
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=False)
+        if result.returncode != 0:
+            raise OSError(errno.EIO, "wootc-ntfs-state-write failed: " + result.stderr.strip())
+        return
     fd = os.open(directory, os.O_RDONLY)
     try:
         os.fsync(fd)
