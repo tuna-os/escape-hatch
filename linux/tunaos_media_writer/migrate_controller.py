@@ -78,6 +78,20 @@ from .migrate import (
 # come from `run_undo` in bootc-migrate-core/src/package_rollback.rs.
 UNDO_ENTRY_REFUSALS = ("package rollback entry is missing", "the previous system cannot start")
 
+# `bootc-rebase rollback` refuses with these before it changes the boot order;
+# the texts come from `verify_rollback_prerequisites`, `device_has_ostree_entry`
+# and `run_rollback` in bootc-migrate-core/src/migration/rollback.rs.
+ROLLBACK_ENTRY_REFUSALS = (
+    "No OSTree boot entry",
+    "cannot read the old system's /boot partition",
+    "the firmware did not keep the new Fedora boot entry",
+)
+ROLLBACK_REMOVED_REFUSALS = ("/sysroot/ostree not found",)
+
+
+def _mentions(stderr: list[str], texts: tuple[str, ...]) -> bool:
+    return any(text in line for line in stderr for text in texts)
+
 
 def _denied(code: int, stderr: list[str]) -> bool:
     """pkexec refused: the password dialog was dismissed, or the user may
@@ -420,8 +434,12 @@ class MigrateController:
                 return
             if _denied(code, err):
                 self.flow.go_back_failed(strings.MIGRATE_GO_BACK_PERMISSION, changed=False)
-            elif way_back.command == "undo" and any(text in line for line in err for text in UNDO_ENTRY_REFUSALS):
+            elif way_back.command == "undo" and _mentions(err, UNDO_ENTRY_REFUSALS):
                 self.flow.go_back_failed(strings.MIGRATE_GO_BACK_ENTRY_MISSING, changed=False)
+            elif way_back.command == "rollback" and _mentions(err, ROLLBACK_ENTRY_REFUSALS):
+                self.flow.go_back_failed(strings.MIGRATE_GO_BACK_ENTRY_MISSING, changed=False)
+            elif way_back.command == "rollback" and _mentions(err, ROLLBACK_REMOVED_REFUSALS):
+                self.flow.go_back_failed(strings.MIGRATE_GO_BACK_ALREADY_REMOVED, changed=False)
             else:
                 self.flow.go_back_failed(failed)
 

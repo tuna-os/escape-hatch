@@ -75,10 +75,10 @@ fn device_has_ostree_entry(device: &str) -> Result<bool> {
         .output()
         .context("failed to execute mount")?;
     if !output.status.success() {
-        bail!(
-            "cannot read the old system's /boot partition {device}: {}",
+        bail!(boot_unreadable_message(
+            device,
             String::from_utf8_lossy(&output.stderr).trim()
-        );
+        ));
     }
     let found = has_ostree_entry(dir.path());
     let unmounted = Command::new("umount").arg(dir.path()).status();
@@ -125,19 +125,33 @@ fn old_system_has_boot_entry(
     Ok(false)
 }
 
+// The refusals of `rollback` before it changes the boot order. The Linux app
+// (linux/tunaos_media_writer/migrate_controller.py) matches short substrings
+// of these: "rollback requires", "/sysroot/ostree not found",
+// "No OSTree boot entry", "cannot read the old system's /boot partition" and
+// "the firmware did not keep the new Fedora boot entry".
+const NEEDS_UEFI_MESSAGE: &str = "rollback requires UEFI firmware.";
+const OSTREE_REMOVED_MESSAGE: &str = "/sysroot/ostree not found — commit has already removed the OSTree deployment. \
+     Rollback is not possible after commit.";
+const NO_BOOT_ENTRY_MESSAGE: &str = "No OSTree boot entry (loader/entries/ostree-*.conf) found in /boot, \
+     /sysroot/boot or the old system's own /boot partition.";
+const FIRMWARE_DID_NOT_KEEP_MESSAGE: &str =
+    "the firmware did not keep the new Fedora boot entry; the boot order is unchanged";
+
+fn boot_unreadable_message(device: &str, mount_error: &str) -> String {
+    format!("cannot read the old system's /boot partition {device}: {mount_error}")
+}
+
 /// Check prerequisites for rolling back to OSTree.
 pub fn verify_rollback_prerequisites() -> Result<()> {
     // 1. UEFI firmware check
     if !Path::new("/sys/firmware/efi").exists() {
-        bail!("rollback requires UEFI firmware.");
+        bail!(NEEDS_UEFI_MESSAGE);
     }
 
     // 2. Commit check: /sysroot/ostree (or /ostree) must exist
     if !Path::new("/sysroot/ostree").exists() && !Path::new("/ostree").exists() {
-        bail!(
-            "/sysroot/ostree not found — commit has already removed the OSTree deployment. \
-             Rollback is not possible after commit."
-        );
+        bail!(OSTREE_REMOVED_MESSAGE);
     }
 
     // 3. Booted state check: must currently be booted into composefs deployment
@@ -152,10 +166,7 @@ pub fn verify_rollback_prerequisites() -> Result<()> {
         Path::new("/sysroot/ostree/deploy"),
         device_has_ostree_entry,
     )? {
-        bail!(
-            "No OSTree boot entry (loader/entries/ostree-*.conf) found in /boot, \
-             /sysroot/boot or the old system's own /boot partition."
-        );
+        bail!(NO_BOOT_ENTRY_MESSAGE);
     }
 
     Ok(())
@@ -482,9 +493,7 @@ pub fn run_rollback(reboot: bool, dry_run: bool) -> Result<()> {
                 // The firmware picks the number of the new entry, and
                 // efibootmgr puts it into the boot order: read both again.
                 txt = read_boot_entries()?;
-                parse_ostree_boot_entry_id(&txt).context(
-                    "the firmware did not keep the new Fedora boot entry; the boot order is unchanged",
-                )?
+                parse_ostree_boot_entry_id(&txt).context(FIRMWARE_DID_NOT_KEEP_MESSAGE)?
             } else {
                 println!(
                     "[DRY RUN] Would execute: efibootmgr --create --label Fedora --loader \\EFI\\fedora\\shimx64.efi"
@@ -549,6 +558,29 @@ pub fn run_rollback(reboot: bool, dry_run: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refusals_keep_the_substrings_the_linux_app_matches() {
+        // linux/tunaos_media_writer/migrate_controller.py matches these.
+        for (message, needle) in [
+            (NEEDS_UEFI_MESSAGE.to_string(), "rollback requires"),
+            (
+                OSTREE_REMOVED_MESSAGE.to_string(),
+                "/sysroot/ostree not found",
+            ),
+            (NO_BOOT_ENTRY_MESSAGE.to_string(), "No OSTree boot entry"),
+            (
+                boot_unreadable_message("UUID=boot", "wrong fs type"),
+                "cannot read the old system's /boot partition",
+            ),
+            (
+                FIRMWARE_DID_NOT_KEEP_MESSAGE.to_string(),
+                "the firmware did not keep the new Fedora boot entry",
+            ),
+        ] {
+            assert!(message.contains(needle), "{message:?} lost {needle:?}");
+        }
+    }
 
     #[test]
     fn the_old_boot_entry_is_found_wherever_the_old_boot_is() {

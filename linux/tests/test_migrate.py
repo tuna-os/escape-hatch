@@ -1504,6 +1504,29 @@ def test_go_back_with_a_missing_boot_entry_is_told_plainly(host, run_until, monk
     assert not flow.busy and not flow.unfinished
 
 
+@pytest.mark.parametrize("rollback, notice", [
+    ("entry-missing", strings.MIGRATE_GO_BACK_ENTRY_MISSING),
+    ("boot-unreadable", strings.MIGRATE_GO_BACK_ENTRY_MISSING),
+    ("firmware-lost", strings.MIGRATE_GO_BACK_ENTRY_MISSING),
+    ("removed", strings.MIGRATE_GO_BACK_ALREADY_REMOVED),
+    ("fail", strings.MIGRATE_ROLLBACK_FAILED),
+])
+def test_composefs_go_back_refusals_are_told_plainly(host, run_until, monkeypatch, rollback, notice):
+    monkeypatch.setenv("FAKE_HOST_WAY_BACK", "composefs")
+    flow, ctl = probed(host, run_until)
+    monkeypatch.setenv("FAKE_HOST_ROLLBACK", rollback)
+    notices = []
+    flow.connect(lambda f: notices.append(f.take_notice()))
+    ctl.go_back()
+    run_until(lambda: not flow.going_back)
+    assert notice in notices
+    for other in (strings.MIGRATE_GO_BACK_ENTRY_MISSING, strings.MIGRATE_GO_BACK_ALREADY_REMOVED,
+                  strings.MIGRATE_ROLLBACK_FAILED):
+        assert other == notice or other not in notices
+    assert not flow.busy
+    assert rollback == "fail" or not flow.unfinished
+
+
 def test_package_host_has_no_way_back_to_offer():
     flow = MigrateFlow()
     flow.probed(None, [], package_host=True, way_back=WayBack("Ubuntu"))
