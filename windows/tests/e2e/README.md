@@ -373,7 +373,7 @@ screen or a desktop.
   too, so the boot order was not the fault.
 - After that handoff, Windows never answered: no new boot id in 600 s
   (`Windows new boot could not be observed`), `qemu-status.txt` says
-  `running`, QEMU used 99% CPU (`ps` in `container.log`), and the
+  `running`, QEMU used 99% CPU (`ps` in `guest-processes.txt`), and the
   screenshot and all 60 frames are fully black (maximum pixel value 0; the
   four pictures listed above were opened and show a black screen).
 - Verdict: **Windows did not boot to a usable state; the harness did not lose
