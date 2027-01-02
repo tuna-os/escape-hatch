@@ -13,16 +13,17 @@ Version 2 is version 1 with an optional [`match`](#match-a-computer) block.
   [unattended fleet](../../catalog/tests/fixtures/bootstrap/unattended-fleet.json),
   [PXE-delivered](../../catalog/tests/fixtures/bootstrap/pxe-delivered.json)
 
-No move from these files is proven, because the engine cannot start one.
+`install --config` can start a move from a file only in mode `try` with `confirm-each`,
+and that is unproven on real Windows hardware. No move from these files is proven.
 Two of them, side-by-side keep and unattended fleet, use `switch-keep`, which is
 proven in E2E drive mode but not run through a config file (see
-[the modes](#fields)).
+[the modes](#fields)). `install --config` refuses `switch-keep`.
 The unattended fleet example does not run unattended yet.
 
 PXE and HTTP Boot delivery do not exist yet.
 [ADR 0005](../../docs/adr/0005-bootstrap-config-delivery-and-trust.md) proposes
 the delivery options, signing and machine matching. Of these, only the `match`
-check and the signature check of `assess --config` are built.
+check and the signature check of `assess --config`, and `install --config` for `try` with `confirm-each`, are built.
 The PXE-delivered example shows only the file.
 It names a custom image that does not exist. Use your own image and repository.
 
@@ -33,7 +34,7 @@ wootc-engine.exe assess --config bootstrap.json --json
 ```
 
 The command only reads. It does not write, arm or restart anything.
-You cannot use `--image` with `--config`, and `install` does not accept `--config`.
+You cannot use `--image` with `--config`.
 The result is the [`assess` result](group-policy.md#assess) with a `plan` object.
 The exit codes are the [same](group-policy.md#exit-codes).
 Group Policy limits win over the file.
@@ -62,7 +63,42 @@ The modes:
 - `switch-keep`: Linux is to be the default, and Windows stays on the computer.
   Proven in E2E drive mode (run 53074825523). Not run through a config file.
 - `switch-replace`: Linux is to be the default, and Windows is to be removed.
-  `assess --config` refuses this mode.
+  `assess --config` refuses this mode, and so does `install --config`.
+
+## Install from a file
+
+```powershell
+wootc-engine.exe install --config bootstrap.json [--no-reboot=false] [--json]
+```
+
+This release installs from a file only for `mode: "try"` with the `confirm-each`
+interaction, on a running Windows. Only unit tests cover it. It is unproven on
+real Windows hardware.
+
+- The same checks as `assess --config` run first, before any question or write:
+  the signature, the Group Policy limits, the image rules, `match` and the
+  machine checks. The exit codes are the [same](group-policy.md#exit-codes).
+- `switch-keep` and `switch-replace` are refused with `config-mode-unavailable`
+  (exit 20). A signed file with `confirm-once` or `unattended` is refused with
+  `config-interaction-unavailable` (exit 20), so an automated run never waits
+  for a person. A file that is not verified counts as `confirm-each`.
+- The command prints the plan, then asks you to type `yes` to start. With
+  `backup: "required"` it asks for a second `yes` for the backup. An answer
+  other than `yes`, or the end of input, stops the command with exit 1 and
+  changes nothing.
+- It then asks for the Linux password, which a console does not show. An empty
+  password or the end of input stops the command. The file never holds a password.
+- With `--no-reboot=false`, it asks for one more `yes` before it restarts the
+  computer. It never restarts without it. The default is `--no-reboot`.
+- It refuses `--managed`, `--password`, `--password-stdin` and every flag that
+  makes a choice (`--image`, `--username`, `--hostname`, `--disk-size`,
+  `--signed-by`, `--signed-by-key`, `--key-sha256`, `--switch-keep`,
+  `--bootloader`, `--flatpaks`) with exit 2, before it reads the file.
+  With `--json` it prints `policy-flag-override` or `password-flag-refused`.
+  Only `--no-reboot` and `--json` can go with `--config`.
+
+Unattended and confirm-once runs, `switch-keep`, USB discovery, PXE and
+`switch-replace` are not built.
 
 ## Signature
 
@@ -107,8 +143,7 @@ The second command prints the 64 hex characters for the policy. Keep the private
 key off the stick and off the computers. This release creates no key, and has no
 command that signs.
 
-Only unit tests cover this check. It is unproven on real Windows hardware, and
-`install` does not accept `--config`.
+Only unit tests cover this check. It is unproven on real Windows hardware.
 
 ## Match a computer
 
@@ -140,7 +175,6 @@ An `unattended` version 2 file must have `serialNumbers` or `assetTags`.
 Matching prevents mistakes. It is not a security check: a person can change a
 hostname or a MAC address. Only unit tests cover it. It is unproven on real
 hardware, and the Windows queries that read the computer were not run.
-`install` still does not accept `--config`.
 
 ## Image rules
 
