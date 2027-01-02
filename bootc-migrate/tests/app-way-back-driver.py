@@ -206,7 +206,8 @@ def scenario(app, action: str, out: str, result: dict):
         command = flow.way_back_to.command
         migrate.go_back_dialog.emit("response", "go-back")
         if flow.going_back:
-            print(f"go-back started: bootc-rebase {command} --reboot", flush=True)
+            started = "bootc rollback" if command == "bootc-rollback" else f"bootc-rebase {command} --reboot"
+            print(f"go-back started: {started}", flush=True)
         migrate.go_back_dialog.force_close()
         # Success restarts the host; a failure clears going_back with a notice.
         yield lambda: not flow.going_back

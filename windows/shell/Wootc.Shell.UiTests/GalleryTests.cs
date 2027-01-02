@@ -191,6 +191,8 @@ public sealed class GalleryTests
         await session.WaitFor("InstallConfirmation");
         // The button waits for the backup answer; the waiver needs no typing.
         Assert.False(session.Find("PrimaryButton").IsEnabled);
+        foreach (string id in new[] { "InstallSummaryKept", "InstallSummaryGoBack", "InstallSummaryPowerLoss" })
+            Assert.NotEmpty(session.Find(id).Name);
         await session.Press("BackupWaive");
         await session.WaitFor("PrimaryButton", element => element.IsEnabled, 10);
         await Shoot("install-confirm", "PrimaryButton", await session.Reach("BackupHave", "BackupWaive", "PrimaryButton"));
