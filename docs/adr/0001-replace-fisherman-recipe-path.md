@@ -266,6 +266,59 @@ of `windows-e2e-nightly.yml`. Nothing sets it by default. Before Graduate can be
 the default: a passed `phase3` run with the switch on, on an ostree image, and
 composefs, which the path still refuses.
 
+### Run 53269790558: the first Graduate run with the bootc backend (failed)
+
+`windows-e2e-nightly.yml` run 53269790558 on main (`b0dd4ba3`), read from its
+`run-e2e-console.log`, `failure-ledger.txt` and first-boot check files. The log
+says `Phase 3: Graduate backend: bootc` and `image=ghcr.io/tuna-os/yellowfin:gnome`
+(ostree). The Graduate path stays **UNPROVEN**: this run failed.
+
+- Proven by the log: the deployer pulled the image, Phase 2 reached its real
+  root, Graduate wrote `/dev/sdb` and applied the SELinux labels, set BootNext
+  (`Boot0006`), and the native system booted from the graduated install
+  (`[PASS] Phase 3 native system booted from the graduated install
+  (non-loopback)`). D-Bus, logind, `graphical.target`, gdm and the sysusers check
+  passed there.
+- Failed, two checks, each reported by the run:
+  1. **Phase 2 units.** `FAIL: unit failed: tunaos-branding-contract.service`.
+     `mcelog.service` also failed, but it is on the known-failure list. The
+     unit's journal: `verify-branding --runtime` exited 1,
+     `TUNAOS_BRANDING_FAIL variant=yellowfin desktop=gnome failed=boot.efi`, and
+     `FAIL: [boot.efi] firmware boot entries: Boot0005 'wootc Deployer' loads
+     \EFI\fedora\shimx64.efi but is not labelled NAME 'Yellowfin'`. Every other
+     branding check passed. This happened before Graduate, so Graduate did not
+     cause it.
+  2. **Phase 3 health gate** (`[FAIL] Phase 3 native system failed the generic
+     post-boot health gate`), with two `FAIL:` lines. The first is the same
+     `unit failed: tunaos-branding-contract.service` with the same `boot.efi`
+     message, again about `Boot0005 'wootc Deployer'` (the native boot
+     kept it). The second is `1 path(s) under /etc or /var/home have incorrect
+     SELinux labels`: `Would relabel /etc/foomatic/hashes.d/hashes.new from
+     system_u:object_r:etc_runtime_t:s0 to system_u:object_r:etc_t:s0`.
+- Cause of the label failure, by group (a), the image's own file: tunaOS
+  recorded the same path and the same two labels on a clean `albacore:gnome`
+  boot with no migration
+  ([tuna-os/tunaOS#6062](https://github.com/tuna-os/tunaOS/issues/6062)).
+  Graduate's `setfiles` pass ran before this boot and left no other mislabeled
+  path, which fits a file that the image creates at run time. When the file was
+  written in this run is **unproven**. `KNOWN_FAILED_UNITS` lists units only, so
+  no entry is possible. This is an open finding.
+- Cause of the `boot.efi` failure: the entry name `wootc Deployer` comes from
+  `bcdedit /copy {bootmgr} /d "wootc Deployer"` in
+  `windows/tests/e2e/setup-wootc.ps1`. The product (`windows/app/boot_txn.go`)
+  uses the name `wootc`. The branding check wants every firmware entry that loads
+  shim to carry the variant's name. Graduate keeps this entry on purpose, because
+  Windows and `root.disk` stay for rollback. Whether wootc should rename or
+  remove the entry, or tunaOS should exempt wootc's entry, is **unproven** and
+  needs a maintainer's decision. The issue above describes a failure of the same
+  unit on `albacore:gnome` with another cause, so it is not a public issue for
+  this one and no known-failure entry was added. This is an open finding.
+- Not run: a second run to see whether the unit passes without the entry, and
+  Phase 3 steps after the health gate (the run ended with `native-health` and
+  `native-user-data` missing). The first-boot check file reports network and
+  sound as `unknown`, files and the Windows entry as `ok`, and updates as
+  `pending`; they are not failures of the gate.
+
 ## Proof for each move
 
 A move counts only with a run id. The passed runs of a new path, both with ext4,
