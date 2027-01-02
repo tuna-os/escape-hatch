@@ -35,7 +35,7 @@ record. Each proposal below is **unproven** and needs its own change and tests.
 
 | Option | Verdict | What runs and reads the file | Today | Missing, and the reason for the verdict |
 |---|---|---|---|---|
-| In-OS launch, `--config` | In, first | The Windows engine | `assess --config`, and `install --config` for `try` with `confirm-each` only, unit tests only ([`bootstrap_install.go`](../../windows/app/bootstrap_install.go)) | Proof on real Windows hardware, and the other modes |
+| In-OS launch, `--config` | In, first | The Windows engine | `assess --config`, and `install --config` for `try`, or `switch-keep` without BitLocker, with `confirm-each` only, unit tests only ([`bootstrap_install.go`](../../windows/app/bootstrap_install.go)) | Proof on real Windows hardware, and the other modes |
 | In-OS launch, drag and drop | Later | The Windows app passes the file to the engine | The app reads links from its arguments ([`MainWindow.xaml.cs`](../../windows/shell/Wootc.Shell/MainWindow.xaml.cs)). No file input for a config was found | A screen that shows the plan and asks. It needs `install --config` first |
 | USB stick, well-known path, Windows running | In, second | The Windows engine finds `\tunaos\bootstrap.json` at the root of a removable drive (proposed path) | Nothing searches for a file. `assess --config` takes a path; a path on a stick is not tested | Discovery, a refusal when two drives have a file, and a plan on screen |
 | USB stick, booted | Later | A new Linux boot runner | The stick writer stages an installer ([`helper/`](../../helper/README.md)). CI gives it an `--autoinstall` recipe to install on an empty virtual disk ([`install-proof.sh`](../../helper/e2e/install-proof.sh)). That is not a move from Windows | The runner. Whether the stick has room for a file that a person can edit is unproven |
@@ -187,5 +187,5 @@ controller that signs a plan for each device can add the stronger binding.
 
 ## Not done
 
-All of the proposals above, except the `match` check and item 3 of the delivery order. No VM run, no hardware run and no fleet run was made.
+All of the proposals above, except the `match` check and items 2, 3 and 4 of the delivery order. No VM run, no hardware run and no fleet run was made.
 [#1159](https://github.com/tuna-os/escape-hatch/issues/1159) stays open.

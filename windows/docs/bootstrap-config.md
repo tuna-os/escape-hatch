@@ -1,7 +1,7 @@
 # Bootstrap config
 
 A bootstrap config is one JSON file that describes a move.
-`assess --config` checks a file and shows the plan. `install --config` can start a move from it only in mode `try` with `confirm-each`.
+`assess --config` checks a file and shows the plan. `install --config` can start a move from it only in mode `try`, or `switch-keep` without BitLocker, with `confirm-each`.
 Version 2 is version 1 with an optional [`match`](#match-a-computer) block.
 
 - Schema: [`bootstrap.v1.schema.json`](../../catalog/schema/bootstrap.v1.schema.json),
@@ -23,7 +23,7 @@ The unattended fleet example does not run unattended yet.
 PXE and HTTP Boot delivery do not exist yet.
 [ADR 0005](../../docs/adr/0005-bootstrap-config-delivery-and-trust.md) proposes
 the delivery options, signing and machine matching. Of these, only the `match`
-check and the signature check of `assess --config`, and `install --config` for `try` with `confirm-each`, are built.
+check and the signature check of `assess --config`, and `install --config` for `try`, or `switch-keep` without BitLocker, with `confirm-each`, are built.
 The PXE-delivered example shows only the file.
 It names a custom image that does not exist. Use your own image and repository.
 
