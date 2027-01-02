@@ -30,12 +30,13 @@ struct TrySetupView: View {
             refresh()
             setup.loadApps()
         }
-        .onReceive(writer.$moves) { _ in refresh() }
+        .onReceive(writer.$moves) { refresh(moves: $0) }
     }
 
-    private func refresh() {
+    // `$moves` emits before `writer.moves` changes, so the emitted value is passed on.
+    private func refresh(moves: [MoveListing]? = nil) {
         setup.update(eligibility: app.tryEligibility(hardware: hardware), host: app.tryHost,
-                     profile: app.macProfile, moves: writer.moves)
+                     profile: app.macProfile, moves: moves ?? writer.moves, policy: app.policy)
     }
 
     // MARK: Systems
@@ -120,9 +121,11 @@ struct TrySetupView: View {
                     RowIcon(symbol: "exclamationmark.triangle")
                 } trailing: { EmptyView() }
             }
-            if let proposals = setup.proposals {
-                ForEach(Array(proposals.proposed.enumerated()), id: \.element.flatpak) { index, proposal in
-                    if index > 0 { Divider() }
+            let proposed = setup.proposals?.proposed ?? []
+            let above = setup.appsUnreadable
+            if setup.proposals != nil {
+                ForEach(Array(proposed.enumerated()), id: \.element.flatpak) { index, proposal in
+                    if index > 0 || above { Divider() }
                     RowLabel(title: Text(proposal.flatpak),
                              lines: [proposal.macApps.map(\.name).joined(separator: ", ")]) {
                         RowIcon(symbol: "app")
@@ -133,19 +136,29 @@ struct TrySetupView: View {
                             .labelsHidden()
                     }
                 }
-                ForEach(setup.unavailable, id: \.flatpak) { item in
-                    Divider()
+                let unavailable = setup.unavailable
+                ForEach(Array(unavailable.enumerated()), id: \.element.flatpak) { index, item in
+                    if index > 0 || above || !proposed.isEmpty { Divider() }
                     RowLabel(title: Text(item.flatpak), lines: [TryVMCopy.unavailable(item.code)]) {
                         RowIcon(symbol: "xmark.octagon")
                     } trailing: { EmptyView() }
                 }
                 if !setup.staysOnMac.isEmpty {
-                    Divider()
+                    if above || !proposed.isEmpty || !unavailable.isEmpty { Divider() }
                     RowLabel(title: Text(String(localized: "These apps have no Linux equivalent and stay on your Mac")),
                              lines: [setup.staysOnMac.map(\.name).joined(separator: ", ")]) {
                         RowIcon(symbol: "desktopcomputer")
                     } trailing: { EmptyView() }
                 }
+                if proposed.isEmpty && setup.unavailable.isEmpty && setup.staysOnMac.isEmpty {
+                    RowLabel(title: Text(String(localized: "No Mac apps were found"))) {
+                        RowIcon(symbol: "questionmark.circle")
+                    } trailing: { EmptyView() }
+                }
+            } else if !setup.appsUnreadable {
+                RowLabel(title: Text(String(localized: "Looking at your apps\u{2026}"))) {
+                    RowIcon(symbol: "hourglass")
+                } trailing: { EmptyView() }
             }
         }
     }

@@ -35,6 +35,7 @@ final class TrySetupModel: ObservableObject {
     private var host: TryVMHostProbe?
     private var profile: MacProfile?
     private var moves: [MoveListing] = []
+    private var policy = ManagedPolicy()
 
     @Published var selectedSystem: String?
     @Published private(set) var shares = TryVMShareList()
@@ -81,7 +82,9 @@ final class TrySetupModel: ObservableObject {
     /// What the screen learned of this Mac and of the systems. Call it again
     /// when either changes.
     func update(eligibility: TryVMEligibility?, host: TryVMHostProbe?, profile: MacProfile?,
-                moves: [MoveListing]) {
+                moves: [MoveListing], policy: ManagedPolicy = ManagedPolicy()) {
+        objectWillChange.send()
+        self.policy = policy
         self.eligibility = eligibility
         self.host = host
         self.profile = profile
@@ -109,7 +112,7 @@ final class TrySetupModel: ObservableObject {
     /// helper's order.
     var systems: [SystemOption] {
         moves.compactMap { move in
-            guard let imageRef = move.linuxImageRef,
+            guard let imageRef = move.linuxImageRef, policy.allows(id: move.id, imageRef: imageRef),
                   case .plan? = outcome(of: move, imageRef: imageRef, shares: TryVMShareList(), flatpaks: [])
             else { return nil }
             return SystemOption(id: move.id, name: name(of: move), imageRef: imageRef,
@@ -120,7 +123,7 @@ final class TrySetupModel: ObservableObject {
     /// The systems with a Linux image that this Mac cannot run in a window.
     var refusedSystems: [RefusedSystem] {
         moves.compactMap { move in
-            guard let imageRef = move.linuxImageRef,
+            guard let imageRef = move.linuxImageRef, policy.allows(id: move.id, imageRef: imageRef),
                   case .refused(let refusal)? = outcome(of: move, imageRef: imageRef,
                                                         shares: TryVMShareList(), flatpaks: [])
             else { return nil }
@@ -130,22 +133,31 @@ final class TrySetupModel: ObservableObject {
 
     // MARK: Shared folders
 
-    /// Adds a folder, read-only. The person can allow writing afterwards.
+    /// Adds a folder, read-only. A folder that is shared already keeps its
+    /// write setting. The person can allow writing afterwards.
     func addFolder(_ url: URL) {
-        let before = Set(shares.folders.map(\.path))
-        if let refusal = shares.add(url.path, home: home, volumeRoots: volumeRoots, writable: false) {
+        // An empty list names the folder the way the list keeps it.
+        var probe = TryVMShareList()
+        if let refusal = probe.add(url.path, home: home, volumeRoots: volumeRoots, writable: false) {
+            folderRefusal = refusal
+            bookmarkFailed = false
+            return
+        }
+        let key = probe.folders[0].path
+        var updated = shares
+        let writable = updated.folders.first { $0.path == key }?.writable ?? false
+        if let refusal = updated.add(url.path, home: home, volumeRoots: volumeRoots, writable: writable) {
             folderRefusal = refusal
             bookmarkFailed = false
             return
         }
         folderRefusal = nil
-        let key = Set(shares.folders.map(\.path)).subtracting(before).first
-            ?? url.resolvingSymlinksInPath().path
         do {
-            bookmarks[key] = try makeBookmark(url)
+            let bookmark = try makeBookmark(url)
+            shares = updated
+            bookmarks[key] = bookmark
             bookmarkFailed = false
         } catch {
-            if !before.contains(key) { _ = shares.remove(key, vmRunning: false, canDetach: true) }
             bookmarkFailed = true
         }
     }
@@ -200,7 +212,8 @@ final class TrySetupModel: ObservableObject {
     /// What the Try VM will be made of. nil until a system is chosen.
     var plan: TryVMPlan.Outcome? {
         guard let selectedSystem, let move = moves.first(where: { $0.id == selectedSystem }),
-              let imageRef = move.linuxImageRef else { return nil }
+              let imageRef = move.linuxImageRef, policy.allows(id: move.id, imageRef: imageRef)
+        else { return nil }
         return outcome(of: move, imageRef: imageRef, shares: shares, flatpaks: appChoice?.flatpaks ?? [])
     }
 }

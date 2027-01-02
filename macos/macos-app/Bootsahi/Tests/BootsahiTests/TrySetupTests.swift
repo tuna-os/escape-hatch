@@ -1,3 +1,4 @@
+import Combine
 import MacMoveCore
 import MediaWriterCore
 import SwiftUI
@@ -132,6 +133,56 @@ final class TrySetupTests: XCTestCase {
         setup.addFolder(try directory("home/Documents"))
         XCTAssertTrue(setup.bookmarkFailed)
         XCTAssertTrue(setup.shares.folders.isEmpty)
+    }
+
+    func testARepickedFolderKeepsItsWritingAndItsShare() throws {
+        struct Failure: Error {}
+        var fail = false
+        let setup = try model(bookmark: { _ in if fail { throw Failure() }; return Data([1]) })
+        let folder = try directory("home/Documents")
+        setup.addFolder(folder)
+        let path = try XCTUnwrap(setup.shares.folders.first?.path)
+        setup.setWritable(true, for: path)
+
+        setup.addFolder(folder)
+        XCTAssertEqual(setup.shares.folders.map(\.writable), [true])
+        XCTAssertEqual(Array(setup.bookmarks.keys), [path])
+
+        fail = true
+        setup.addFolder(folder)
+        XCTAssertTrue(setup.bookmarkFailed)
+        XCTAssertEqual(setup.shares.folders.map(\.writable), [true])
+        XCTAssertNotNil(setup.bookmarks[path])
+    }
+
+    func testThePolicyLimitsTheSystems() throws {
+        let setup = try model(arch: "x86_64")
+        let host = self.host()
+        let profile = profile(arch: "x86_64")
+        let eligibility = AppModeModel(screen: .tryCheck, macProfile: profile, tryHost: host)
+            .tryEligibility(hardware: .supported(listed))
+        setup.update(eligibility: eligibility, host: host, profile: profile, moves: moves,
+                     policy: ManagedPolicy(allowedImages: ["b"]))
+        XCTAssertEqual(setup.systems.map(\.id), ["b"])
+        XCTAssertEqual(setup.refusedSystems.map(\.id), [])
+        setup.selectedSystem = "a"
+        XCTAssertNil(setup.plan)
+    }
+
+    func testMovesThatArriveLateReachTheObservers() throws {
+        let setup = try model()
+        let host = self.host()
+        let profile = profile(arch: "arm64")
+        let eligibility = AppModeModel(screen: .tryCheck, macProfile: profile, tryHost: host)
+            .tryEligibility(hardware: .supported(listed))
+        setup.update(eligibility: eligibility, host: host, profile: profile, moves: [])
+        XCTAssertTrue(setup.systems.isEmpty)
+        var changes = 0
+        let watch = setup.objectWillChange.sink { changes += 1 }
+        setup.update(eligibility: eligibility, host: host, profile: profile, moves: moves)
+        XCTAssertGreaterThan(changes, 0)
+        XCTAssertEqual(setup.systems.map(\.id), ["a"])
+        watch.cancel()
     }
 
     private func installApp(_ name: String, bundleID: String) throws -> URL {
