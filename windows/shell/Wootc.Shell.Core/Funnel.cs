@@ -37,6 +37,8 @@ public sealed class Funnel
     private readonly List<Task> requests = [];
     private bool on;
     private bool staleConsent;
+    private bool answered;
+    private bool unsaved;
 
     // path: where the choice is stored. handler: how a request leaves; null
     // for a funnel that never sends and never asks. A funnel that cannot send
@@ -70,8 +72,13 @@ public sealed class Funnel
 
     public bool Enabled { get { lock (sync) return on; } }
 
-    // No choice is stored yet.
-    public bool ShouldAsk => Available && !File.Exists(path!) && !Directory.Exists(path!);
+    // No choice is stored yet and none was given in this run, also when it
+    // could not be stored: the question is not asked again then.
+    public bool ShouldAsk { get { lock (sync) return Available && !answered && !File.Exists(path!) && !Directory.Exists(path!); } }
+
+    // The last answer could not be stored, so the next start asks again or
+    // reads an older choice. Counting still follows the answer in this run.
+    public bool Unsaved { get { lock (sync) return unsaved; } }
 
     // An opt-out that could not be stored: the file may still say "yes" and
     // counting would resume at the next start. The view must tell the person.
@@ -82,7 +89,7 @@ public sealed class Funnel
     public bool SetEnabled(bool enabled)
     {
         if (!Available) return false;
-        lock (sync) { on = enabled; staleConsent = false; }
+        lock (sync) { on = enabled; answered = true; staleConsent = false; unsaved = false; }
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path!)!);
@@ -91,14 +98,23 @@ public sealed class Funnel
         }
         catch (Exception)
         {
-            if (enabled) return false;
-            // An old "yes" must not stay.
-            try { File.Delete(path!); return true; }
-            catch (Exception)
+            if (!enabled)
             {
-                lock (sync) staleConsent = File.Exists(path!);
-                return !StaleConsent;
+                // An old "yes" must not stay.
+                // Deleting a file that is not there stores nothing.
+                bool existed = File.Exists(path!);
+                try
+                {
+                    File.Delete(path!);
+                    if (existed) return true;
+                }
+                catch (Exception)
+                {
+                    lock (sync) staleConsent = File.Exists(path!);
+                }
             }
+            lock (sync) unsaved = true;
+            return false;
         }
     }
 
@@ -156,6 +172,7 @@ public static class FunnelText
     public const string Yes = "Share";
     public const string Switch = "Share step counts";
     public const string NotSaved = "Your choice to stop sharing could not be saved. Nothing is sent now, but sharing may start again the next time this app opens. Delete the file “%LocalAppData%\\Escape Hatch\\funnel” to keep it off.";
+    public const string YesNotSaved = "Your choice to share could not be saved. Steps are counted until this app closes, and you will be asked again the next time it opens.";
     public const string SwitchSubtitle = "Only the names of the steps you reach. No files or names. The counting service sees your IP address.";
 }
 

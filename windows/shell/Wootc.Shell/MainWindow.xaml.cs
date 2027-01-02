@@ -117,7 +117,6 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         AutomationProperties.SetName(FunnelYesButton, FunnelText.Yes);
         FunnelNoButton.Content = FunnelText.No;
         AutomationProperties.SetName(FunnelNoButton, FunnelText.No);
-        FunnelNotSaved.Message = FunnelText.NotSaved;
         FunnelSwitch.Header = FunnelText.Switch;
         AutomationProperties.SetName(FunnelSwitch, FunnelText.Switch);
         FunnelSwitch.OnContent = FunnelText.SwitchSubtitle;
@@ -293,7 +292,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         answer();
         FunnelPrompt.IsOpen = false;
         ShowFunnel();
-        FunnelNotSaved.IsOpen = funnel.StaleConsent;
+        FunnelNotSaved.Message = funnel.Enabled ? FunnelText.YesNotSaved : FunnelText.NotSaved;
+        FunnelNotSaved.IsOpen = funnel.Unsaved;
     }
 
     private void FunnelYes_Click(object sender, RoutedEventArgs args) => AnswerFunnel(() => FunnelAnswers.Answer(funnel, true));

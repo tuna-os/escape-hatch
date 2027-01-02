@@ -99,6 +99,30 @@ public sealed class FunnelTests : IDisposable
     }
 
     [Fact]
+    public async Task AnAnswerThatCannotBeStoredIsReportedAndNotAskedAgain()
+    {
+        foreach (bool share in new[] { false, true })
+        {
+            // A file where the folder should be: nothing can be written.
+            Directory.CreateDirectory(folder);
+            var blocker = Path.Combine(folder, "blocker" + share);
+            File.WriteAllText(blocker, "");
+            var recorder = new Recorder();
+            var funnel = new Funnel(Path.Combine(blocker, "funnel"), recorder);
+            Assert.True(funnel.ShouldAsk);
+            Assert.False(funnel.SetEnabled(share));
+            Assert.False(funnel.ShouldAsk);
+            Assert.True(funnel.Unsaved);
+            Assert.Equal(share, funnel.Enabled);
+            Assert.False(FunnelAnswers.Dismiss(funnel));
+            Assert.Equal(share, funnel.Enabled);
+            funnel.Send("app_image_chosen");
+            await funnel.WaitAsync();
+            Assert.Equal(share ? 1 : 0, recorder.Steps.Count());
+        }
+    }
+
+    [Fact]
     public void AnOptOutThatIsStoredIsNotReportedAsStale()
     {
         var funnel = On(new Recorder());
