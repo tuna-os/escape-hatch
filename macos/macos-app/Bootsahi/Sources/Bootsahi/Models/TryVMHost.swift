@@ -8,12 +8,14 @@ struct TryVMHostProbe: Equatable, Sendable {
     /// nil when it cannot be read.
     var memoryBytes: Int64?
     var freeDiskBytes: Int64?
+    var cpuCount: Int = 1
 
     static func live() -> TryVMHostProbe {
         TryVMHostProbe(
             virtualizationSupported: VZVirtualMachine.isSupported,
             memoryBytes: Int64(exactly: ProcessInfo.processInfo.physicalMemory),
-            freeDiskBytes: freeDiskBytes())
+            freeDiskBytes: freeDiskBytes(),
+            cpuCount: ProcessInfo.processInfo.processorCount)
     }
 
     private static func freeDiskBytes() -> Int64? {
