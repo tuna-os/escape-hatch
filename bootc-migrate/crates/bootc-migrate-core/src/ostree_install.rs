@@ -397,6 +397,7 @@ pub fn is_composefs_esp_path(rel: &str) -> bool {
     rel.starts_with("EFI/Linux/bootc_composefs-")
         || rel.starts_with("EFI/systemd/")
         || rel == "loader/loader.conf"
+        || rel == crate::uboot_efivars::FILE_NAME
         || (rel.starts_with("loader/entries/") && rel.ends_with(".conf"))
 }
 
@@ -3094,13 +3095,25 @@ fn restore_esp(snapshot_dir: &Path, esp: &Path) -> Result<Vec<String>> {
     for rel in listing {
         let src = snapshot_dir.join(&rel);
         let dst = esp.join(&rel);
-        if dst.exists() {
+        // The firmware variable file is put back as it was, not merged.
+        if dst.exists() && rel != crate::uboot_efivars::FILE_NAME {
             continue;
         }
         if let Some(parent) = dst.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::copy(&src, &dst).with_context(|| format!("restoring {}", dst.display()))?;
+        if rel == crate::uboot_efivars::FILE_NAME {
+            // Replace the live firmware variable store atomically: a failed
+            // copy must not leave it truncated.
+            let tmp = dst.with_file_name(format!("{}.tmp", crate::uboot_efivars::FILE_NAME));
+            fs::copy(&src, &tmp).with_context(|| format!("staging {}", tmp.display()))?;
+            fs::File::open(&tmp)
+                .and_then(|file| file.sync_all())
+                .with_context(|| format!("syncing {}", tmp.display()))?;
+            fs::rename(&tmp, &dst).with_context(|| format!("replacing {}", dst.display()))?;
+        } else {
+            fs::copy(&src, &dst).with_context(|| format!("restoring {}", dst.display()))?;
+        }
         sync_file_and_parents(&dst, esp)?;
         restored.push(rel);
     }
@@ -4301,6 +4314,7 @@ mod tests {
             ("loader/loader.conf", true),
             ("loader/entries/bootc_composefs-abc123.conf", true),
             ("loader/entries/ostree-1.conf", true),
+            ("ubootefi.var", true),
             ("loader/random-seed", false),
             ("EFI/BOOT/BOOTX64.EFI", false),
             ("EFI/fedora/shimx64.efi", false),
@@ -4321,8 +4335,30 @@ mod tests {
                 "loader/entries/bootc_composefs-abc123.conf",
                 "loader/entries/ostree-1.conf",
                 "loader/loader.conf",
+                "ubootefi.var",
             ]
         );
+    }
+
+    #[test]
+    fn uboot_var_file_is_snapshotted_and_restored_over_the_new_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let (esp, snap) = (dir.path().join("esp"), dir.path().join("snap"));
+        fs::create_dir_all(&esp).unwrap();
+        fs::write(esp.join("ubootefi.var"), b"before").unwrap();
+        fs::write(esp.join("other"), b"x").unwrap();
+        assert_eq!(snapshot_esp(&esp, &snap).unwrap(), ["ubootefi.var"]);
+        fs::write(esp.join("ubootefi.var"), b"after").unwrap();
+        assert_eq!(restore_esp(&snap, &esp).unwrap(), ["ubootefi.var"]);
+        assert_eq!(fs::read(esp.join("ubootefi.var")).unwrap(), b"before");
+        assert!(!esp.join("ubootefi.var.tmp").exists());
+        assert_eq!(fs::read(esp.join("other")).unwrap(), b"x");
+
+        // With no file on the ESP the snapshot is still restored.
+        fs::remove_file(esp.join("ubootefi.var")).unwrap();
+        assert_eq!(restore_esp(&snap, &esp).unwrap(), ["ubootefi.var"]);
+        assert_eq!(fs::read(esp.join("ubootefi.var")).unwrap(), b"before");
+        assert!(!esp.join("ubootefi.var.tmp").exists());
     }
 
     #[test]
