@@ -147,7 +147,7 @@ func (a *App) vmRuntimeCapability() VMCapability {
 		cap.Available = true
 		cap.Accelerator = acc
 	} else {
-		cap.Reason = "No VM accelerator available. Enable Windows Hypervisor Platform."
+		cap.Reason = "Linux cannot run in a window because Windows virtualization is turned off on this PC. Turn on \"Windows Hypervisor Platform\" in Windows Features, or install with the restart option instead."
 	}
 	return cap
 }
