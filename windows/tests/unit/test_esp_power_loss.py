@@ -152,7 +152,7 @@ class Check(unittest.TestCase):
 class DeployerHook(unittest.TestCase):
     def hook(self):
         source = DEPLOY.read_text()
-        start = source.index('if [[ -n "$WOOTC_OBSERVED" && -f /mnt/ntfs/wootc/esp-power-loss.once ]]')
+        start = source.index('if [[ -n "${WOOTC_OBSERVED:-}" && -f /mnt/ntfs/wootc/esp-power-loss.once ]]')
         return source[start:source.index('\n            fi\n', start) + len('\n            fi\n')]
 
     def run_hook(self, observed, marker):

@@ -3547,7 +3547,7 @@ QGAEOF
             # removed first so the retry boot does not cut the power again, and
             # reboot -ff skips the exit trap, so esp_staging_rollback does not
             # run and state.json stays "deploying", as after a real power loss.
-            if [[ -n "$WOOTC_OBSERVED" && -f /mnt/ntfs/wootc/esp-power-loss.once ]]; then
+            if [[ -n "${WOOTC_OBSERVED:-}" && -f /mnt/ntfs/wootc/esp-power-loss.once ]]; then
                 rm -f /mnt/ntfs/wootc/esp-power-loss.once
                 sync
                 err "FAULT-INJECTION: power cut during Phase 2 ESP staging"
