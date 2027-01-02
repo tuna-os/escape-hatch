@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func discoverRoots(t *testing.T, withFile ...bool) func() ([]string, error) {
@@ -212,5 +213,47 @@ func TestDiscoverBootstrapConfigSkipsDrivesWithNoMedia(t *testing.T) {
 	}
 	if _, reason, _ := discoverBootstrapConfig(func() ([]string, error) { return []string{empty}, nil }); reason != reasonConfigUnreadable {
 		t.Errorf("other error: %q", reason)
+	}
+}
+
+type fakeInfo struct {
+	name string
+	mode fs.FileMode
+}
+
+func (f fakeInfo) Name() string       { return f.name }
+func (f fakeInfo) Size() int64        { return 0 }
+func (f fakeInfo) Mode() fs.FileMode  { return f.mode }
+func (f fakeInfo) ModTime() time.Time { return time.Time{} }
+func (f fakeInfo) IsDir() bool        { return f.mode.IsDir() }
+func (f fakeInfo) Sys() any           { return nil }
+
+func TestDiscoverBootstrapConfigRefusesLinkedStickFolder(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "tunaos")
+	roots := func() ([]string, error) { return []string{root}, nil }
+	realLstat := discoverLstat
+	t.Cleanup(func() { discoverLstat = realLstat })
+	// A junction shows as a directory with the irregular bit set.
+	discoverLstat = func(path string) (fs.FileInfo, error) {
+		if path == dir {
+			return fakeInfo{"tunaos", fs.ModeDir | fs.ModeIrregular}, nil
+		}
+		return realLstat(path)
+	}
+	if path, reason, err := discoverBootstrapConfig(roots); reason != reasonConfigUnreadable || err == nil || path != "" {
+		t.Errorf("junction: path %q reason %q err %v", path, reason, err)
+	}
+	discoverLstat = realLstat
+
+	target := t.TempDir()
+	if err := os.WriteFile(filepath.Join(target, "bootstrap.json"), []byte(bootstrapTry), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, dir); err != nil {
+		t.Skipf("no symlink: %v", err)
+	}
+	if path, reason, err := discoverBootstrapConfig(roots); reason != reasonConfigUnreadable || err == nil || path != "" {
+		t.Errorf("symlink: path %q reason %q err %v", path, reason, err)
 	}
 }

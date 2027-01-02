@@ -41,6 +41,8 @@ func lstatOnStick(path string) (fs.FileInfo, bool, error) {
 
 // discoverBootstrapConfig finds the one bootstrap file on the removable
 // drives. It returns a reason code and an error when there is not exactly one.
+// The stick folder and the file must both be plain entries on the drive, so a
+// link, junction or reparse point cannot lead to a config off the stick.
 func discoverBootstrapConfig(roots func() ([]string, error)) (string, string, error) {
 	if roots == nil {
 		return "", reasonConfigNotFound, errors.New("this computer cannot list removable drives")
@@ -59,8 +61,8 @@ func discoverBootstrapConfig(roots func() ([]string, error)) (string, string, er
 		if err != nil {
 			return "", reasonConfigUnreadable, err
 		}
-		if !info.IsDir() {
-			return "", reasonConfigUnreadable, fmt.Errorf("%s is not a folder", dir)
+		if !plainDirectory(info) {
+			return "", reasonConfigUnreadable, fmt.Errorf("%s is not a plain folder (a link, junction or reparse point)", dir)
 		}
 		path := filepath.Join(dir, "bootstrap.json")
 		info, absent, err = lstatOnStick(path)
