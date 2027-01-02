@@ -114,7 +114,7 @@ public sealed class HelpRequestTests
             Assert.DoesNotContain(secret, draft.Url, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain(secret, draft.FileText, StringComparison.OrdinalIgnoreCase);
         }
-        Assert.Contains(HelpRequest.NoReport, draft.Text, StringComparison.Ordinal);
+        Assert.Contains(HelpRequest.ReportGuidance, draft.Text, StringComparison.Ordinal);
         Assert.Equal(route == StartupRoute.Recovery, draft.Text.Contains(MaintenanceText.Safe, StringComparison.Ordinal));
     }
 
