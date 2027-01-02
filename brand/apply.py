@@ -83,6 +83,10 @@ SURFACE: list[tuple[tuple[str, ...], frozenset[str]]] = [
     ((".github/workflows/windows-msix-spike.yml",), frozenset({"assetPrefix"})),
     # The MSIX desktop checks search Settings and Start for the product name.
     (("windows/tests/e2e/lib/msix.sh",), frozenset({"productName"})),
+    # The first-boot count's User-Agent names the product (`<product>/app`), as
+    # linux/tunaos_media_writer/funnel.py does.
+    (("windows/payload/migration/wootc-first-boot-check",
+      "windows/tests/unit/test_first_boot_check_count.py"), frozenset({"productName"})),
     # The package-route E2E installs the Linux app's Flatpak and drives it.
     ((".github/workflows/bootc-migrate-e2e-single.yml", "bootc-migrate/tests/run-e2e.sh",
       "bootc-migrate/tests/app-way-back-driver.py"), frozenset({"appId", "assetPrefix"})),

@@ -4,7 +4,10 @@
 # only what is wrong. It checks network, the bridged Windows folders, the apps
 # the user chose, sound, the Windows boot entry and updates, with plain recovery
 # steps. It runs as the normal user, works offline, changes nothing on the
-# system, saves its result in the user's home and sends nothing.
+# system and saves its result in the user's home. The page works offline. It
+# sends nothing, unless the person turns on the switch "Share whether this check
+# found a problem" on the page: then one opt-in count, once, for the first start
+# of the new system, only ok or problem (docs/funnel.md). Never with --json.
 #
 # A check is ok only from what it observed. A probe that cannot be read, or
 # that does not cover the whole claim, is unknown. "pending" is only for an
@@ -21,7 +24,9 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
+import urllib.request
 
 _ = gettext.translation("wootc", fallback=True).gettext
 
@@ -31,6 +36,12 @@ UPDATERS = ("uupd", "bootc-fetch-apply-updates", "rpm-ostreed-automatic")
 # and only the person can tell that their password works.
 ALWAYS = ("login", "go-back", "linux-does-not-start")
 RECEIPT = "/etc/wootc/flatpak-install.json"
+# The opt-in count of the outcome of this check (docs/funnel.md). An empty
+# WOOTC_FUNNEL_ENDPOINT means never send.
+FUNNEL_ENDPOINT = "https://bootables.goatcounter.com/count"
+# GoatCounter drops a User-Agent without a space and a slash.
+FUNNEL_USER_AGENT = "Escape Hatch/app"
+FUNNEL_TIMEOUT = 5
 # Stages of "Remove Windows" (payload/graduate/removewin.go). From "converted"
 # on, the folders that were connected are copied into Linux and nothing
 # connects them.
@@ -556,8 +567,144 @@ def save(result):
         print(f"wootc-first-boot-check: the result was not saved: {error}", file=sys.stderr)
 
 
+def funnel_endpoint():
+    return os.environ.get("WOOTC_FUNNEL_ENDPOINT", FUNNEL_ENDPOINT)
+
+
+def config_path():
+    config = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    return os.path.join(config, "wootc", "first-boot-count")
+
+
+_COUNT_LOCK = threading.Lock()
+# Set once the person turns the switch off: an old "yes" on disk that could not
+# be replaced must not start a count in this run.
+_count_turned_off = False
+
+
+def count_enabled():
+    """The person's answer. Off unless the file says yes."""
+    if _count_turned_off:
+        return False
+    try:
+        with open(config_path(), encoding="ascii") as stream:
+            return stream.read(16).strip() == "yes"
+    except (OSError, ValueError):
+        return False
+
+
+def set_count_enabled(enabled):
+    """Store only the answer, atomically. Returns whether it is stored. A "no"
+    that cannot be written removes the old file; if that fails too, it is False
+    and nothing is counted for the rest of this run.
+    """
+    global _count_turned_off
+    if not enabled:
+        _count_turned_off = True
+    path = config_path()
+    temp = f"{path}.{os.getpid()}.tmp"
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(temp, "w", encoding="ascii") as stream:
+            stream.write("yes\n" if enabled else "no\n")
+        os.replace(temp, path)
+    except OSError:
+        try:
+            os.remove(temp)
+        except OSError:
+            pass
+        if enabled:
+            return False
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return False
+        return True
+    if enabled:
+        _count_turned_off = False
+    return True
+
+
+def outcome_name(result):
+    """A problem or an unknown check is a problem; ok and pending are ok."""
+    bad = any(item["status"] in ("problem", "unknown") for item in result["checks"])
+    return "app_first_boot_problem" if bad else "app_first_boot_ok"
+
+
+def boot_id():
+    try:
+        with open(os.environ.get("WOOTC_BOOT_ID", "/proc/sys/kernel/random/boot_id"),
+                  encoding="ascii") as stream:
+            return stream.read(64).strip()
+    except (OSError, ValueError):
+        return ""
+
+
+def send_count(url):
+    with urllib.request.urlopen(urllib.request.Request(
+            url, headers={"User-Agent": FUNNEL_USER_AGENT}), timeout=FUNNEL_TIMEOUT):
+        pass
+
+
+def _read_mark(path):
+    try:
+        with open(path, encoding="ascii") as stream:
+            return stream.read(64).strip()
+    except (OSError, ValueError):
+        return ""
+
+
+def count_outcome(result, send=send_count):
+    """Send the outcome of the first boot once, if the person said yes. Returns
+    whether a request was made. A failed request is ignored: no retry, no queue.
+    Only the name goes out: no check names, versions or details.
+    """
+    endpoint = funnel_endpoint()
+    boot = boot_id()
+    if not endpoint or not boot:
+        return False
+    state = os.path.join(os.environ.get("XDG_STATE_HOME")
+                         or os.path.expanduser("~/.local/state"), "wootc")
+    first_path = os.path.join(state, "first-boot-id")
+    path = os.path.join(state, "first-boot-counted")
+    # Two threads can get here; the marks are read, checked and written as one step.
+    with _COUNT_LOCK:
+        # The first boot is the one on which this page ran first, with the switch
+        # on or off. A later boot is never counted as a first boot.
+        first = _read_mark(first_path)
+        if not first:
+            try:
+                os.makedirs(state, exist_ok=True)
+                with open(first_path, "w", encoding="ascii") as stream:
+                    stream.write(boot + "\n")
+            except OSError:
+                return False
+            first = boot
+        if first != boot or not count_enabled() or _read_mark(path) == boot:
+            return False
+        # The boot is remembered before the request, so that no failure sends twice.
+        try:
+            with open(path, "w", encoding="ascii") as stream:
+                stream.write(boot + "\n")
+        except OSError:
+            return False
+    try:
+        send(f"{endpoint}?p=funnel/{outcome_name(result)}&e=true")
+    except Exception:  # noqa: BLE001 - no retry and no queue
+        pass
+    return True
+
+
+def unsaved_subtitle(note, turning_on):
+    """The switch text with the error added: the privacy wording stays."""
+    error = (_("Your choice could not be saved.") if turning_on else
+             _("Your choice could not be saved. Nothing will be sent during this session."))
+    return f"{note} {error}"
+
+
 def build_gui():
-    import threading
     import gi
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
@@ -580,17 +727,39 @@ def build_gui():
             self.scroll = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
             view.set_content(self.scroll)
             self.set_content(view)
+            self.reverting = False
+            self.share_note = ""
             self.start()
 
         def start(self):
             self.again.set_sensitive(False)
+            self.result = None
             self.scroll.set_child(Gtk.Label(label=_("Checking…"), wrap=True))
 
             def work():
                 result = report()
                 save(result)
+                count_outcome(result)
                 GLib.idle_add(self.render, result)
             threading.Thread(target=work, daemon=True).start()
+
+        def share_changed(self, row, _param):
+            if self.reverting:
+                return
+            stored = set_count_enabled(row.get_active())
+            if not stored:
+                # The privacy wording stays on the switch; the error is added to it.
+                row.set_subtitle(GLib.markup_escape_text(
+                    unsaved_subtitle(self.share_note, row.get_active())))
+                if row.get_active():
+                    # Show what is stored: off. The guard stops a second save.
+                    self.reverting = True
+                    row.set_active(False)
+                    self.reverting = False
+                return
+            if row.get_active() and stored and self.result:
+                result = self.result
+                threading.Thread(target=count_outcome, args=(result,), daemon=True).start()
 
         def render(self, result):
             body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
@@ -639,6 +808,17 @@ def build_gui():
                     title=escape(f"{item['title']}: {words[item['status']]}"),
                     subtitle=escape(item["detail"])))
             more.add(checked)
+            if funnel_endpoint():
+                self.result = result
+                self.share_note = _("Off unless you turn it on. It sends only the word ok "
+                                    "or problem, once, for the first start of the new system. "
+                                    "The server sees your IP address.")
+                share = Adw.SwitchRow(
+                    title=escape(_("Share whether this check found a problem")),
+                    subtitle=escape(self.share_note),
+                    active=count_enabled())
+                share.connect("notify::active", self.share_changed)
+                more.add(share)
             self.scroll.set_child(Adw.Clamp(maximum_size=600, child=body))
             self.again.set_sensitive(True)
 

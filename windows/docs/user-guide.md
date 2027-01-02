@@ -211,7 +211,9 @@ On the first login, **Check Your New System** opens. You can open it again from 
 It says what it found that came across, and it shows only what needs a look.
 It checks the internet, your Windows folders, the apps that you chose, sound, the Windows boot
 entry and updates. **Go Back** on that page shows the steps to go back to Windows.
-It works without the internet, keeps its result on your PC and sends nothing.
+It works without the internet and keeps its result on your PC.
+It sends nothing unless you turn on **Share whether this check found a problem**.
+If you turn it on, it sends only ok or problem, once, for the first start of the new system, and the server sees your IP address.
 
 - **Linux does not start:** hold the power button until the PC is off, then turn it on.
   Press your PC's boot menu key while it starts (often F12, F11, F9 or Esc) and choose **Windows Boot Manager**.
