@@ -42,7 +42,7 @@ public enum Strings {
     public static let movePlan = [
         String(localized: "macOS and your files stay. The Mac starts its default system by itself. You pick the other one from the startup options."),
         String(localized: "The new system shares this disk with macOS. You choose how much space it gets."),
-        String(localized: "A small starter system goes on the disk now. The system you pick downloads the first time it starts, so have your Wi-Fi password ready."),
+        String(localized: "A small starter system goes on the disk now. The system you pick downloads the first time it starts. That needs a network, and Wi-Fi may not work on the first start, so keep a network cable or a USB network adapter near."),
         String(localized: "The last step happens in macOS Recovery. This app shows you each step."),
         goBackToMacOS,
     ]
