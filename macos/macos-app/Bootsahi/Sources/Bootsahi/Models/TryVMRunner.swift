@@ -123,10 +123,21 @@ struct TryVMShareResolver {
 }
 
 
-enum TryVMRunnerError: Error, Equatable {
+enum TryVMRunnerError: Error, Equatable, LocalizedError {
     case noBookmark(String)
     /// The system did not grant access to a folder, so it is not shared.
     case accessDenied(String)
+    /// The folder that the bookmark names now fails the check, or overlaps
+    /// another share.
+    case folderRefused(String, TryVMFolderCheck.Refusal)
+
+    var errorDescription: String? {
+        switch self {
+        case .noBookmark: return String(localized: "A shared folder can't be found.")
+        case .accessDenied: return String(localized: "The system did not let the app open a shared folder.")
+        case .folderRefused(_, let refusal): return TryVMCopy.folder(refusal)
+        }
+    }
 }
 
 /// The folders that the VM session has opened. Every `startAccessing` that
@@ -134,10 +145,15 @@ enum TryVMRunnerError: Error, Equatable {
 @MainActor
 final class TryVMShareAccess {
     private let resolver: TryVMShareResolver
+    private let home: String
+    private let volumeRoots: [String]
     private var opened: [URL] = []
 
-    init(resolver: TryVMShareResolver = .live) {
+    init(resolver: TryVMShareResolver = .live, home: String = NSHomeDirectory(),
+         volumeRoots: [String] = TrySetupModel.liveVolumeRoots()) {
         self.resolver = resolver
+        self.home = home
+        self.volumeRoots = volumeRoots
     }
 
     var openCount: Int { opened.count }
@@ -146,10 +162,20 @@ final class TryVMShareAccess {
     func open(_ shares: [TryVMPlan.Share], bookmarks: [String: Data]) throws -> [URL] {
         close()
         var urls: [URL] = []
+        // A bookmark follows a folder when it moves, so check what it names now.
+        var verified = TryVMShareList()
         do {
             for share in shares {
                 guard let bookmark = bookmarks[share.path] else { throw TryVMRunnerError.noBookmark(share.path) }
                 let url = try resolver.resolve(bookmark)
+                let before = verified.folders.count
+                if let refusal = verified.add(url.path, home: home, volumeRoots: volumeRoots,
+                                              writable: !share.readOnly) {
+                    throw TryVMRunnerError.folderRefused(share.path, refusal)
+                }
+                if verified.folders.count != before + 1 {
+                    throw TryVMRunnerError.folderRefused(share.path, .overlapsShared)
+                }
                 guard resolver.start(url) else { throw TryVMRunnerError.accessDenied(share.path) }
                 opened.append(url)
                 urls.append(url)
@@ -253,11 +279,12 @@ final class TryVMRunner: ObservableObject {
     private var current: TryVMMachine?
 
     init(session: TryVMSession, storage: TryVMStorage? = nil, resolver: TryVMShareResolver = .live,
-         makeMachine: @escaping TryVMMachineFactory = SystemTryVMMachine.make) {
+         home: String = NSHomeDirectory(), volumeRoots: [String] = TrySetupModel.liveVolumeRoots(),
+         makeMachine: TryVMMachineFactory? = nil) {
         self.session = session
         self.storage = storage ?? TryVMStorage.location(for: session.plan.imageRef)
-        access = TryVMShareAccess(resolver: resolver)
-        self.makeMachine = makeMachine
+        access = TryVMShareAccess(resolver: resolver, home: home, volumeRoots: volumeRoots)
+        self.makeMachine = makeMachine ?? SystemTryVMMachine.make
     }
 
     var canStart: Bool {

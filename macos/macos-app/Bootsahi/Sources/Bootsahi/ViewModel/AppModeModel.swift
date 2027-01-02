@@ -92,7 +92,7 @@ final class AppModeModel: ObservableObject {
         self.macProfile = macProfile
         self.tryHost = tryHost
         self.tryVM = tryVM
-        tryVMRunner = tryVM.map { TryVMRunner(session: $0) }
+        if let tryVM { tryVMRunner = TryVMRunner(session: tryVM) }
         self.collectTryHost = collectTryHost
         self.funnel = funnel
         sharesStepCounts = funnel.enabled
@@ -197,11 +197,11 @@ final class AppModeModel: ObservableObject {
     /// From the setup, with the plan the person made. The window starts nothing
     /// by itself.
     func openTryVM(plan: TryVMPlan, bookmarks: [String: Data],
-                   makeRunner: (TryVMSession) -> TryVMRunner = { TryVMRunner(session: $0) }) {
+                   makeRunner: (@MainActor (TryVMSession) -> TryVMRunner)? = nil) {
         guard screen == .trySetup, !policy.disableMigrate else { return }
         let session = TryVMSession(plan: plan, bookmarks: bookmarks)
         tryVM = session
-        tryVMRunner = makeRunner(session)
+        tryVMRunner = makeRunner?(session) ?? TryVMRunner(session: session)
         screen = .tryVM
     }
 

@@ -55,6 +55,8 @@ final class TryVMRunnerTests: XCTestCase {
         return TryVMSession(plan: plan, bookmarks: Dictionary(uniqueKeysWithValues: plan.shares.map { ($0.path, Data($0.path.utf8)) }))
     }
 
+    private var homePath: String { scratch.appendingPathComponent("home").path }
+
     private func storage() -> TryVMStorage {
         TryVMStorage(directory: scratch.appendingPathComponent("vm"))
     }
@@ -96,6 +98,7 @@ final class TryVMRunnerTests: XCTestCase {
         FileManager.default.createFile(atPath: store.guestReadyMark.path, contents: Data())
         return TryVMRunner(session: try session(), storage: store,
                            resolver: resolver(starts: starts, stops: stops),
+                           home: homePath, volumeRoots: [],
                            makeMachine: { _, _, _ in machine() })
     }
 
@@ -153,7 +156,7 @@ final class TryVMRunnerTests: XCTestCase {
     func testFolderAccessIsBalanced() throws {
         let value = try session()
         let starts = Counter(), stops = Counter()
-        let access = TryVMShareAccess(resolver: resolver(starts: starts, stops: stops))
+        let access = TryVMShareAccess(resolver: resolver(starts: starts, stops: stops), home: homePath, volumeRoots: [])
         let urls = try access.open(value.plan.shares, bookmarks: value.bookmarks)
         XCTAssertEqual(urls.count, 2)
         XCTAssertEqual(starts.count, 2)
@@ -177,7 +180,7 @@ final class TryVMRunnerTests: XCTestCase {
             resolve: { URL(fileURLWithPath: String(decoding: $0, as: UTF8.self)) },
             start: { _ in refusing.count += 1; return refusing.count == 1 },
             stop: { _ in stops.count += 1 })
-        let strict = TryVMShareAccess(resolver: denied)
+        let strict = TryVMShareAccess(resolver: denied, home: homePath, volumeRoots: [])
         let before = stops.count
         XCTAssertThrowsError(try strict.open(value.plan.shares, bookmarks: value.bookmarks)) {
             XCTAssertEqual($0 as? TryVMRunnerError, .accessDenied(value.plan.shares[1].path))
@@ -186,10 +189,50 @@ final class TryVMRunnerTests: XCTestCase {
         XCTAssertEqual(strict.openCount, 0)
     }
 
+    func testAFolderThatNowFailsTheCheckIsNeverStarted() throws {
+        let value = try session()
+        let library = try directory("home/Library")
+        let starts = Counter(), stops = Counter()
+        let first = value.plan.shares[0].path, second = value.plan.shares[1].path
+        let moved = TryVMShareResolver(
+            resolve: { data in
+                let path = String(decoding: data, as: UTF8.self)
+                return URL(fileURLWithPath: path == second ? library.path : path)
+            },
+            start: { _ in starts.count += 1; return true },
+            stop: { _ in stops.count += 1 })
+        let access = TryVMShareAccess(resolver: moved, home: homePath, volumeRoots: [])
+        XCTAssertThrowsError(try access.open(value.plan.shares, bookmarks: value.bookmarks)) {
+            XCTAssertEqual($0 as? TryVMRunnerError, .folderRefused(second, .library))
+        }
+        XCTAssertEqual(starts.count, 1)
+        XCTAssertEqual(starts.count, stops.count)
+        XCTAssertEqual(access.openCount, 0)
+        XCTAssertNotEqual(first, second)
+    }
+
+    func testTwoBookmarksThatNameOneFolderAreRefused() throws {
+        let value = try session()
+        let starts = Counter(), stops = Counter()
+        let same = URL(fileURLWithPath: value.plan.shares[0].path)
+        let merged = TryVMShareResolver(
+            resolve: { _ in same },
+            start: { _ in starts.count += 1; return true },
+            stop: { _ in stops.count += 1 })
+        let access = TryVMShareAccess(resolver: merged, home: homePath, volumeRoots: [])
+        XCTAssertThrowsError(try access.open(value.plan.shares, bookmarks: value.bookmarks)) {
+            XCTAssertEqual($0 as? TryVMRunnerError, .folderRefused(value.plan.shares[1].path, .overlapsShared))
+        }
+        XCTAssertEqual(starts.count, 1)
+        XCTAssertEqual(starts.count, stops.count)
+        XCTAssertEqual(access.openCount, 0)
+    }
+
     func testStartWaitsForAGuestDiskAndHoldsNoFolder() async throws {
         let value = try session()
         let starts = Counter(), stops = Counter()
         let runner = TryVMRunner(session: value, storage: storage(), resolver: resolver(starts: starts, stops: stops),
+                                 home: homePath, volumeRoots: [],
                                  makeMachine: { _, _, _ in
                                      XCTFail("no machine without a guest disk")
                                      return FakeMachine()
@@ -334,6 +377,7 @@ final class TryVMRunnerTests: XCTestCase {
         FileManager.default.createFile(atPath: store.guestReadyMark.path, contents: Data())
         app.openTryVM(plan: value.plan, bookmarks: value.bookmarks) {
             TryVMRunner(session: $0, storage: store, resolver: self.resolver(starts: starts, stops: stops),
+                        home: self.homePath, volumeRoots: [],
                         makeMachine: { _, _, _ in machine })
         }
         let runner = try XCTUnwrap(app.tryVMRunner)
