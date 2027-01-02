@@ -79,6 +79,16 @@
         <RadioButton x:Name="MigrateModeChoice" AutomationProperties.AutomationId="MigrateMode" />
         <RadioButton x:Name="WriteModeChoice" AutomationProperties.AutomationId="WriteMode" />
       </RadioButtons>
+      <!-- Opt-in step counts (docs/funnel.md): off until the person says yes.
+           The question is inline, never a dialog, so Next is never blocked. -->
+      <InfoBar x:Name="FunnelPrompt" Severity="Informational" IsOpen="False" IsClosable="True" Closed="FunnelPrompt_Closed" AutomationProperties.AutomationId="FunnelPrompt">
+        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,12">
+          <Button x:Name="FunnelYesButton" Click="FunnelYes_Click" AutomationProperties.AutomationId="FunnelYes" />
+          <Button x:Name="FunnelNoButton" Click="FunnelNo_Click" AutomationProperties.AutomationId="FunnelNo" />
+        </StackPanel>
+      </InfoBar>
+      <InfoBar x:Name="FunnelNotSaved" Severity="Warning" IsOpen="False" IsClosable="True" AutomationProperties.AutomationId="FunnelNotSaved" />
+      <ToggleSwitch x:Name="FunnelSwitch" Visibility="Collapsed" Toggled="FunnelSwitch_Toggled" AutomationProperties.AutomationId="FunnelSwitch" />
       <Button x:Name="ModeNextButton" Style="{StaticResource AccentButtonStyle}" Click="ModeNext_Click" HorizontalAlignment="Right" AutomationProperties.AutomationId="ModeNext" />
     </StackPanel>
     <!-- Back to the mode page, from the writer and from the pages of a move
