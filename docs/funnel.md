@@ -28,7 +28,7 @@ The names start with `app_` to keep them apart from the website's.
 | `app_download_finished` | That download ends well and the next stage starts. A failed download is not counted |
 | `app_preflight_pass` | The check of this computer lets the move go on. On a Mac: the check page. On Windows: the install check grants the plan |
 | `app_preflight_fail` | The check refuses, finds the system unfit, or cannot finish |
-| `app_keep_chosen` | The move is confirmed and keeps the old system. Every move of the Linux and Mac apps does |
+| `app_keep_chosen` | The move is confirmed and keeps the old system. Every move of the Linux and Mac apps does; on Windows, "Switch now, keep" does |
 | `app_move_finished` | The move ends well, before the restart. On a Mac: the install ends and the recovery steps start |
 | `app_move_failed` | The move fails |
 

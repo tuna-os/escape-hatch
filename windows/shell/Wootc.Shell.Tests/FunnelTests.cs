@@ -22,9 +22,11 @@ public sealed class FunnelTests : IDisposable
     {
         public readonly List<HttpRequestMessage> Requests = [];
         public Exception? Failure;
+        public Action? OnSend;
         public IEnumerable<string> Steps { get { lock (Requests) return Requests.Select(request => request.RequestUri!.Query.Split('&')[0].Replace("?p=funnel/", "")).ToArray(); } }
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            OnSend?.Invoke();
             lock (Requests) Requests.Add(request);
             return Failure is null ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)) : Task.FromException<HttpResponseMessage>(Failure);
         }
@@ -119,6 +121,49 @@ public sealed class FunnelTests : IDisposable
             funnel.Send("app_image_chosen");
             await funnel.WaitAsync();
             Assert.Equal(share ? 1 : 0, recorder.Steps.Count());
+        }
+    }
+
+    [Fact]
+    public void AnOptOutThatOnlyDeletesTheChoiceIsNotReportedAsStored()
+    {
+        var funnel = On(new Recorder());
+        Stream? held = null;
+        if (OperatingSystem.IsWindows())
+        {
+            // Not writable, but deletable.
+            held = new FileStream(Choice, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        }
+        else
+        {
+            if (!File.Exists("/dev/full")) return;
+            // A link whose target cannot be written.
+            File.Delete(Choice);
+            File.CreateSymbolicLink(Choice, "/dev/full");
+        }
+        using (held)
+        {
+            Assert.False(funnel.SetEnabled(false));
+            Assert.False(funnel.Enabled);
+            Assert.True(funnel.Unsaved);
+            Assert.Equal(File.Exists(Choice), funnel.StaleConsent);
+        }
+    }
+
+    [Fact]
+    public async Task NoRequestStartsAfterTheOptOutReturned()
+    {
+        for (int round = 0; round < 200; round++)
+        {
+            var recorder = new Recorder();
+            var funnel = On(recorder);
+            bool off = false, late = false;
+            recorder.OnSend = () => { if (Volatile.Read(ref off)) late = true; };
+            funnel.Send("app_open");
+            funnel.SetEnabled(false);
+            Volatile.Write(ref off, true);
+            await funnel.WaitAsync();
+            Assert.False(late);
         }
     }
 
@@ -350,19 +395,19 @@ public sealed class FunnelTests : IDisposable
         Assert.Equal(expected.Order(), recorder.Steps.Order());
     }
 
-    private static NativeInstallGrant Granting(InstallConfig plan, string session, bool replace) => new()
+    private static NativeInstallGrant Granting(InstallConfig plan, string session, bool replace, bool keep) => new()
     {
         SchemaVersion = 1, Session = session, BrandId = "fixture-brand", IntentId = "0123456789abcdef0123456789abcdef", ImageRef = plan.ImageRef,
-        StorageDrive = plan.StorageDrive, DiskSizeGB = plan.DiskSizeGB, Encryption = plan.Encryption, ReplaceWindows = replace,
+        StorageDrive = plan.StorageDrive, DiskSizeGB = plan.DiskSizeGB, Encryption = plan.Encryption, ReplaceWindows = replace, SwitchKeep = keep,
     };
 
-    private static async Task<(InstallGate Gate, InstallGateTests.FakeConnector Connector, Recorder Recorder, Funnel Funnel)> Started(Funnel funnel, Recorder recorder, bool replace = false, Exception? refusal = null)
+    private static async Task<(InstallGate Gate, InstallGateTests.FakeConnector Connector, Recorder Recorder, Funnel Funnel)> Started(Funnel funnel, Recorder recorder, bool replace = false, Exception? refusal = null, bool keep = true)
     {
         var connector = new InstallGateTests.FakeConnector
         {
             Configure = session =>
             {
-                session.Grant = (plan, id) => Granting(plan, id, replace);
+                session.Grant = (plan, id) => Granting(plan, id, replace, keep);
                 session.Refusal = refusal;
             },
         };
@@ -447,6 +492,18 @@ public sealed class FunnelTests : IDisposable
         await gate.ConfirmAsync(InstallGateTests.Steps);
         await funnel.WaitAsync();
         Assert.Equal(["app_move_failed", "app_preflight_pass"], recorder.Steps.Order());
+    }
+
+    [Fact]
+    public async Task TryingFirstIsNotCountedAsKeeping()
+    {
+        var recorder = new Recorder();
+        var (gate, connector, _, funnel) = await Started(On(recorder), recorder, keep: false);
+        await using var _gate = gate;
+        await gate.ConfirmAsync(InstallGateTests.Steps);
+        foreach (var update in InstallProgressTests.Replay("success.ndjson")) connector.Sessions[0].Emit(update);
+        await funnel.WaitAsync();
+        Assert.Equal(["app_move_finished", "app_preflight_pass"], recorder.Steps.Order());
     }
 
     [Fact]

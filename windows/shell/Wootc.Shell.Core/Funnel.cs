@@ -101,13 +101,8 @@ public sealed class Funnel
             if (!enabled)
             {
                 // An old "yes" must not stay.
-                // Deleting a file that is not there stores nothing.
-                bool existed = File.Exists(path!);
-                try
-                {
-                    File.Delete(path!);
-                    if (existed) return true;
-                }
+                // A deleted file is no stored "no" either: the next start asks again.
+                try { File.Delete(path!); }
                 catch (Exception)
                 {
                     lock (sync) staleConsent = File.Exists(path!);
@@ -138,12 +133,18 @@ public sealed class Funnel
     {
         try
         {
-            // Turned off while the request waited: nothing leaves.
-            if (!Enabled) return;
             using var request = new HttpRequestMessage(HttpMethod.Get, $"{Endpoint}?p=funnel/{name}&e=true");
             request.Headers.UserAgent.Clear();
             request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
-            using var response = await client!.SendAsync(request, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+            Task<HttpResponseMessage> sending;
+            // The check and the start of the request are one step under the
+            // lock, so that no request starts after SetEnabled(false) returned.
+            lock (sync)
+            {
+                if (!on) return;
+                sending = client!.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+            }
+            using var response = await sending.ConfigureAwait(false);
         }
         catch (Exception) { /* no queue and no retry */ }
     }
@@ -173,6 +174,7 @@ public static class FunnelText
     public const string Switch = "Share step counts";
     public const string NotSaved = "Your choice to stop sharing could not be saved. Nothing is sent now, but sharing may start again the next time this app opens. Delete the file “%LocalAppData%\\Escape Hatch\\funnel” to keep it off.";
     public const string YesNotSaved = "Your choice to share could not be saved. Steps are counted until this app closes, and you will be asked again the next time it opens.";
+    public const string NotSavedAsked = "Your choice to stop sharing could not be saved. Nothing is sent now, and you will be asked again the next time this app opens.";
     public const string SwitchSubtitle = "Only the names of the steps you reach. No files or names. The counting service sees your IP address.";
 }
 
@@ -226,13 +228,13 @@ public static class FunnelWatch
     {
         var sync = new object();
         var before = gate.State;
-        bool replace = false, kept = false, moving = false;
+        bool keeping = false, kept = false, moving = false;
         gate.Changed += () =>
         {
             lock (sync)
             {
                 var state = gate.State;
-                if (state == InstallGateState.Granted) { replace = gate.Grant?.ReplaceWindows == true; kept = false; moving = false; }
+                if (state == InstallGateState.Granted) { keeping = gate.Grant is { SwitchKeep: true, ReplaceWindows: not true }; kept = false; moving = false; }
                 if (before == InstallGateState.Preparing && state != before)
                 {
                     if (state == InstallGateState.Granted) funnel.Send("app_preflight_pass");
@@ -247,7 +249,7 @@ public static class FunnelWatch
                     || (state == InstallGateState.Failed && moving)))
                 {
                     kept = true;
-                    if (!replace) funnel.Send("app_keep_chosen");
+                    if (keeping) funnel.Send("app_keep_chosen");
                 }
                 if (moving && state != before)
                 {
