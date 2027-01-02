@@ -155,6 +155,71 @@ mount() { echo MOUNTED; exit 92; }
             self.assertIn(reason, result.stdout)
             self.assertNotIn('MOUNTED', result.stdout)
 
+    def secure_boot_chain(self, files, links=()):
+        """Run the chain lookup on a deployment holding these files (and symlinks)."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            deployment = root / 'deployment'
+            deployment.mkdir()
+            for name, content in files.items():
+                path = deployment / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(content)
+            for name, target in links:
+                path = deployment / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.symlink_to(target)
+            source = '. "' + str(ROOT / 'payload/builder/wootc-export.sh') + '"\n'
+            return self.run_helper(source + f'''
+deployment="$(readlink -f "{deployment}")"
+locate_secure_boot_chain
+printf '%s\\n' "${{chain_shim#"$deployment"/}}" "${{chain_grub#"$deployment"/}}" "${{chain_mm#"$deployment"/}}" "$chain_vendor"
+''')
+
+    def test_export_finds_target_signed_chain_in_bootupd_updates(self):
+        bootupd = 'usr/lib/bootupd/updates/EFI/almalinux/'
+        result = self.secure_boot_chain({bootupd + 'shimx64.efi': b's', bootupd + 'grubx64.efi': b'g',
+                                         bootupd + 'mmx64.efi': b'm'})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines(),
+                         [bootupd + 'shimx64.efi', bootupd + 'grubx64.efi', bootupd + 'mmx64.efi', 'almalinux'])
+
+    def test_export_chain_lookup_prefers_bootupd_and_leaves_mokmanager_optional(self):
+        bootupd = 'usr/lib/bootupd/updates/EFI/fedora/'
+        ostree = 'usr/lib/ostree-boot/efi/EFI/centos/'
+        result = self.secure_boot_chain({bootupd + 'shimx64.efi': b's', bootupd + 'grubx64.efi': b'g',
+                                         ostree + 'shimx64.efi': b's', ostree + 'grubx64.efi': b'g'})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [bootupd + 'shimx64.efi', bootupd + 'grubx64.efi', '', 'fedora'])
+        result = self.secure_boot_chain({ostree + 'shimx64.efi': b's', ostree + 'grubx64.efi': b'g'})
+        self.assertEqual(result.stdout.splitlines()[0], ostree + 'shimx64.efi')
+
+    def test_export_matches_split_shim_and_grub_payloads_by_vendor(self):
+        result = self.secure_boot_chain({
+            'usr/lib/efi/grub2/2.12/EFI/fedora/grubx64.efi': b'g',
+            'usr/lib/efi/shim/15.8/EFI/other/shimx64.efi': b'wrong vendor',
+            'usr/lib/efi/shim/15.8/EFI/fedora/shimx64.efi': b's',
+            'usr/lib/efi/shim/15.8/EFI/fedora/mmx64.efi': b'm'})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertEqual(lines[0], 'usr/lib/efi/shim/15.8/EFI/fedora/shimx64.efi')
+        self.assertEqual(lines[2], 'usr/lib/efi/shim/15.8/EFI/fedora/mmx64.efi')
+        self.assertEqual(lines[3], 'fedora')
+
+    def test_export_refuses_a_missing_or_unsafe_chain(self):
+        bootupd = 'usr/lib/bootupd/updates/EFI/fedora/'
+        for files, links in [
+                ({}, ()),
+                ({bootupd + 'shimx64.efi': b's'}, ()),
+                ({bootupd + 'grubx64.efi': b'g'}, ()),
+                ({'usr/lib/efi/grub2/EFI/fedora/grubx64.efi': b'g'}, ()),
+                ({bootupd + 'shimx64.efi': b's', 'elsewhere/grub': b'g'}, [(bootupd + 'grubx64.efi', '/etc/hostname')]),
+                ({bootupd + 'shimx64.efi': b's', bootupd + 'grubx64.efi': b'g', 'elsewhere/mm': b'm'},
+                 [(bootupd + 'mmx64.efi', '../../../../../../elsewhere/mm')])]:
+            result = self.secure_boot_chain(files, links)
+            self.assertEqual(result.returncode, 91, (files, links, result.stdout, result.stderr))
+            self.assertIn('REFUSED:', result.stdout)
+
     def native_export_closure(self, modules):
         """Run the export's kernel check with these module trees, up to the first mount."""
         with tempfile.TemporaryDirectory() as temporary:

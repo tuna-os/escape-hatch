@@ -10,12 +10,28 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
+
+	"golang.org/x/sys/windows"
 )
+
+// vmNativeExport is a verified export and the identity it was made for.
+type vmNativeExport struct {
+	Path        string
+	State       VMState
+	Record      vmPromotionRecord
+	JournalPath string
+}
 
 // prepareVMNativeExport performs only the non-destructive part of promotion.
 // The image remains a stopped VM; no host ESP, firmware or BCD is changed.
-func (a *App) prepareVMNativeExport() (resultErr error) {
+func (a *App) prepareVMNativeExport() error {
+	return a.exportVMNative(&vmNativeExport{})
+}
+
+// exportVMNative fills out when the export is published and verified.
+func (a *App) exportVMNative(out *vmNativeExport) (resultErr error) {
 	cap := a.vmRuntimeCapability()
 	if !cap.Available {
 		return fmt.Errorf("%s", cap.Reason)
@@ -183,5 +199,114 @@ func (a *App) prepareVMNativeExport() (resultErr error) {
 	}
 	record.Phase = "boot-inputs-verified"
 	record.ExportPath = published
-	return writeVMPromotionRecord(journalPath, record)
+	if err := writeVMPromotionRecord(journalPath, record); err != nil {
+		return err
+	}
+	*out = vmNativeExport{Path: published, State: state, Record: record, JournalPath: journalPath}
+	return nil
+}
+
+// promoteVMToDirectStart stages the verified export on the host ESP and arms a
+// one-time firmware start of the same disk, without restarting the PC. Every
+// host check runs before the first ESP or BCD write. A refusal or a failure
+// leaves Windows as it was: boot_txn.go removes the firmware entry it made and
+// the staged ESP files stay owned and inert.
+func (a *App) promoteVMToDirectStart(export vmNativeExport) (resultErr error) {
+	release, err := acquireVMLock(managedVMRootDisk())
+	if err != nil {
+		return err
+	}
+	defer release()
+	state, err := readVMState(vmStatePath(wootcDir()))
+	if err != nil {
+		return err
+	}
+	if state.InstallID != export.Record.InstallID || state.DiskID != export.Record.DiskID {
+		return fmt.Errorf("the Linux disk changed since its boot files were exported")
+	}
+	drive := strings.TrimSuffix(filepath.VolumeName(state.DiskPath), ":")
+	hostUUID, hostErr := ntfsHostUUID(drive)
+	pending, _ := pendingReboot()
+	if err := vmPromotionPreflight(vmPromotionHost{
+		Phase: state.Phase, LaunchErr: vmLaunchAllowed(state, managedVMRootDisk()), ReleasedErr: verifyVMDiskReleased(state.DiskPath),
+		UEFI: isUEFI(), PendingReboot: pending, Hibernated: hibernated(), FastStartup: fastStartupEnabled(),
+		BitLocker: bitlockerState(drive), HostVolumeNTFS: hostErr == nil,
+	}); err != nil {
+		return err
+	}
+	record := export.Record
+	defer func() {
+		if resultErr != nil {
+			record.Phase = "direct-start-failed"
+			record.Error = resultErr.Error()
+			if err := writeVMPromotionRecord(export.JournalPath, record); err != nil {
+				resultErr = fmt.Errorf("%v; record promotion failure: %w", resultErr, err)
+			}
+		}
+	}()
+	if err := backupBCD(); err != nil {
+		return err
+	}
+	espPath, err := findESP()
+	if err != nil {
+		return fmt.Errorf("locating the EFI boot partition: %w", err)
+	}
+	defer releaseESPLetter()
+	espPtr, err := syscall.UTF16PtrFromString(espPath)
+	if err != nil {
+		return err
+	}
+	var free uint64
+	if err := windows.GetDiskFreeSpaceEx(espPtr, &free, nil, nil); err != nil {
+		return fmt.Errorf("reading the free space of %s: %w", espPath, err)
+	}
+	espGUID := findESPPartitionGuid()
+	txn, err := armVMDirectStart(espPath, export.Path, int64(free), func(staged map[string]string) (bootChainEnv, error) {
+		installExe, curExe, exeHash, err := stageRecoveryExecutable()
+		if err != nil {
+			return bootChainEnv{}, err
+		}
+		identity, err := newInstallationIdentity(state.Image, espGUID, vmDirectStartLoader, hostUUID)
+		if err != nil {
+			return bootChainEnv{}, fmt.Errorf("recording installation identity: %w", err)
+		}
+		if err := marshalJSONToFile(filepath.Join(wootcDir(), "install", "installation.json"), identity); err != nil {
+			return bootChainEnv{}, fmt.Errorf("persisting installation identity: %w", err)
+		}
+		if err := os.Remove(filepath.Join(wootcDir(), "install", "installed-linux-boot.complete")); err != nil && !os.IsNotExist(err) {
+			return bootChainEnv{}, fmt.Errorf("resetting first-boot completion: %w", err)
+		}
+		armed := ArmedState{
+			EspPartitionGuid: espGUID,
+			EspFiles:         vmStagedFiles(staged),
+			EspFileHashes:    staged,
+			StorageDrive:     strings.ToUpper(drive),
+			ImageRef:         state.Image,
+			Timestamp:        time.Now().UTC().Format(time.RFC3339),
+			ExeHash:          exeHash,
+		}
+		armed.ShellPath, armed.ShellHash = nativeShellRecord(curExe)
+		if engineActsForAnotherPerson() {
+			armed.PersonSID = migratingPersonSID()
+			if !validPersonSID(armed.PersonSID) {
+				return bootChainEnv{}, fmt.Errorf("the account this install is for is no longer available")
+			}
+		}
+		// Recovery tasks come before the first firmware write: a power cut
+		// after it is rolled back by the next Windows start.
+		if err := registerRecoveryTasks(installExe, armed); err != nil {
+			_ = unregisterRecoveryTasks()
+			return bootChainEnv{}, fmt.Errorf("registering recovery tasks before boot transaction: %w", err)
+		}
+		return windowsBootChainEnv(espPath, armed), nil
+	})
+	if err != nil {
+		return err
+	}
+	if txn.Phase != txnCommitted {
+		return fmt.Errorf("the direct start was not committed (%s)", txn.Phase)
+	}
+	record.Phase = "direct-start-armed"
+	record.Error = ""
+	return writeVMPromotionRecord(export.JournalPath, record)
 }
