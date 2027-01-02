@@ -159,3 +159,34 @@ output in every cell; no harness fault was found and none was patched.
 - Not run: `login`, `go-back` and `linux-does-not-start` as tried by a person;
   `windows-entry` after "Remove Windows"; the failure cases (no Wi-Fi, missing
   boot entry); real hardware; screenshots.
+
+## Go back to Windows after "switch and keep" (#1164)
+
+`tests/e2e/lib/switch-keep.sh` (`WOOTC_E2E_SWITCH_KEEP=1`) now also runs
+`wootc-go-back-windows` in the Phase-2 guest, after both `switch-keep-default` and `switch-keep-restart` passed.
+Each check has its own verdict, and the run requires all three:
+
+- `switch-keep-go-back-refusal`: the program, its menu entry and its polkit
+  action are installed. `--go` against an `EFIBOOTMGR` stub with no Windows entry,
+  and with an inactive one, exits non-zero and leaves the real BootNext unset.
+  Its JSON answer must report the state of the stub (`entry-missing` or
+  `entry-broken`) and the Windows drive as found. Its message must equal the
+  installed program's own `explain(state, drive)` for that state and drive, which
+  the check loads from `/var/usrlocal/bin/wootc-go-back-windows` without running
+  `main`. The message must have three paragraphs, differ from `explain()` of the
+  other state, and hold no raw tool output. A firmware that cannot be read fails
+  this check. The check pins no sentence.
+- `switch-keep-go-back`: with the guest network confirmed off, `--go` starts
+  Windows. The network is off when `NetworkManager.service` is stopped, every
+  interface except `lo` is taken down with `ip link set`, and `ip -o link show
+  up` lists only `lo`. Nothing is written that a reboot keeps (no
+  `nmcli networking off`), so a Windows that does not return to Linux leaves the
+  next Linux boot online. When offline cannot be confirmed the check fails and
+  does not go on to the round trip. The links come up and NetworkManager starts
+  again after the round trip or a failed go back.
+- `switch-keep-round-trip`: a plain Windows restart (`shutdown.exe /r /t 1 /f`)
+  starts Linux again, with Linux first in BootOrder and no BootNext pending.
+
+Not run: no VM run has used these checks yet. The unit test
+`tests/unit/test_switch_keep_check.py` covers them against a fake firmware. The
+round trip stays unproven until a hosted run passes all three verdicts.
