@@ -287,7 +287,6 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         funnel.SetEnabled(share);
         FunnelPrompt.IsOpen = false;
         ShowFunnel();
-        if (share) funnel.Send("app_open");
     }
 
     private void FunnelYes_Click(object sender, RoutedEventArgs args) => AnswerFunnel(true);

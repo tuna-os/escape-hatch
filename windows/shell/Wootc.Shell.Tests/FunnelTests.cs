@@ -290,6 +290,21 @@ public sealed class FunnelTests : IDisposable
         Assert.Equal(["app_keep_chosen", "app_move_failed", "app_preflight_pass"], recorder.Steps.Order());
     }
 
+    [Theory]
+    [InlineData("success.ndjson", InstallGateState.Finished, "app_move_finished")]
+    [InlineData("failure-after-arm.ndjson", InstallGateState.Failed, "app_move_failed")]
+    public async Task TheGateCountsAnEndThatArrivesWhileConfirming(string replay, InstallGateState end, string step)
+    {
+        var recorder = new Recorder();
+        var (gate, connector, _, funnel) = await Started(On(recorder), recorder);
+        await using var _gate = gate;
+        connector.Sessions[0].Confirming = () => { foreach (var update in InstallProgressTests.Replay(replay)) connector.Sessions[0].Emit(update); };
+        await gate.ConfirmAsync(InstallGateTests.Steps);
+        await funnel.WaitAsync();
+        Assert.Equal(end, gate.State);
+        Assert.Equal(["app_keep_chosen", step, "app_preflight_pass"], recorder.Steps.Order());
+    }
+
     [Fact]
     public async Task ReplacingWindowsIsNotCountedAsKeeping()
     {

@@ -193,10 +193,12 @@ public static class FunnelWatch
                     if (state == InstallGateState.Granted) funnel.Send("app_preflight_pass");
                     else if (state is InstallGateState.Refused or InstallGateState.Failed) funnel.Send("app_preflight_fail");
                 }
-                // A confirmation that failed outright also ends a move.
+                // The end can arrive while confirming, before any Started is
+                // seen, and a confirmation that failed outright also ends a move.
                 if (state is InstallGateState.Confirming or InstallGateState.Started or InstallGateState.Cancelling
-                    || (before == InstallGateState.Granted && state == InstallGateState.Failed)) moving = true;
-                if (state is InstallGateState.Started or InstallGateState.Finished && !kept)
+                    || (before == InstallGateState.Granted && state is InstallGateState.Finished or InstallGateState.Failed)) moving = true;
+                if (!kept && (state is InstallGateState.Started or InstallGateState.Finished
+                    || (state == InstallGateState.Failed && gate.Progress is not null)))
                 {
                     kept = true;
                     if (!replace) funnel.Send("app_keep_chosen");
@@ -206,7 +208,7 @@ public static class FunnelWatch
                     if (state == InstallGateState.Finished) funnel.Send("app_move_finished");
                     else if (state == InstallGateState.Failed) funnel.Send("app_move_failed");
                 }
-                if (state is InstallGateState.Finished or InstallGateState.Failed) moving = false;
+                if (state is InstallGateState.Finished or InstallGateState.Failed or InstallGateState.Cancelled) moving = false;
                 before = state;
             }
         };
