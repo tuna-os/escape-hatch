@@ -1453,7 +1453,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     private void GoNext(MigratePage from) { requestedPage = MigrateFlow.After(from, controller.Route); ShowMode(); }
     private void GoBack(MigratePage from) { requestedPage = MigrateFlow.Before(from, controller.Route); ShowMode(); }
 
-    private async Task PrepareInstallAsync()
+    // A changed plan (replace) waits for a check still running on the old plan;
+    // a repeated click on the same plan (default) does not start a second check.
+    private async Task PrepareInstallAsync(bool replaceRunningCheck = false)
     {
         if (configuration is null || configuration.FormProblem.Length != 0 || configurationBrandId.Length == 0) return;
         var draftConfiguration = configuration;
@@ -1463,7 +1465,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             installGate = new InstallGate(connector, configurationBrandId);
             installGate.Changed += () => DispatcherQueue.TryEnqueue(() => { if (!closing) UpdateInstallGate(); });
         }
-        var preparing = installGate.PrepareAsync(draft);
+        var preparing = replaceRunningCheck ? installGate.ReplaceAsync(draft) : installGate.PrepareAsync(draft);
         UpdateInstallGate();
         // Whatever the check's outcome, the form shows it: a check that
         // threw must not leave the buttons as they were while it ran.
@@ -1646,7 +1648,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     {
         if (id is VMScreen.FallbackRestartTrial or VMScreen.FallbackSwitchKeep or VMScreen.FallbackReplaceWindows)
         {
-            if (configuration is null) return;
+            if (configuration is null || updatingConfiguration) return;
             updatingConfiguration = true;
             try
             {
@@ -1655,7 +1657,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             }
             finally { updatingConfiguration = false; }
             RefreshConfiguration();
-            await PrepareInstallAsync();
+            // RefreshConfiguration discards the old grant without waiting. The
+            // chosen path needs its own check, also when an earlier one still runs.
+            await PrepareInstallAsync(replaceRunningCheck: true);
             return;
         }
         if (id == "ReadVMStatus")

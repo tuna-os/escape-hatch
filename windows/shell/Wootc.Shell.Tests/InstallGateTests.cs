@@ -93,6 +93,19 @@ public sealed class InstallGateTests
         }
     }
 
+    // The first connection waits for the test; later ones go straight through.
+    private sealed class FirstHeldConnector : IEngineConnector
+    {
+        public readonly FakeConnector Inner = new();
+        public readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int calls;
+        public async Task<ConnectionAttempt> ConnectAsync(ConnectRequest request, CancellationToken token)
+        {
+            if (Interlocked.Increment(ref calls) == 1) await Release.Task;
+            return await Inner.ConnectAsync(request, token);
+        }
+    }
+
     private sealed class FixedClock : TimeProvider
     {
         public DateTimeOffset Now = new(2026, 10, 16, 15, 43, 22, TimeSpan.Zero);
@@ -329,6 +342,34 @@ public sealed class InstallGateTests
         await gate.PrepareAsync(Plan());
         Assert.Equal(2, connector.Requests.Count);
         Assert.NotEqual(connector.Requests[0].SessionId, connector.Requests[1].SessionId);
+    }
+
+    // A fallback choice changes the plan while an earlier check still runs. The
+    // plain PrepareAsync returns at once then, and the old check is discarded
+    // with nothing checking the new plan.
+    [Fact]
+    public async Task AChangedPlanIsCheckedAgainAfterARunningCheckEnds()
+    {
+        var connector = new FirstHeldConnector();
+        await using var gate = new InstallGate(connector, Brand);
+        var running = gate.PrepareAsync(Plan());
+        Assert.Equal(InstallGateState.Preparing, gate.State);
+        await gate.PrepareAsync(Plan());
+        Assert.Empty(connector.Inner.Requests);
+        var changed = Plan();
+        changed.SwitchKeep = true;
+        var replacing = gate.ReplaceAsync(changed);
+        Assert.False(replacing.IsCompleted);
+        connector.Release.SetResult();
+        await running;
+        await replacing;
+        Assert.Equal(2, connector.Inner.Requests.Count);
+        Assert.Equal(InstallGateState.Granted, gate.State);
+        Assert.True(gate.CanInstall);
+        Assert.Equal(connector.Inner.Requests[1].SessionId, gate.Grant!.Session);
+        Assert.True(gate.SwitchKeep);
+        Assert.Equal(1, connector.Inner.Sessions[0].Disposed);
+        Assert.Equal(0, connector.Inner.Sessions[1].Disposed);
     }
 
     [Fact]

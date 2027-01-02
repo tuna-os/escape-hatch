@@ -272,6 +272,16 @@ public sealed class InstallGate : IAsyncDisposable
         finally { gate.Release(); }
     }
 
+    // Checks a changed plan: waits for a check that still runs on the old plan,
+    // discards it, then starts the new one. PrepareAsync alone returns at once
+    // while another check holds the gate, so the changed plan got no check.
+    public async Task ReplaceAsync(InstallConfig plan, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        await InvalidateAsync();
+        await PrepareAsync(plan, cancellationToken);
+    }
+
     // A form change discards the grant and its session. A started install
     // keeps its session: closing it would cancel the running install.
     public async Task InvalidateAsync()

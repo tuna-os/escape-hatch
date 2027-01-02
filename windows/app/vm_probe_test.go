@@ -88,6 +88,7 @@ func TestVMProbeFailureIsPlainLanguage(t *testing.T) {
 	for name, stderr := range map[string]string{
 		"whpx off":      "qemu-system-x86_64.exe: -accel whpx: WHPX: Failed to create partition: 0x80370102",
 		"no hypervisor": "qemu: failed to initialize whpx: Unknown error",
+		"low memory":    "qemu-system-x86_64.exe: cannot set up guest memory 'pc.ram': Cannot allocate memory",
 		"unrelated":     "",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -104,6 +105,10 @@ func TestVMProbeFailureIsPlainLanguage(t *testing.T) {
 	}
 	if vmProbeFailureReason("WHPX: Failed to create partition") == vmProbeFailureReason("") {
 		t.Fatal("a virtualization failure must be told apart from an unknown exit")
+	}
+	memory := vmProbeFailureReason("qemu: cannot set up guest memory 'pc.ram': Cannot allocate memory")
+	if memory == vmProbeFailureReason("") || memory == vmProbeFailureReason("WHPX: Failed to create partition") {
+		t.Fatal("a memory failure must be told apart from an unknown exit and from a virtualization failure")
 	}
 }
 
