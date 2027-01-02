@@ -213,7 +213,7 @@ native work. Managed-VM boot-input export is also not native arming; see
 
 ![Reclaim Windows](screenshots/15-reclaim-windows.png)
 
-When Linux runs from its own partition, the app can offer **Remove Windows…**.
+When Linux runs from its own partition, the app can offer **Remove the old system…**.
 The offer comes after 3 native boots and 24 hours, if the other checks pass.
 A boot service writes it to `/run/wootc/remove-windows-offer.json`, and the app
 reads that file when it runs without root. A dialog asks for confirmation

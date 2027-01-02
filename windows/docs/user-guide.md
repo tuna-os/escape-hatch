@@ -174,7 +174,7 @@ Before **Restart now**, the final screen tells you what to expect:
   Restart the PC. If a startup menu appears, choose **Windows**. It waits only a few seconds.
   During the first setup, Linux can restart and start Linux again.
   If Linux starts instead, restart, open your PC's boot menu and choose **Windows Boot Manager**.
-  After Linux is set up, you can also open **Go Back to Windows** from your apps there.
+  After Linux is set up, you can also open **Go back** from your apps there.
 - **If Linux does not appear:** if Windows starts, open the app and follow what it shows.
   If the PC stops on a black or frozen screen, turn it off and on again.
   If Windows does not start, open your PC's boot menu and choose **Windows Boot Manager**.
@@ -217,14 +217,14 @@ It works without the internet, keeps its result on your PC and sends nothing.
   Press your PC's boot menu key while it starts (often F12, F11, F9 or Esc) and choose **Windows Boot Manager**.
   In Windows, open wootc. To try Linux again, choose **Continue** if it shows.
   If not, choose **Read installation details**, allow the administrator prompt, then **Restart into &lt;distro&gt; →**.
-  To remove Linux instead, choose **Read installation details**, then **Uninstall &lt;distro&gt;**.
+  To remove Linux instead, choose **Read installation details**, then **Go back**.
   Your Linux files stay unless you tick **Also delete my Linux data**.
   If the app offers to delete Linux and give its space back to Windows, removing it deletes your Linux files. Ask for help first.
   If wootc says that it could not finish setting up, choose **Read installation details**, then **Keep Windows only**.
-- **Go back to Windows:** open **Go Back to Windows** from your apps. After you confirm and
+- **Go back to Windows:** open **Go back** from your apps. After you confirm and
   give your password, the PC restarts into Windows. It works without the internet. Your files
   and apps in Linux stay. It does not restart if it finds no Windows drive or no working startup
-  entry for Windows, or cannot set the restart. It then tells you what to do. It goes away when **Remove Windows** deletes Windows. The round trip is unproven:
+  entry for Windows, or cannot set the restart. It then tells you what to do. It goes away when **Remove the old system** deletes Windows. The round trip is unproven:
   it has not run on a real PC or a test VM.
   If that does not work, or the entry is not there, restart, press your PC's boot menu key
   while it starts (often F12, F11, F9 or Esc) and choose **Windows Boot Manager**.
@@ -252,8 +252,8 @@ It works without the internet, keeps its result on your PC and sends nothing.
   If neither is there, ask for help before you change anything.
 - **Updates fail:** connect to the internet, leave the PC on for a while, restart and check again.
 
-After **Remove Windows**, the steps that start Windows no longer apply. **Check Your New System** leaves them out.
-**Remove Windows** copies only the folders that are connected at that time.
+After **Remove the old system**, the steps that start Windows no longer apply. **Check Your New System** leaves them out.
+**Remove the old system** copies only the folders that are connected at that time.
 A folder that was turned off or not connected then is not copied.
 
 ## 4. Bring your stuff over
@@ -576,7 +576,7 @@ If the installer does not open, open it from the Start menu.
 The PC restarts into the new system one time, and Windows stays your default system.
 
 After three tries that do not start the new system, the installer does not show **Continue** again.
-Then use **Uninstall** or **Reinstall**.
+Then use **Go back** or **Reinstall**.
 From a command prompt, `wootc.exe recover --continue` does the same steps.
 
 <a id="8-go-linux-only-phase-3"></a>
@@ -609,7 +609,7 @@ Keep both systems until you have verified your work and a separate backup.
 Open **Settings → Apps → Installed apps** and find the matching product.
 The older generic build registers **TunaOS (wootc)**; branded/native setup
 names follow their package identity. Check their appearance in the real Settings UI.
-Open that app and choose **Uninstall** on Manage for the engine's data choices.
+Open that app and choose **Go back** on Manage for the engine's data choices.
 
 The uninstaller tries to:
 

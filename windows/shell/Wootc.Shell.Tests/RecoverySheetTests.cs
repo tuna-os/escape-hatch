@@ -35,6 +35,13 @@ public sealed class RecoverySheetTests
     }
 
     [Fact]
+    public void TheAppEntryInTheInstalledSystemUsesTheSharedName()
+    {
+        string sheet = RecoverySheet.Text(Brand, Day);
+        Assert.Contains($"open {SwitchStrings.GoBack} from", sheet.Replace("\r\n", " "), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void TheBlueScreenStepsAreThereOnlyForAnImageThatAsksForThem()
     {
         var guide = MokGuide.For(Enrolling, Brand)!;
