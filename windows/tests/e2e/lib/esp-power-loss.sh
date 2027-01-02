@@ -27,6 +27,23 @@
 # qga_read, the result API, step, info, vm_screendump and ARTIFACT_DIR, and
 # engine-install.sh (its ESP mount and its restart request).
 
+# True when the catalog lists IMAGE_REF as composefs or systemd-boot: the hook,
+# the snapshot and the check handle the GRUB menus only.
+esp_power_loss_image_is_systemd_boot() {
+    local catalog="${REPO_ROOT:-}/app/data/images.json"
+    [ -r "$catalog" ] || return 1
+    "${PYTHON_BIN:-python3}" -I -c '
+import json, sys
+try:
+    entries = json.load(open(sys.argv[1]))
+except Exception:
+    sys.exit(1)
+for e in entries if isinstance(entries, list) else []:
+    if isinstance(e, dict) and e.get("imageRef") == sys.argv[2]:
+        sys.exit(0 if e.get("composeFs") or e.get("bootloader") == "systemd-boot" else 1)
+sys.exit(1)' "$catalog" "${IMAGE_REF:-}"
+}
+
 # Refuses, before any VM work, whatever cannot reach this proof or would leave
 # a check out without a word.
 esp_power_loss_options_valid() {
@@ -51,6 +68,9 @@ esp_power_loss_options_valid() {
     elif [ "${WOOTC_E2E_NATIVE_PROOF:-0}" = 1 ]; then why="cannot combine with the native proof: no shell runs"
     elif [ "${WOOTC_E2E_ANTICHEAT:-0}" = 1 ]; then why="cannot combine with WOOTC_E2E_ANTICHEAT=1"
     elif [ -n "${WOOTC_E2E_SNAPSHOT_OUT:-}" ]; then why="cannot prepare a base image"
+    elif [ "${FIRMWARE_DB:-}" = none ]; then why="cannot combine with WOOTC_E2E_FIRMWARE_DB=none: the plan gate refuses before the deployer runs"
+    elif [ "${WOOTC_E2E_BOOTLOADER:-auto}" = systemd ] || [ "${WOOTC_E2E_COMPOSEFS:-auto}" = 1 ]; then why="is GRUB only: cannot combine with WOOTC_E2E_BOOTLOADER=systemd or WOOTC_E2E_COMPOSEFS=1"
+    elif esp_power_loss_image_is_systemd_boot; then why="is GRUB only: $IMAGE_REF boots with systemd-boot (composefs)"
     fi
     [ -n "$why" ] || return 0
     echo "[FAIL] --esp-power-loss $why" >&2
@@ -156,8 +176,17 @@ esp_power_loss_check() { # <assertion> <what holds> <check arg>...
 # From Windows' first start after the cut to the restart into the deployer.
 # Returns 1 when the run cannot go on.
 esp_power_loss_run() {
-    local dir="$ARTIFACT_DIR/esp-power-loss"
+    local dir="$ARTIFACT_DIR/esp-power-loss" deadline
     mkdir -p "$dir"
+    # QGA answers before the startup task (recover --startup) has written this
+    # boot's verdict, and a recover run now would race that task. Any other
+    # verdict is left to the check, after the deadline.
+    deadline=$(deadline_in 180)
+    while ! past_deadline "$deadline"; do
+        qga_read 'C:\wootc\install\recovery-verdict.json' 2>/dev/null | tr -d '\r' \
+            | grep -q '"verdict"[[:space:]]*:[[:space:]]*"interrupted"' && break
+        sleep 5
+    done
     step "ESP power loss: Windows started after the cut; the ESP and the boot order must be recoverable..."
     esp_power_loss_snapshot "$dir/interrupted.txt"
     vm_screendump esp-power-loss-windows
@@ -181,7 +210,6 @@ esp_power_loss_run() {
     engine_install_restart || return 1
     # The loop that waits for the deployer must not take this Windows for the
     # one that came back; it goes on once the restart has begun.
-    local deadline
     deadline=$(deadline_in 180)
     while ! past_deadline "$deadline" && qga_windows_probe 10; do sleep 5; done
     return 0

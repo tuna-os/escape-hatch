@@ -201,6 +201,8 @@ class Options(unittest.TestCase):
         ([], {'WOOTC_E2E_OWN_KERNEL': '1'}),
         ([], {'WOOTC_E2E_SNAPSHOT_OUT': '/nonexistent'}), ([], {'WOOTC_E2E_GUI_FRONTEND': 'wails'}),
         ([], {'WOOTC_E2E_NATIVE_PROOF': '1'}), ([], {'WOOTC_E2E_ANTICHEAT': '1'}),
+        ([], {'WOOTC_E2E_FIRMWARE_DB': 'none'}), ([], {'WOOTC_E2E_BOOTLOADER': 'systemd'}),
+        ([], {'WOOTC_E2E_COMPOSEFS': '1'}),
     ]
 
     def assertRefused(self, *args, **env):
@@ -213,6 +215,28 @@ class Options(unittest.TestCase):
         for flags, env in self.REFUSED:
             with self.subTest(flags=flags, env=env):
                 self.assertRefused(*self.FLAGS, *flags, **env)
+
+    def test_a_systemd_boot_catalog_image_is_refused(self):
+        # The lane stages, hashes and cleans GRUB menus only.
+        entries = json.loads((ROOT / 'app/data/images.json').read_text())
+        refs = [e['imageRef'] for e in entries if e.get('composeFs') or e.get('bootloader') == 'systemd-boot']
+        self.assertTrue(refs)
+        for ref in refs:
+            with self.subTest(ref=ref):
+                result, reached = engine.runner(ref, *self.FLAGS[1:])
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertFalse(reached)
+
+    def test_the_run_waits_for_this_boots_verdict_before_the_first_snapshot(self):
+        body = LIB.read_text().split('esp_power_loss_run() {')[1]
+        self.assertLess(body.index('recovery-verdict.json'), body.index('esp_power_loss_snapshot "$dir/interrupted.txt"'))
+
+    def test_the_second_deployer_boot_starts_with_fresh_monitor_state(self):
+        text = (E2E / 'run-e2e.sh').read_text()
+        block = text.split('esp_power_loss_run || {')[1].split('elif [ "$DEPLOYER_REBOOT_SEEN"')[0]
+        for reset in ('FISHERMAN_SEEN=false', 'FISHERMAN_GONE_STREAK=0', 'LAST_GUEST_HEARTBEAT=""',
+                      'GUEST_HEARTBEAT_STALE_STREAK=0'):
+            self.assertIn(reset, block)
 
     def test_it_needs_the_gui_install(self):
         self.assertRefused(IMAGE, '--esp-power-loss')

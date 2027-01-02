@@ -4685,6 +4685,10 @@ while ! past_deadline "$DEPLOY_DEADLINE"; do
             DEPLOYER_REBOOT_SEEN=false
             KERNEL_REBOOT_SEEN=false
             WINDOWS_BACK_STREAK=0
+            FISHERMAN_SEEN=false
+            FISHERMAN_GONE_STREAK=0
+            LAST_GUEST_HEARTBEAT=""
+            GUEST_HEARTBEAT_STALE_STREAK=0
         elif [ "$DEPLOYER_REBOOT_SEEN" = true ]; then
             DEPLOY_COMPLETE=true
             pass "wootc: deployer rebooted and Windows QGA returned"
