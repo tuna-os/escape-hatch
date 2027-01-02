@@ -2137,6 +2137,42 @@ assert_boot_id_changed() {
     echo "OK: $label changed boot_id ($before -> $after)."
 }
 
+wait_for_ssh_with_msg() {
+    local label="$1"
+    local max="${2:-180}"
+    local tag="${3:-vm-reboot}"
+    local start=$SECONDS
+
+    vm_tail "$tag" &
+    local tail_pid=$!
+
+    local i=1
+    while [ $((SECONDS - start)) -le "$max" ]; do
+        if ssh $SSH_OPTS root@localhost true 2>/dev/null; then
+            step "$label after $((SECONDS - start))s."
+            kill "$tail_pid" 2>/dev/null || true
+            return 0
+        fi
+        if [ $((i % 5)) -eq 0 ]; then
+            step "still waiting for $label ($((SECONDS - start))s elapsed, max ${max}s)"
+        fi
+        sleep 3
+        i=$((i + 1))
+    done
+    kill "$tail_pid" 2>/dev/null || true
+    echo "ERROR: $label timeout ($((SECONDS - start))s)" >&2
+    step "=== Post-reboot failure diagnostics ($label) ==="
+    echo "--- All FAILED/DEPEND lines ---"
+    serial_failure_lines | tail -80 || true
+    echo ""
+    echo "--- mount/overlay/emergency lines ---"
+    grep -iE 'mount|overlay|composefs|erofs|subvol|fstab|sysroot|dracut|emergency' qemu.log | tail -40 || true
+    echo ""
+    echo "--- Last 150 lines of full QEMU log ---"
+    tail -150 qemu.log
+    return 1
+}
+
 
 # Reboot the VM and wait until SSH answers from a new boot.
 reboot_vm_and_wait() {
@@ -5807,42 +5843,6 @@ fi
 # pre-migration state is still mounted, then restore BootOrder and return to
 # composefs. Uses BootOrder (honoured by OVMF) rather than BootNext (ignored).
 step "=== Running OSTree rollback test ==="
-
-wait_for_ssh_with_msg() {
-    local label="$1"
-    local max="${2:-180}"
-    local tag="${3:-vm-reboot}"
-    local start=$SECONDS
-
-    vm_tail "$tag" &
-    local tail_pid=$!
-
-    local i=1
-    while [ $((SECONDS - start)) -le "$max" ]; do
-        if ssh $SSH_OPTS root@localhost true 2>/dev/null; then
-            step "$label after $((SECONDS - start))s."
-            kill "$tail_pid" 2>/dev/null || true
-            return 0
-        fi
-        if [ $((i % 5)) -eq 0 ]; then
-            step "still waiting for $label ($((SECONDS - start))s elapsed, max ${max}s)"
-        fi
-        sleep 3
-        i=$((i + 1))
-    done
-    kill "$tail_pid" 2>/dev/null || true
-    echo "ERROR: $label timeout ($((SECONDS - start))s)" >&2
-    step "=== Post-reboot failure diagnostics ($label) ==="
-    echo "--- All FAILED/DEPEND lines ---"
-    serial_failure_lines | tail -80 || true
-    echo ""
-    echo "--- mount/overlay/emergency lines ---"
-    grep -iE 'mount|overlay|composefs|erofs|subvol|fstab|sysroot|dracut|emergency' qemu.log | tail -40 || true
-    echo ""
-    echo "--- Last 150 lines of full QEMU log ---"
-    tail -150 qemu.log
-    return 1
-}
 
 # Capture the Boot#### entry for the Fedora\shim path and Linux Boot Manager.
 # awk: strip all non-digits from Boot####* → bare hex number (0007, 0008).

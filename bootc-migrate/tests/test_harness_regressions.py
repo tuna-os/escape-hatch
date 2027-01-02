@@ -3,6 +3,7 @@
 import configparser
 import hashlib
 import os
+import re
 import socket
 import subprocess
 import tempfile
@@ -63,6 +64,15 @@ class HarnessRegressions(unittest.TestCase):
                     capture_output=True,
                 )
                 self.assertEqual(result.returncode, expected)
+
+    def test_helpers_are_defined_before_the_ostree_rebase_branch_calls_them(self):
+        # The ostree-rebase branch exits before the later rollback section, so
+        # a helper defined there is "command not found" for the Go back block.
+        for name in ("wait_for_ssh_with_msg", "capture_boot_id", "assert_boot_id_changed"):
+            with self.subTest(name=name):
+                self.assertEqual(HARNESS.count(f"\n{name}() {{"), 1)
+                first_use = re.search(rf"(?<![\w])(?<!\n){name}(?!\(\) \{{)(?=[ )\"])", HARNESS)
+                self.assertLess(HARNESS.index(f"\n{name}() {{"), first_use.start())
 
     def test_the_ostree_rebase_go_back_checks_the_old_system_starts(self):
         # #1192: Go back from the app, then the old image, its files, and a
