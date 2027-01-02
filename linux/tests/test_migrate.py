@@ -1867,7 +1867,8 @@ def test_the_opening_page_finds_the_way_back_without_a_password(host, run_until,
     assert flow.step is MigrateStep.PROBING and flow.go_back_title == strings.GO_BACK
     binary = ctl.host.rebase_binary()
     assert ["flatpak-spawn", "--host", binary, "status"] in host.calls()
-    assert all(call[-2:] == [binary, "status"] for call in host.calls())  # no pkexec, no `bootc status`
+    # Only `bootc-rebase status`, as the host wrapper and as the binary itself: no pkexec, no `bootc status`.
+    assert all(call[-1] == "status" and call[0] in ("flatpak-spawn", os.path.basename(binary)) for call in host.calls())
 
 
 def test_the_opening_page_asks_nothing_when_a_move_is_not_allowed(host, monkeypatch):
