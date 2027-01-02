@@ -32,6 +32,8 @@ public sealed partial class MediaWriterView : UserControl
         WriterOtherComputerHeading.Text = MediaWriterText.ForOtherComputer;
         WriterThisComputerHeading.Text = MediaWriterText.ForThisComputer;
         WriterMoveButton.Content = MediaWriterText.MoveInstead;
+        WriterCatalogReportButton.Content = HelpRequest.MakeReportButton;
+        WriterResultReportButton.Content = HelpRequest.MakeReportButton;
         WriterPickTitle.Text = MediaWriterText.PickTitle;
         WriterPickSubtitle.Text = MediaWriterText.PickSubtitle;
         WriterSystemSearch.PlaceholderText = MediaWriterText.PickSearch;
@@ -65,6 +67,11 @@ public sealed partial class MediaWriterView : UserControl
 
     // The person wants the systems for this computer.
     public event Action? MoveRequested;
+
+    // The person wants the report of a failure on one of the writer's screens.
+    public event Action? ReportRequested;
+
+    private void Report_Click(object sender, RoutedEventArgs args) => ReportRequested?.Invoke();
 
     public void OfferMove(bool available) => WriterThisComputerPanel.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
 
@@ -100,6 +107,8 @@ public sealed partial class MediaWriterView : UserControl
             WriterLoadingBar.Visibility = screen == WriterScreen.Loading ? Visibility.Visible : Visibility.Collapsed;
             WriterLoadingText.Text = screen == WriterScreen.CatalogFailed ? model.Problem : "Reading the list of installer images…";
             WriterRetryCatalogButton.Visibility = screen == WriterScreen.CatalogFailed ? Visibility.Visible : Visibility.Collapsed;
+            WriterCatalogReportButton.Visibility = screen == WriterScreen.CatalogFailed ? Visibility.Visible : Visibility.Collapsed;
+            WriterResultReportButton.Visibility = screen == WriterScreen.Failed ? Visibility.Visible : Visibility.Collapsed;
 
             if (!ReferenceEquals(shownImages, model.Images)) { shownImages = model.Images; WriterImageChoice.ItemsSource = model.Images; }
             WriterImageChoice.SelectedItem = model.SelectedImage;

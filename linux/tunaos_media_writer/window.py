@@ -24,6 +24,7 @@ from .migrate import (RUN_STAGE_COUNT, WAY_BACK_STEPS, BackupState, MigrateFlow,
                       Unavailable)
 from .migrate_controller import MigrateController
 from .modes import Mode, Modes
+from .try_vm_controller import State as TryState, TryVmController
 
 _CSS = b"""
 .desktop-card { padding: 12px 18px; min-height: 64px; }
@@ -158,7 +159,9 @@ def _start_button(modes: Modes) -> Gtk.Button:
 
 class MainWindow(Adw.ApplicationWindow):
     def __init__(self, app: Adw.Application, flow: Flow, controller: Controller, modes: Modes,
-                 migrate_flow: MigrateFlow, migrate_controller: MigrateController, counts: Funnel) -> None:
+                 migrate_flow: MigrateFlow, migrate_controller: MigrateController, counts: Funnel,
+                 try_vm_enabled: bool = False, try_vm: TryVmController | None = None) -> None:
+        """try_vm_enabled: the opt-in "Try first" window (docs/adr/0004). Off, no screen changes."""
         # 360 x 294: the smallest size the GNOME HIG asks an app to fit.
         super().__init__(application=app, title=strings.APP_NAME, default_width=640, default_height=720,
                          width_request=360, height_request=294)
@@ -166,6 +169,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.controller = controller
         self.modes = modes
         self.counts = counts
+        self.try_vm = (try_vm or TryVmController()) if try_vm_enabled else None
         self.funnel_dialog: Adw.AlertDialog | None = None
         self.platform = host_platform()
         self._rendered_step: Step | None = None
@@ -214,13 +218,14 @@ class MainWindow(Adw.ApplicationWindow):
             self.nav.add(page)
         self.nav.replace([self.pages["choose"]])
         self.nav.connect("popped", self._on_popped)
-        self.migrate = MigratePages(self, migrate_flow, migrate_controller)
+        self.migrate = MigratePages(self, migrate_flow, migrate_controller, self.try_vm)
         self.mode_stack.add_named(self._build_start(), Mode.START.value)
         self.mode_stack.add_named(self.nav, Mode.WRITE.value)
         self.mode_stack.add_named(self.migrate.nav, Mode.MIGRATE.value)
         self.mode_stack.add_named(self._build_turned_off(), "off")
         self._quit_confirmed = False
         self.connect("close-request", self._on_close_request)
+        self.connect("close-request", self._on_close_stop_try_vm)  # runs only when the window closes
         open_request = Gio.SimpleAction.new("open-request", None)
         open_request.connect("activate", lambda *_: self._open_request())
         self.add_action(open_request)
@@ -1056,6 +1061,11 @@ class MainWindow(Adw.ApplicationWindow):
         dialog.present(self)
         return True
 
+    def _on_close_stop_try_vm(self, _window) -> bool:
+        if self.try_vm is not None:
+            self.try_vm.shutdown()
+        return False
+
     # -- actions -----------------------------------------------------
     def _continue(self) -> None:
         target = self.selected_target()
@@ -1454,10 +1464,14 @@ class MigratePages:
     """The "Move this computer to a new system" pages, rendered from MigrateFlow.
     Tool output stays under "Technical details" and "Show details"."""
 
-    def __init__(self, window: MainWindow, flow: MigrateFlow, controller: MigrateController) -> None:
+    def __init__(self, window: MainWindow, flow: MigrateFlow, controller: MigrateController,
+                 try_vm: TryVmController | None = None) -> None:
+        """try_vm: set only when the opt-in "Try first" window is on."""
         self.window = window
         self.flow = flow
         self.controller = controller
+        self.try_vm = try_vm
+        self.try_dialog: Adw.Dialog | None = None
         self._rendered_step: MigrateStep | None = None
         self._showing_backup = False  # the backup widgets are being filled
         self._rendered_offers: list[Offer] | None = None
@@ -1621,6 +1635,14 @@ class MigratePages:
             self.summary_group.add(row)
             self.summary_rows.append(row)
         box.append(self.summary_group)
+        self.try_group = Adw.PreferencesGroup(visible=False)
+        try_row = Adw.ActionRow(title=strings.TRY_VM_ROW, subtitle=strings.TRY_VM_ROW_BODY)
+        try_row.add_prefix(Gtk.Image(icon_name="computer-symbolic"))
+        self.try_button = Gtk.Button(label=strings.TRY_VM_OPEN, valign=Gtk.Align.CENTER)
+        self.try_button.connect("clicked", lambda *_: self.show_try_first())
+        try_row.add_suffix(self.try_button)
+        self.try_group.add(try_row)
+        box.append(self.try_group)
         # What the move keeps; see _render_keep().
         self.keep_group = Adw.PreferencesGroup(title=strings.MIGRATE_KEEP_TITLE)
         self.keep_rows: dict[str, Adw.ActionRow] = {}
@@ -2043,6 +2065,7 @@ class MigratePages:
             row.set_title(GLib.markup_escape_text(text.format(name=name)))
         can_move = scan.compatible is True and plan.ok and not flow.refused
         self.summary_group.set_visible(can_move)
+        self.try_group.set_visible(self.try_vm is not None and can_move)
         self._render_keep(can_move)
         self._render_differences(can_move)
         self.plan_error.set_label(plan.error if scan.compatible is True else "")
@@ -2366,6 +2389,154 @@ class MigratePages:
 
         dialog.connect("response", responded)
         self.remove_checks = (accept, have, skip)
+
+    # -- "Try first" in a window (opt-in; docs/adr/0004) -----------------
+    def show_try_first(self) -> None:
+        ctl = self.try_vm
+        if ctl is None or self.try_dialog is not None:
+            return
+        ctl.refresh()
+        dialog = Adw.Dialog(title=strings.TRY_VM_TITLE, content_width=480, content_height=600)
+        self.try_toasts = Adw.ToastOverlay()
+        self.try_stack = Gtk.Stack()
+        self.try_stack.add_named(self._build_try_unavailable(dialog), "unavailable")
+        self.try_stack.add_named(self._build_try_ready(), "ready")
+        self.try_toasts.set_child(self.try_stack)
+        view = Adw.ToolbarView(content=self.try_toasts)
+        view.add_top_bar(Adw.HeaderBar())
+        dialog.set_child(view)
+        self.try_dialog = dialog
+        self._render_try(ctl)
+        ctl.connect(self._render_try)
+
+        def closed(_dialog) -> None:
+            ctl.disconnect(self._render_try)
+            self.try_dialog = None
+
+        dialog.connect("closed", closed)
+        dialog.present(self.window)
+
+    def _build_try_unavailable(self, dialog: Adw.Dialog) -> Gtk.Widget:
+        """No KVM: say why in plain words and offer the other ways on."""
+        self.try_unavailable = Adw.StatusPage(icon_name="dialog-warning-symbolic", title=strings.TRY_VM_UNAVAILABLE)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self.try_keep_button = _pill(strings.TRY_VM_KEEP, "suggested-action")
+
+        def keep(*_args) -> None:
+            dialog.close()
+            self.flow.proceed()
+
+        self.try_keep_button.connect("clicked", keep)
+        box.append(self.try_keep_button)
+        self.try_usb_button = _pill(strings.MIGRATE_MAKE_USB)
+
+        def usb(*_args) -> None:
+            dialog.close()
+            if self.flow.selected is not None:
+                self.window.make_usb(self.flow.selected.image_ref)
+
+        self.try_usb_button.connect("clicked", usb)
+        box.append(self.try_usb_button)
+        group = Adw.PreferencesGroup(margin_top=12)
+        self.try_replace_row = Adw.ActionRow(title=strings.TRY_VM_REPLACE, subtitle=strings.TRY_VM_REPLACE_UNAVAILABLE,
+                                             sensitive=False)
+        group.add(self.try_replace_row)
+        box.append(group)
+        self.try_unavailable.set_child(Adw.Clamp(maximum_size=360, child=box))
+        return _scrolled(self.try_unavailable)
+
+    def _build_try_ready(self) -> Gtk.Widget:
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, margin_top=18, margin_bottom=24,
+                      margin_start=12, margin_end=12)
+        privacy = _label(strings.TRY_VM_PRIVACY, "dim-label", xalign=0)
+        box.append(privacy)
+        self.try_shares_group = Adw.PreferencesGroup(title=strings.TRY_VM_SHARED_TITLE)
+        self.try_share_rows: list[Adw.ExpanderRow] = []
+        self.try_add_button = Gtk.Button(label=strings.TRY_VM_ADD_FOLDER, valign=Gtk.Align.CENTER)
+        self.try_add_button.connect("clicked", lambda *_: self._choose_try_folder())
+        self.try_shares_group.set_header_suffix(self.try_add_button)
+        box.append(self.try_shares_group)
+        self.try_status = _label("", xalign=0)
+        box.append(self.try_status)
+        buttons = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER)
+        self.try_start_button = _pill(strings.TRY_VM_START, "suggested-action")
+        self.try_start_button.connect("clicked", lambda *_: self.try_vm.start())
+        self.try_stop_button = _pill(strings.TRY_VM_STOP)
+        self.try_stop_button.connect("clicked", lambda *_: self.try_vm.stop())
+        buttons.append(self.try_start_button)
+        buttons.append(self.try_stop_button)
+        box.append(buttons)
+        return _scrolled(box)
+
+    def _render_try(self, ctl: TryVmController) -> None:
+        self.try_stack.set_visible_child_name("ready" if ctl.usable else "unavailable")
+        if not ctl.usable:
+            self.try_unavailable.set_description(GLib.markup_escape_text(ctl.reason))
+            self.try_keep_button.set_sensitive(self.flow.can_continue and "keep" in ctl.choices)
+            self.try_usb_button.set_visible("usb" in ctl.choices)
+            return
+        for row in self.try_share_rows:
+            self.try_shares_group.remove(row)
+        self.try_share_rows = []
+        found = ctl.shares()
+        self.try_shares_group.set_description(GLib.markup_escape_text("" if found else strings.TRY_VM_NO_SHARES))
+        locked = ctl.active
+        for share in found:
+            row = Adw.ExpanderRow(title=GLib.markup_escape_text(share.host_path or share.path), sensitive=not locked)
+            read_only = Adw.SwitchRow(title=strings.TRY_VM_READ_ONLY, subtitle=strings.TRY_VM_READ_ONLY_BODY,
+                                      active=share.read_only)
+            read_only.connect("notify::active", self._on_try_read_only, share.tag)
+            row.add_row(read_only)
+            stop = Adw.ActionRow(title=strings.TRY_VM_STOP_SHARING, subtitle=strings.TRY_VM_STOP_SHARING_BODY,
+                                 activatable=True)
+            stop.add_css_class("error")
+            stop.connect("activated", lambda _row, tag=share.tag: self._on_try_revoke(tag))
+            row.add_row(stop)
+            self.try_shares_group.add(row)
+            self.try_share_rows.append(row)
+        self.try_add_button.set_sensitive(not locked)
+        blocker = ctl.start_blocker()
+        status = {TryState.STARTING: strings.TRY_VM_STARTING, TryState.RUNNING: strings.TRY_VM_RUNNING,
+                  TryState.FAILED: ctl.message}.get(ctl.state, blocker or strings.TRY_VM_STOPPED)
+        if locked:
+            status = f"{status}\n{strings.TRY_VM_SHARES_LOCKED}"
+        self.try_status.set_label(status)
+        self.try_start_button.set_visible(not locked)
+        self.try_start_button.set_sensitive(not blocker)
+        self.try_stop_button.set_visible(locked)
+
+    def _try_problem(self, problem: str) -> None:
+        if problem:
+            self.try_toasts.add_toast(Adw.Toast(title=problem, use_markup=False))
+        self._render_try(self.try_vm)
+
+    def _on_try_read_only(self, row: Adw.SwitchRow, _param, tag: str) -> None:
+        share = next((s for s in self.try_vm.shares() if s.tag == tag), None)
+        if share is not None and share.read_only != row.get_active():
+            self._try_problem(self.try_vm.set_read_only(tag, row.get_active()))
+
+    def _on_try_revoke(self, tag: str) -> None:
+        self._try_problem(self.try_vm.revoke(tag))
+
+    def _choose_try_folder(self) -> None:
+        dialog = Gtk.FileDialog(title=strings.TRY_VM_ADD_FOLDER_TITLE)
+        dialog.select_folder(self.window, None, self._on_try_folder_chosen)
+
+    def _on_try_folder_chosen(self, dialog: Gtk.FileDialog, result) -> None:
+        try:
+            file = dialog.select_folder_finish(result)
+        except GLib.Error as error:
+            # Closing the chooser is not a problem; any other failure is said in words.
+            if not error.matches(Gtk.DialogError.quark(), Gtk.DialogError.DISMISSED):
+                self._try_problem(strings.TRY_VM_SHARE_FAILED)
+            return
+        self._try_problem(self._add_try_folder(file.get_path() if file is not None else None))
+
+    def _add_try_folder(self, path: str | None) -> str:
+        """The path goes straight to the rules; they decide whether it may be shared."""
+        if path is None:
+            return strings.TRY_VM_SHARE_FAILED
+        return self.try_vm.add_folder(path)[1]
 
     def start(self) -> None:
         if self._can_start():
