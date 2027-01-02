@@ -45,6 +45,24 @@ func (e *deployerRestoreError) Error() string {
 
 func (e *deployerRestoreError) Unwrap() error { return e.cause }
 
+// signedChainDestinations are the files setupSignedChain copies over.
+var signedChainDestinations = []string{
+	"EFI/fedora/shimx64.efi", "EFI/fedora/grubx64.efi", "EFI/fedora/mmx64.efi",
+	"EFI/wootc/deployer-vmlinuz", "EFI/wootc/deployer-initramfs.img",
+}
+
+// creditOverwritten adds to free the size of the files in rels that already
+// exist under espPath: copying over them reuses their space. Those files are
+// this install's own (guardESPDestinations ran), often put back just before.
+func creditOverwritten(espPath string, free int64, rels []string) int64 {
+	for _, rel := range rels {
+		if st, err := os.Stat(filepath.Join(espPath, filepath.FromSlash(rel))); err == nil && st.Mode().IsRegular() {
+			free += st.Size()
+		}
+	}
+	return free
+}
+
 type restoreCopy struct{ rel, src, hash string }
 
 type restoreMenu struct{ rel, content string }
@@ -315,7 +333,8 @@ func planDeployerMenus(espPath string, armed ArmedState, armedKnown, systemd boo
 		fedoraIsOurs := owned[normalizeESPPath("EFI/fedora/shimx64.efi")]
 		specs = []menuSpec{
 			{rel: "EFI/fedora/grub.cfg", expected: menu, allowEmpty: fedoraIsOurs || owned["efi/fedora/grub.cfg"],
-				create: fedoraIsOurs && menu != "", recognise: intactDeployerGrubMenu},
+				create: fedoraIsOurs && menu != "", recognise: intactDeployerGrubMenu,
+				required: fedoraIsOurs},
 			{rel: "EFI/redhat/grub.cfg", expected: menu, allowEmpty: owned["efi/redhat/grub.cfg"],
 				recognise: intactDeployerGrubMenu},
 			{rel: "EFI/wootc/grub.cfg", expected: menu, allowEmpty: true, nameIsOurs: true, create: menu != "",

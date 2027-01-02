@@ -374,20 +374,49 @@ func TestRewrittenMenusAndPhase2PathsDoNotFailVerification(t *testing.T) {
 // and deploy.sh has already removed the deployer entry.
 func TestWithoutTheRecordTrustedSystemdChainIsDetected(t *testing.T) {
 	r := newRestoreRig(t, "systemd-boot")
-	os.Remove(r.path("EFI/systemd/systemd-bootx64.efi"))
-	os.Remove(r.path("loader/entries/wootc-deployer.conf"))
+	// Only the shim claim and the deployer pair are on record, so nothing
+	// else can mark the chain as systemd-boot.
+	for _, rel := range []string{"EFI/wootc/wootc-owned.txt", "loader/loader.conf",
+		"EFI/systemd/systemd-bootx64.efi", "loader/entries/wootc-deployer.conf"} {
+		os.Remove(r.path(rel))
+	}
 	writeFile(t, r.path("EFI/systemd/shimx64.efi"), "shim")
-	if err := recordESPOwnership(r.esp, []string{"EFI/systemd/shimx64.efi"}); err != nil {
+	if err := recordESPOwnership(r.esp, []string{"EFI/systemd/shimx64.efi",
+		"EFI/wootc/deployer-vmlinuz", "EFI/wootc/deployer-initramfs.img"}); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, r.path("loader/entries/wootc.conf"), "title phase 2\n")
 	os.Remove(r.path("EFI/wootc/deployer-initramfs.img"))
 	err := ensureDeployerStartable(r.esp, r.install, ArmedState{}, false, true)
-	if err == nil || strings.Contains(err.Error(), "EFI/fedora") {
+	if err == nil || !strings.Contains(err.Error(), "wootc-deployer.conf") {
 		t.Fatalf("expected a systemd-boot refusal for the missing entry, got %v", err)
 	}
 	if _, statErr := os.Stat(r.path("EFI/wootc/deployer-initramfs.img")); statErr == nil {
 		t.Error("nothing may be written when the entry cannot be rebuilt")
+	}
+}
+
+// configureBCD arms \EFI\fedora\grubx64.efi, whose menu is EFI/fedora/grub.cfg:
+// another intact menu does not make up for its absence.
+func TestWithoutTheRecordMissingFedoraMenuRefuses(t *testing.T) {
+	r := newRestoreRig(t, "auto")
+	os.Remove(r.path("EFI/fedora/grub.cfg"))
+	err := ensureDeployerStartable(r.esp, r.install, ArmedState{}, false, true)
+	if err == nil || !strings.Contains(err.Error(), "EFI/fedora/grub.cfg") {
+		t.Fatalf("expected a refusal naming the missing menu, got %v", err)
+	}
+}
+
+// Repair puts the deployer chain back and then stages it again: the files
+// that the copy overwrites count as free space.
+func TestCreditOverwrittenCountsExistingFilesOnly(t *testing.T) {
+	r := newRestoreRig(t, "auto")
+	// shim(4) grub(4) mok(3) kernel(6) initramfs(9); the ESP has 10 free.
+	if got := creditOverwritten(r.esp, 10, signedChainDestinations); got != 36 {
+		t.Errorf("free = %d, want 36", got)
+	}
+	os.Remove(r.path("EFI/fedora/mmx64.efi"))
+	if got := creditOverwritten(r.esp, 10, signedChainDestinations); got != 33 {
+		t.Errorf("free without mmx64.efi = %d, want 33", got)
 	}
 }
 
