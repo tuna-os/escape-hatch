@@ -119,6 +119,11 @@ A backup is highly recommended, but not required. The button that starts the
 move stays disabled until your answer is complete. If you go back and return,
 the page asks again.
 
+The page also has an optional **Save Go-Back Instructions…** button. It saves a
+plain-text sheet with the way back to macOS, for when the new system does not
+start or has no Wi-Fi. Print it, or copy it to a phone or another drive. You can
+start the move without it.
+
 Pictures of this page are in the `gui-screenshots` artifact of CI
 (`03b-backup` and `03c-backup-copy`). This page has no copy of them yet.
 

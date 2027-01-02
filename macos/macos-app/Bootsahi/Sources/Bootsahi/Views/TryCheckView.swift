@@ -29,6 +29,11 @@ struct TryCheckView: View {
                 WizardPage(windowTitle: Strings.movePageTitle, title: Text(SwitchStrings.tryName),
                            back: { app.leaveTryCheck() }) {
                     content
+                } actions: {
+                    if eligibility?.canTry == true {
+                        Button(String(localized: "Set up")) { app.openTrySetup(hardware: hardware) }
+                            .primaryAction()
+                    }
                 }
             }
         }

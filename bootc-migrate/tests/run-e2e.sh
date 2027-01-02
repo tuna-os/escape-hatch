@@ -129,8 +129,8 @@ E2E_MOK_MISS="${E2E_MOK_MISS:-0}"
 E2E_APP_MOVE="${E2E_APP_MOVE:-0}"
 if [ "$E2E_APP_MOVE" = 1 ]; then
     case "$E2E_MODE" in
-        package-install|composefs-migrate) ;;
-        *) echo "ERROR: E2E_APP_MOVE=1 needs E2E_MODE=package-install or composefs-migrate"; exit 1 ;;
+        package-install|composefs-migrate|ostree-rebase) ;;
+        *) echo "ERROR: E2E_APP_MOVE=1 needs E2E_MODE=package-install, composefs-migrate or ostree-rebase"; exit 1 ;;
     esac
     [ -n "${E2E_APP_FLATPAK:-}" ] || { echo "ERROR: E2E_APP_MOVE=1 needs E2E_APP_FLATPAK"; exit 1; }
 fi
@@ -607,9 +607,10 @@ wait_for_package_ssh() {
 # RESULT line. APP_NEEDS_CMD installs what a desktop already has and a cloud
 # image or fedora-bootc lacks.
 APP_NEEDS_CMD='if command -v dnf >/dev/null; then dnf -y install flatpak polkit dbus-daemon; else DEBIAN_FRONTEND=noninteractive apt-get install -y flatpak pkexec polkitd dbus; fi'
-app_drive() {
-    local action="$1" args="${2:-}" display
-    case "$action" in probe) display=5 ;; go-back) display=6 ;; move) display=8 ;; *) display=7 ;; esac
+# Puts Flatpak and the app on the VM. It writes about a GiB under /var (the
+# packages, the GNOME runtime), so a check that compares free space before and
+# after a step runs it first. Returns 1 with a RESULT fail line when it cannot.
+app_prepare() {
     if ! ssh $SSH_OPTS root@localhost "command -v flatpak >/dev/null"; then
         # A switched system has a read-only /usr. The overlay lasts until the
         # next restart, and so does the app step.
@@ -617,7 +618,7 @@ app_drive() {
             | tail -5 || true
         if ! ssh $SSH_OPTS root@localhost "command -v flatpak >/dev/null"; then
             echo "RESULT fail the VM has no flatpak and it could not be installed, so the app did not run"
-            return 0
+            return 1
         fi
     fi
     if ! ssh $SSH_OPTS root@localhost "flatpak info org.tunaos.MediaWriter >/dev/null 2>&1"; then
@@ -626,6 +627,12 @@ app_drive() {
             "flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo; flatpak install --system -y --noninteractive /var/tmp/app.flatpak" 2>&1 \
             | tail -5
     fi
+}
+
+app_drive() {
+    local action="$1" args="${2:-}" display
+    case "$action" in probe) display=5 ;; go-back) display=6 ;; move) display=8 ;; *) display=7 ;; esac
+    app_prepare || return 0
     ssh $SSH_OPTS root@localhost "cat > /var/tmp/app-way-back-driver.py" < tests/app-way-back-driver.py
     ssh $SSH_OPTS root@localhost 'set -u
         export XDG_RUNTIME_DIR=/run/user/0
@@ -784,6 +791,29 @@ assert_package_install() {
         # "Switch now, replace": delete the previous system for good.
         step "=== package-install: commit (remove the previous system) ==="
         REALUSER_ID=$(ssh $SSH_OPTS root@localhost "id realuser" || true)
+        # #1165: the app's own install (Flatpak, its runtime, the bundle) lands on
+        # /sysroot too, so it comes first and the free bytes below measure only
+        # what the commit removes. A failure shows again in the remove step.
+        if [ -n "${E2E_APP_FLATPAK:-}" ]; then
+            app_prepare | sed 's/^/  [app] /' || true
+        fi
+        # Free bytes before anything goes, to prove the space comes back.
+        avail_bytes() {
+            ssh $SSH_OPTS root@localhost "sync; df -B1 --output=avail '$1' | tail -n1 | tr -d ' '"
+        }
+        SYSROOT_AVAIL_BEFORE=$(avail_bytes /sysroot || true)
+        BOOT_AVAIL_BEFORE=$(avail_bytes /boot || true)
+        echo "  free bytes before commit: /sysroot=$SYSROOT_AVAIL_BEFORE /boot=$BOOT_AVAIL_BEFORE"
+        case "$SYSROOT_AVAIL_BEFORE" in
+            ''|*[!0-9]*) soft_fail "could not read the free bytes of /sysroot before the commit ($SYSROOT_AVAIL_BEFORE)" ;;
+        esac
+        # The plan alone changes nothing: it succeeds, and the old system stays.
+        ssh $SSH_OPTS root@localhost "/var/tmp/bootc-rebase commit --plan-json" \
+            | sed 's/^/  [plan] /' \
+            || soft_fail "bootc-rebase commit --plan-json failed before the commit"
+        ssh $SSH_OPTS root@localhost \
+            "test -d /sysroot/usr && test -d /sysroot/etc && test -f /var/lib/bootc-rebase/package-rollback.json" || {
+            soft_fail "commit --plan-json changed the old system: /sysroot/usr, /sysroot/etc or the rollback snapshot is gone"; }
         if [ -n "${E2E_APP_FLATPAK:-}" ]; then
             APP_OUT=$(app_way_back remove)
             echo "$APP_OUT"
@@ -829,6 +859,31 @@ assert_package_install() {
             ssh $SSH_OPTS root@localhost \
                 "test -f /etc/NetworkManager/system-connections/e2e-package.nmconnection" || {
                 soft_fail "$when: the NetworkManager profile is gone"; }
+            # #1165: the freed space is usable, not only unlisted.
+            local avail_now boot_now
+            avail_now=$(avail_bytes /sysroot || true)
+            boot_now=$(avail_bytes /boot || true)
+            echo "  free bytes $when: /sysroot=$avail_now (before: $SYSROOT_AVAIL_BEFORE) /boot=$boot_now (before: $BOOT_AVAIL_BEFORE)"
+            case "$avail_now:$SYSROOT_AVAIL_BEFORE" in
+                *[!0-9:]*|:*|*:) soft_fail "$when: the free bytes of /sysroot are unreadable (now: $avail_now, before: $SYSROOT_AVAIL_BEFORE)" ;;
+                *) [ "$avail_now" -gt "$SYSROOT_AVAIL_BEFORE" ] || {
+                    soft_fail "$when: /sysroot has no more free bytes than before the commit ($avail_now, before: $SYSROOT_AVAIL_BEFORE)"; } ;;
+            esac
+            ssh $SSH_OPTS root@localhost \
+                "probe=/var/tmp/e2e-reclaim-probe && dd if=/dev/zero of=\$probe bs=1M count=16 conv=fsync status=none && test \"\$(stat -c %s \$probe)\" = 16777216 && rm -f \$probe" || {
+                soft_fail "$when: a probe write on /var failed"; }
+            # A second commit has nothing to remove: it fails and touches nothing.
+            local listing_before listing_after
+            listing_before=$(ssh $SSH_OPTS root@localhost "ls -A /sysroot | sha256sum")
+            if ssh $SSH_OPTS root@localhost "/var/tmp/bootc-rebase commit --plan-json" >/dev/null 2>&1; then
+                soft_fail "$when: a second commit --plan-json succeeded, but the old system is gone"
+            fi
+            listing_after=$(ssh $SSH_OPTS root@localhost "ls -A /sysroot | sha256sum")
+            [ -n "$listing_before" ] && [ "$listing_before" = "$listing_after" ] || {
+                soft_fail "$when: a second commit --plan-json changed /sysroot"; }
+            ssh $SSH_OPTS root@localhost \
+                "test ! -e /sysroot/usr && test ! -e /sysroot/etc && test ! -e /var/lib/bootc-rebase/package-rollback.json" || {
+                soft_fail "$when: the old system or its rollback snapshot is back after a second commit --plan-json"; }
         }
         check_committed "after commit"
         ssh $SSH_OPTS root@localhost "systemctl reboot" || true
@@ -2137,6 +2192,42 @@ assert_boot_id_changed() {
     echo "OK: $label changed boot_id ($before -> $after)."
 }
 
+wait_for_ssh_with_msg() {
+    local label="$1"
+    local max="${2:-180}"
+    local tag="${3:-vm-reboot}"
+    local start=$SECONDS
+
+    vm_tail "$tag" &
+    local tail_pid=$!
+
+    local i=1
+    while [ $((SECONDS - start)) -le "$max" ]; do
+        if ssh $SSH_OPTS root@localhost true 2>/dev/null; then
+            step "$label after $((SECONDS - start))s."
+            kill "$tail_pid" 2>/dev/null || true
+            return 0
+        fi
+        if [ $((i % 5)) -eq 0 ]; then
+            step "still waiting for $label ($((SECONDS - start))s elapsed, max ${max}s)"
+        fi
+        sleep 3
+        i=$((i + 1))
+    done
+    kill "$tail_pid" 2>/dev/null || true
+    echo "ERROR: $label timeout ($((SECONDS - start))s)" >&2
+    step "=== Post-reboot failure diagnostics ($label) ==="
+    echo "--- All FAILED/DEPEND lines ---"
+    serial_failure_lines | tail -80 || true
+    echo ""
+    echo "--- mount/overlay/emergency lines ---"
+    grep -iE 'mount|overlay|composefs|erofs|subvol|fstab|sysroot|dracut|emergency' qemu.log | tail -40 || true
+    echo ""
+    echo "--- Last 150 lines of full QEMU log ---"
+    tail -150 qemu.log
+    return 1
+}
+
 
 # Reboot the VM and wait until SSH answers from a new boot.
 reboot_vm_and_wait() {
@@ -2922,14 +3013,23 @@ CROSSBASEFIX
     hold_timed_updaters
     assert_signer_refusals "/var/tmp/bootc-rebase --target-backend ostree --accept-cross-base --target-image"
     step "=== ostree-rebase: running bootc-rebase --target-backend ostree ==="
-    if ! ssh $SSH_OPTS root@localhost \
-        "${SIGNATURE_ENV}/var/tmp/bootc-rebase --target-image '$VM_TARGET_IMAGE' --target-backend ostree $REBASE_FLAGS" \
-        > /tmp/rebase-out.log 2>&1; then
+    if [ "$E2E_APP_MOVE" = 1 ]; then
+        # The app's own RESULT line decides: app_drive always exits 0.
+        app_drive move "--image $VM_TARGET_IMAGE" | tee /tmp/rebase-out.log \
+            | sed 's/^/[rebase] /'
+        fetch_app_shots
+        grep -q '^RESULT ok' /tmp/rebase-out.log \
+            || { echo "FAIL: the app did not finish the move"; exit 1; }
+    else
+        if ! ssh $SSH_OPTS root@localhost \
+            "${SIGNATURE_ENV}/var/tmp/bootc-rebase --target-image '$VM_TARGET_IMAGE' --target-backend ostree $REBASE_FLAGS" \
+            > /tmp/rebase-out.log 2>&1; then
+            sed 's/^/[rebase] /' /tmp/rebase-out.log
+            echo "FAIL: bootc-rebase exited nonzero"
+            exit 1
+        fi
         sed 's/^/[rebase] /' /tmp/rebase-out.log
-        echo "FAIL: bootc-rebase exited nonzero"
-        exit 1
     fi
-    sed 's/^/[rebase] /' /tmp/rebase-out.log
 
     # #259: the cross-family route must reconcile after native finalization,
     # and the finalized deployment must contain the target-first /etc shape.
@@ -3572,6 +3672,59 @@ DERESTORE
 
     assert_system_healthy "ostree-rebase"
     assert_follows_target_tag
+
+    if [ -n "${E2E_APP_FLATPAK:-}" ]; then
+        # #1192: the app's Go back row on a bootc host runs `bootc rollback`.
+        step "=== ostree-rebase: the app goes back to the old system (#1192) ==="
+        PRE_GO_BACK_BOOT_ID=$(capture_boot_id)
+        APP_OUT=$(app_way_back probe)
+        echo "$APP_OUT"
+        fetch_app_shots
+        echo "$APP_OUT" | grep -q "RESULT ok" || { echo "FAIL: the app on the moved system offers no way back"; exit 1; }
+        APP_OUT=$(app_way_back go-back)
+        echo "$APP_OUT"
+        echo "$APP_OUT" | grep -q "go-back started" || { echo "FAIL: the app's Go back row did not start the way back"; exit 1; }
+        if echo "$APP_OUT" | grep -q "RESULT fail"; then echo "FAIL: the app did not go back"; exit 1; fi
+        sleep 3
+        wait_for_ssh_with_msg "Go back boot SSH" 360 "vm-rollback" || {
+            echo "FAIL: SSH did not answer after Go back"
+            exit 1
+        }
+        assert_boot_id_changed "$PRE_GO_BACK_BOOT_ID" "restart after Go back"
+        GO_BACK_CHECK=$(cat <<'GOBACKCHECK'
+set -e
+booted=$(bootc status --json | python3 -c "import json,sys; print(json.load(sys.stdin)['status']['booted']['image']['image']['image'])")
+echo "booted image: $booted"
+cat /etc/rebase-test/marker.conf /var/rebase-test/marker.txt
+GOBACKCHECK
+)
+        # Read the check's output once, so each assertion below reads the same run.
+        CHECK_OUT=$(ssh $SSH_OPTS root@localhost "$GO_BACK_CHECK") \
+            || { echo "FAIL: the old system did not open its known files after Go back"; exit 1; }
+        echo "$CHECK_OUT"
+        echo "$CHECK_OUT" | grep -qF "booted image: $BASE_IMAGE" \
+            || { echo "FAIL: Go back did not start $BASE_IMAGE"; exit 1; }
+        if echo "$CHECK_OUT" | grep -qF "$(echo "$VM_TARGET_IMAGE" | sed 's|.*/||')"; then
+            echo "FAIL: the target system still runs after Go back"; exit 1
+        fi
+        echo "$CHECK_OUT" | grep -q "etc-rebase-value" || { echo "FAIL: /etc marker missing on the old system"; exit 1; }
+        echo "$CHECK_OUT" | grep -q "var-rebase-value" || { echo "FAIL: /var marker missing on the old system"; exit 1; }
+        echo "OK: Go back started $BASE_IMAGE; its /etc and the shared /var markers open."
+
+        # One more restart must stay on the old system.
+        PRE_AGAIN_BOOT_ID=$(capture_boot_id)
+        ssh $SSH_OPTS root@localhost "systemctl reboot" || true
+        sleep 3
+        wait_for_ssh_with_msg "second boot after Go back SSH" 360 "vm-rollback" || {
+            echo "FAIL: SSH did not answer after the second restart on the old system"
+            exit 1
+        }
+        assert_boot_id_changed "$PRE_AGAIN_BOOT_ID" "second restart after Go back"
+        AGAIN_OUT=$(ssh $SSH_OPTS root@localhost "bootc status --json | python3 -c \"import json,sys; print(json.load(sys.stdin)['status']['booted']['image']['image']['image'])\"")
+        [ "$AGAIN_OUT" = "$BASE_IMAGE" ] \
+            || { echo "FAIL: the second restart left the old system (booted $AGAIN_OUT)"; exit 1; }
+        echo "OK: the second restart stays on the old system."
+    fi
 
     step "=== ostree-rebase PASSED ==="
     exit 0
@@ -5745,42 +5898,6 @@ fi
 # pre-migration state is still mounted, then restore BootOrder and return to
 # composefs. Uses BootOrder (honoured by OVMF) rather than BootNext (ignored).
 step "=== Running OSTree rollback test ==="
-
-wait_for_ssh_with_msg() {
-    local label="$1"
-    local max="${2:-180}"
-    local tag="${3:-vm-reboot}"
-    local start=$SECONDS
-
-    vm_tail "$tag" &
-    local tail_pid=$!
-
-    local i=1
-    while [ $((SECONDS - start)) -le "$max" ]; do
-        if ssh $SSH_OPTS root@localhost true 2>/dev/null; then
-            step "$label after $((SECONDS - start))s."
-            kill "$tail_pid" 2>/dev/null || true
-            return 0
-        fi
-        if [ $((i % 5)) -eq 0 ]; then
-            step "still waiting for $label ($((SECONDS - start))s elapsed, max ${max}s)"
-        fi
-        sleep 3
-        i=$((i + 1))
-    done
-    kill "$tail_pid" 2>/dev/null || true
-    echo "ERROR: $label timeout ($((SECONDS - start))s)" >&2
-    step "=== Post-reboot failure diagnostics ($label) ==="
-    echo "--- All FAILED/DEPEND lines ---"
-    serial_failure_lines | tail -80 || true
-    echo ""
-    echo "--- mount/overlay/emergency lines ---"
-    grep -iE 'mount|overlay|composefs|erofs|subvol|fstab|sysroot|dracut|emergency' qemu.log | tail -40 || true
-    echo ""
-    echo "--- Last 150 lines of full QEMU log ---"
-    tail -150 qemu.log
-    return 1
-}
 
 # Capture the Boot#### entry for the Fedora\shim path and Linux Boot Manager.
 # awk: strip all non-digits from Boot####* → bare hex number (0007, 0008).

@@ -43,6 +43,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     // frontend's startE2EDrive. The engine answers the drive channel only when
     // its own environment enables it too.
     private readonly bool driveMode = Environment.GetEnvironmentVariable("WOOTC_E2E_DRIVE") == "1";
+    // Opt-in step counts. The drive mode and the screen gallery never send.
+    private readonly Funnel funnel;
+    private bool settingFunnel;
     // The kind of account the window runs in, from its own token.
     private readonly WindowsAccount account = WindowsAccountProbe.Current();
     private E2EDriveLoop? drive;
@@ -108,6 +111,16 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         AppsDisclosure.Text = ConsumerConfiguration.AppsDisclosure;
         PreviewStatus.Text = MigrateFlow.Intro;
         SystemIntro.Text = MigrateFlow.SystemIntro;
+        FunnelPrompt.Title = FunnelText.Heading;
+        FunnelPrompt.Message = FunnelText.Body;
+        FunnelYesButton.Content = FunnelText.Yes;
+        AutomationProperties.SetName(FunnelYesButton, FunnelText.Yes);
+        FunnelNoButton.Content = FunnelText.No;
+        AutomationProperties.SetName(FunnelNoButton, FunnelText.No);
+        FunnelSwitch.Header = FunnelText.Switch;
+        AutomationProperties.SetName(FunnelSwitch, FunnelText.Switch);
+        FunnelSwitch.OnContent = FunnelText.SwitchSubtitle;
+        FunnelSwitch.OffContent = FunnelText.SwitchSubtitle;
         ShowExperimentalSwitch.Header = MigrateFlow.ShowExperimental;
         AutomationProperties.SetName(ShowExperimentalSwitch, MigrateFlow.ShowExperimental);
         ExperimentalWarning.Title = MigrateFlow.ExperimentalWarningTitle;
@@ -138,6 +151,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         // The writer offers the way back to the move, where the move is allowed.
         WriterView.ShowLogo = (logo, letter, listing) => ShowListLogo(logo, letter, new ConfigurationImage(listing.Id, listing.Name, "", "",
             false, "", false, "", false, Logo: listing.Logo, LogoDark: listing.LogoDark));
+        WriterView.ReportRequested += WriterReport_Requested;
         WriterView.MoveRequested += () =>
         {
             ModeChoice.SelectedIndex = 0;
@@ -182,7 +196,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         policy = RegistryPolicySource.ReadMachinePolicy(OrganizationPolicy.PolicyKey(brandJson));
         // The writer's list and links reach systems from outside the catalog;
         // policy or brand can limit that choice.
+        funnel = CreateFunnel();
         writer = CreateWriter(ChoiceRefusals.For(policy, brand));
+        FunnelWatch.Writer(funnel, writer);
         writer.Changed += () => DispatcherQueue.TryEnqueue(() =>
         {
             if (!closing && !MigrateShown) Show(ModeBackButton, requestedPage != MigratePage.Mode && writer.OffersLeave);
@@ -206,6 +222,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 #endif
         controller = new StartupController(brand, connector);
         InstallButton.Content = InstallDisclosure.ActionLabel(brand) + "…";
+        ReviewSaveRecoverySheetButton.Content = RecoverySheet.Button;
+        ReviewRecoverySheetHint.Text = RecoverySheet.Hint;
         ShowPolicy();
         ModeChoice.SelectedIndex = modes.Initial == ShellMode.Write ? 1 : 0;
         ModeChoice.SelectionChanged += (_, _) => ShowMode();
@@ -214,6 +232,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         // The startup read starts once the window shows, so the Windows
         // permission prompt never comes before the window.
         RootScroll.Loaded += (_, _) => { loaded = true; ShowMode(); };
+        funnel.Launch();
 #if !NATIVE_GALLERY
         if (driveMode) StartDrive();
 #endif
@@ -239,6 +258,60 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         {
             System.Diagnostics.Trace.WriteLine($"MSIX E2E environment probe could not be written: {exception}");
         }
+    }
+
+    private Funnel CreateFunnel()
+    {
+#if NATIVE_GALLERY
+        // A temporary choice, "no" unless WOOTC_NATIVE_GALLERY_FUNNEL=ask, which
+        // leaves none so that the prompt shows. Requests go to a file, never out.
+        string folder = Path.Combine(Path.GetTempPath(), "Escape Hatch screen gallery");
+        string choice = Path.Combine(folder, "funnel");
+        string sent = Path.Combine(folder, "funnel-sent");
+        Directory.CreateDirectory(folder);
+        if (Environment.GetEnvironmentVariable("WOOTC_NATIVE_GALLERY_FUNNEL") == "ask") File.Delete(choice);
+        else File.WriteAllText(choice, "no\n");
+        File.WriteAllText(sent, "");
+        return new Funnel(choice, new Wootc.Shell.Gallery.GalleryFunnelTransport(sent));
+#else
+        return driveMode ? Funnel.Unavailable : Funnel.Live();
+#endif
+    }
+
+    private void ShowFunnel()
+    {
+        settingFunnel = true;
+        try
+        {
+            FunnelSwitch.Visibility = funnel.Available ? Visibility.Visible : Visibility.Collapsed;
+            FunnelSwitch.IsOn = funnel.Enabled;
+            FunnelPrompt.IsOpen = funnel.ShouldAsk;
+        }
+        finally { settingFunnel = false; }
+    }
+
+    private void AnswerFunnel(Action answer)
+    {
+        answer();
+        FunnelPrompt.IsOpen = false;
+        ShowFunnel();
+        FunnelNotSaved.Message = funnel.Enabled ? (funnel.AsksAgain ? FunnelText.YesNotSaved : FunnelText.YesNotSavedOff) : funnel.StaleConsent ? FunnelText.NotSaved : FunnelText.NotSavedAsked;
+        FunnelNotSaved.IsOpen = funnel.Unsaved;
+    }
+
+    private void FunnelYes_Click(object sender, RoutedEventArgs args) => AnswerFunnel(() => FunnelAnswers.Answer(funnel, true));
+    private void FunnelNo_Click(object sender, RoutedEventArgs args) => AnswerFunnel(() => FunnelAnswers.Answer(funnel, false));
+
+    // Closing the question means no.
+    private void FunnelPrompt_Closed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        if (!settingFunnel && funnel.ShouldAsk) AnswerFunnel(() => FunnelAnswers.Dismiss(funnel));
+    }
+
+    private void FunnelSwitch_Toggled(object sender, RoutedEventArgs args)
+    {
+        if (settingFunnel || FunnelSwitch.IsOn == funnel.Enabled) return;
+        AnswerFunnel(() => FunnelAnswers.Toggle(funnel, FunnelSwitch.IsOn));
     }
 
     // The helper and its write-medium engine sit beside the shell; staged
@@ -1210,6 +1283,22 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         SaveRecoverySheetButton.IsEnabled = true;
     }
 
+    private async void ReviewSaveRecoverySheet_Click(object sender, RoutedEventArgs args)
+    {
+        ReviewSaveRecoverySheetButton.IsEnabled = false;
+        Show(ReviewRecoverySheetStatus, false);
+        var day = DateOnly.FromDateTime(DateTime.Now);
+        var result = await RecoverySheet.SaveAsync(
+            RecoverySheet.Text(brand, day, configuration?.SelectedImage, configuration?.SwitchKeep == true), day,
+            PickRecoverySheetPathAsync, (path, text) => File.WriteAllTextAsync(path, text));
+        if (result is not null)
+        {
+            ReviewRecoverySheetStatus.Text = result.Message;
+            Show(ReviewRecoverySheetStatus, true);
+        }
+        ReviewSaveRecoverySheetButton.IsEnabled = true;
+    }
+
     // The save dialog. The Windows App SDK picker also works in an elevated
     // process ("Run as administrator"); the WinRT FileSavePicker does not.
     // The screen gallery and the E2E drive have nobody to answer a dialog:
@@ -1330,32 +1419,53 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     // chooses. Nothing is sent from here; Open on GitHub only opens the form.
     private async void GetHelp_Click(object sender, RoutedEventArgs args)
     {
-        if (installGate is not { CanLeaveFailure: true, Progress: { } progress }) return;
-        var grant = installGate.Grant;
+        if (installGate is not { CanLeaveFailure: true, Progress: { } progress } gate) return;
+        var grant = gate.Grant;
         var image = configuration?.Images.FirstOrDefault(candidate => candidate.ImageRef == grant?.ImageRef);
-        await ShowHelpDialogAsync(HelpRequest.Build(progress, brand, image));
+        await ShowHelpDialogAsync(HelpRequest.Build(progress, brand, image),
+            () => DiagnosticReport.ForInstall(ReportEnvironment(), gate, brand, image));
     }
 
     // Get Help on the recovery, interrupted and failed manage pages.
     private async void MaintenanceGetHelp_Click(object sender, RoutedEventArgs args)
     {
         if (!HelpRequest.OfferedOnMaintenance(controller.Route, controller.Snapshot, maintenanceGate)) return;
-        if (HelpRequest.BuildMaintenance(controller.Route, controller.Snapshot, maintenanceGate, BrandIdentity.ForScreens(brand, null), StepLabels.Find) is { } draft)
-            await ShowHelpDialogAsync(draft);
+        var screenBrand = BrandIdentity.ForScreens(brand, null);
+        if (HelpRequest.BuildMaintenance(controller.Route, controller.Snapshot, maintenanceGate, screenBrand, StepLabels.Find) is { } draft)
+            await ShowHelpDialogAsync(draft, () => DiagnosticReport.ForMaintenance(ReportEnvironment(), controller.Route, controller.Snapshot, maintenanceGate, screenBrand));
+    }
+
+    // Where the app runs, and the Linux account and computer name the person
+    // typed: the report removes them wherever they appear.
+    private DiagnosticEnvironment ReportEnvironment() => DiagnosticEnvironment.Current(configuration?.Username, configuration?.Hostname, LinuxUsername.Text, LinuxHostname.Text);
+
+    // Make a Report on the USB writer's failure screens.
+    private async void WriterReport_Requested()
+    {
+        if (helpDialogOpen) return;
+        helpDialogOpen = true;
+        try { await ShowReportDialogAsync(DiagnosticReport.ForWriter(ReportEnvironment(), writer)); }
+        finally { helpDialogOpen = false; }
     }
 
     // One ContentDialog may be open at a time: a second click while it shows does nothing.
     private bool helpDialogOpen;
 
-    private async Task ShowHelpDialogAsync(HelpDraft draft)
+    private async Task ShowHelpDialogAsync(HelpDraft draft, Func<DiagnosticReport> makeReport)
     {
         if (helpDialogOpen) return;
         helpDialogOpen = true;
-        try { await ShowHelpDialogCoreAsync(draft); }
+        try
+        {
+            bool reportWanted = await ShowHelpDialogCoreAsync(draft);
+            // WinUI 3 opens one ContentDialog per XamlRoot: the report follows once the help dialog has closed.
+            if (reportWanted) await ShowReportDialogAsync(makeReport());
+        }
         finally { helpDialogOpen = false; }
     }
 
-    private async Task ShowHelpDialogCoreAsync(HelpDraft draft)
+    // True when the person chose Make a Report.
+    private async Task<bool> ShowHelpDialogCoreAsync(HelpDraft draft)
     {
         var body = new StackPanel { Spacing = 12 };
         var draftText = new TextBox { Text = draft.Text, IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 240 };
@@ -1402,7 +1512,12 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             catch (Exception) { Say(HelpRequest.SaveFailed); }
             save.IsEnabled = true;
         };
-        body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { open, save } });
+        bool reportWanted = false;
+        var report = new Button { Content = HelpRequest.MakeReportButton };
+        AutomationProperties.SetAutomationId(report, "HelpReport");
+        ContentDialog? helpDialog = null;
+        report.Click += (_, _) => { reportWanted = true; helpDialog?.Hide(); };
+        body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { report, open, save } });
         body.Children.Add(status);
         var dialog = new ContentDialog
         {
@@ -1410,6 +1525,67 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             CloseButtonText = HelpRequest.CloseButton, DefaultButton = ContentDialogButton.Close, XamlRoot = Content.XamlRoot, Style = DialogStyle,
         };
         AutomationProperties.SetAutomationId(dialog, "HelpDialog");
+        helpDialog = dialog;
+        await dialog.ShowAsync();
+        return reportWanted;
+    }
+
+    // The scrubbed report, exactly as it is saved. The person reads it first;
+    // nothing is sent from here, and the issue is public.
+    private async Task ShowReportDialogAsync(DiagnosticReport report)
+    {
+        var body = new StackPanel { Spacing = 12 };
+        var warning = new TextBlock { Text = HelpRequest.ReportWarning, TextWrapping = TextWrapping.Wrap };
+        AutomationProperties.SetAutomationId(warning, "ReportWarning");
+        body.Children.Add(warning);
+        var text = new TextBox { Text = report.Text, IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 280 };
+        ScrollViewer.SetVerticalScrollBarVisibility(text, ScrollBarVisibility.Auto);
+        AutomationProperties.SetAutomationId(text, "ReportText");
+        AutomationProperties.SetName(text, HelpRequest.ReportTextName);
+        body.Children.Add(text);
+        var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        AutomationProperties.SetAutomationId(status, "ReportStatus");
+        AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+        void Say(string message) { status.Text = message; status.Visibility = Visibility.Visible; }
+        var save = new Button { Content = HelpRequest.ReportSaveButton };
+        AutomationProperties.SetAutomationId(save, "ReportSave");
+        AutomationProperties.SetName(save, HelpRequest.ReportSaveButton);
+        save.Click += async (_, _) =>
+        {
+            save.IsEnabled = false;
+            try
+            {
+                if (await PickRecoverySheetPathAsync(HelpRequest.ReportFileName) is { Length: > 0 } path)
+                {
+                    await File.WriteAllTextAsync(path, report.Text);
+                    Say(HelpRequest.Saved(path));
+                }
+            }
+            catch (Exception) { Say(HelpRequest.SaveFailed); }
+            save.IsEnabled = true;
+        };
+        var open = new Button { Content = HelpRequest.OpenButton };
+        AutomationProperties.SetAutomationId(open, "ReportOpenIssue");
+        AutomationProperties.SetName(open, HelpRequest.OpenButton);
+        open.Click += async (_, _) =>
+        {
+#if NATIVE_GALLERY
+            bool unattended = true;
+#else
+            bool unattended = driveMode;
+#endif
+            if (unattended) return;
+            try { if (!await Windows.System.Launcher.LaunchUriAsync(new Uri(HelpRequest.FormUrl))) Say(HelpRequest.BrowserFailed); }
+            catch (Exception) { Say(HelpRequest.BrowserFailed); }
+        };
+        body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { save, open } });
+        body.Children.Add(status);
+        var dialog = new ContentDialog
+        {
+            Title = HelpRequest.ReportTitle, Content = new ScrollViewer { Content = body, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
+            CloseButtonText = HelpRequest.CloseButton, DefaultButton = ContentDialogButton.Close, XamlRoot = Content.XamlRoot, Style = DialogStyle,
+        };
+        AutomationProperties.SetAutomationId(dialog, "ReportDialog");
         await dialog.ShowAsync();
     }
 
@@ -1473,7 +1649,14 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     private void ReviewBack_Click(object sender, RoutedEventArgs args) => GoBack(MigratePage.Review);
 
     // ShowMode, not RenderPage alone: the mode page is a page of both modes.
-    private void GoNext(MigratePage from) { requestedPage = MigrateFlow.After(from, controller.Route); ShowMode(); }
+    private void GoNext(MigratePage from)
+    {
+        // Leaving the start page without choosing Share is a no.
+        if (from == MigratePage.Mode && funnel.ShouldAsk) AnswerFunnel(() => FunnelAnswers.Dismiss(funnel));
+        requestedPage = MigrateFlow.After(from, controller.Route);
+        if (from == MigratePage.System && requestedPage == MigratePage.Apps) funnel.Send("app_image_chosen");
+        ShowMode();
+    }
     private void GoBack(MigratePage from) { requestedPage = MigrateFlow.Before(from, controller.Route); ShowMode(); }
 
     // A changed plan (replace) waits for a check still running on the old plan;
@@ -1486,6 +1669,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         if (installGate is null)
         {
             installGate = new InstallGate(connector, configurationBrandId);
+            FunnelWatch.Gate(funnel, installGate);
             installGate.Changed += () => DispatcherQueue.TryEnqueue(() => { if (!closing) UpdateInstallGate(); });
         }
         var preparing = replaceRunningCheck ? installGate.ReplaceAsync(draft) : installGate.PrepareAsync(draft);
@@ -1574,6 +1758,13 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         {
             var line = new TextBlock { Text = disclosure.Lines[index], TextWrapping = TextWrapping.Wrap };
             AutomationProperties.SetAutomationId(line, $"InstallDisclosure{index}");
+            lines.Children.Add(line);
+        }
+        var summary = PreflightSummary.For(BrandIdentity.ForScreens(brand, picked), grant, newVolume);
+        foreach (var (text, id) in new[] { (summary.Kept, "InstallSummaryKept"), (summary.GoBack, "InstallSummaryGoBack"), (summary.PowerLoss, "InstallSummaryPowerLoss") })
+        {
+            var line = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetAutomationId(line, id);
             lines.Children.Add(line);
         }
         var dialog = new ContentDialog
@@ -1984,6 +2175,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         if (MoveListings.MayRename(page)) ShowMoves();
         bool turnedOff = modes.Initial == ShellMode.TurnedOff;
         Show(ModePage, !turnedOff && page == MigratePage.Mode);
+        if (!turnedOff && page == MigratePage.Mode) ShowFunnel();
         // Every other page without a Back of its own; an install has none.
         ShowModeBack(page);
         Show(StatusPage, page == MigratePage.Status);
@@ -1991,6 +2183,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         Show(AppsPage, page == MigratePage.Apps);
         Show(AccountPage, page == MigratePage.Account);
         Show(ReviewPage, page == MigratePage.Review);
+        // A saved-file message belongs to the plan that was on screen.
+        if (page != MigratePage.Review) Show(ReviewRecoverySheetStatus, false);
         Show(ManagePage, page == MigratePage.Manage);
         Show(ProgressPanel, page == MigratePage.Progress);
         Show(DonePanel, page == MigratePage.Done);

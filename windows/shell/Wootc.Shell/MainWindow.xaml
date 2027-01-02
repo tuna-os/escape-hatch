@@ -79,6 +79,16 @@
         <RadioButton x:Name="MigrateModeChoice" AutomationProperties.AutomationId="MigrateMode" />
         <RadioButton x:Name="WriteModeChoice" AutomationProperties.AutomationId="WriteMode" />
       </RadioButtons>
+      <!-- Opt-in step counts (docs/funnel.md): off until the person says yes.
+           The question is inline, never a dialog, so Next is never blocked. -->
+      <InfoBar x:Name="FunnelPrompt" Severity="Informational" IsOpen="False" IsClosable="True" Closed="FunnelPrompt_Closed" AutomationProperties.AutomationId="FunnelPrompt">
+        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,12">
+          <Button x:Name="FunnelYesButton" Click="FunnelYes_Click" AutomationProperties.AutomationId="FunnelYes" />
+          <Button x:Name="FunnelNoButton" Click="FunnelNo_Click" AutomationProperties.AutomationId="FunnelNo" />
+        </StackPanel>
+      </InfoBar>
+      <InfoBar x:Name="FunnelNotSaved" Severity="Warning" IsOpen="False" IsClosable="True" AutomationProperties.AutomationId="FunnelNotSaved" />
+      <ToggleSwitch x:Name="FunnelSwitch" Visibility="Collapsed" Toggled="FunnelSwitch_Toggled" AutomationProperties.AutomationId="FunnelSwitch" />
       <Button x:Name="ModeNextButton" Style="{StaticResource AccentButtonStyle}" Click="ModeNext_Click" HorizontalAlignment="Right" AutomationProperties.AutomationId="ModeNext" />
     </StackPanel>
     <!-- Back to the mode page, from the writer and from the pages of a move
@@ -196,6 +206,12 @@
       </StackPanel>
       <TextBlock x:Name="InstallGateStatus" TextWrapping="Wrap" AutomationProperties.AutomationId="InstallGateStatus" AutomationProperties.LiveSetting="Polite" />
       <ProgressBar x:Name="InstallGateBusy" IsIndeterminate="True" Visibility="Collapsed" AutomationProperties.Name="Checking this plan" AutomationProperties.AutomationId="InstallGateBusy" />
+      <!-- The recovery steps before anything changes (RecoverySheet); the same file as on the done screen. Optional. -->
+      <StackPanel Spacing="4">
+        <Button x:Name="ReviewSaveRecoverySheetButton" Click="ReviewSaveRecoverySheet_Click" AutomationProperties.AutomationId="ReviewSaveRecoverySheet" />
+        <TextBlock x:Name="ReviewRecoverySheetHint" TextWrapping="Wrap" AutomationProperties.AutomationId="ReviewRecoverySheetHint" />
+        <TextBlock x:Name="ReviewRecoverySheetStatus" Visibility="Collapsed" TextWrapping="Wrap" AutomationProperties.AutomationId="ReviewRecoverySheetStatus" AutomationProperties.LiveSetting="Polite" />
+      </StackPanel>
       <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
         <Button x:Name="ReviewBackButton" Click="ReviewBack_Click" AutomationProperties.AutomationId="ReviewBack" />
         <Button x:Name="RecheckButton" Click="PrepareInstall_Click" Visibility="Collapsed" AutomationProperties.AutomationId="CheckAgain" />

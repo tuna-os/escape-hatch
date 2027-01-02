@@ -9,6 +9,12 @@ The Windows 11 VM uses UEFI Secure Boot and a TPM 2.0 emulator. The harness
 verifies those features and KVM acceleration from QEMU's command line before
 it waits for installation.
 
+`WOOTC_E2E_GN_BACKEND=bootc` (the `graduate_backend` input of
+`windows-e2e-nightly.yml`) makes the `--phase3` Graduate step run with
+`WOOTC_GN_BACKEND=bootc`; it needs `--phase3`, and the run fails unless the
+progress log shows that path. The default is `auto`. See
+[ADR 0001](../../../docs/adr/0001-replace-fisherman-recipe-path.md).
+
 ## Architecture
 
 ```
@@ -344,6 +350,51 @@ For a run that has only the full artifact `e2e-<case>-<run id>`, dispatch
 It uploads `recovery-evidence-<case>-<run id>` with the logs, the records, up to
 60 video frames from the end of the run as PNG, and `index.txt`, which lists
 each file and what was not found.
+
+### Run 53106557689: `recovery-bcd-arming-win11pro` (PR #1190, head 636a2cce)
+
+Read from `recovery-evidence-recovery-bcd-arming-win11pro-53106557689`
+(extracted by run 53220411879): `run-e2e-console.log`, `failure-ledger.txt`,
+`qemu-serial.log`, `results.jsonl`, `qemu-status.txt`, `guest-processes.txt`,
+`disk-filesystems.txt`, `screenshot.png` and all 60 frames `video/frames/f000417.png`
+to `f000595.png`.
+
+Pictures opened in an image viewer (not only measured):
+
+- `screenshot.png` (1280x800): a black screen. No logo, text, cursor or window.
+- `video/frames/f000417.png`, the first frame: a black screen.
+- `video/frames/f000508.png`, a frame near the middle: a black screen.
+- `video/frames/f000595.png`, the last frame: a black screen.
+
+The other 56 frames were not opened. ImageMagick measured all 60 frames as
+1280x800 with maximum pixel value 0, so no frame has a non-zero pixel that
+would have been worth opening. The four opened pictures agree with that
+measurement: none shows a spinning boot logo, a BSOD, Automatic Repair, a logon
+screen or a desktop.
+
+- Stages 1 to 4 passed. Stage 2 observed a new boot. Stage 4 restored the boot
+  order, the ESP and the power settings to the baseline.
+- The serial log shows the firmware started `Windows Boot Manager` from the
+  ESP (`Boot0003`, `\EFI\Microsoft\Boot\bootmgfw.efi`) for the Stage 5 restart
+  too, so the boot order was not the fault.
+- After that handoff, Windows never answered: no new boot id in 600 s
+  (`Windows new boot could not be observed`), `qemu-status.txt` says
+  `running`, QEMU used 99% CPU (`ps` in `guest-processes.txt`), and the
+  screenshot and all 60 frames are fully black (maximum pixel value 0; the
+  four pictures listed above were opened and show a black screen).
+- Verdict: **Windows did not boot to a usable state; the harness did not lose
+  sight of a running Windows.** A QGA-only failure would show a drawn screen
+  (logon, desktop, Automatic Repair). Here nothing was ever drawn.
+- The cause of the hang after the boot manager is **unproven**. The run had
+  no Windows-side logs: `recovery/*` files are empty because libguestfs
+  failed (`disk-filesystems.txt`), and the run predates
+  `recovery-stage5-no-boot.png` and `qga_classify_reboot_failure`.
+- No fault was found in the product or the harness, so no code changed. Main
+  already records the screen and the restart verdict on such a failure, and
+  `windows-e2e-matrix.yml` run 53232536669 on main passed this cell. One pass
+  does not prove the hang cannot recur. If it does, open the
+  `recovery-stage5-no-boot` picture and the `verdict:` in the failure text
+  first.
 
 ## 200 MiB EFI partition (#715)
 

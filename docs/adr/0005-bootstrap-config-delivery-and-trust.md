@@ -1,6 +1,6 @@
 # ADR 0005: delivery and trust for the bootstrap config
 
-- Status: proposed (2027-01-01). `assess --config` checks a file and shows the plan. `install --config` starts a move only for `try` with `confirm-each` (unit tests only).
+- Status: proposed (2027-01-01). `assess --config` checks a file and shows the plan. `install --config` starts a move only for `try` or `switch-keep` with `confirm-each` (unit tests only). `--discover` finds the file on a removable drive (unit tests only).
   The `match` check of "Machine matching" is accepted and built (unit tests only).
 - Issue: [#1159](https://github.com/tuna-os/escape-hatch/issues/1159)
 - Schema: [`bootstrap.v1.schema.json`](../../catalog/schema/bootstrap.v1.schema.json)
@@ -12,7 +12,7 @@
 An administrator wants to prepare one file and use it to move many Windows
 computers. Today `wootc-engine.exe assess --config FILE` and `install --config FILE` read the file
 ([`headless_managed.go`](../../windows/app/headless_managed.go),
-[`bootstrap_install.go`](../../windows/app/bootstrap_install.go)). Only `try` with `confirm-each`
+[`bootstrap_install.go`](../../windows/app/bootstrap_install.go)). Only `try` or `switch-keep` (without BitLocker) with `confirm-each`
 can start a move from it. No other delivery path and no enterprise use is supported.
 
 **Today's engine runs inside Windows.** A boot from a network or a stick, with
@@ -35,9 +35,9 @@ record. Each proposal below is **unproven** and needs its own change and tests.
 
 | Option | Verdict | What runs and reads the file | Today | Missing, and the reason for the verdict |
 |---|---|---|---|---|
-| In-OS launch, `--config` | In, first | The Windows engine | `assess --config`, and `install --config` for `try` with `confirm-each` only, unit tests only ([`bootstrap_install.go`](../../windows/app/bootstrap_install.go)) | Proof on real Windows hardware, and the other modes |
+| In-OS launch, `--config` | In, first | The Windows engine | `assess --config`, and `install --config` for `try`, or `switch-keep` without BitLocker, with `confirm-each` only, unit tests only ([`bootstrap_install.go`](../../windows/app/bootstrap_install.go)) | Proof on real Windows hardware, and the other modes |
 | In-OS launch, drag and drop | Later | The Windows app passes the file to the engine | The app reads links from its arguments ([`MainWindow.xaml.cs`](../../windows/shell/Wootc.Shell/MainWindow.xaml.cs)). No file input for a config was found | A screen that shows the plan and asks. It needs `install --config` first |
-| USB stick, well-known path, Windows running | In, second | The Windows engine finds `\tunaos\bootstrap.json` at the root of a removable drive (proposed path) | Nothing searches for a file. `assess --config` takes a path; a path on a stick is not tested | Discovery, a refusal when two drives have a file, and a plan on screen |
+| USB stick, well-known path, Windows running | In, second | The Windows engine finds `\tunaos\bootstrap.json` at the root of a removable drive (proposed path) | `assess --discover` and `install --discover` search the removable drives (unit tests only, unproven on real Windows hardware). Refusals: `config-not-found`, `config-multiple-found`, `config-unreadable` | A run on a real stick and a real Windows |
 | USB stick, booted | Later | A new Linux boot runner | The stick writer stages an installer ([`helper/`](../../helper/README.md)). CI gives it an `--autoinstall` recipe to install on an empty virtual disk ([`install-proof.sh`](../../helper/e2e/install-proof.sh)). That is not a move from Windows | The runner. Whether the stick has room for a file that a person can edit is unproven |
 | PXE or iPXE | Later | The boot runner, with the file or its URL from the boot script | Nothing. The deployer starts DHCP ([`init`](../../windows/payload/deployer/init)), but nothing boots it from a network | The runner, a network boot chain that passes Secure Boot, and fetching the file |
 | UEFI HTTP Boot | Later | The same runner. Only the boot transport differs | Nothing | The same as PXE. Firmware support on real fleets is unproven |
@@ -57,9 +57,9 @@ record. Each proposal below is **unproven** and needs its own change and tests.
    2, because a version 1 reader refuses unknown keys.
 2. **Done (unit tests only):** signature verification, reported by
    `assess --config`. See [Signing](#signing-proposal).
-3. **Done (unit tests only):** `install --config` for `try` with `confirm-each`, on a running Windows. It reuses the checks of `assess --config`, refuses `switch-keep`, `switch-replace`, and `confirm-once` or `unattended` from a verified file, asks for confirmation and the password at the keyboard, and asks again before a restart. Unproven on real Windows hardware. Issue #1159 stays open.
-4. `switch-keep`, after a VM run shows that Linux becomes the default.
-5. Discovery on a USB stick.
+3. **Done (unit tests only):** `install --config` for `try` with `confirm-each`, on a running Windows. It reuses the checks of `assess --config`, refuses `switch-replace`, and `confirm-once` or `unattended` from a verified file, asks for confirmation and the password at the keyboard, and asks again before a restart. Unproven on real Windows hardware. Issue #1159 stays open.
+4. **Done (unit tests only):** `switch-keep` in `install --config`, with `confirm-each`, on a running Windows without BitLocker. `assess --config` and `install --config` refuse it on a BitLocker drive C: (`bitlocker-unsupported`, exit 20) before any prompt. The prompt says that Linux becomes the default start after its first good boot and that Windows stays. E2E drive mode run 53074825523 proved `switch-keep` itself on an unencrypted VM; no run has used a config file, and real Windows hardware is unproven.
+5. **Done (unit tests only):** discovery on a USB stick. `assess --discover` and `install --discover` look for `\tunaos\bootstrap.json` on each removable drive, A to Z, and run the same pipeline as `--config` on the one file found. No file is `config-not-found`, a file on two or more drives is `config-multiple-found` (neither is read), and a `tunaos` that is not a folder or a `bootstrap.json` that is a link or not a regular file is `config-unreadable`. A removable drive with no disk in it counts as a drive without the file. All exit 30. `--discover` cannot go with `--config` or `--image` (exit 2, before any drive is scanned). Unproven on real Windows hardware.
 6. `unattended` for `try` and `switch-keep`, with a signed and matched file.
 7. The boot runner: first a booted stick, then PXE, then UEFI HTTP Boot.
 8. `switch-replace`, last.
@@ -104,7 +104,7 @@ hardware.
 ### Machine matching
 
 The `match` check in `assess --config` and `install --config` is built. It prevents mistakes, it is
-not a security check, and it is unproven on real hardware. `install --config` takes only `try` with `confirm-each`. The rules for a move, a replace and timeouts below are
+not a security check, and it is unproven on real hardware. `install --config` takes only `try` or `switch-keep` with `confirm-each`. The rules for a move, a replace and timeouts below are
 proposals.
 
 - `match` can list serial numbers, MAC addresses, hostname patterns and asset
@@ -182,10 +182,10 @@ controller that signs a plan for each device can add the stronger binding.
 - A password is never in the file. An unattended install needs one from another
   source. That is not decided for a fleet.
 - Backup is `recommended` by default. `required` is the administrator's choice
-  in the file. Only `install --config` acts on them, for `try` with `confirm-each`.
+  in the file. Only `install --config` acts on them, for `try` and `switch-keep` with `confirm-each`.
 - Domain and Entra ID accounts, identity join, and post-install scripts.
 
 ## Not done
 
-All of the proposals above, except the `match` check and item 3 of the delivery order. No VM run, no hardware run and no fleet run was made.
+All of the proposals above, except the `match` check and items 2, 3 and 4 of the delivery order. No VM run, no hardware run and no fleet run was made.
 [#1159](https://github.com/tuna-os/escape-hatch/issues/1159) stays open.

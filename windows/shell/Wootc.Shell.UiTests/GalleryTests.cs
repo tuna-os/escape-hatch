@@ -40,7 +40,7 @@ public sealed class GalleryTests
         public readonly Window Window;
         public readonly string Scene;
 
-        public Session(string scene, bool linuxWindow = false, string? executable = null)
+        public Session(string scene, bool linuxWindow = false, string? executable = null, IReadOnlyDictionary<string, string>? environment = null)
         {
             Scene = scene;
             string exe = executable ?? Executable;
@@ -48,6 +48,8 @@ public sealed class GalleryTests
             start.Environment["WOOTC_NATIVE_GALLERY_SCENE"] = scene;
             if (linuxWindow) start.Environment["WOOTC_EXPERIMENTAL_VM"] = "1";
             else start.Environment.Remove("WOOTC_EXPERIMENTAL_VM");
+            start.Environment.Remove("WOOTC_NATIVE_GALLERY_FUNNEL");
+            foreach (var (name, value) in environment ?? new Dictionary<string, string>()) start.Environment[name] = value;
             process = Process.Start(start) ?? throw new InvalidOperationException("The gallery did not start");
             _ = process.Handle;
             application = Application.Attach(process.Id);
@@ -183,12 +185,15 @@ public sealed class GalleryTests
         // Step 4: the plan in plain words, after the engine's check.
         await session.WaitFor("InstallLinux", element => element.IsEnabled);
         Assert.NotEmpty(session.Find("ReviewLine0").Name);
-        await Shoot("review", "InstallLinux", await session.Reach("ReviewBack", "InstallLinux"));
+        Assert.True(session.Find("ReviewSaveRecoverySheet").IsEnabled);
+        await Shoot("review", "InstallLinux", await session.Reach("ReviewBack", "ReviewSaveRecoverySheet", "InstallLinux"));
         Assert.Null(session.Maybe("ReadVMStatus")); // the unproven Linux window needs an opt-in
         await session.Press("InstallLinux");
         await session.WaitFor("InstallConfirmation");
         // The button waits for the backup answer; the waiver needs no typing.
         Assert.False(session.Find("PrimaryButton").IsEnabled);
+        foreach (string id in new[] { "InstallSummaryKept", "InstallSummaryGoBack", "InstallSummaryPowerLoss" })
+            Assert.NotEmpty(session.Find(id).Name);
         await session.Press("BackupWaive");
         await session.WaitFor("PrimaryButton", element => element.IsEnabled, 10);
         await Shoot("install-confirm", "PrimaryButton", await session.Reach("BackupHave", "BackupWaive", "PrimaryButton"));
@@ -199,9 +204,9 @@ public sealed class GalleryTests
     // One session of the gallery. When it fails, failure.png shows the window
     // at that moment; a picture that cannot be taken must not
     // hide why the scene failed.
-    private static async Task Scene(string scene, Func<Session, Task> steps, bool linuxWindow = false, string? executable = null)
+    private static async Task Scene(string scene, Func<Session, Task> steps, bool linuxWindow = false, string? executable = null, IReadOnlyDictionary<string, string>? environment = null)
     {
-        using var session = new Session(scene, linuxWindow, executable);
+        using var session = new Session(scene, linuxWindow, executable, environment);
         try { await steps(session); }
         catch
         {
@@ -213,6 +218,28 @@ public sealed class GalleryTests
             catch { /* The scene's own exception says more. */ }
             throw;
         }
+    }
+
+    // Opting in, through the prompt or the switch, counts later steps only:
+    // app_open is never sent in the run that was already open.
+    [Fact]
+    public async Task OptingInSendsNoAppOpenInTheRunAlreadyOpen()
+    {
+        string sent = Path.Combine(Path.GetTempPath(), "Escape Hatch screen gallery", "funnel-sent");
+        await Scene("fresh", async session =>
+        {
+            var yes = await session.WaitFor("FunnelYes");
+            yes.Patterns.Invoke.Pattern.Invoke();
+            var toggle = (await session.WaitFor("FunnelSwitch", e => e.Patterns.Toggle.IsSupported)).Patterns.Toggle.Pattern;
+            await session.WaitFor("FunnelSwitch", _ => toggle.ToggleState.Value == FlaUI.Core.Definitions.ToggleState.On);
+            toggle.Toggle();
+            await session.WaitFor("FunnelSwitch", _ => toggle.ToggleState.Value == FlaUI.Core.Definitions.ToggleState.Off);
+            toggle.Toggle();
+            await session.WaitFor("FunnelSwitch", _ => toggle.ToggleState.Value == FlaUI.Core.Definitions.ToggleState.On);
+            await Task.Delay(2000);
+            Assert.DoesNotContain("app_open", File.ReadAllText(sent));
+            Assert.Equal("", File.ReadAllText(sent).Trim());
+        }, environment: new Dictionary<string, string> { ["WOOTC_NATIVE_GALLERY_FUNNEL"] = "ask" });
     }
 
     [Fact]
@@ -286,6 +313,14 @@ public sealed class GalleryTests
                 await failed.WaitFor("HelpOpen");
                 await failed.WaitFor("HelpSave");
                 await Capture(failed, "install-failed-help", "HelpOpen", []);
+                // Make a Report closes Help and previews the report: the text, Save and Open on GitHub, none of them sent.
+                await failed.Press("HelpReport");
+                await failed.WaitFor("ReportText", element => !element.Properties.IsOffscreen.ValueOrDefault, 10);
+                Assert.False(string.IsNullOrEmpty(failed.Find("ReportText").Patterns.Value.Pattern.Value.ValueOrDefault), "The report is empty");
+                await failed.WaitFor("ReportSave");
+                await failed.WaitFor("ReportOpenIssue");
+                Assert.Null(failed.Maybe("HelpDraft"));
+                await Capture(failed, "install-failed-report", "ReportSave", []);
                 Keyboard.Type(VirtualKeyShort.ESCAPE);
                 await failed.WaitFor("ProgressBack", element => element.IsEnabled);
                 await failed.Press("ProgressBack");
@@ -434,7 +469,7 @@ public sealed class GalleryTests
             Directory.CreateDirectory(Output);
             File.WriteAllText(Path.Combine(Output, "gallery.json"), JsonSerializer.Serialize(new { source = "recorded fixtures (shell/Wootc.Shell.Gallery)", shots }, new JsonSerializerOptions { WriteIndented = true }));
         }
-        string[] screens = ["startup", "system", "apps", "account", "review", "install-confirm", "progress", "done-mok-guide", "done", "done-restart-failed", "install-failed", "install-failed-help", "writer", "writer-untested", "usb-start", "usb-choose", "usb-own-image", "usb-this-computer", "usb-systems", "usb-systems-rows", "usb-system", "usb-confirm", "usb-building", "usb-writing", "usb-done", "interrupted", "manage", "manage-uninstall-confirm", "linux-window", "recovery", "recovery-help", "startup-high-contrast"];
+        string[] screens = ["startup", "system", "apps", "account", "review", "install-confirm", "progress", "done-mok-guide", "done", "done-restart-failed", "install-failed", "install-failed-help", "install-failed-report", "writer", "writer-untested", "usb-start", "usb-choose", "usb-own-image", "usb-this-computer", "usb-systems", "usb-systems-rows", "usb-system", "usb-confirm", "usb-building", "usb-writing", "usb-done", "interrupted", "manage", "manage-uninstall-confirm", "linux-window", "recovery", "recovery-help", "startup-high-contrast"];
         Assert.Equal(screens, shots.Select(shot => shot.Screen));
         foreach (var shot in shots) Assert.True(new FileInfo(Path.Combine(Output, shot.File)).Length > 0);
     }

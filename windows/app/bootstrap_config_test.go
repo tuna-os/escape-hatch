@@ -176,6 +176,14 @@ func TestAssessConfigRefusals(t *testing.T) {
 	if code != exitManagedNotEligible || r.State != "blocked" || strings.Join(reasonCodes(r), ",") != "config-mode-unavailable" {
 		t.Errorf("replace: code %d, reasons %q", code, strings.Join(reasonCodes(r), ","))
 	}
+	d := bootstrapDeps(ManagedPolicy{})
+	d.systemInfo = func() SystemInfo {
+		return SystemInfo{IsUEFI: true, Is64Bit: true, SecureBootKnown: true, BitLockerOn: true, BitLockerState: "on"}
+	}
+	r, code = assessConfigWith(t, d, strings.Replace(bootstrapTry, `"try"`, `"switch-keep"`, 1))
+	if code != exitManagedNotEligible || strings.Join(reasonCodes(r), ",") != reasonBitLockerUnsupported {
+		t.Errorf("keep on BitLocker: code %d, reasons %q", code, strings.Join(reasonCodes(r), ","))
+	}
 	if _, code = assessConfig(t, ManagedPolicy{}, bootstrapTry, "--image", "dakota"); code != 2 {
 		t.Errorf("--image with --config: code %d, want 2", code)
 	}

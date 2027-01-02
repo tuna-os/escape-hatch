@@ -6,9 +6,9 @@ namespace Wootc.Shell.Core;
 // What the done screen says after a save: the file is there, or it is not.
 public sealed record RecoverySheetResult(bool Saved, string Message);
 
-// The recovery steps as plain text, saved from the done screen to print or to
-// keep on a phone: the app cannot help while the PC does not start. The steps
-// come from windows/docs/user-guide.md ("Before you restart"), RestartGuide
+// The recovery steps as plain text, saved from the review page (before the
+// install starts) or from the done screen, to print or to keep on a phone: the
+// app cannot help while the PC does not start. The steps come from windows/docs/user-guide.md ("Before you restart"), RestartGuide
 // and MigrateFlow.WayBack. It promises nothing about files or apps beyond
 // docs/data-contract.json.
 public static class RecoverySheet
@@ -87,7 +87,7 @@ public static class RecoverySheet
 
         Section("How to go back to Windows");
         Paragraph(FromGuide("RestartWindows"));
-        Paragraph($"When {name} works, you can also open Go Back to Windows from your apps there.");
+        Paragraph($"When {name} works, you can also open {SwitchStrings.GoBack} from your apps there.");
         Paragraph($"If that does not work: restart. {bootMenu}");
         Paragraph($"To remove {name}, start Windows, open {app}, choose {MaintenanceScreen.ReadDetails}, then {MaintenanceText.Uninstall(shown)}. " +
             $"Your Linux files stay unless you tick {MaintenanceText.DeleteData}. " +

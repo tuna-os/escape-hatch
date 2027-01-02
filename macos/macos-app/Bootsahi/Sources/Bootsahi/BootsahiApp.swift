@@ -139,7 +139,7 @@ struct AppRootView: View {
         .onChange(of: app.screen) {
             if $0 == .install { writer.start() }
             // A read that failed (offline) is tried again.
-            if $0 == .installCheck || $0 == .install { writer.loadMoves() }
+            if $0 == .installCheck || $0 == .trySetup || $0 == .install { writer.loadMoves() }
         }
         // The Move list's Bootables names and logos, also for a user who
         // never opens the writer.
@@ -169,6 +169,7 @@ struct AppRootView: View {
             case .chooser: ModeChooserView()
             case .installCheck: InstallCheckView()
             case .tryCheck: TryCheckView()
+            case .trySetup: TrySetupView()
             case .install: ContentView()
             case .write: WriteRootView()
             case .turnedOff: TurnedOffView()

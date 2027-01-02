@@ -48,9 +48,17 @@ public static class HelpRequest
     public const string SendLater =
         "To send it later or from a phone: choose Save Draft, copy the file to the phone or another computer, and paste its text into an issue at " +
         FormUrl + ".";
-    // Only after the app names a folder on its page.
-    public const string NoReport =
-        "The app makes no report for you to send. If it shows a line that says where the installation details were saved, you can attach those files after you read them.";
+    public const string MakeReportButton = "Make a Report";
+    public const string ReportFileName = DiagnosticReport.FileName;
+    public const string ReportTitle = "Your report";
+    public const string ReportTextName = "The report, exactly as it is saved";
+    public const string ReportSaveButton = "Save…";
+    public const string ReportWarning =
+        "Read every line before you share this report. The issue is public, and nothing is sent automatically: choose Save, then attach the file to the issue that Open on GitHub opens.";
+    // The repair folder is only named on some pages: the second sentence applies when the app names one.
+    public const string ReportGuidance =
+        "Choose Make a Report to read, save and attach a report with the versions, the step where it stopped and the app's messages, with passwords and personal details removed. " +
+        "Nothing is sent from here. If the app also shows a line that says where the installation details were saved, you can attach those files after you read them.";
 
     // Said under the saved draft: the file is also read without this app.
     public const string NoAccount = SendLater + "\r\n\r\nThis issue is public. Before you post text or a photo, remove passwords, recovery keys, names of people and of the computer, and serial numbers.";
@@ -68,7 +76,7 @@ public static class HelpRequest
     };
 
     // What the person does without a GitHub account, and later: shown in the dialog.
-    public static IReadOnlyList<string> Guidance => [GoBackFirst, NoAccountSteps, SendLater, NoReport];
+    public static IReadOnlyList<string> Guidance => [GoBackFirst, NoAccountSteps, SendLater, ReportGuidance];
 
     // The old system's state in the app's words. Only an engine report of the
     // failure says what changed; without one it is not known.
@@ -171,7 +179,7 @@ public static class HelpRequest
         int limit = 1000;
         string url;
         while ((url = Link(title, values, limit)).Length >= UrlLimit && limit > 1) limit /= 2;
-        values["diagnostics"] = NoReport;
+        values["diagnostics"] = ReportGuidance;
         var text = new StringBuilder(title);
         foreach (string id in FieldIds)
             text.Append("\r\n\r\n").Append(Headings[id]).Append("\r\n").Append(values.GetValueOrDefault(id, FillIn));

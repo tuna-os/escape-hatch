@@ -1,7 +1,7 @@
 # Bootstrap config
 
 A bootstrap config is one JSON file that describes a move.
-`assess --config` checks a file and shows the plan. `install --config` can start a move from it only in mode `try` with `confirm-each`.
+`assess --config` checks a file and shows the plan. `install --config` can start a move from it only in mode `try`, or `switch-keep` without BitLocker, with `confirm-each`.
 Version 2 is version 1 with an optional [`match`](#match-a-computer) block.
 
 - Schema: [`bootstrap.v1.schema.json`](../../catalog/schema/bootstrap.v1.schema.json),
@@ -13,17 +13,17 @@ Version 2 is version 1 with an optional [`match`](#match-a-computer) block.
   [unattended fleet](../../catalog/tests/fixtures/bootstrap/unattended-fleet.json),
   [PXE-delivered](../../catalog/tests/fixtures/bootstrap/pxe-delivered.json)
 
-`install --config` can start a move from a file only in mode `try` with `confirm-each`,
+`install --config` can start a move from a file only in mode `try` or `switch-keep` with `confirm-each`,
 and that is unproven on real Windows hardware. No move from these files is proven.
 Two of them, side-by-side keep and unattended fleet, use `switch-keep`, which is
 proven in E2E drive mode but not run through a config file (see
-[the modes](#fields)). `install --config` refuses `switch-keep`.
+[the modes](#fields)). `install --config` accepts `switch-keep` with `confirm-each` on a computer without BitLocker.
 The unattended fleet example does not run unattended yet.
 
 PXE and HTTP Boot delivery do not exist yet.
 [ADR 0005](../../docs/adr/0005-bootstrap-config-delivery-and-trust.md) proposes
 the delivery options, signing and machine matching. Of these, only the `match`
-check and the signature check of `assess --config`, and `install --config` for `try` with `confirm-each`, are built.
+check and the signature check of `assess --config`, `install --config` for `try`, or `switch-keep` without BitLocker, with `confirm-each`, and `--discover` (USB stick discovery on a running Windows, unit tests only) are built.
 The PXE-delivered example shows only the file.
 It names a custom image that does not exist. Use your own image and repository.
 
@@ -39,6 +39,28 @@ The result is the [`assess` result](group-policy.md#assess) with a `plan` object
 The exit codes are the [same](group-policy.md#exit-codes).
 Group Policy limits win over the file.
 
+### Find the file on a USB stick
+
+```powershell
+wootc-engine.exe assess --discover --json
+```
+
+`--discover` looks for `\tunaos\bootstrap.json` at the root of each removable drive, A to Z,
+and checks the one file it finds like `--config` does. It is covered by unit tests only and is
+unproven on real Windows hardware. It fails with exit 30 and no plan when:
+
+- no removable drive has the file (`config-not-found`);
+- two or more removable drives have it (`config-multiple-found`; neither file is read);
+- `tunaos` is not a folder, or `bootstrap.json` is a link or not a regular file (`config-unreadable`).
+
+A removable drive with no disk in it (an empty card reader, or a stick pulled out during the scan)
+counts as a drive without the file, and the search goes on to the next drive. Any other read error
+on a drive is `config-unreadable`.
+
+You cannot use `--discover` with `--config` or `--image` (exit 2, before any drive is scanned).
+`install --discover` does the same for `install` ([below](#install-from-a-file)).
+The result, the exit codes and the Group Policy limits are the same as for `--config`, above.
+
 ## Fields
 
 | Field | Value |
@@ -46,7 +68,7 @@ Group Policy limits win over the file.
 | `schemaVersion` | Required. `1` or `2`. |
 | `image` | Required. A catalog ID, a listing or an image reference. See [Image rules](#image-rules). |
 | `signedBy` | `owner/name[@branch]`, the GitHub repository that must sign the image. `assess` shows it and does not check the image signature. |
-| `mode` | Required. `try`, `switch-keep` or `switch-replace`. `switch-keep` is proven in E2E drive mode (run 53074825523) but not run through a config file. A config file cannot use `switch-replace` in this release. |
+| `mode` | Required. `try`, `switch-keep` or `switch-replace`. `switch-keep` is proven in E2E drive mode (run 53074825523) but not run through a config file; `install --config` accepts it with `confirm-each` on a computer without BitLocker (unit tests only). A config file cannot use `switch-replace` in this release. |
 | `interaction` | `confirm-each` (default), `confirm-once` or `unattended`. Only `install --config` acts on it, and only `confirm-each` runs: a verified file with `confirm-once` or `unattended` is refused. The plan shows `confirm-each` for a file that is not verified, whatever it says. |
 | `backup` | `recommended` (default) or `required`. `install --config` asks for a separate confirmation of a backup when it is `required`. |
 | `diskSizeGB` | 20 to 2048. Without it, the engine uses its default. |
@@ -71,18 +93,22 @@ The modes:
 wootc-engine.exe install --config bootstrap.json [--no-reboot=false] [--json]
 ```
 
-This release installs from a file only for `mode: "try"` with the `confirm-each`
+This release installs from a file only for `mode: "try"` or `mode: "switch-keep"` with the `confirm-each`
 interaction, on a running Windows. Only unit tests cover it. It is unproven on
 real Windows hardware.
 
 - The same checks as `assess --config` run first, before any question or write:
   the signature, the Group Policy limits, the image rules, `match` and the
   machine checks. The exit codes are the [same](group-policy.md#exit-codes).
-- `switch-keep` and `switch-replace` are refused with `config-mode-unavailable`
-  (exit 20). A signed file with `confirm-once` or `unattended` is refused with
+- `switch-replace` is refused with `config-mode-unavailable` (exit 20).
+  `switch-keep` on a BitLocker drive C: is refused with `bitlocker-unsupported`
+  (exit 20), before any question.
+  A signed file with `confirm-once` or `unattended` is refused with
   `config-interaction-unavailable` (exit 20), so an automated run never waits
   for a person. A file that is not verified counts as `confirm-each`.
-- The command prints the plan, then asks you to type `yes` to start. With
+- The command prints the plan, then asks you to type `yes` to start. For
+  `switch-keep` the question says that Linux becomes the default start after its
+  first good boot and that Windows stays on the computer. With
   `backup: "required"` it asks for a second `yes` for the backup. An answer
   other than `yes`, or the end of input, stops the command with exit 1 and
   changes nothing.
@@ -96,9 +122,13 @@ real Windows hardware.
   `--bootloader`, `--flatpaks`) with exit 2, before it reads the file.
   With `--json` it prints `policy-flag-override` or `password-flag-refused`.
   Only `--no-reboot` and `--json` can go with `--config`.
+- `install --discover [--no-reboot=false] [--json]` takes the file from a removable drive
+  ([how](#find-the-file-on-a-usb-stick)) and then runs exactly as `--config`. It refuses
+  `--config`, stray arguments and the flags above with exit 2 before it scans a drive. A discovery
+  failure is a `failed` result with exit 30.
 
-Unattended and confirm-once runs, `switch-keep`, USB discovery, PXE and
-`switch-replace` are not built.
+Unattended and confirm-once runs, PXE, UEFI HTTP Boot, a booted-stick runner and
+`switch-replace` are not built. USB discovery on a running Windows is built (unit tests only).
 
 ## Signature
 
@@ -219,7 +249,9 @@ The exit code is then 20 and the result has a plan.
 
 | Reason code | Cause |
 |---|---|
-| `config-mode-unavailable` | The mode is `switch-replace`, or, for `install --config`, `switch-keep`. |
+| `config-not-found` | `--discover` only: no removable drive has `\tunaos\bootstrap.json`. |
+| `config-multiple-found` | `--discover` only: two or more removable drives have it. Remove all but one. |
+| `config-mode-unavailable` | The mode is `switch-replace`. |
 | `config-interaction-unavailable` | `install --config` only: a verified file has `confirm-once` or `unattended`. |
 | `config-signer-required` | The image needs a signer, and the file or the reference does not name one. |
 | `config-custom-image-refused` | This installer does not offer custom images, or it cannot check this reference. |

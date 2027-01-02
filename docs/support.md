@@ -3,8 +3,9 @@
 ## If the computer is at risk, go back first
 
 If the new system does not work and you need your old one, go back before you
-ask for help. Use the instructions that you saved before the move ("Save
-Go-Back Instructions…" in the Linux app).
+ask for help. Use the instructions that you saved before the move: "Save
+Go-Back Instructions…" in the Linux app and in the macOS app, "Save these
+instructions" in the Windows app.
 
 - Do not remove the old system.
 - Do not erase, format or repartition the drive.
@@ -64,12 +65,19 @@ Private data is removed from this report, but some can be missed.
 
 ### Mac app
 
-1. On the failure page, choose **Make a Report**.
-2. Read the text, then choose **Save…**.
-3. Choose **Open an Issue**, and drag the saved file into the text of the issue.
+After a move or a USB write failed, choose **Get Help** on the page that says
+so. The window shows the whole draft of an issue: the step where it stopped,
+whether macOS still starts, the Mac model and what you expected. The draft
+holds no error text, file names or names of people. Nothing is sent until you
+choose **Open on GitHub** and then **Submit new issue**. With no GitHub account,
+choose **Open on GitHub**, then **Sign up**, and come back to the same link. To
+send it later or from a phone, choose **Save Draft…** and copy the file to the
+phone.
 
-The Mac report holds only versions, the Mac model, the step that failed,
-check results and error codes. It holds no log and no message text.
+To attach details, choose **Make a Report** in the same window, read the text,
+then choose **Save…** and drag the saved file into the issue. The Mac report
+holds only versions, the Mac model, the step that failed, check results and
+error codes. It holds no log and no message text.
 
 ### Windows app
 
@@ -83,6 +91,14 @@ GitHub** and then **Submit new issue**. With no GitHub account, choose **Open on
 GitHub**, then **Sign up**, and come back to the same link. To send it later or
 from a phone, choose **Save Draft** and copy the file to the phone. If the
 computer is at risk, go back to Windows first.
+
+To attach details, choose **Make a Report** in the Get Help window, or on the
+USB writer's failure screens. The report opens in a window: read every line.
+It holds the versions, Windows and its architecture, the step where it stopped,
+check results and the app's messages, with passwords, keys, addresses and names
+of people and of the computer removed. Some private data can be missed, so read
+it. Nothing is sent. Choose **Save…**, and drag the saved
+`escape-hatch-report.txt` into the issue.
 
 The Windows app has a repair folder only after an installation did not finish.
 

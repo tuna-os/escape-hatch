@@ -1,3 +1,4 @@
+import subprocess
 import json
 import os
 from pathlib import Path
@@ -480,3 +481,220 @@ def test_half_or_malformed_portal_fields_share_nothing(home, extra):
     with open(os.path.join(try_vm.data_dir(), "shares.json"), "w", encoding="utf-8") as fh:
         json.dump([entry], fh)
     assert try_vm.shares() == []
+
+
+READY = "[INFO  virtiofsd] Waiting for vhost-user socket connection...\n"
+
+
+class Fake:
+    """A child process: poll() gives the next code, then repeats the last."""
+
+    def __init__(self, *codes, ignores_terminate=False, stuck=False):
+        self.stuck = stuck
+        self.codes = list(codes) or [None]
+        self.returncode = None
+        self.ignores_terminate = ignores_terminate
+        self.calls = []
+
+    def poll(self):
+        if self.stuck:
+            self.returncode = None
+        elif self.calls and not self.ignores_terminate or "kill" in self.calls:
+            self.returncode = -9
+        else:
+            self.returncode = self.codes.pop(0) if len(self.codes) > 1 else self.codes[0]
+        return self.returncode
+
+    def terminate(self):
+        self.calls.append("terminate")
+
+    def kill(self):
+        self.calls.append("kill")
+
+    def wait(self, timeout=None):
+        self.calls.append("wait")
+        if self.stuck:
+            raise subprocess.TimeoutExpired("fake", timeout)
+        if self.ignores_terminate and "kill" not in self.calls:
+            raise subprocess.TimeoutExpired("fake", timeout)
+        return 0
+
+
+def vm_plan(tmp_path, count=2):
+    daemons = [["/b/virtiofsd", "--socket-path", str(tmp_path / f"s{i}.sock")] for i in range(count)]
+    return try_vm.LaunchPlan(daemons, ["/b/qemu"])
+
+
+def spawner(tmp_path, processes, ready=True):
+    """Hands out `processes` in order and writes what a started virtiofsd logs."""
+    left = list(processes)
+    started = []
+
+    def spawn(argv, log):
+        started.append(argv)
+        process = left.pop(0)
+        if isinstance(process, OSError):
+            raise process
+        daemon = argv[0] != "/b/qemu"
+        Path(log).write_text(READY if ready and daemon else "")
+        if ready and daemon:
+            Path(argv[2]).touch()
+        return process
+
+    spawn.started = started
+    return spawn
+
+
+def test_start_vm_starts_ready_daemons_then_qemu(tmp_path):
+    daemons, qemu = [Fake(), Fake()], Fake()
+    spawn = spawner(tmp_path, [*daemons, qemu])
+    vm = try_vm.start_vm(vm_plan(tmp_path), log_dir=str(tmp_path), spawner=spawn)
+    assert [argv[0] for argv in spawn.started] == ["/b/virtiofsd", "/b/virtiofsd", "/b/qemu"]
+    assert vm.qemu is qemu and vm.daemons == daemons
+    assert vm.wait(timeout=1) == 0
+    assert all(not p.calls or p.calls == ["wait"] for p in (*daemons, qemu))
+
+
+def test_early_daemon_exit_stops_the_earlier_daemons(tmp_path):
+    first, second = Fake(), Fake(1)
+    with pytest.raises(try_vm.VmError, match="exited with 1"):
+        try_vm.start_vm(vm_plan(tmp_path), log_dir=str(tmp_path), spawner=spawner(tmp_path, [first, second]))
+    assert "terminate" in first.calls
+
+
+def test_daemon_that_exits_while_the_next_starts_is_an_error(tmp_path):
+    first, second, qemu = Fake(None, 3), Fake(), Fake()
+    spawn = spawner(tmp_path, [first, second, qemu])
+    with pytest.raises(try_vm.VmError, match="exited with 3"):
+        try_vm.start_vm(vm_plan(tmp_path), log_dir=str(tmp_path), spawner=spawn)
+    assert len(spawn.started) == 2
+    assert "terminate" in second.calls
+
+
+def test_daemon_not_ready_in_time_is_stopped(tmp_path):
+    daemon = Fake()
+    with pytest.raises(try_vm.VmError, match="not ready"):
+        try_vm.start_vm(vm_plan(tmp_path, 1), log_dir=str(tmp_path), ready_timeout=0.2,
+                        spawner=spawner(tmp_path, [daemon], ready=False))
+    assert "terminate" in daemon.calls
+
+
+def test_a_socket_alone_is_not_ready(tmp_path):
+    daemon = Fake()
+    spawn = spawner(tmp_path, [daemon], ready=False)
+
+    def only_socket(argv, log):
+        Path(log).write_text("")
+        Path(argv[2]).touch()
+        return spawn(argv, log)
+
+    with pytest.raises(try_vm.VmError, match="not ready"):
+        try_vm.start_vm(vm_plan(tmp_path, 1), log_dir=str(tmp_path), ready_timeout=0.2, spawner=only_socket)
+
+
+def test_a_start_cancelled_while_a_daemon_is_not_ready_stops_what_it_began(tmp_path):
+    first, second = Fake(), Fake()
+    spawn = spawner(tmp_path, [first, second], ready=False)
+    polls = []
+
+    def cancelled():
+        polls.append(1)
+        return len(polls) > 3  # the daemon started and never got ready
+
+    with pytest.raises(try_vm.VmCancelled):
+        try_vm.start_vm(vm_plan(tmp_path), log_dir=str(tmp_path), ready_timeout=30, spawner=spawn,
+                        cancelled=cancelled)
+    assert len(spawn.started) == 1 and "terminate" in first.calls
+
+
+def test_a_start_cancelled_before_qemu_stops_every_daemon(tmp_path):
+    daemons = [Fake(), Fake()]
+    spawn = spawner(tmp_path, [*daemons, Fake()])
+    with pytest.raises(try_vm.VmCancelled):
+        try_vm.start_vm(vm_plan(tmp_path), log_dir=str(tmp_path), spawner=spawn,
+                        cancelled=lambda: len(spawn.started) == 2)
+    assert [argv[0] for argv in spawn.started] == ["/b/virtiofsd", "/b/virtiofsd"]
+    assert all("terminate" in d.calls for d in daemons)
+
+
+def test_qemu_that_does_not_start_stops_every_daemon(tmp_path):
+    daemons = [Fake(), Fake()]
+    spawn = spawner(tmp_path, [*daemons, FileNotFoundError("qemu")])
+    with pytest.raises(try_vm.VmError, match="QEMU did not start"):
+        try_vm.start_vm(vm_plan(tmp_path), log_dir=str(tmp_path), spawner=spawn)
+    assert all("terminate" in d.calls for d in daemons)
+
+
+def test_leaving_the_session_stops_everything_and_kills_what_ignores_terminate(tmp_path):
+    daemon, qemu = Fake(), Fake(ignores_terminate=True)
+    with try_vm.start_vm(vm_plan(tmp_path, 1), log_dir=str(tmp_path), grace=0.1,
+                         spawner=spawner(tmp_path, [daemon, qemu])):
+        pass
+    assert "terminate" in daemon.calls
+    assert qemu.calls == ["terminate", "wait", "kill", "wait"]
+
+
+def test_stop_leaves_an_exited_process_alone(tmp_path):
+    done = Fake(0)
+    try_vm.VmSession(done, []).stop()
+    assert done.calls == []
+
+
+def test_daemon_that_does_not_spawn_is_a_vm_error_and_stops_the_earlier_ones(tmp_path):
+    first = Fake()
+    spawn = spawner(tmp_path, [first, PermissionError("virtiofsd")])
+    with pytest.raises(try_vm.VmError, match="virtiofsd did not start"):
+        try_vm.start_vm(vm_plan(tmp_path), log_dir=str(tmp_path), spawner=spawn)
+    assert "terminate" in first.calls
+
+
+def test_an_unreadable_daemon_log_is_a_vm_error(tmp_path):
+    with pytest.raises(try_vm.VmError, match="log is unreadable"):
+        try_vm.start_vm(vm_plan(tmp_path, 1), log_dir=str(tmp_path), spawner=lambda argv, log: Fake())
+
+
+def test_stop_reaches_every_process_when_one_cannot_be_stopped(tmp_path):
+    qemu, daemon = Fake(stuck=True), Fake()
+    with pytest.raises(subprocess.TimeoutExpired):
+        try_vm.VmSession(qemu, [daemon], grace=0.1).stop()
+    assert "terminate" in daemon.calls
+
+
+def test_a_failed_cleanup_does_not_replace_the_start_error(tmp_path):
+    stuck, second = Fake(stuck=True), Fake(1)
+    spawn = spawner(tmp_path, [stuck, second])
+    with pytest.raises(try_vm.VmError, match="exited with 1"):
+        try_vm.start_vm(vm_plan(tmp_path), log_dir=str(tmp_path), grace=0.1, spawner=spawn)
+    assert "kill" in stuck.calls
+
+
+def test_set_read_only_changes_one_share_and_keeps_its_tag(home):
+    first = try_vm.add_share(str(folder(home, "a")))
+    second = try_vm.add_share(str(folder(home, "b")))
+    changed = try_vm.set_read_only(first.tag, True)
+    assert changed.tag == first.tag and changed.read_only
+    assert try_vm.shares() == [changed, second]
+    with pytest.raises(KeyError):
+        try_vm.set_read_only("nope", True)
+
+
+def test_set_read_only_false_is_refused_where_it_would_overlap_a_read_only_share(home):
+    outer = folder(home, "outer")
+    inner = folder(outer, "inner")
+    # Overlapping read-only folders are stored as they were made; making one writable is refused.
+    both = [try_vm.Share(str(outer), "t-outer", True), try_vm.Share(str(inner), "t-inner", True)]
+    try_vm._save(both)
+    with pytest.raises(try_vm.ShareError) as error:
+        try_vm.set_read_only("t-inner", False)
+    assert error.value.reason is try_vm.Refusal.OVERLAP
+
+
+def test_set_read_only_refuses_a_folder_that_became_a_link(home, tmp_path):
+    real = folder(home, "real")
+    share = try_vm.add_share(str(real))
+    other = folder(home, "other")
+    real.rmdir()
+    real.symlink_to(other)
+    with pytest.raises(try_vm.ShareError):
+        try_vm.set_read_only(share.tag, True)
+    assert not try_vm.shares()[0].read_only

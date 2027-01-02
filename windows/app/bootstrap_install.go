@@ -12,10 +12,10 @@ import (
 )
 
 // ── install --config ─────────────────────────────────────────────────────────
-// ADR 0005 delivery item 3: a bootstrap config for mode "try" with the
-// "confirm-each" interaction, on a running Windows. The same gates as
-// `assess --config` run first; switch-keep, switch-replace, confirm-once and
-// unattended are refused. The person confirms at the keyboard and types the
+// ADR 0005 delivery items 3 and 4: a bootstrap config for mode "try" or
+// "switch-keep" with the "confirm-each" interaction, on a running Windows
+// without BitLocker. The same gates as `assess --config` run first;
+// switch-replace, confirm-once and unattended are refused. The person confirms at the keyboard and types the
 // Linux password; the file never holds one.
 
 const (
@@ -36,8 +36,12 @@ func configBlockedResult(code string) ManagedInstallResult {
 		r.NextAction = "Run `install --config FILE` with only --no-reboot and --json; the file sets everything else, and the installer asks for the password."
 	case reasonPolicyDiskSize:
 		r.NextAction = "Set diskSizeGB in the config file to the value of the DiskSizeGB policy, or remove it."
+	case reasonConfigNotFound:
+		r.NextAction = `Put the file at \tunaos\bootstrap.json on a removable drive, or pass it with --config FILE.`
+	case reasonConfigMultipleFound:
+		r.NextAction = `Remove every removable drive but the one with \tunaos\bootstrap.json, or pass the file with --config FILE.`
 	case reasonConfigModeUnavailable:
-		r.NextAction = "Use mode try in the config file; `install --config` supports no other mode."
+		r.NextAction = "Use mode try or switch-keep in the config file; `install --config` supports no other mode."
 	case reasonConfigInteractionUnavailable:
 		r.NextAction = "Run `install --config` at the keyboard of a person, with a file whose interaction is confirm-each."
 	case reasonConfirmationDeclined:
@@ -56,6 +60,7 @@ func configBlockedResult(code string) ManagedInstallResult {
 
 type installConfigOptions struct {
 	path     string
+	discover bool // find the file on a removable drive instead of path
 	noReboot bool
 	json     bool
 }
@@ -109,7 +114,17 @@ func runInstallConfig(d managedDeps, opts installConfigOptions, stdout, stderr i
 }
 
 func installConfig(ctx context.Context, d managedDeps, opts installConfigOptions, out io.Writer) (ManagedInstallResult, int, string) {
-	report, code := assessBootstrap(ctx, d, opts.path)
+	path := opts.path
+	if opts.discover {
+		found, reason, err := discoverBootstrapConfig(d.removableRoots)
+		if err != nil {
+			r := configBlockedResult(reason)
+			r.State = "failed"
+			return r, exitManagedFailed, err.Error()
+		}
+		path = found
+	}
+	report, code := assessBootstrap(ctx, d, path)
 	if code != exitManagedOK {
 		reason := AssessReason{Code: "assessment-failed", Message: "the assessment did not pass"}
 		if len(report.Reasons) > 0 {
@@ -125,9 +140,9 @@ func installConfig(ctx context.Context, d managedDeps, opts installConfigOptions
 	if plan == nil {
 		return ManagedInstallResult{SchemaVersion: 1, State: "failed", ReasonCode: "assessment-failed"}, exitManagedFailed, "the assessment made no plan"
 	}
-	if plan.Mode != modeTry {
+	if plan.Mode != modeTry && plan.Mode != modeSwitchKeep {
 		return configBlockedResult(reasonConfigModeUnavailable), exitManagedNotEligible,
-			"This release installs from a config file only in mode try."
+			"This release installs from a config file only in mode try or switch-keep."
 	}
 	if plan.Interaction != "confirm-each" {
 		return configBlockedResult(reasonConfigInteractionUnavailable), exitManagedNotEligible,
@@ -137,6 +152,10 @@ func installConfig(ctx context.Context, d managedDeps, opts installConfigOptions
 	printConfigPlan(out, plan)
 	in := bufio.NewReader(io.LimitReader(d.stdin, maxPasswordFileBytes*4))
 	question := "Install " + productName() + " in try mode on this computer? Type yes to continue: "
+	if plan.Mode == modeSwitchKeep {
+		question = "Install " + productName() + " and make it the default start after its first good boot? " +
+			"Windows stays on this computer. Type yes to continue: "
+	}
 	if !confirmed(in, out, question) {
 		return configBlockedResult(reasonConfirmationDeclined), exitConfirmationDeclined, "nothing was confirmed; nothing was changed"
 	}
@@ -151,7 +170,7 @@ func installConfig(ctx context.Context, d managedDeps, opts installConfigOptions
 
 	cfg := InstallConfig{ImageRef: plan.ImageRef, SignedBy: plan.SignedBy, DiskSizeGB: plan.DiskSizeGB,
 		Username: plan.Username, Hostname: plan.Hostname, Password: password,
-		SwitchKeep: false, ReplaceWindows: false, Bootloader: "auto", Encryption: "none", Flatpaks: []string{}}
+		SwitchKeep: plan.Mode == modeSwitchKeep, ReplaceWindows: false, Bootloader: "auto", Encryption: "none", Flatpaks: []string{}}
 	newLine := newProgressLine()
 	err = d.run(ctx, cfg, func(e ProgressEvent) {
 		if e.Error != "" {

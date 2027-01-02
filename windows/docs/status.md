@@ -45,6 +45,12 @@ The native-cycle matrix below records Windows seed → deploy → native Linux b
 [ADR 0004](adr/0004-restore-vm-first-product.md) needs a usable Linux VM,
 with persistent user work, before native promotion. That gate remains open.
 
+Update, 2027-01-02: the arrival page of the new system (`wootc-first-boot-check`,
+[#1133](https://github.com/tuna-os/escape-hatch/issues/1133)) has an opt-in switch
+to count its outcome (`app_first_boot_ok` or `app_first_boot_problem`, see
+[funnel.md](../../docs/funnel.md)). Unit cases cover it with a stub sender. It is
+unproven on a real system: no VM run or hardware run has seen the request.
+
 ## Development-worktree checks — 2026-11-02
 
 These checks exercise the current source work. They are not a released artifact,
@@ -81,6 +87,11 @@ stays the default for the restart trial. A PC below 6 GB RAM is not offered the
 runtime setup. This fallback is unit-tested only (Go tests in `windows/app`, xUnit
 in `Wootc.Shell.Tests`): a real Windows PC without virtualization is not run,
 shared folders, app mapping in "Try first" and the direct start (Step B) are not run.
+The source for the direct start now exists: the export carries the image's
+target-signed shim and GRUB, and `InstallPreviewForReal` runs the host preflight,
+stages the ESP and arms a one-time boot entry through `boot_txn.go`
+(unit-tested on a temporary ESP and a simulated BCD store; not run on Windows;
+no button calls it yet).
 
 CI builds a test-signed VM runtime (`windows-vm-runtime.yml`) and keeps it as a
 short-lived artifact. It also checks that runtime on a hosted Windows runner and

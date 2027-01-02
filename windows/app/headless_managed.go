@@ -112,25 +112,28 @@ type managedDeps struct {
 	// identity reads what a bootstrap config's `match` compares with.
 	identity func(context.Context) computerIdentity
 	// bundle is the offline image bundle on this computer; nil means none.
-	bundle       func() *BundleInfo
-	stdin        io.Reader
-	passwordFile func(string) (string, error)
-	run          func(context.Context, InstallConfig, func(ProgressEvent)) error
-	reboot       func() error
+	bundle func() *BundleInfo
+	// removableRoots lists the removable drives, A to Z, for --discover.
+	removableRoots func() ([]string, error)
+	stdin          io.Reader
+	passwordFile   func(string) (string, error)
+	run            func(context.Context, InstallConfig, func(ProgressEvent)) error
+	reboot         func() error
 }
 
 var headlessManagedDeps = func() managedDeps {
 	return managedDeps{
-		policy:       managedPolicyReader,
-		catalog:      func() ([]Image, error) { return policyCatalogAt(wootcDir()) },
-		support:      func() SupportPolicy { return supportPolicyAt(wootcDir()) },
-		systemInfo:   headlessSystemInfo,
-		account:      installerAccountCheck,
-		checkSpace:   checkInstallSpace,
-		identity:     readComputerIdentity,
-		bundle:       readBundleInfo,
-		stdin:        os.Stdin,
-		passwordFile: readProtectedPasswordFile,
+		policy:         managedPolicyReader,
+		catalog:        func() ([]Image, error) { return policyCatalogAt(wootcDir()) },
+		support:        func() SupportPolicy { return supportPolicyAt(wootcDir()) },
+		systemInfo:     headlessSystemInfo,
+		account:        installerAccountCheck,
+		checkSpace:     checkInstallSpace,
+		identity:       readComputerIdentity,
+		bundle:         readBundleInfo,
+		removableRoots: windowsRemovableRoots,
+		stdin:          os.Stdin,
+		passwordFile:   readProtectedPasswordFile,
 		run: func(ctx context.Context, cfg InstallConfig, emit func(ProgressEvent)) error {
 			return newInstallEngine().Run(ctx, cfg, emit)
 		},
@@ -193,6 +196,7 @@ func runAssess(args []string, d managedDeps, stdout, stderr io.Writer) int {
 	image := fs.String("image", "", "catalog id, Bootables listing or image ref to assess (default: the policy image)")
 	asJSON := fs.Bool("json", false, "print one JSON object")
 	configPath := fs.String("config", "", "bootstrap config file to validate and plan (docs/bootstrap-config.md)")
+	discover := fs.Bool("discover", false, `use \tunaos\bootstrap.json of the one removable drive that has it`)
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		return 2
 	}
@@ -204,9 +208,21 @@ func runAssess(args []string, d managedDeps, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "assess: -config names the image; remove -image")
 		return 2
 	}
+	if *discover && (set["config"] || set["image"]) {
+		fmt.Fprintln(stderr, "assess: -discover finds the config file; remove -config and -image")
+		return 2
+	}
 	var report AssessReport
 	var code int
-	if set["config"] {
+	if *discover {
+		path, reason, err := discoverBootstrapConfig(d.removableRoots)
+		if err != nil {
+			report, code = blockedReport(), exitManagedFailed
+			report.Reasons = append(report.Reasons, AssessReason{Code: reason, Message: err.Error()})
+		} else {
+			report, code = assessBootstrap(context.Background(), d, path)
+		}
+	} else if set["config"] {
 		report, code = assessBootstrap(context.Background(), d, *configPath)
 	} else {
 		report, code = assess(context.Background(), d, *image, nil)
@@ -235,7 +251,7 @@ func runAssess(args []string, d managedDeps, stdout, stderr io.Writer) int {
 			default:
 				fmt.Fprintln(stdout, "The file is not signed: it has no signature file.")
 			}
-			fmt.Fprintln(stdout, "install --config can install from it only in mode try with confirm-each (not run on real Windows hardware); switch-keep, switch-replace and unattended are not supported.")
+			fmt.Fprintln(stdout, "install --config can install from it in mode try, or in mode switch-keep without BitLocker, with confirm-each only (unit tests only, unproven on real Windows hardware); switch-replace and unattended are not supported.")
 		}
 	}
 	return code
@@ -351,6 +367,10 @@ func assess(ctx context.Context, d managedDeps, imageFlag string, config *Bootst
 		if refusal != nil {
 			machine = append(machine, *refusal)
 		}
+		if config.Mode == modeSwitchKeep && si.BitLockerOn && !hasReason(machine, reasonBitLockerUnsupported) {
+			machine = append(machine, AssessReason{Code: reasonBitLockerUnsupported,
+				Message: "BitLocker drive encryption is on. This release cannot keep Windows and add Linux on an encrypted drive C:."})
+		}
 		if config.Mode == modeSwitchReplace {
 			machine = append(machine, AssessReason{Code: reasonConfigModeUnavailable,
 				Message: "This release cannot replace Windows from a config file."})
@@ -375,6 +395,15 @@ func assess(ctx context.Context, d managedDeps, imageFlag string, config *Bootst
 	}
 	report.State = "eligible"
 	return report, exitManagedOK
+}
+
+func hasReason(reasons []AssessReason, code string) bool {
+	for _, r := range reasons {
+		if r.Code == code {
+			return true
+		}
+	}
+	return false
 }
 
 // nextActionFor tells an administrator what to do about a reason code.

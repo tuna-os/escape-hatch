@@ -184,6 +184,7 @@ struct InstallCheckView: View {
         if let url = AppResources.url(forResource: "catalog", withExtension: "json") {
             flow.loadCatalog(from: url)
         }
+        flow.recordCheck(profile: app.macProfile, hardware: hardware)
         flow.advanceToCatalog()
     }
 }

@@ -212,9 +212,9 @@ public static class MaintenanceText
     public static string FailedAttempt(string? stepLabel) =>
         $"Your last install attempt didn't finish (stopped at \"{(string.IsNullOrEmpty(stepLabel) ? "an early step" : stepLabel)}\"). " +
         "Nothing outside the installation folder was changed and no Linux boot is armed. " +
-        "Choose Reinstall below to try again, or Uninstall to clean everything up.";
+        $"Choose Reinstall below to try again, or {SwitchStrings.GoBack} to clean everything up.";
     public const string OrphanedTitle = "Leftover boot files found";
-    public const string OrphanedBody = "The Linux disk file is gone, but a startup entry and boot files remain. Uninstall below removes them — Windows is unaffected either way.";
+    public static string OrphanedBody => $"The Linux disk file is gone, but a startup entry and boot files remain. {SwitchStrings.GoBack} below removes them — Windows is unaffected either way.";
     public static string DiskLine(UninstallInfo info) =>
         (info.DiskPath.Length != 0 ? info.DiskPath : "C:\\wootc\\disks\\root.disk") + (info.DiskSizeGB != 0 ? $" ({Round(info.DiskSizeGB)} GB)" : "");
     public static string DiskBody(Branding brand) => $"Your {brand.Name} installation lives here. Removing it leaves Windows completely intact.";
@@ -277,7 +277,7 @@ public static class MaintenanceText
         $"\n\nWindows and your files stay as they are. You can still start Windows from the startup menu.";
     public static string MoveFailed(Branding brand, string error) => $"{brand.Name} could not be moved, and nothing was changed: " + error;
     public const string Reinstall = "Reinstall";
-    public static string Uninstall(Branding brand) => $"Uninstall {brand.Name}";
+    public static string Uninstall(Branding brand) => SwitchStrings.GoBack;
     public const string Close = "Close";
 
     // The uninstall confirmation, from the engine's grant: what it observed,
