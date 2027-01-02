@@ -1,5 +1,6 @@
 import json
 import os
+from pathlib import Path
 
 import pytest
 
@@ -221,7 +222,8 @@ def portal(home, tmp_path, monkeypatch):
 
         def mount(self, doc_id, host, *inner):
             self.hosts[doc_id] = str(host)
-            path = run / "doc" / doc_id
+            # The portal shows an exported folder as <doc id>/<its name>.
+            path = run / "doc" / doc_id / Path(host).name
             path.mkdir(parents=True, exist_ok=True)
             for part in inner:
                 path = path / part
@@ -259,6 +261,27 @@ def test_a_folder_inside_a_portal_document_uses_its_subpath(home, tmp_path, port
     mounted = portal.mount("abc123", host, "2026", "trip")
     share = try_vm.add_share(str(mounted), portal_lookup=portal.lookup)
     assert share.host_path == str(host / "2026" / "trip")
+
+
+def test_a_subfolder_is_not_checked_under_a_doubled_folder_name(home, tmp_path, portal):
+    host = folder(tmp_path / "host", "Photos")
+    folder(host, "Photos")  # a real Photos/Photos that the bug would have landed on
+    mounted = portal.mount("abc123", host, "2026")
+    assert try_vm.add_share(str(mounted), portal_lookup=portal.lookup).host_path == str(host / "2026")
+
+
+def test_a_portal_path_that_is_not_under_the_exported_name_is_refused(home, tmp_path, portal):
+    host = folder(tmp_path / "host", "Photos")
+    mounted = portal.mount("abc123", host)
+    renamed = mounted.with_name("Other")
+    mounted.rename(renamed)
+    portal_refused(renamed, try_vm.Refusal.PORTAL, portal)
+
+
+def test_a_portal_folder_above_the_vm_data_folder_is_refused(home, portal):
+    os.makedirs(try_vm.data_dir(), exist_ok=True)
+    parent = Path(try_vm.data_dir()).parent
+    portal_refused(portal.mount("up", parent), try_vm.Refusal.VM_DATA, portal)
 
 
 def test_the_run_user_path_is_a_portal_path_too(home, tmp_path, portal, monkeypatch):
@@ -384,7 +407,7 @@ def test_the_plan_checks_the_host_path_again(home, tmp_path, portal):
     portal.hosts["abc"] = str(home)  # the document now points at home
     with pytest.raises(try_vm.ShareError) as error:
         plan(tmp_path, portal_lookup=portal.lookup)
-    assert error.value.reason is try_vm.Refusal.TOO_WIDE
+    assert error.value.reason is try_vm.Refusal.PORTAL  # and no longer has the folder's name
     portal.hosts["abc"] = str(folder(tmp_path / "host", "Other"))  # a different folder
     with pytest.raises(try_vm.ShareError):
         plan(tmp_path, portal_lookup=portal.lookup)

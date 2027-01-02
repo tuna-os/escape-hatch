@@ -182,7 +182,14 @@ def _resolve_host(path: str, doc_id: str, inner: str, lookup: PortalLookup) -> s
         raise ShareError(Refusal.PORTAL, path) from error
     if not isinstance(base, str) or not base or "\0" in base or not os.path.isabs(base):
         raise ShareError(Refusal.PORTAL, path)
-    return os.path.realpath(os.path.join(base, inner))
+    if not inner or base == os.sep:
+        return os.path.realpath(os.path.join(base, inner))
+    # The portal shows an exported folder as <doc id>/<its name>/..., and the
+    # host path it reports already ends in that name.
+    name, _, below = inner.partition(os.sep)
+    if name != os.path.basename(base.rstrip(os.sep)):
+        raise ShareError(Refusal.PORTAL, path)
+    return os.path.realpath(os.path.join(base, below))
 
 
 def _check(path: str, read_only: bool, others: list[Share],
