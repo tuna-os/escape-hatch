@@ -35,8 +35,8 @@ on:
       # Windows + root.disk stay untouched, so the run remains reversible.
       phase3: { type: boolean, default: false }
       # Test only (docs/adr/0001): with phase3, bootc makes the Graduate step
-      # install with WOOTC_GN_BACKEND=bootc. Empty keeps Graduate's own default.
-      graduate_backend: { type: string, default: '' }
+      # install with WOOTC_GN_BACKEND=bootc. auto (or empty) keeps Graduate's own default.
+      graduate_backend: { type: string, default: 'auto' }
       # Offline axis (#217): the guest VM gets no network device, and the
       # deployer must install from an OCI bundle staged over QGA. Passes
       # --offline. Script path only (run-e2e.sh refuses it with gui_install).
