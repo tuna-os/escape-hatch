@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 #
-# "Go Back to Windows" in the installed system (#1164,
+# "Go back" in the installed system (#1164,
 # payload/migration/wootc-go-back-windows): one restart into Windows, and no
 # restart when that cannot be set. Sentences are not pinned. Fake tools only:
 # the round trip on a real computer is unproven.
@@ -176,4 +176,14 @@ print(tool.ask_root()[0])' "$TOOL"
         grep -qE "mig_opt [0-9]+ $file " "$REPO_ROOT/payload/deployer/deploy.sh"
     done
     grep -qF '/var/usrlocal/bin/wootc-go-back-windows' "$REPO_ROOT/payload/migration/org.tunaos.wootc.policy"
+}
+
+@test "the Linux-side controls carry the shared names" {
+    local back remove
+    back="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["afterMove"]["goBack"])' "$REPO_ROOT/../brand/strings.json")"
+    remove="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["afterMove"]["removeOldSystem"])' "$REPO_ROOT/../brand/strings.json")"
+    grep -qxF "Name=$back" "$REPO_ROOT/payload/migration/wootc-go-back-windows.desktop"
+    grep -qF "_(\"$back\")" "$REPO_ROOT/payload/migration/wootc-go-back-windows"
+    grep -qF "_(\"$remove\")" "$REPO_ROOT/payload/migration/wootc-go-native-gui"
+    grep -qF "_(\"$remove\")" "$REPO_ROOT/payload/migration/wootc-remove-windows-notice"
 }

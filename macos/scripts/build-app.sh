@@ -65,7 +65,7 @@ done
 
 # The data files the app reads through AppResources (Bundle.main), never
 # through SwiftPM's resource bundle: see Models/AppResources.swift.
-for resource in catalog.json supported-models.json; do
+for resource in catalog.json supported-models.json apps.json; do
   cp "Sources/Bootsahi/Resources/$resource" "$app/Contents/Resources/$resource"
 done
 cp "$here/LICENSE" "$app/Contents/Resources/LICENSE-GPL-3.0"

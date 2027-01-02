@@ -61,10 +61,10 @@ def remove_windows_text(status):
             "\n".join("• " + s for s in stays) + "\n\n" +
             _("The computer restarts twice. Keep it plugged in."))
     return {
-        "heading": _("Remove Windows?"),
+        "heading": _("Remove the old system?"),
         "body": body,
         "acknowledge": _("I understand Windows and its programs will be removed for good"),
-        "remove": _("Remove Windows"),
+        "remove": _("Remove the old system"),
     }
 
 
@@ -369,11 +369,11 @@ def build_gui(open_remove_windows=False):
             if progress:
                 p.append(self._chip(rw.get("stage") == "done", progress))
             elif rw and rw.get("offered"):
-                b = self._button(_("Remove Windows…"), "destructive-action")
+                b = self._button(_("Remove the old system…"), "destructive-action")
                 b.connect("clicked", lambda *_a, rw=rw: self.confirm_remove_windows(rw))
                 p.append(b)
             elif rw and not st["onLoopback"] and rw.get("reasons"):
-                why = Adw.PreferencesGroup(title=_("Removing Windows Is Not Ready Yet"))
+                why = Adw.PreferencesGroup(title=_("Removing the Old System Is Not Ready Yet"))
                 for reason in rw["reasons"]:
                     why.add(self._chip(False, reason))
                 p.append(why)
@@ -408,7 +408,7 @@ def build_gui(open_remove_windows=False):
             dlg.present(self)
 
         def run_remove_windows(self):
-            p = self._page(_("Removing Windows…"),
+            p = self._page(_("Removing the old system…"),
                            _("Your files are copied to Linux first. The computer restarts twice. "
                              "Keep it plugged in."))
             p.append(Adw.Spinner(height_request=32))
@@ -476,7 +476,7 @@ def build_gui(open_remove_windows=False):
             back = self._button(_("Cancel"))
             back.connect("clicked", lambda *_a: self.show_status())
             row.append(back)
-            go = self._button(_("Move Now") if mode == "graduate" else _("Remove Windows"),
+            go = self._button(_("Move Now") if mode == "graduate" else _("Remove the old system"),
                               "destructive-action")
             go.connect("clicked", lambda *_a: self.execute(mode, to_disk))
             row.append(go)
@@ -484,7 +484,7 @@ def build_gui(open_remove_windows=False):
             self._swap("plan", p)
 
         def execute(self, mode, to_disk=None):
-            p = self._page(_("Moving Linux…") if mode == "graduate" else _("Removing Windows…"),
+            p = self._page(_("Moving Linux…") if mode == "graduate" else _("Removing the old system…"),
                            _("This can take a few minutes. Keep the computer on."))
             p.append(Adw.Spinner(height_request=32))
             self._swap("run", p)
