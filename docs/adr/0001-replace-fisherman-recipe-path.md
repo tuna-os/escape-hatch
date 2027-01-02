@@ -296,24 +296,26 @@ says `Phase 3: Graduate backend: bootc` and `image=ghcr.io/tuna-os/yellowfin:gno
      kept it). The second is `1 path(s) under /etc or /var/home have incorrect
      SELinux labels`: `Would relabel /etc/foomatic/hashes.d/hashes.new from
      system_u:object_r:etc_runtime_t:s0 to system_u:object_r:etc_t:s0`.
-- Cause of the label failure, by group (a), the image's own file: tunaOS
+- Cause of the label failure, the image's own file: tunaOS
   recorded the same path and the same two labels on a clean `albacore:gnome`
   boot with no migration
   ([tuna-os/tunaOS#6062](https://github.com/tuna-os/tunaOS/issues/6062)).
-  Graduate's `setfiles` pass ran before this boot and left no other mislabeled
-  path, which fits a file that the image creates at run time. When the file was
+  The log reports that no other path was mislabeled after Graduate's
+  `setfiles` pass; this is unproven, and so is the reading that the image
+  creates the file at run time. When the file was
   written in this run is **unproven**. `KNOWN_FAILED_UNITS` lists units only, so
   no entry is possible. This is an open finding.
 - Cause of the `boot.efi` failure: the entry name `wootc Deployer` comes from
   `bcdedit /copy {bootmgr} /d "wootc Deployer"` in
   `windows/tests/e2e/setup-wootc.ps1`. The product (`windows/app/boot_txn.go`)
   uses the name `wootc`. The branding check wants every firmware entry that loads
-  shim to carry the variant's name. Graduate keeps this entry on purpose, because
-  Windows and `root.disk` stay for rollback. Whether wootc should rename or
+  shim to carry the variant's name. The log shows `Boot0005` still present after
+  the native boot; why Graduate leaves it there is **unproven**. Whether wootc should rename or
   remove the entry, or tunaOS should exempt wootc's entry, is **unproven** and
-  needs a maintainer's decision. The issue above describes a failure of the same
-  unit on `albacore:gnome` with another cause, so it is not a public issue for
-  this one and no known-failure entry was added. This is an open finding.
+  needs a maintainer's decision. tuna-os/tunaOS#6062 is cited above for the label
+  failure; it was not checked against this `boot.efi` failure, and no public
+  issue is known for the `wootc Deployer` entry, so no known-failure entry was
+  added. This is an open finding.
 - Not run: a second run to see whether the unit passes without the entry, and
   Phase 3 steps after the health gate (the run ended with `native-health` and
   `native-user-data` missing). The first-boot check file reports network and
