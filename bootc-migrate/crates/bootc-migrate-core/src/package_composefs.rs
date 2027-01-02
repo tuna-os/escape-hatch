@@ -528,10 +528,92 @@ fn read_nvram(target_image: &str) -> Result<String> {
     crate::ostree_install::read_nvram(target_image)
 }
 
+/// The target image's efibootmgr with efivarfs explicitly visible. bootc's
+/// own helper only binds `/sys`, and on some hosts efivarfs is a separate
+/// mount that must be present for writes.
+fn target_efibootmgr_prefix_with_efivars(target_image: &str, bind_efivars: bool) -> Vec<String> {
+    let mut argv = crate::ostree_install::target_efibootmgr_prefix(target_image);
+    if bind_efivars {
+        let at = argv
+            .iter()
+            .position(|a| a == target_image)
+            .unwrap_or(argv.len());
+        argv.splice(
+            at..at,
+            [
+                "-v".to_string(),
+                "/sys/firmware/efi/efivars:/sys/firmware/efi/efivars".to_string(),
+            ],
+        );
+    }
+    argv
+}
+
+fn target_efibootmgr_argv(target_image: &str, bind_efivars: bool) -> Vec<String> {
+    let mut argv = target_efibootmgr_prefix_with_efivars(target_image, bind_efivars);
+    argv.extend([
+        "--create".into(),
+        "--disk".into(),
+        String::new(),
+        "--part".into(),
+        String::new(),
+        "--loader".into(),
+        format!("\\EFI\\systemd\\systemd-boot{}.efi", efi_arch_suffix()),
+        "--label".into(),
+        "Linux Boot Manager".into(),
+    ]);
+    argv
+}
+
+/// Register the installed systemd-boot loader when bootctl skipped writing
+/// firmware variables. bootc runs `bootctl install --root <staged root>`;
+/// systemd skips `install_variables` whenever `--root` is not `/`, so the
+/// ESP payload is installed but no BootXXXX entry exists to select it.
+fn register_systemd_boot_entry(target_image: &str, esp: &Path) -> Result<()> {
+    let (disk, part) = crate::migration::boot::get_esp_disk_and_part(
+        esp.to_str()
+            .ok_or_else(|| anyhow!("ESP path is not UTF-8: {}", esp.display()))?,
+    )
+    .ok_or_else(|| {
+        anyhow!(
+            "could not determine the disk and partition behind the ESP at {}",
+            esp.display()
+        )
+    })?;
+    let mut argv = target_efibootmgr_argv(
+        target_image,
+        Path::new("/sys/firmware/efi/efivars").exists(),
+    );
+    let disk_at = argv
+        .iter()
+        .position(|a| a == "--disk")
+        .expect("argv contains --disk")
+        + 1;
+    let part_at = argv
+        .iter()
+        .position(|a| a == "--part")
+        .expect("argv contains --part")
+        + 1;
+    argv[disk_at] = disk;
+    argv[part_at] = part;
+    println!("[nvram] {}", argv.join(" "));
+    let status = Command::new(&argv[0])
+        .args(&argv[1..])
+        .status()
+        .context("running the target image's efibootmgr --create")?;
+    if !status.success() {
+        bail!(
+            "efibootmgr --create failed (exit {status}); the systemd-boot loader is on the ESP at {}, but no firmware entry selects it",
+            esp_boot_loader_path(esp).display()
+        );
+    }
+    Ok(())
+}
+
 fn ensure_systemd_boot_first(target_image: &str, esp: &Path) -> Result<String> {
-    let nvram = read_nvram(target_image)?;
-    let entry = crate::ostree_install::esp_resident::parse_systemd_boot_entry_id(&nvram)
-        .or_else(|| {
+    let mut nvram = read_nvram(target_image)?;
+    let find_entry = |nvram: &str| {
+        crate::ostree_install::esp_resident::parse_systemd_boot_entry_id(nvram).or_else(|| {
             nvram.lines().find_map(|line| {
                 let rest = line.trim().strip_prefix("Boot")?;
                 let id = rest.get(..4)?;
@@ -547,19 +629,29 @@ fn ensure_systemd_boot_first(target_image: &str, esp: &Path) -> Result<String> {
                 .then(|| id.to_string())
             })
         })
-        .ok_or_else(|| {
-            anyhow!(
-                "bootctl install did not leave a systemd-boot firmware entry in NVRAM; \
-                 the ESP has the loader but the firmware would not select it"
-            )
-        })?;
+    };
+    if find_entry(&nvram).is_none() {
+        register_systemd_boot_entry(target_image, esp)?;
+        nvram = read_nvram(target_image)?;
+    }
+    let entry = find_entry(&nvram).ok_or_else(|| {
+        anyhow!(
+            "systemd-boot is on the ESP at {} but no firmware Boot entry reaches it after efibootmgr registration",
+            esp_boot_loader_path(esp).display()
+        )
+    })?;
     let order = crate::migration::rollback::parse_boot_order(&nvram).unwrap_or_default();
     let first = order.split(',').next().unwrap_or_default().trim();
     if first.eq_ignore_ascii_case(&entry) {
         return Ok(entry);
     }
     let new_order = crate::migration::rollback::build_new_boot_order(&order, &entry);
-    let mut cmd = crate::ostree_install::efibootmgr(target_image);
+    let argv = target_efibootmgr_prefix_with_efivars(
+        target_image,
+        Path::new("/sys/firmware/efi/efivars").exists(),
+    );
+    let mut cmd = Command::new(&argv[0]);
+    cmd.args(&argv[1..]);
     cmd.args(["--bootorder", &new_order]);
     println!(
         "[nvram] systemd-boot entry Boot{entry} was not first in BootOrder; setting {new_order}"
@@ -1044,7 +1136,7 @@ impl PackageComposefsConfig<'_> {
             "{}",
             step(
                 4,
-                6,
+                8,
                 "Deploy: bootc install to-existing-root --composefs-backend"
             )
         );
@@ -1412,6 +1504,22 @@ mod tests {
         assert!(!dtb_abi_compatible(Some(1), Some(2)));
         assert!(dtb_abi_compatible(Some(2), Some(1)));
         assert!(dtb_abi_compatible(None, Some(2)));
+    }
+
+    #[test]
+    fn registration_command_targets_the_arch_loader_with_efivars() {
+        let argv = target_efibootmgr_argv("ghcr.io/tuna-os/ohio:aurora-experimental", true);
+        let joined = argv.join(" ");
+        assert!(joined.contains("efibootmgr --create --disk"));
+        assert!(
+            joined.contains(&format!(
+                "\\EFI\\systemd\\systemd-boot{}.efi",
+                efi_arch_suffix()
+            )),
+            "{joined}"
+        );
+        assert!(joined.contains("/sys/firmware/efi/efivars:/sys/firmware/efi/efivars"));
+        assert_eq!(argv.last().map(String::as_str), Some("Linux Boot Manager"));
     }
 
     #[test]
