@@ -3,6 +3,7 @@
 import configparser
 import hashlib
 import os
+import re
 import socket
 import subprocess
 import tempfile
@@ -48,6 +49,66 @@ class HarnessRegressions(unittest.TestCase):
                     capture_output=True,
                 )
                 self.assertEqual(Path(directory, "e2e-migrate.rc").read_text(), f"MIGRATE_RC={expected}\n")
+
+    def test_an_app_move_on_an_ostree_host_is_judged_by_the_apps_result(self):
+        # #1192: the ostree-rebase mode ran the command and never the app.
+        self.assertIn("package-install|composefs-migrate|ostree-rebase) ;;", HARNESS)
+        start = HARNESS.index('    if [ "$E2E_APP_MOVE" = 1 ]; then\n        # The app\'s own RESULT')
+        block = HARNESS[start : HARNESS.index("\n    else\n", start)] + "\n    fi\n"
+        for output, expected in (("RESULT ok moved", 0), ("RESULT fail no", 1)):
+            with self.subTest(output), tempfile.TemporaryDirectory() as directory:
+                script = block.replace("/tmp/", f"{directory}/")
+                result = subprocess.run(
+                    ["bash", "-c", "app_drive() { echo \"$OUTPUT\"; }\nfetch_app_shots() { :; }\n" + script],
+                    env={**os.environ, "E2E_APP_MOVE": "1", "VM_TARGET_IMAGE": "x", "OUTPUT": output},
+                    capture_output=True,
+                )
+                self.assertEqual(result.returncode, expected)
+
+    def test_helpers_are_defined_before_the_ostree_rebase_branch_calls_them(self):
+        # The ostree-rebase branch exits before the later rollback section, so
+        # a helper defined there is "command not found" for the Go back block.
+        for name in ("wait_for_ssh_with_msg", "capture_boot_id", "assert_boot_id_changed"):
+            with self.subTest(name=name):
+                self.assertEqual(HARNESS.count(f"\n{name}() {{"), 1)
+                first_use = re.search(rf"(?<![\w])(?<!\n){name}(?!\(\) \{{)(?=[ )\"])", HARNESS)
+                self.assertLess(HARNESS.index(f"\n{name}() {{"), first_use.start())
+
+    def test_the_ostree_rebase_go_back_checks_the_old_system_starts(self):
+        # #1192: Go back from the app, then the old image, its files, and a
+        # second restart that stays on it.
+        start = HARNESS.index('    if [ -n "${E2E_APP_FLATPAK:-}" ]; then\n        # #1192')
+        end = HARNESS.index('    step "=== ostree-rebase PASSED ==="', start)
+        block = HARNESS[start:end]
+        self.assertLess(block.index("app_way_back probe"), block.index("app_way_back go-back"))
+        self.assertLess(block.index("app_way_back go-back"), block.index("assert_boot_id_changed"))
+        stubs = r"""
+set -euo pipefail
+BASE_IMAGE=old:stable; VM_TARGET_IMAGE=reg/bonito:gnome; SSH_OPTS=
+step() { :; }; sleep() { :; }; capture_boot_id() { echo id; }
+assert_boot_id_changed() { :; }; wait_for_ssh_with_msg() { :; }; fetch_app_shots() { :; }
+app_way_back() { case "$1" in probe) echo "RESULT ok";; *) echo "$GO_BACK";; esac; }
+ssh() {
+    case "${!#}" in
+        *marker.conf*) printf '%s\n' "booted image: $BOOTED" "etc-rebase-value" "$VAR_LINE" ;;
+        *booted*) echo "$BOOTED" ;;
+    esac
+}
+"""
+        base = {"GO_BACK": "go-back started: bootc rollback", "BOOTED": "old:stable", "VAR_LINE": "var-rebase-value"}
+        for name, change, passes in (
+            ("old system starts", {}, True),
+            ("the target still runs", {"BOOTED": "reg/bonito:gnome"}, False),
+            ("the shared /var file is gone", {"VAR_LINE": ""}, False),
+            ("Go back did not start", {"GO_BACK": "RESULT fail"}, False),
+        ):
+            with self.subTest(name):
+                result = subprocess.run(
+                    ["bash", "-c", stubs + block],
+                    env={**os.environ, "E2E_APP_FLATPAK": "x", **base, **change},
+                    capture_output=True,
+                )
+                self.assertEqual(result.returncode == 0, passes, result.stdout + result.stderr)
 
     def test_the_recovered_boot_check_accepts_both_composefs_kargs(self):
         # #912: dakota boots with composefs.digest=, and the check after the
