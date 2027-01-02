@@ -5795,7 +5795,7 @@ if [ "${RUN_PHASE3:-false}" = true ]; then
     # --phase3 builds and activates a narrow systemd path unit. PID 1 performs
     # the same guarded migration and publishes an explicit result under /run.
     qga_call exec /bin/sh -c \
-        "rm -f /run/wootc-e2e-phase3.result /run/wootc-e2e-phase3.progress; printf '%s\\n' '$P3_TARGET' $P3_BACKEND_LINE > /run/wootc-e2e-phase3.request" \
+        "rm -f /run/wootc-e2e-phase3.result /run/wootc-e2e-phase3.progress; printf '%s\\n' '$P3_TARGET' $P3_BACKEND_LINE > /run/wootc-e2e-phase3.request.tmp && mv -f /run/wootc-e2e-phase3.request.tmp /run/wootc-e2e-phase3.request" \
         >/dev/null
     # The migration pulls the image over the guest's network, then installs
     # it; how long that takes depends on the runner and the image. A fixed
@@ -5863,13 +5863,13 @@ if [ "${RUN_PHASE3:-false}" = true ]; then
         exit 1
     fi
     printf '%s\n' "$P3_RESULT" | tail -40
+    if ! echo "$P3_RESULT" | grep -q '^EXIT=0$'; then
+        fail "Phase 3: privileged migration service failed ($(echo "$P3_RESULT" | grep '^EXIT=' | tail -1))"
+        exit 1
+    fi
     if [ "$E2E_GN_BACKEND" = bootc ] \
         && ! wootc_gn_bootc_backend_ran "$ARTIFACT_DIR/phase3-progress.log"; then
         fail "Phase 3: the progress log does not show the bootc Graduate path running"
-        exit 1
-    fi
-    if ! echo "$P3_RESULT" | grep -q '^EXIT=0$'; then
-        fail "Phase 3: privileged migration service failed ($(echo "$P3_RESULT" | grep '^EXIT=' | tail -1))"
         exit 1
     fi
     if qga_call exec /bin/sh -c \

@@ -24,18 +24,13 @@ log_kmsg "Phase-3 dispatch started"
 target=""
 backend=fisherman
 request_bad=""
-{
-    IFS= read -r line1 || true
-    IFS= read -r line2 || true
-    IFS= read -r line3 || true
-    IFS= read -r line4 || true
-} < <(tr -d '\r' < "$REQUEST" 2>/dev/null || true)
-target="${line1//[[:space:]]/}"
-if [[ -n "$line3$line4" ]]; then
+mapfile -t req_lines < <(tr -d '\r' < "$REQUEST" 2>/dev/null || true)
+target="${req_lines[0]//[[:space:]]/}"
+if [[ ${#req_lines[@]} -gt 2 ]]; then
     request_bad="unexpected extra content"
-elif [[ -n "$line2" ]]; then
-    case "$line2" in
-        backend=fisherman | backend=bootc) backend="${line2#backend=}" ;;
+elif [[ ${#req_lines[@]} -eq 2 ]]; then
+    case "${req_lines[1]}" in
+        backend=fisherman | backend=bootc) backend="${req_lines[1]#backend=}" ;;
         *) request_bad="unknown second line" ;;
     esac
 fi

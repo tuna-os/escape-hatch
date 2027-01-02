@@ -181,11 +181,26 @@ dispatch() {
 
 @test "the dispatcher refuses any other request before it starts a migration" {
     local req
-    for req in '/dev/sdb\nbackend=composefs\n' '/dev/sdb\nbackend=bootc\nx\n' '/dev/sdb\n\nbackend=bootc\n' '/dev/sdb\nbackend=bootc extra\n'; do
+    for req in '/dev/sdb\nbackend=composefs\n' '/dev/sdb\nbackend=bootc\nx\n' '/dev/sdb\n\nbackend=bootc\n' '/dev/sdb\nbackend=bootc extra\n' '/dev/sdb\n\n' '/dev/sdb\n\n\n\nbackend=bootc\n' '/dev/sdb\nbackend=bootc\n\n'; do
         rm -rf "$T/d"
         dispatch "$req"
         [ "$status" -eq 67 ]
         [ ! -e "$T/d/migrated" ]
         grep -q '^ERROR=' "$T/d/wootc-e2e-phase3.result"
     done
+}
+
+@test "the harness writes the request atomically, with the backend line only for bootc" {
+    local f="$E2E/run-e2e.sh"
+    grep -qF "P3_BACKEND_LINE=\"'backend=bootc'\"" "$f"
+    grep -F 'wootc-e2e-phase3.request.tmp' "$f" | grep -qF 'mv -f /run/wootc-e2e-phase3.request.tmp /run/wootc-e2e-phase3.request'
+    ! grep -E '> /run/wootc-e2e-phase3\.request"' "$f"
+}
+
+@test "the harness checks the migration exit before the bootc path proof" {
+    local f="$E2E/run-e2e.sh" exit_ln proof_ln
+    exit_ln=$(grep -n "grep -q '^EXIT=0\$'" "$f" | head -1 | cut -d: -f1)
+    proof_ln=$(grep -n 'wootc_gn_bootc_backend_ran "\$ARTIFACT_DIR/phase3-progress.log"' "$f" | head -1 | cut -d: -f1)
+    [ -n "$exit_ln" ] && [ -n "$proof_ln" ]
+    [ "$exit_ln" -lt "$proof_ln" ]
 }
