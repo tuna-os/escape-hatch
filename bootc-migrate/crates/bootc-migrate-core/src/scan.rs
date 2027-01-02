@@ -13,12 +13,12 @@
 //! mid-phase failures.
 
 use crate::preflight::secure_boot::TargetBootloader;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 /// Identity of a base image, from `/usr/lib/os-release`, plus the
 /// package-manager family its `/usr/bin` reveals (bootc-migrate#256).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BaseInfo {
     pub id: String,
     pub id_like: Option<String>,
@@ -36,7 +36,7 @@ pub struct BaseInfo {
 /// The package-manager family an image is built with. The *frontend*, not
 /// the archive format: Fedora and openSUSE both use rpm, and their `/etc`
 /// (repositories, PAM, service defaults) still has nothing in common.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PkgFamily {
     /// dnf / dnf5 / microdnf / yum / rpm-ostree: Fedora, RHEL, CentOS and
@@ -98,7 +98,7 @@ pub fn pkg_family_from_root(root: &Path) -> Option<PkgFamily> {
 /// One `/usr/lib/sysusers.d/*.conf` allocation. Only `u`/`g` lines with an
 /// explicit numeric id matter for cross-base planning (issue #67); dynamic
 /// (`-`) allocations are recorded without an id.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SysusersEntry {
     /// `'u'` (user, possibly with paired group) or `'g'` (group).
     pub kind: char,
@@ -186,7 +186,7 @@ pub struct ProbeFiles {
 }
 
 /// What the target image supports, assembled from [`ProbeFiles`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Capabilities {
     /// prepare-root.conf enables the composefs root (`enabled = true|yes|maybe`).
     pub composefs_capable: bool,
@@ -640,6 +640,145 @@ pub fn fetch_probe_files(image_ref: &str) -> anyhow::Result<ProbeFiles> {
 
 type ScanCache = std::sync::Mutex<std::collections::HashMap<String, Capabilities>>;
 
+/// Set to `1` to neither read nor write the scan cache on disk.
+pub const NO_SCAN_CACHE_ENV: &str = "BOOTC_MIGRATE_NO_SCAN_CACHE";
+/// Where the scan cache lives instead of the default for this user (tests).
+pub const SCAN_CACHE_DIR_ENV: &str = "BOOTC_MIGRATE_SCAN_CACHE_DIR";
+
+/// Bumped whenever [`CachedScan`] or what a scan extracts changes, so that an
+/// older entry is scanned again.
+const SCAN_CACHE_VERSION: u32 = 1;
+
+/// The scan cache directory: root's own, so that no other user can plant an
+/// entry that root would trust, else one under the user's cache home.
+fn scan_cache_dir(
+    is_root: bool,
+    env: impl Fn(&str) -> Option<String>,
+) -> Option<std::path::PathBuf> {
+    use std::path::PathBuf;
+    if env(NO_SCAN_CACHE_ENV).as_deref() == Some("1") {
+        return None;
+    }
+    let absolute = |name: &str| env(name).map(PathBuf::from).filter(|p| p.is_absolute());
+    if let Some(dir) = absolute(SCAN_CACHE_DIR_ENV) {
+        return Some(dir);
+    }
+    if is_root {
+        return Some("/var/cache/bootc-migrate/scans".into());
+    }
+    absolute("XDG_CACHE_HOME")
+        .or_else(|| absolute("HOME").map(|h| h.join(".cache")))
+        .map(|d| d.join("bootc-migrate/scans"))
+}
+
+/// What a scan stores on disk. [`Capabilities`] leaves the kernel inventory,
+/// the package inventory and the desktop out of its JSON, so they are kept
+/// beside it.
+#[derive(Serialize)]
+struct CachedScanRef<'a> {
+    version: u32,
+    digest: &'a str,
+    capabilities: &'a Capabilities,
+    kernel: Option<&'a crate::hardware::TargetKernel>,
+    software: &'a crate::software_report::TargetInventory,
+    desktop: &'a Option<Result<crate::de_detect::DesktopDetection, String>>,
+}
+
+#[derive(Deserialize)]
+struct CachedScan {
+    version: u32,
+    digest: String,
+    capabilities: Capabilities,
+    kernel: Option<crate::hardware::TargetKernel>,
+    software: crate::software_report::TargetInventory,
+    desktop: Option<Result<crate::de_detect::DesktopDetection, String>>,
+}
+
+/// A scan read through a layer that skipped or lost part of the image says
+/// "absent" where the image may ship the file; it is not kept.
+fn is_complete(caps: &Capabilities) -> bool {
+    !caps.kernel.as_ref().is_some_and(|k| k.layers_skipped > 0) && caps.software.complete
+}
+
+/// Scans of images with one verified digest, kept between runs.
+struct DiskScanCache {
+    dir: std::path::PathBuf,
+    /// The verified `sha256:…` digest.
+    digest: String,
+}
+
+impl DiskScanCache {
+    /// `None` unless the digest is a well-formed sha256 (it names a file) and
+    /// the cache is not switched off.
+    fn new(dir: Option<std::path::PathBuf>, digest: &str) -> Option<Self> {
+        let hex = digest.strip_prefix("sha256:")?;
+        let well_formed =
+            hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        well_formed.then_some(())?;
+        Some(Self {
+            dir: dir?,
+            digest: digest.to_string(),
+        })
+    }
+
+    fn path(&self) -> std::path::PathBuf {
+        self.dir
+            .join(format!("{}.json", self.digest.replace(':', "-")))
+    }
+
+    fn load(&self) -> Option<Capabilities> {
+        use std::os::unix::fs::MetadataExt;
+        let path = self.path();
+        let meta = std::fs::symlink_metadata(&path).ok()?;
+        // Only our own file that nobody else can write.
+        let ours = meta.is_file()
+            && meta.uid() == rustix::process::geteuid().as_raw()
+            && meta.mode() & 0o022 == 0;
+        if !ours {
+            return None;
+        }
+        let cached: CachedScan = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
+        if cached.version != SCAN_CACHE_VERSION || cached.digest != self.digest {
+            return None;
+        }
+        let mut caps = cached.capabilities;
+        caps.kernel = cached.kernel;
+        caps.software = std::sync::Arc::new(cached.software);
+        caps.desktop = cached.desktop;
+        is_complete(&caps).then_some(caps)
+    }
+
+    fn store(&self, caps: &Capabilities) -> anyhow::Result<()> {
+        use anyhow::Context;
+        use std::io::Write;
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        if !is_complete(caps) {
+            return Ok(());
+        }
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o755)
+            .create(&self.dir)
+            .with_context(|| format!("failed to create {}", self.dir.display()))?;
+        let json = serde_json::to_vec(&CachedScanRef {
+            version: SCAN_CACHE_VERSION,
+            digest: &self.digest,
+            capabilities: caps,
+            kernel: caps.kernel.as_ref(),
+            software: &caps.software,
+            desktop: &caps.desktop,
+        })?;
+        let mut tmp = tempfile::NamedTempFile::new_in(&self.dir)?;
+        tmp.as_file()
+            .set_permissions(std::fs::Permissions::from_mode(0o644))?;
+        tmp.write_all(&json)?;
+        tmp.persist(self.path())
+            .map_err(|e| e.error)
+            .with_context(|| format!("failed to write {}", self.path().display()))?;
+        Ok(())
+    }
+}
+
 /// Scan a target image and return its [`Capabilities`].
 ///
 /// One run asks for the same image's capabilities several times (the
@@ -649,15 +788,27 @@ type ScanCache = std::sync::Mutex<std::collections::HashMap<String, Capabilities
 /// verified ([`crate::image_signature::verify_target`]) so that two names for
 /// one build share a scan; failures are not cached, so a retry really retries.
 ///
-/// With [`crate::local_scan::LOCAL_SCAN_ENV`]`=1`, a verified image that is
-/// already in rootful podman storage with the same digest is read from its
+/// A complete scan of a verified digest is also saved in the scan cache
+/// directory, so `--plan`, `--dry-run` and the real run share it. An image
+/// that was not verified has no digest to name a file by, and is never read
+/// from or written to the disk cache.
+///
+/// Unless [`crate::local_scan::LOCAL_SCAN_ENV`] is `0`, a verified image that
+/// is already in rootful podman storage with the same digest is read from its
 /// mount instead of the registry.
 pub fn scan_target_image(image_ref: &str) -> anyhow::Result<Capabilities> {
     static CACHE: std::sync::OnceLock<ScanCache> = std::sync::OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     let accepted = crate::image_signature::accepted_target(image_ref);
     let key = scan_cache_key(image_ref, accepted.as_ref().map(|t| t.pinned.as_str()));
-    scan_through_cache(cache, &key, || {
+    let disk = accepted.as_ref().and_then(|t| {
+        let digest = crate::local_scan::pinned_digest(&t.pinned)?;
+        let dir = scan_cache_dir(rustix::process::geteuid().is_root(), |name| {
+            std::env::var(name).ok()
+        });
+        DiskScanCache::new(dir, digest)
+    });
+    scan_through_cache(cache, &key, disk.as_ref(), || {
         if crate::local_scan::enabled()
             && let Some(target) = &accepted
         {
@@ -682,12 +833,27 @@ fn scan_cache_key(image_ref: &str, verified_pin: Option<&str>) -> String {
 fn scan_through_cache(
     cache: &ScanCache,
     key: &str,
+    disk: Option<&DiskScanCache>,
     fetch: impl FnOnce() -> anyhow::Result<ProbeFiles>,
 ) -> anyhow::Result<Capabilities> {
     if let Some(caps) = cache.lock().ok().and_then(|c| c.get(key).cloned()) {
         return Ok(caps);
     }
-    let caps = assemble(&fetch()?);
+    let saved = disk.and_then(|d| d.load());
+    let from_disk = saved.is_some();
+    let caps = match saved {
+        Some(caps) => {
+            println!("Using the saved scan of {key}");
+            caps
+        }
+        None => assemble(&fetch()?),
+    };
+    if !from_disk
+        && let Some(disk) = disk
+        && let Err(e) = disk.store(&caps)
+    {
+        eprintln!("Warning: the scan was not saved for later runs: {e:#}");
+    }
     if let Ok(mut c) = cache.lock() {
         c.insert(key.to_string(), caps.clone());
     }
@@ -714,25 +880,206 @@ mod tests {
         let k1 = scan_cache_key("ghcr.io/x/y:latest", Some(pin));
         let k2 = scan_cache_key("ghcr.io/x/y:stable", Some(pin));
         assert!(
-            scan_through_cache(&cache, &k1, probe)
+            scan_through_cache(&cache, &k1, None, probe)
                 .unwrap()
                 .composefs_capable
         );
         assert!(
-            scan_through_cache(&cache, &k2, probe)
+            scan_through_cache(&cache, &k2, None, probe)
                 .unwrap()
                 .composefs_capable
         );
         assert_eq!(calls.get(), 1);
         // Another digest, or an unverified name, is a miss.
         let other = scan_cache_key("ghcr.io/x/y:latest", Some("ghcr.io/x/y@sha256:bbb"));
-        scan_through_cache(&cache, &other, probe).unwrap();
-        scan_through_cache(&cache, &scan_cache_key("ghcr.io/x/y:latest", None), probe).unwrap();
+        scan_through_cache(&cache, &other, None, probe).unwrap();
+        scan_through_cache(
+            &cache,
+            &scan_cache_key("ghcr.io/x/y:latest", None),
+            None,
+            probe,
+        )
+        .unwrap();
         assert_eq!(calls.get(), 3);
         // A failed scan is not cached.
-        assert!(scan_through_cache(&cache, "bad", || anyhow::bail!("down")).is_err());
-        scan_through_cache(&cache, "bad", probe).unwrap();
+        assert!(scan_through_cache(&cache, "bad", None, || anyhow::bail!("down")).is_err());
+        scan_through_cache(&cache, "bad", None, probe).unwrap();
         assert_eq!(calls.get(), 4);
+    }
+
+    const DIGEST_A: &str =
+        "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const DIGEST_B: &str =
+        "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    fn full_probe() -> ProbeFiles {
+        ProbeFiles {
+            prepare_root: Some("[composefs]\nenabled = true\n".into()),
+            kernel: Some(crate::hardware::TargetKernel {
+                kver: "6.12.0".into(),
+                modules: ["xfs".to_string()].into(),
+                aliases: vec![("pci:*".into(), "xfs".into())],
+                ..Default::default()
+            }),
+            software: std::sync::Arc::new(crate::software_report::TargetInventory {
+                packages: ["bash".to_string()].into(),
+                package_db: Some(crate::source_host::PackageDb::Rpm),
+                complete: true,
+                ..Default::default()
+            }),
+            desktop: Some(Ok(crate::de_detect::DesktopDetection::Single(
+                crate::de_migrate::DesktopEnvironment::Gnome,
+            ))),
+            ..Default::default()
+        }
+    }
+
+    fn disk(dir: &Path, digest: &str) -> DiskScanCache {
+        DiskScanCache::new(Some(dir.to_path_buf()), digest).unwrap()
+    }
+
+    #[test]
+    fn disk_cache_is_reused_by_a_later_run_of_the_same_digest_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let calls = std::cell::Cell::new(0);
+        let probe = || {
+            calls.set(calls.get() + 1);
+            Ok(full_probe())
+        };
+        // Each run has its own in-process cache, as a new process would.
+        let run = |digest: &str| {
+            scan_through_cache(
+                &ScanCache::default(),
+                digest,
+                Some(&disk(dir.path(), digest)),
+                probe,
+            )
+            .unwrap()
+        };
+        let first = run(DIGEST_A);
+        assert_eq!(calls.get(), 1);
+        let second = run(DIGEST_A);
+        assert_eq!(calls.get(), 1, "a saved scan is a hit");
+        // Everything `Capabilities::to_json` leaves out comes back too.
+        assert_eq!(second, first);
+        assert_eq!(second.kernel, first.kernel);
+        assert_eq!(second.software, first.software);
+        assert_eq!(second.desktop, first.desktop);
+        assert!(second.kernel.is_some() && second.software.complete);
+        assert_eq!(second.to_json(), first.to_json());
+        run(DIGEST_B);
+        assert_eq!(calls.get(), 2, "another digest is a miss");
+        assert!(
+            dir.path()
+                .join(format!("{}.json", DIGEST_A.replace(':', "-")))
+                .exists()
+        );
+    }
+
+    #[test]
+    fn disk_cache_keeps_no_partial_scan_and_ignores_unusable_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = disk(dir.path(), DIGEST_A);
+        let scan = |probe: ProbeFiles| assemble(&probe);
+
+        let mut skipped = full_probe();
+        skipped.kernel.as_mut().unwrap().layers_skipped = 1;
+        cache.store(&scan(skipped)).unwrap();
+        let mut incomplete = full_probe();
+        incomplete.software = Default::default();
+        cache.store(&scan(incomplete)).unwrap();
+        assert!(!cache.path().exists(), "partial scans are not saved");
+
+        let good = scan(full_probe());
+        cache.store(&good).unwrap();
+        assert_eq!(cache.load().as_ref(), Some(&good));
+
+        // An entry of another version, for another digest, that is partial,
+        // or that is not JSON is a miss.
+        let text = std::fs::read_to_string(cache.path()).unwrap();
+        for (why, edited) in [
+            (
+                "version",
+                text.replacen("\"version\":1", "\"version\":99", 1),
+            ),
+            ("digest", text.replacen(DIGEST_A, DIGEST_B, 1)),
+            (
+                "partial",
+                text.replacen("\"complete\":true", "\"complete\":false", 1),
+            ),
+            ("garbage", "{".to_string()),
+        ] {
+            assert_ne!(edited, text, "{why}");
+            std::fs::write(cache.path(), edited).unwrap();
+            assert!(cache.load().is_none(), "{why}");
+        }
+
+        // A file that others can write is not trusted.
+        std::fs::write(cache.path(), &text).unwrap();
+        assert!(cache.load().is_some());
+        std::fs::set_permissions(
+            cache.path(),
+            std::os::unix::fs::PermissionsExt::from_mode(0o666),
+        )
+        .unwrap();
+        assert!(cache.load().is_none());
+    }
+
+    #[test]
+    fn disk_cache_needs_a_well_formed_digest_and_a_directory() {
+        let dir = Some(std::path::PathBuf::from("/x"));
+        for bad in [
+            "",
+            "sha256:abc",
+            "sha512:aa",
+            "../../etc",
+            &format!("sha256:{}", "A".repeat(64)),
+        ] {
+            assert!(DiskScanCache::new(dir.clone(), bad).is_none(), "{bad:?}");
+        }
+        assert!(DiskScanCache::new(None, DIGEST_A).is_none());
+    }
+
+    #[test]
+    fn scan_cache_dir_depends_on_who_runs_and_the_overrides() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |name: &str| {
+                pairs
+                    .iter()
+                    .find(|(k, _)| *k == name)
+                    .map(|(_, v)| v.to_string())
+            }
+        };
+        let p = |s: &str| Some(std::path::PathBuf::from(s));
+        let home: &[(&str, &str)] = &[("HOME", "/home/u")];
+        assert_eq!(
+            scan_cache_dir(true, env(home)),
+            p("/var/cache/bootc-migrate/scans")
+        );
+        assert_eq!(
+            scan_cache_dir(false, env(home)),
+            p("/home/u/.cache/bootc-migrate/scans")
+        );
+        assert_eq!(
+            scan_cache_dir(
+                false,
+                env(&[("HOME", "/home/u"), ("XDG_CACHE_HOME", "/xdg")])
+            ),
+            p("/xdg/bootc-migrate/scans")
+        );
+        assert_eq!(
+            scan_cache_dir(true, env(&[(SCAN_CACHE_DIR_ENV, "/tmp/c")])),
+            p("/tmp/c")
+        );
+        assert_eq!(scan_cache_dir(false, env(&[])), None);
+        assert_eq!(scan_cache_dir(false, env(&[("HOME", "relative")])), None);
+        assert_eq!(
+            scan_cache_dir(
+                true,
+                env(&[(NO_SCAN_CACHE_ENV, "1"), (SCAN_CACHE_DIR_ENV, "/tmp/c")])
+            ),
+            None
+        );
     }
 
     #[test]

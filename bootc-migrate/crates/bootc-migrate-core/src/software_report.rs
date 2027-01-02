@@ -6,7 +6,7 @@
 //! package database extracted out of the image.
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
@@ -31,7 +31,7 @@ pub struct InstalledPackage {
     pub files: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TargetInventory {
     pub packages: BTreeSet<String>,
     pub system_units: BTreeSet<String>,
