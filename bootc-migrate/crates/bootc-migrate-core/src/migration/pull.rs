@@ -141,8 +141,23 @@ impl PodmanHost for SystemHost {
             .map(|mut cmd| cmd.stdin(stdout).output())
             .and_then(Result::ok);
         let saved = saver.wait().is_ok_and(|s| s.success());
-        let loaded = loaded.filter(|o| o.status.success())?;
-        saved.then(|| String::from_utf8_lossy(&loaded.stdout).trim().to_string())
+        let Some(loaded) = loaded else {
+            eprintln!("`{}` could not start", load.join(" "));
+            return None;
+        };
+        if !loaded.status.success() || !saved {
+            // The saver's own stderr went to ours; add the loader's.
+            eprintln!(
+                "`{} | {}` failed (save {}, load {}): {}",
+                save.join(" "),
+                load.join(" "),
+                if saved { "ok" } else { "failed" },
+                loaded.status,
+                String::from_utf8_lossy(&loaded.stderr).trim()
+            );
+            return None;
+        }
+        Some(String::from_utf8_lossy(&loaded.stdout).trim().to_string())
     }
 
     fn pull(&self, image: &str) -> Result<()> {
@@ -271,7 +286,11 @@ fn invoking_user(host: &dyn PodmanHost) -> Option<RootlessUser> {
 }
 
 /// `podman <args>` in the user's own environment. `runuser` keeps root's
-/// `HOME` and `XDG_RUNTIME_DIR`, which send rootless podman to `/root`.
+/// `HOME` and `XDG_RUNTIME_DIR`, which send rootless podman to `/root`, and
+/// root's `USER` and `LOGNAME` (sudo and pkexec set them to root). Rootless
+/// podman reads `USER` to look up the subordinate ID ranges for its user
+/// namespace, so a root `USER` makes it map the wrong or no ranges, and
+/// `podman save` cannot read the layers in the user's store.
 fn run_as_user(user: &RootlessUser, podman_args: &[&str]) -> Vec<String> {
     [
         "runuser",
@@ -281,6 +300,8 @@ fn run_as_user(user: &RootlessUser, podman_args: &[&str]) -> Vec<String> {
         "env",
         &format!("HOME={}", user.home),
         &format!("XDG_RUNTIME_DIR=/run/user/{}", user.uid),
+        &format!("USER={}", user.name),
+        &format!("LOGNAME={}", user.name),
         "podman",
     ]
     .into_iter()
@@ -375,6 +396,7 @@ fn verify_transfer(
     transfer_out: &str,
 ) -> Option<String> {
     let Some(root_digest) = root_digest_of_id(host, image_id) else {
+        eprintln!("root's store has no image with ID {image_id} after the transfer");
         // Not the image that was asked for, or nothing: drop what was loaded.
         if let Some(loaded) = parse_loaded_image(transfer_out) {
             discard_from_root(host, &[&loaded]);
@@ -404,6 +426,7 @@ fn verify_transfer(
         }
         discard_from_root(host, &[&tag]);
     }
+    eprintln!("{pinned_ref} does not resolve to image {image_id} in root's store after tagging");
     discard_from_root(host, &[image_id]);
     None
 }
@@ -886,20 +909,10 @@ mod tests {
         let (save, load) = save_load_commands(&alice(), "ex.io/a@sha256:1");
         assert_eq!(
             save,
-            [
-                "runuser",
-                "-u",
-                "alice",
-                "--",
-                "env",
-                "HOME=/home/alice",
-                "XDG_RUNTIME_DIR=/run/user/1000",
-                "podman",
-                "save",
-                "--format",
-                "oci-archive",
-                "ex.io/a@sha256:1"
-            ]
+            run_as_user(
+                &alice(),
+                &["save", "--format", "oci-archive", "ex.io/a@sha256:1"]
+            )
         );
         assert_eq!(load, ["podman", "load"]);
     }
@@ -1124,20 +1137,21 @@ mod tests {
     #[test]
     fn rootless_commands_run_in_the_users_environment() {
         let argv = run_as_user(&alice(), &["image", "inspect", "x"]);
-        assert_eq!(
-            argv[..8],
-            [
-                "runuser",
-                "-u",
-                "alice",
-                "--",
-                "env",
-                "HOME=/home/alice",
-                "XDG_RUNTIME_DIR=/run/user/1000",
-                "podman"
-            ]
-        );
-        assert_eq!(argv[8..], ["image", "inspect", "x"]);
+        assert_eq!(argv[..5], ["runuser", "-u", "alice", "--", "env"]);
+        // Under sudo and pkexec `USER` and `LOGNAME` name root. Rootless podman
+        // reads `USER` to find the subordinate ID ranges it maps the user
+        // namespace with, so they must name the user as well.
+        let podman = argv.iter().position(|a| a == "podman").unwrap();
+        let env = &argv[5..podman];
+        for want in [
+            "HOME=/home/alice",
+            "XDG_RUNTIME_DIR=/run/user/1000",
+            "USER=alice",
+            "LOGNAME=alice",
+        ] {
+            assert!(env.iter().any(|a| a == want), "{want} missing in {env:?}");
+        }
+        assert_eq!(argv[podman..], ["podman", "image", "inspect", "x"]);
     }
 
     #[test]
@@ -1205,6 +1219,8 @@ mod tests {
             "env",
             &format!("HOME={home}"),
             &format!("XDG_RUNTIME_DIR=/run/user/{uid}"),
+            &format!("USER={user}"),
+            &format!("LOGNAME={user}"),
             "podman",
             "image",
             "inspect",
