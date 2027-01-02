@@ -646,6 +646,18 @@ def scenario(app: Application, out: str):
     migrate.flow.step = MigrateStep.CHOOSE
     migrate.flow._changed()
     assert start_group.get_visible() and migrate.go_back_group.get_visible()
+    # While the old system is planned, changed or probed, nothing leads away.
+    for field in ("planning_removal", "probing"):
+        setattr(migrate.flow, field, True)
+        migrate.flow._changed()
+        assert not migrate.back_to_start_button.get_sensitive()
+        assert not win.start_way_back[1].get_sensitive() and not migrate.go_back_row.get_sensitive()
+        if field == "planning_removal":
+            assert not migrate.other_computer_row.get_sensitive() and not win.move_row.get_sensitive()
+            assert migrate.offer_rows and not any(row.get_sensitive() for row in migrate.offer_rows)
+        setattr(migrate.flow, field, False)
+        migrate.flow._changed()
+    assert migrate.back_to_start_button.get_sensitive() and all(row.get_sensitive() for row in migrate.offer_rows)
     shot("7-migrate-way-back")
     # Remove reads the plan of the tool first; the button waits for two answers.
     os.environ["FAKE_HOST_WAY_BACK"] = "named"

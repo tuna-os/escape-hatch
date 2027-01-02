@@ -2126,3 +2126,38 @@ def test_no_probe_while_the_old_system_is_being_changed(host):
     flow.go_back_started()
     ctl.probe()
     assert flow.going_back and not os.path.exists(os.environ["FAKE_HOST_LOG"])
+
+
+def test_a_probe_in_flight_takes_no_way_back_action(host):
+    flow = MigrateFlow()
+    flow.way_back_found(WayBack("Ubuntu"))
+    flow.probe_started()
+    for start in (flow.go_back_started, flow.removal_plan_started, flow.remove_started):
+        with pytest.raises(InvalidTransition):
+            start()
+    flow.way_back_found(None)
+    assert flow.way_back_to is not None
+    flow.probed("ghcr.io/x/y:latest", [], way_back=WayBack("Ubuntu"))
+    assert not flow.probing and flow.step is MigrateStep.CHOOSE
+    flow.go_back_started()
+
+
+def test_a_probe_answer_keeps_the_state_of_a_change_under_way(host):
+    flow = MigrateFlow()
+    flow.way_back_found(WayBack("Ubuntu"))
+    flow.removal_plan_started()
+    with pytest.raises(InvalidTransition):
+        flow.probed("ghcr.io/x/y:latest", [], permission_denied=True)
+    assert flow.step is MigrateStep.PROBING and flow.way_back_to is not None
+
+
+@pytest.mark.parametrize("change", ["planning_removal", "going_back", "removing"])
+def test_no_offer_is_picked_while_the_old_system_is_being_changed(host, change):
+    flow = MigrateFlow()
+    flow.probed("ghcr.io/x/y:latest", [OFFERS[0]], way_back=WayBack("Ubuntu"))
+    setattr(flow, change, True)
+    with pytest.raises(InvalidTransition):
+        flow.select(OFFERS[0])
+    ctl = MigrateController(flow, host)
+    ctl.select(OFFERS[0])
+    assert flow.step is MigrateStep.CHOOSE

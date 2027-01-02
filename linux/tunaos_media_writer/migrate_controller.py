@@ -185,14 +185,17 @@ class MigrateController:
         `bootc-rebase status` without a password and ignores any failure. No
         `bootc status` and no pkexec, so opening the app never prompts. Call it
         only once the policy allows a move."""
-        if self._probed or self.flow.rules.migrate_off:
+        if self._probed or self.flow.rules.migrate_off or self._way_back_blocked():
             return
 
         def on_exit(code: int, out: list[str], _err: list[str]) -> None:
-            if code == 0 and not self._probed and not self.flow.rules.migrate_off:
+            if code == 0 and not self._probed and not self.flow.rules.migrate_off and not self._way_back_blocked():
                 self.flow.way_back_found(parse_way_back("\n".join(out)))
 
         self._run(self.host.argv(self._rebase("status")), on_exit)
+
+    def _way_back_blocked(self) -> bool:
+        return self.flow.probing or self.flow.busy or self.flow.planning_removal
 
     # -- listings ----------------------------------------------------
     @property
@@ -336,6 +339,8 @@ class MigrateController:
 
     # -- check -------------------------------------------------------
     def select(self, offer: Offer) -> None:
+        if self.flow.busy or self.flow.planning_removal:
+            return
         if not self.flow.select(offer):
             return
         self._check_generation += 1
