@@ -60,14 +60,20 @@ final class AppModeModel: ObservableObject {
     /// What the probes read on this Mac (`checkThisMac`). nil until they end.
     @Published private(set) var macProfile: MacProfile?
     private let collectProfile: @Sendable () -> MacProfile
+    /// The opt-in step counts (docs/funnel.md). Off until the person says yes.
+    let funnel: Funnel
+    @Published private(set) var sharesStepCounts: Bool
 
     /// A start screen the policy turns off falls back to the chooser; with
     /// both modes off, the app shows only the turned-off screen.
     init(screen: Screen = .chooser, policy: ManagedPolicy = ManagedPolicy(),
          hasInstallBackend: Bool = true,
          macProfile: MacProfile? = nil,
+         funnel: Funnel = .unavailable,
          collectProfile: @escaping @Sendable () -> MacProfile = { MacProfileCollector.live().collect() }) {
         self.macProfile = macProfile
+        self.funnel = funnel
+        sharesStepCounts = funnel.enabled
         self.collectProfile = collectProfile
         self.policy = policy
         self.hasInstallBackend = hasInstallBackend
@@ -80,6 +86,40 @@ final class AppModeModel: ObservableObject {
         default:
             self.screen = screen
         }
+    }
+
+    /// The answer to the consent question or the switch on the start page.
+    /// A "no" stops counting at once.
+    func setSharesStepCounts(_ share: Bool) {
+        funnel.setEnabled(share)
+        sharesStepCounts = funnel.enabled
+    }
+
+    /// The count for a step of the Mac install, nil for a step that has none.
+    static func funnelName(for step: InstallFlowViewModel.Step) -> String? {
+        switch step {
+        case .options: return "app_image_chosen"
+        case .installing: return "app_keep_chosen" // every move keeps macOS
+        case .recoveryWalkthrough, .done: return "app_move_finished"
+        case .failed: return "app_move_failed"
+        case .welcome, .catalog, .diskSlider: return nil
+        }
+    }
+
+    func count(_ step: InstallFlowViewModel.Step) {
+        if let name = Self.funnelName(for: step) { funnel.send(name: name) }
+    }
+
+    /// The check of this Mac lets the move go on, or it does not. nil while
+    /// the check runs.
+    func preflightFunnelName(hardware: HardwareGate.Status) -> String? {
+        guard let check = compatibility(hardware: hardware) else { return nil }
+        let passes = installChoice(hardware: hardware) == .available && check.beside.verdict != .noGo
+        return passes ? "app_preflight_pass" : "app_preflight_fail"
+    }
+
+    func countCheck(hardware: HardwareGate.Status) {
+        if let name = preflightFunnelName(hardware: hardware) { funnel.send(name: name) }
     }
 
     /// The install choice. The policy wins over the hardware gate, so a Mac

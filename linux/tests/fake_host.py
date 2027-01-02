@@ -11,6 +11,8 @@ The app runs the real command lines (flatpak-spawn --host pkexec
                        missing (no bootc on the host)
     FAKE_HOST_BOOTED   the booted image (default ghcr.io/ublue-os/bluefin:stable)
     FAKE_HOST_STAGED   the image of a staged deployment (default none)
+    FAKE_HOST_PREVIOUS the image of the rollback deployment (default none)
+    FAKE_HOST_ROLLBACK exit status of `bootc rollback` (default 0)
     FAKE_HOST_PKEXEC   ok (default) | dismiss
     FAKE_HOST_SOURCE   what bootc-rebase detects without a booted deployment:
                        unknown (default) | package (a Fedora/Ubuntu/Arch host)
@@ -105,6 +107,11 @@ def bootc(args):
     mode = os.environ.get("FAKE_HOST_BOOTC", "bootc")
     if mode == "missing":
         raise FileNotFoundError  # as if there were no bootc
+    if args == ["rollback"]:
+        if not _root():
+            _say(sys.stderr, "ERROR Rollback: This command must be executed as the root user")
+            return 1
+        return int(os.environ.get("FAKE_HOST_ROLLBACK", "0"))
     if args != ["status", "--json"]:
         return 2
     if mode == "package":
@@ -123,9 +130,11 @@ def bootc(args):
         booted["composefs"] = {"verity": "0"}
 
     staged = os.environ.get("FAKE_HOST_STAGED")
+    previous = os.environ.get("FAKE_HOST_PREVIOUS")
     print(json.dumps({
         "apiVersion": "org.containers.bootc/v1", "kind": "BootcHost",
-        "status": {"booted": booted, "staged": entry(staged) if staged else None},
+        "status": {"booted": booted, "staged": entry(staged) if staged else None,
+                   "rollback": entry(previous) if previous else None, "rollbackQueued": False},
     }))
     return 0
 
