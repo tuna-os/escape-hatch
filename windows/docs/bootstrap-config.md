@@ -35,6 +35,23 @@ wootc-engine.exe assess --config bootstrap.json --json
 
 The command only reads. It does not write, arm or restart anything.
 You cannot use `--image` with `--config`.
+
+### Find the file on a USB stick
+
+```powershell
+wootc-engine.exe assess --discover --json
+```
+
+`--discover` looks for `\tunaos\bootstrap.json` at the root of each removable drive, A to Z,
+and checks the one file it finds like `--config` does. It is covered by unit tests only and is
+unproven on real Windows hardware. It fails with exit 30 and no plan when:
+
+- no removable drive has the file (`config-not-found`);
+- two or more removable drives have it (`config-multiple-found`; neither file is read);
+- `tunaos` is not a folder, or `bootstrap.json` is a link or not a regular file (`config-unreadable`).
+
+You cannot use `--discover` with `--config` or `--image` (exit 2, before any drive is scanned).
+`install --discover` does the same for `install` ([below](#install-from-a-file)).
 The result is the [`assess` result](group-policy.md#assess) with a `plan` object.
 The exit codes are the [same](group-policy.md#exit-codes).
 Group Policy limits win over the file.
@@ -100,6 +117,10 @@ real Windows hardware.
   `--bootloader`, `--flatpaks`) with exit 2, before it reads the file.
   With `--json` it prints `policy-flag-override` or `password-flag-refused`.
   Only `--no-reboot` and `--json` can go with `--config`.
+- `install --discover [--no-reboot=false] [--json]` takes the file from a removable drive
+  ([how](#find-the-file-on-a-usb-stick)) and then runs exactly as `--config`. It refuses
+  `--config`, stray arguments and the flags above with exit 2 before it scans a drive. A discovery
+  failure is a `failed` result with exit 30.
 
 Unattended and confirm-once runs, USB discovery, PXE and
 `switch-replace` are not built.
@@ -223,6 +244,8 @@ The exit code is then 20 and the result has a plan.
 
 | Reason code | Cause |
 |---|---|
+| `config-not-found` | `--discover` only: no removable drive has `\tunaos\bootstrap.json`. |
+| `config-multiple-found` | `--discover` only: two or more removable drives have it. Remove all but one. |
 | `config-mode-unavailable` | The mode is `switch-replace`. |
 | `config-interaction-unavailable` | `install --config` only: a verified file has `confirm-once` or `unattended`. |
 | `config-signer-required` | The image needs a signer, and the file or the reference does not name one. |

@@ -1,0 +1,167 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func discoverRoots(t *testing.T, withFile ...bool) func() ([]string, error) {
+	t.Helper()
+	var roots []string
+	for _, has := range withFile {
+		root := t.TempDir()
+		if has {
+			if err := os.MkdirAll(filepath.Join(root, "tunaos"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "tunaos", "bootstrap.json"), []byte(bootstrapTry), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		roots = append(roots, root)
+	}
+	return func() ([]string, error) { return roots, nil }
+}
+
+func TestDiscoverBootstrapConfig(t *testing.T) {
+	for name, tc := range map[string]struct {
+		roots  []bool
+		reason string
+	}{
+		"none":     {nil, reasonConfigNotFound},
+		"empty":    {[]bool{false, false}, reasonConfigNotFound},
+		"one":      {[]bool{false, true}, ""},
+		"multiple": {[]bool{true, true}, reasonConfigMultipleFound},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path, reason, err := discoverBootstrapConfig(discoverRoots(t, tc.roots...))
+			if reason != tc.reason || (err != nil) != (tc.reason != "") || (path != "") != (tc.reason == "") {
+				t.Fatalf("path %q reason %q err %v", path, reason, err)
+			}
+		})
+	}
+	if _, reason, _ := discoverBootstrapConfig(nil); reason != reasonConfigNotFound {
+		t.Errorf("nil roots: %q", reason)
+	}
+}
+
+func TestDiscoverBootstrapConfigRefusesUnsafeEntries(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "tunaos")
+	roots := func() ([]string, error) { return []string{root}, nil }
+	if err := os.WriteFile(dir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, reason, _ := discoverBootstrapConfig(roots); reason != reasonConfigUnreadable {
+		t.Errorf("tunaos as a file: %q", reason)
+	}
+	os.Remove(dir)
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "bootstrap.json")
+	target := filepath.Join(t.TempDir(), "real.json")
+	if err := os.WriteFile(target, []byte(bootstrapTry), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, file); err == nil {
+		if _, reason, _ := discoverBootstrapConfig(roots); reason != reasonConfigUnreadable {
+			t.Errorf("symlink: %q", reason)
+		}
+		os.Remove(file)
+	}
+	if err := os.Mkdir(file, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, reason, _ := discoverBootstrapConfig(roots); reason != reasonConfigUnreadable {
+		t.Errorf("directory: %q", reason)
+	}
+}
+
+func TestAssessDiscover(t *testing.T) {
+	d := bootstrapDeps(ManagedPolicy{})
+	d.removableRoots = discoverRoots(t, false, true)
+	var stdout, stderr bytes.Buffer
+	if code := runAssess([]string{"--discover", "--json"}, d, &stdout, &stderr); code != exitManagedOK {
+		t.Fatalf("code %d: %s %s", code, stdout.String(), stderr.String())
+	}
+	var r AssessReport
+	if err := json.Unmarshal(stdout.Bytes(), &r); err != nil || r.Plan == nil || r.Plan.Username != "alice" {
+		t.Fatalf("%v: %+v", err, r)
+	}
+
+	for name, tc := range map[string]struct {
+		roots []bool
+		want  string
+	}{
+		"none":     {[]bool{false}, reasonConfigNotFound},
+		"multiple": {[]bool{true, true}, reasonConfigMultipleFound},
+	} {
+		d.removableRoots = discoverRoots(t, tc.roots...)
+		stdout.Reset()
+		if code := runAssess([]string{"--discover", "--json"}, d, &stdout, &stderr); code != exitManagedFailed {
+			t.Errorf("%s: code %d", name, code)
+		}
+		var r AssessReport
+		if err := json.Unmarshal(stdout.Bytes(), &r); err != nil {
+			t.Fatal(err)
+		}
+		if r.State != "blocked" || len(r.Reasons) != 1 || r.Reasons[0].Code != tc.want || r.Plan != nil {
+			t.Errorf("%s: %+v", name, r)
+		}
+	}
+}
+
+func TestAssessDiscoverRefusesConflictsBeforeScanning(t *testing.T) {
+	d := bootstrapDeps(ManagedPolicy{})
+	d.removableRoots = func() ([]string, error) { t.Fatal("drives scanned"); return nil, nil }
+	for _, args := range [][]string{{"--discover", "--config", "x.json"}, {"--discover", "--image", "dakota"}} {
+		if code := runAssess(args, d, io.Discard, io.Discard); code != 2 {
+			t.Errorf("%v: code %d", args, code)
+		}
+	}
+}
+
+func TestInstallDiscover(t *testing.T) {
+	var rec installConfigRun
+	d := configInstallDeps(ManagedPolicy{}, "yes\nsecret\n", &rec)
+	d.removableRoots = discoverRoots(t, true)
+	var stdout, stderr bytes.Buffer
+	code := runInstallConfig(d, installConfigOptions{discover: true, noReboot: true, json: true}, &stdout, &stderr)
+	if code != exitManagedOK || len(rec.runs) != 1 || rec.runs[0].Username != "alice" {
+		t.Fatalf("code %d runs %+v: %s", code, rec.runs, stderr.String())
+	}
+
+	rec = installConfigRun{}
+	d = configInstallDeps(ManagedPolicy{}, "yes\nsecret\n", &rec)
+	d.removableRoots = discoverRoots(t, true, true)
+	stdout.Reset()
+	code = runInstallConfig(d, installConfigOptions{discover: true, noReboot: true, json: true}, &stdout, &stderr)
+	var r ManagedInstallResult
+	if err := json.Unmarshal(stdout.Bytes(), &r); err != nil {
+		t.Fatal(err)
+	}
+	if code != exitManagedFailed || r.State != "failed" || r.ReasonCode != reasonConfigMultipleFound || r.NextAction == "" || len(rec.runs) != 0 {
+		t.Fatalf("code %d %+v runs %d", code, r, len(rec.runs))
+	}
+}
+
+func TestInstallDiscoverRefusesConflictsBeforeScanning(t *testing.T) {
+	saved := headlessManagedDeps
+	t.Cleanup(func() { headlessManagedDeps = saved })
+	headlessManagedDeps = func() managedDeps { t.Fatal("deps used before the flags were checked"); return managedDeps{} }
+	for _, args := range [][]string{
+		{"--discover", "--config", "x.json"},
+		{"--discover", "--password", "x"},
+		{"--discover", "--managed"},
+		{"--discover", "stray"},
+	} {
+		if code := headlessInstall(args); code != 2 {
+			t.Errorf("%v: code %d, want 2", args, code)
+		}
+	}
+}

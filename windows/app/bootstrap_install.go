@@ -36,6 +36,10 @@ func configBlockedResult(code string) ManagedInstallResult {
 		r.NextAction = "Run `install --config FILE` with only --no-reboot and --json; the file sets everything else, and the installer asks for the password."
 	case reasonPolicyDiskSize:
 		r.NextAction = "Set diskSizeGB in the config file to the value of the DiskSizeGB policy, or remove it."
+	case reasonConfigNotFound:
+		r.NextAction = `Put the file at \tunaos\bootstrap.json on a removable drive, or pass it with --config FILE.`
+	case reasonConfigMultipleFound:
+		r.NextAction = `Remove every removable drive but the one with \tunaos\bootstrap.json, or pass the file with --config FILE.`
 	case reasonConfigModeUnavailable:
 		r.NextAction = "Use mode try or switch-keep in the config file; `install --config` supports no other mode."
 	case reasonConfigInteractionUnavailable:
@@ -56,6 +60,7 @@ func configBlockedResult(code string) ManagedInstallResult {
 
 type installConfigOptions struct {
 	path     string
+	discover bool // find the file on a removable drive instead of path
 	noReboot bool
 	json     bool
 }
@@ -109,7 +114,17 @@ func runInstallConfig(d managedDeps, opts installConfigOptions, stdout, stderr i
 }
 
 func installConfig(ctx context.Context, d managedDeps, opts installConfigOptions, out io.Writer) (ManagedInstallResult, int, string) {
-	report, code := assessBootstrap(ctx, d, opts.path)
+	path := opts.path
+	if opts.discover {
+		found, reason, err := discoverBootstrapConfig(d.removableRoots)
+		if err != nil {
+			r := configBlockedResult(reason)
+			r.State = "failed"
+			return r, exitManagedFailed, err.Error()
+		}
+		path = found
+	}
+	report, code := assessBootstrap(ctx, d, path)
 	if code != exitManagedOK {
 		reason := AssessReason{Code: "assessment-failed", Message: "the assessment did not pass"}
 		if len(report.Reasons) > 0 {
