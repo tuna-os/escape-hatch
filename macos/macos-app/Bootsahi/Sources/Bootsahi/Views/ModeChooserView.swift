@@ -10,6 +10,7 @@ import SwiftUI
 /// turns off a row here.
 struct ModeChooserView: View {
     @EnvironmentObject var app: AppModeModel
+    @State private var asking = false
 
     var body: some View {
         WizardPage(title: Text(Strings.startTitle)) {
@@ -26,10 +27,30 @@ struct ModeChooserView: View {
                     row(Strings.modeWrite, Strings.modeWriteSubtitle, symbol: "externaldrive",
                         enabled: app.writeChoice == .available) { app.chooseWrite() }
                 }
+                if app.funnel.available {
+                    RowGroup {
+                        RowLabel(title: Text(Strings.funnelSwitch), lines: [Strings.funnelSwitchSubtitle]) {
+                            RowIcon(symbol: "chart.bar")
+                        } trailing: {
+                            Toggle(Strings.funnelSwitch, isOn: Binding(
+                                get: { app.sharesStepCounts },
+                                set: { app.setSharesStepCounts($0) }))
+                                .labelsHidden()
+                        }
+                    }
+                }
                 if app.policy.isManaged {
                     ManagedNote()
                 }
             }
+        }
+        .onAppear { asking = app.funnel.shouldAsk }
+        // Closing the question is a no.
+        .alert(Strings.funnelHeading, isPresented: $asking) {
+            Button(Strings.funnelNo, role: .cancel) { app.setSharesStepCounts(false) }
+            Button(Strings.funnelYes) { app.setSharesStepCounts(true) }
+        } message: {
+            Text(Strings.funnelBody)
         }
     }
 
@@ -61,7 +82,12 @@ struct InstallCheckView: View {
     }
 
     var body: some View {
-        page.task { await app.checkThisMac() }
+        page.task {
+            await app.checkThisMac()
+            // The person went back before the check ended: nothing to count.
+            guard !Task.isCancelled else { return }
+            app.countCheck(hardware: hardware)
+        }
     }
 
     private var check: MacCompatibility? { app.compatibility(hardware: hardware) }
