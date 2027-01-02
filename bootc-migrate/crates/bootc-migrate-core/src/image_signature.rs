@@ -226,6 +226,17 @@ pub struct VerifiedTarget {
 static ACCEPTED: std::sync::Mutex<Vec<(String, VerifiedTarget)>> =
     std::sync::Mutex::new(Vec::new());
 
+/// The answer [`verify_target`] already gave for `image_ref` in this process,
+/// without resolving or checking anything new.
+pub fn accepted_target(image_ref: &str) -> Option<VerifiedTarget> {
+    ACCEPTED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .find(|(name, _)| name == image_ref)
+        .map(|(_, target)| target.clone())
+}
+
 /// Resolve `image_ref` once and check who signed what it names. Call it before
 /// the first change, and install only [`VerifiedTarget::pinned`].
 ///

@@ -65,6 +65,7 @@ pub mod host_report;
 pub mod identity_supplement;
 pub mod image_signature;
 pub mod kmsg;
+mod local_scan;
 pub mod mergetc;
 pub mod migration;
 pub mod motd;

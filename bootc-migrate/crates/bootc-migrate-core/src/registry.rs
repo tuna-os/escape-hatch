@@ -871,37 +871,84 @@ pub fn fetch_probe_files_via_registry(image_ref: &str) -> Result<crate::scan::Pr
         kernel_inventory_paths(&names)
     })?;
 
-    let mut probe = crate::scan::ProbeFiles {
-        kernel: read_target_kernel(scratch.path(), firmware, &dtbs).map(|k| {
-            crate::hardware::TargetKernel {
-                layers_skipped: skipped,
-                ..k
+    Ok(probe_from_root(scratch.path(), firmware, &dtbs, skipped))
+}
+
+/// Read the probe files from a mounted copy of the image, with no registry
+/// traffic. The mount is one flattened root, so no layer is skipped.
+pub fn fetch_probe_files_from_root(root: &Path) -> crate::scan::ProbeFiles {
+    let mut names = Vec::new();
+    collect_relative_names(root, Path::new("usr/lib/firmware"), &mut names, false);
+    if let Ok(kvers) = fs::read_dir(root.join("usr/lib/modules")) {
+        for kver in kvers.flatten() {
+            let rel = Path::new("usr/lib/modules").join(kver.file_name());
+            collect_relative_names(root, &rel, &mut names, true);
+        }
+    }
+    let mut firmware = std::collections::BTreeSet::new();
+    let mut dtbs = std::collections::BTreeSet::new();
+    crate::hardware::apply_firmware_listing(&mut firmware, &names);
+    crate::hardware::apply_dtb_listing(&mut dtbs, &names);
+    probe_from_root(root, firmware, &dtbs, 0)
+}
+
+/// Push the root-relative name of every entry below `root/rel`, without
+/// following symlinks. `skip_kernel_tree` leaves out `kernel/`, the module
+/// objects, which the listing consumers never read.
+fn collect_relative_names(root: &Path, rel: &Path, out: &mut Vec<String>, skip_kernel_tree: bool) {
+    let Ok(entries) = fs::read_dir(root.join(rel)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let child = rel.join(entry.file_name());
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            if skip_kernel_tree && entry.file_name() == "kernel" {
+                continue;
             }
+            collect_relative_names(root, &child, out, skip_kernel_tree);
+        } else {
+            out.push(child.to_string_lossy().into_owned());
+        }
+    }
+}
+
+/// Read every probe file from a directory that holds the image's root: the
+/// registry scan's scratch tree, or a local image mount.
+fn probe_from_root(
+    root: &Path,
+    firmware: std::collections::BTreeSet<String>,
+    dtbs: &std::collections::BTreeSet<String>,
+    skipped: usize,
+) -> crate::scan::ProbeFiles {
+    let mut probe = crate::scan::ProbeFiles {
+        kernel: read_target_kernel(root, firmware, dtbs).map(|k| crate::hardware::TargetKernel {
+            layers_skipped: skipped,
+            ..k
         }),
         software: std::sync::Arc::new(crate::software_report::target_inventory_from_root(
-            scratch.path(),
-            skipped,
+            root, skipped,
         )),
-        desktop: Some(
-            crate::de_detect::detect_root_desktop(scratch.path()).map_err(|e| format!("{e:#}")),
-        ),
+        desktop: Some(crate::de_detect::detect_root_desktop(root).map_err(|e| format!("{e:#}"))),
         ..Default::default()
     };
 
-    let os_release_usr = scratch.path().join("usr/lib/os-release");
-    let os_release_etc = scratch.path().join("etc/os-release");
+    let os_release_usr = root.join("usr/lib/os-release");
+    let os_release_etc = root.join("etc/os-release");
     if os_release_usr.exists() {
         probe.os_release = fs::read_to_string(&os_release_usr).ok();
     } else if os_release_etc.exists() {
         probe.os_release = fs::read_to_string(&os_release_etc).ok();
     }
 
-    let prep_path = scratch.path().join("usr/lib/ostree/prepare-root.conf");
+    let prep_path = root.join("usr/lib/ostree/prepare-root.conf");
     if prep_path.exists() {
         probe.prepare_root = fs::read_to_string(&prep_path).ok();
     }
 
-    let sysusers_dir = scratch.path().join("usr/lib/sysusers.d");
+    let sysusers_dir = root.join("usr/lib/sysusers.d");
     if sysusers_dir.is_dir()
         && let Ok(entries) = fs::read_dir(&sysusers_dir)
     {
@@ -917,7 +964,7 @@ pub fn fetch_probe_files_via_registry(image_ref: &str) -> Result<crate::scan::Pr
 
     let mut sessions = Vec::new();
     for sess_dir_name in ["usr/share/xsessions", "usr/share/wayland-sessions"] {
-        let sess_dir = scratch.path().join(sess_dir_name);
+        let sess_dir = root.join(sess_dir_name);
         if sess_dir.is_dir()
             && let Ok(entries) = fs::read_dir(&sess_dir)
         {
@@ -930,17 +977,16 @@ pub fn fetch_probe_files_via_registry(image_ref: &str) -> Result<crate::scan::Pr
     }
     probe.session_files = sessions;
 
-    probe.has_systemd_boot_payload = !systemd_boot_payloads(scratch.path()).is_empty();
-    probe.target_bootloaders = collect_target_bootloaders(scratch.path());
-    probe.has_bootc = scratch.path().join("usr/bin/bootc").exists()
-        || scratch.path().join("usr/lib/bootc").exists();
+    probe.has_systemd_boot_payload = !systemd_boot_payloads(root).is_empty();
+    probe.target_bootloaders = collect_target_bootloaders(root);
+    probe.has_bootc = root.join("usr/bin/bootc").exists() || root.join("usr/lib/bootc").exists();
     // bootc's own test (`supports_bootupd`): the binary on PATH and the
     // updates directory in the deployment.
-    probe.has_bootupd = fs::symlink_metadata(scratch.path().join("usr/bin/bootupctl")).is_ok()
-        && scratch.path().join("usr/lib/bootupd/updates").is_dir();
-    probe.pkg_family = crate::scan::pkg_family_from_root(scratch.path());
+    probe.has_bootupd = fs::symlink_metadata(root.join("usr/bin/bootupctl")).is_ok()
+        && root.join("usr/lib/bootupd/updates").is_dir();
+    probe.pkg_family = crate::scan::pkg_family_from_root(root);
 
-    let dracut_modules_dir = scratch.path().join("usr/lib/dracut/modules.d");
+    let dracut_modules_dir = root.join("usr/lib/dracut/modules.d");
     if dracut_modules_dir.is_dir()
         && let Ok(entries) = fs::read_dir(&dracut_modules_dir)
     {
@@ -950,7 +996,7 @@ pub fn fetch_probe_files_via_registry(image_ref: &str) -> Result<crate::scan::Pr
             .collect();
     }
 
-    let install_dir = scratch.path().join("usr/lib/bootc/install");
+    let install_dir = root.join("usr/lib/bootc/install");
     if install_dir.is_dir()
         && let Ok(entries) = fs::read_dir(&install_dir)
     {
@@ -965,7 +1011,7 @@ pub fn fetch_probe_files_via_registry(image_ref: &str) -> Result<crate::scan::Pr
         }
     }
 
-    Ok(probe)
+    probe
 }
 
 /// Extract the target image's kernel modules for `kver` from the registry into a
@@ -1878,6 +1924,40 @@ mod tests {
         // The legitimate members are still present in both forms.
         assert!(args.iter().any(|a| a == "./usr/lib/os-release"));
         assert!(args.iter().any(|a| a == "usr/lib/os-release"));
+    }
+
+    #[test]
+    fn local_root_probe_reports_the_same_facts_as_the_registry_scan() {
+        let root = tempfile::tempdir().unwrap();
+        let write = |rel: &str, body: &str| {
+            let path = root.path().join(rel);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, body).unwrap();
+        };
+        write("usr/lib/os-release", "ID=fedora\n");
+        write(
+            "usr/lib/ostree/prepare-root.conf",
+            "[composefs]\nenabled = true\n",
+        );
+        write("usr/bin/bootc", "");
+        write("usr/lib/systemd/boot/efi/systemd-bootx64.efi", "");
+        write("usr/lib/firmware/amdgpu/x.bin", "");
+        write(
+            "usr/lib/modules/6.17.1/modules.dep",
+            "kernel/fs/xfs/xfs.ko:\n",
+        );
+        write("usr/lib/modules/6.17.1/dtb/qcom/board.dtb", "");
+        write("usr/lib/modules/6.17.1/kernel/fs/xfs/xfs.ko", "");
+
+        let probe = fetch_probe_files_from_root(root.path());
+        assert!(probe.has_bootc);
+        assert!(probe.has_systemd_boot_payload);
+        assert!(probe.os_release.is_some() && probe.prepare_root.is_some());
+        let kernel = probe.kernel.unwrap();
+        assert_eq!(kernel.kver, "6.17.1");
+        assert!(kernel.firmware.contains("amdgpu/x.bin"));
+        assert!(kernel.dtbs.contains("dtb/qcom/board.dtb"));
+        assert_eq!(kernel.layers_skipped, 0);
     }
 
     #[test]

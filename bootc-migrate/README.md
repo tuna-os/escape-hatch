@@ -484,6 +484,24 @@ the sole default with timeout 0.
 | `--accept-hardware-gaps` | Migrate although the hardware check (see below) expects hardware that works today to stop working. `--force` does not imply it |
 | `--debug-boot`        | For tests only. The new boot entry gets boot diagnostics in place of your `quiet` and splash arguments: `plymouth.enable=0 systemd.log_target=console systemd.journald.forward_to_console=1 systemd.show_status=1`. There is then no boot splash and no graphical LUKS prompt, and PID 1 messages go to the console, not to the journal. `BOOTC_MIGRATE_DEBUG_BOOT=1` does the same. The tool does not read the `CI` variable |
 
+`--skip-preflight` omits these checks: the pending-transaction gate, the
+Secure Boot check against the target's EFI loaders, the check that the target
+ships bootc and bootupd, and the `bootc-rebase` refusal of a non-composefs
+target for a composefs re-base. It does not run a package-host scan of the
+target, so the software report and hardware check are not produced either. It
+does not skip the image signature check, and the cross-family gate still needs
+`--accept-cross-base`.
+
+To make the target scan fast without `--skip-preflight`, set
+`BOOTC_MIGRATE_LOCAL_SCAN=1` as root. When the signature-checked build is
+already in rootful podman storage (`podman image inspect` names its digest),
+the scan reads the mounted image instead of streaming layers from the registry,
+and reports the same kernel, bootloader payload, composefs capability and
+software inventory. On a digest mismatch, a missing image or a non-root run, it
+streams from the registry as before. Within one run the scan result is reused
+across gates, keyed by image digest; it is not saved between runs, and `--plan`
+still does not scan.
+
 The new boot entry keeps `quiet`, `rhgb` and `splash` from your current
 command line. When your command line asks for a splash (`rhgb` or `splash`)
 and the target image ships Plymouth, the tool adds `splash`.
