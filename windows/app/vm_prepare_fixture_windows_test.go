@@ -117,6 +117,10 @@ func TestVMPrepareRealHelperWHPX(t *testing.T) {
 		"window_outcome": "not run",
 		// The read-only native boot export of the disk. Not a direct start.
 		"export_outcome": "not run",
+		// Whether the marker is there when a copy of the disk, on an NTFS volume
+		// of a temporary VHD, is started with the exported kernel and native
+		// initramfs. Not a direct start: no ESP, firmware or Secure Boot.
+		"native_disk_outcome": "not run", "marker_native_disk": "not run",
 		// The runner's processor: hosted runners do not all have the same one.
 		"host_cpu": os.Getenv("PROCESSOR_IDENTIFIER"),
 		// The processor that the accelerator gave the helper's guest.
@@ -182,6 +186,14 @@ func TestVMPrepareRealHelperWHPX(t *testing.T) {
 	reportDesktopWindow(t, cap, state, logs+"-window", receipt)
 	t.Logf("boot with the app's display: %s", writeReceipt())
 	reportBootLogs(t, logs+"-window", hash)
+	// Last: it needs the export, and the proofs above do not wait for it.
+	if receipt["export_outcome"] == "passed" {
+		reportNativeDisk(t, cap, state, logs+"-native", receipt)
+	} else {
+		receipt["native_disk_detail"] = "the native boot export did not pass"
+	}
+	t.Logf("boot of a copy with the native initramfs: %s", writeReceipt())
+	reportBootLogs(t, logs+"-native", hash)
 }
 
 // reportNativeExport runs the app's native boot export on the stopped disk.
@@ -417,10 +429,12 @@ func bootPreparedDisk(t *testing.T, cap VMCapability, state VMState, logs, displ
 }
 
 // saveVMScreen writes the guest screen to base.png.
-func saveVMScreen(session *vmSession, base string) error {
+func saveVMScreen(session *vmSession, base string) error { return saveQMPScreen(session.qmp, base) }
+
+func saveQMPScreen(qmp *qmpClient, base string) error {
 	ppm := base + ".ppm"
 	defer os.Remove(ppm)
-	if _, err := session.qmp.request(context.Background(), "screendump", map[string]string{"filename": ppm}); err != nil {
+	if _, err := qmp.request(context.Background(), "screendump", map[string]string{"filename": ppm}); err != nil {
 		return err
 	}
 	data, err := os.ReadFile(ppm)
