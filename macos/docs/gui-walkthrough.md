@@ -291,6 +291,40 @@ Still open: the label of **Write a USB Installer** is hard to read (white on
 light gray) on each refused check page. It is probably the inactive look of the
 capture window. A real Mac has not confirmed that.
 
+### Picture review, 2027-01-02 (run 53232534967)
+
+These 13 pictures are from the `mac-move-screens` artifact of `macos-move` run
+53232534967 on `main`. It is the first run after the M1 and M2 Wi-Fi copy
+change (#1301). They show test profiles, not real Macs. I opened each one.
+"OK" means that the verdicts, steps and hardware lines agree with the check and
+with [MIGRATION.md](MIGRATION.md), and that no text is cut off or overlaps.
+
+| Picture | Result |
+|---|---|
+| `check-intel-no-t2` | OK. Intel subtitle, USB stick Not tested with the Option key step, beside macOS Not possible. Wi-Fi can need a driver. |
+| `check-intel-t2` | OK. FileVault, Startup Security, external media and Option key steps. Wi-Fi needs firmware. Trackpad and audio need a driver. |
+| `check-apple-m1` | OK. USB stick Not possible. FileVault and recovery steps. Hardware Not tested. Fixed and seen: the plan list says that a network is needed and that Wi-Fi may not work on the first start, with no Wi-Fi password. The line wraps cleanly. |
+| `check-apple-m1-no-backend` | OK. Both Not possible, no steps, the subtitle gives the reason. |
+| `check-apple-m2` | OK. Recovery step. Hardware Not tested. Fixed and seen: the same network line as M1, no clipping or overlap. |
+| `check-apple-m3` | OK. Not possible. The graphics driver is not finished. |
+| `check-apple-m4` | OK. Not possible. Hardware Not tested. |
+| `check-probe-failed` | OK. The rows say what the app cannot read. The subtitle is the Intel one and does not call the Mac unsupported. |
+| `move-apple-m1` | OK. The note says that Linux gets no disk encryption. |
+| `move-apple-m3-refused` | OK. Refused, with only **Quit**. |
+| `move-intel-no-t2` | OK. The subtitle says that the app can't install on an Intel Mac yet. Only **Quit**. |
+| `move-intel-t2` | OK. The same subtitle. The Wi-Fi note names firmware like the check page. Only **Quit**. |
+| `move-virtual-drive-mode` | OK. Intel headline, no steps, only **Quit**, and the test mode note. |
+
+Earlier open item fixed and seen: the Wi-Fi password line on the M1 and M2
+pages is gone.
+
+Still open:
+
+- The label of **Write a USB Installer** is still hard to read (white on light
+  gray) on each refused check page. It is probably the inactive look of the
+  capture window. A real Mac has not confirmed that.
+- No real Mac has run yet. Every cell in "Runs on real Macs" stays not run.
+
 ### Runs on real Macs
 
 An Apple silicon Mac cannot start from a PC USB installer. The app says so.

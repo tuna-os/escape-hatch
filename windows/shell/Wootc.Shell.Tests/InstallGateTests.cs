@@ -35,9 +35,9 @@ public sealed class InstallGateTests
         Assert.False(other.SwitchKeep);
     }
 
-    private static InstallConfig Plan() => new() { ImageRef = "ghcr.io/tuna-os/yellowfin:gnome", Username = "linux_user", Password = "public synthetic password", StorageDrive = "D", DiskSizeGB = 40, Encryption = "none", Bootloader = "auto" };
+    internal static InstallConfig Plan() => new() { ImageRef = "ghcr.io/tuna-os/yellowfin:gnome", Username = "linux_user", Password = "public synthetic password", StorageDrive = "D", DiskSizeGB = 40, Encryption = "none", Bootloader = "auto" };
 
-    private sealed class FakeInstallSession : IInstallEngineSession
+    internal sealed class FakeInstallSession : IInstallEngineSession
     {
         public Func<InstallConfig, string, NativeInstallGrant> Grant = (plan, session) => new NativeInstallGrant
         {
@@ -76,7 +76,7 @@ public sealed class InstallGateTests
         public ValueTask DisposeAsync() { Disposed++; return DisposeFailure is null ? ValueTask.CompletedTask : ValueTask.FromException(DisposeFailure); }
     }
 
-    private sealed class FakeConnector : IEngineConnector
+    internal sealed class FakeConnector : IEngineConnector
     {
         public readonly List<ConnectRequest> Requests = new();
         public readonly List<FakeInstallSession> Sessions = new();

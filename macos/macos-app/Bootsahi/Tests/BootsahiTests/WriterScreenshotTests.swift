@@ -43,6 +43,19 @@ final class WriterScreenshotTests: XCTestCase {
         let listings = try await Self.listings(client)
         try await loadLogos(of: listings)
 
+        // The start screen, with a funnel that can send but never does.
+        let suites = ["start", "question"].map { "org.tunaos.tests.writer.\($0).\(UUID().uuidString)" }
+        let answered = try XCTUnwrap(UserDefaults(suiteName: suites[0]))
+        let unanswered = try XCTUnwrap(UserDefaults(suiteName: suites[1]))
+        defer { zip(suites, [answered, unanswered]).forEach { $1.removePersistentDomain(forName: $0) } }
+        let answeredFunnel = Funnel(defaults: answered, transport: { _ in })
+        answeredFunnel.setEnabled(false)
+        let unansweredFunnel = Funnel(defaults: unanswered, transport: { _ in })
+        XCTAssertTrue(unansweredFunnel.shouldAsk)
+        try await capture(FlowState(), "writer-0-start", to: out, screen: .chooser, funnel: answeredFunnel)
+        try await capture(FlowState(), "writer-0-funnel-question", to: out, screen: .chooser,
+                          funnel: unansweredFunnel, consentQuestion: true)
+
         var list = FlowState()
         list.reduce(.catalogLoaded(try Fixture.catalog))
         list.reduce(.listingsLoaded(listings))
@@ -146,14 +159,15 @@ final class WriterScreenshotTests: XCTestCase {
 
     private func capture(_ state: FlowState, _ name: String, to out: URL, eraseDrive: Drive? = nil,
                          builder: Bool = false, ownImage: Bool = false, installFailed: Bool = false,
-                         report: DiagnosticReport? = nil) async throws {
+                         report: DiagnosticReport? = nil, screen: AppModeModel.Screen? = nil,
+                         funnel: Funnel = .unavailable, consentQuestion: Bool = false) async throws {
         let writer = FlowController(client: Fixture.client(), writeMode: .eventsFile,
                                     stagingDirectory: try Fixture.temporaryDirectory(), state: state)
         writer.offersOtherSystems = !builder
         let root = report.map { AnyView(ReportSheet(report: $0)) } ?? AnyView(AppRootView())
         let host = NSHostingView(rootView: root
             .environmentObject(InstallFlowViewModel.fixture(step: installFailed ? .failed("") : .welcome))
-            .environmentObject(AppModeModel(screen: installFailed ? .install : .write))
+            .environmentObject(AppModeModel(screen: screen ?? (installFailed ? .install : .write), funnel: funnel))
             .environmentObject(writer)
             // A listed Mac, not the build machine: the list shows both groups.
             .environment(\.hardware, .supported(try XCTUnwrap(SupportedModels.bundled()?.models.first))))
@@ -176,6 +190,10 @@ final class WriterScreenshotTests: XCTestCase {
             writer.send(.selectDrive(eraseDrive.id))
             writer.send(.requestErase)
             await waitUntil("the erase question") { window.attachedSheet != nil }
+            try Self.showAppIcon(in: try XCTUnwrap(window.attachedSheet))
+        }
+        if consentQuestion {
+            await waitUntil("the consent question") { window.attachedSheet != nil }
             try Self.showAppIcon(in: try XCTUnwrap(window.attachedSheet))
         }
         if ownImage {

@@ -111,6 +111,8 @@ public sealed class MediaWriterFlow
     public bool PageShown => Screen == WriterScreen.Choose && PickedListing is not null;
     // Why the open system could not be used; "" otherwise.
     public string ListingProblem { get; private set; } = "";
+    // The helper's phase of the last progress event of this write.
+    public string Phase { get; private set; } = "";
     public string ProgressTitle { get; private set; } = "";
     public string ProgressMessage { get; private set; } = "";
     public double? ProgressFraction { get; private set; }
@@ -644,6 +646,7 @@ public sealed class MediaWriterFlow
         StopBootablesCheck();
         HelperSignature? signed = null;
         Screen = WriterScreen.Working;
+        Phase = "";
         Outcome = null;
         Written = null;
         details.Clear();
@@ -720,6 +723,7 @@ public sealed class MediaWriterFlow
         {
             case HelperProgress progress:
                 if (Stage == WriterStage.Cancelling) return;
+                Phase = progress.Phase;
                 ProgressTitle = MediaWriterText.Phase(progress.Phase, ProgressTitle, SelectedImage);
                 ProgressMessage = progress.Message;
                 ProgressFraction = progress.Fraction;

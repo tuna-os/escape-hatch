@@ -5,6 +5,7 @@ import ImageIO
 import UniformTypeIdentifiers
 import CryptoKit
 @testable import Bootsahi
+@testable import MediaWriterCore
 
 /// Renders every screen of the installer to PNG, plus an animated walkthrough,
 /// for `docs/gui-walkthrough.md` and the README.
@@ -77,6 +78,14 @@ final class ScreenshotCaptureTests: XCTestCase {
         let out = URL(fileURLWithPath: dir, isDirectory: true)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
 
+        // A funnel that can send but never does, and already answered "no":
+        // the start screen shows the Share step counts row and no question.
+        let suite = "org.tunaos.tests.screenshots.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let funnel = Funnel(defaults: defaults, transport: { _ in })
+        funnel.setEnabled(false)
+
         var frames: [CGImage] = []
         var findings: [Finding] = []
         var entries: [[String: Any]] = []
@@ -119,7 +128,7 @@ final class ScreenshotCaptureTests: XCTestCase {
             }
         }
 
-        for shot in Self.shots() {
+        for shot in Self.shots(funnel: funnel) {
             let image = try XCTUnwrap(
                 render(shot.view),
                 "failed to render \(shot.name) — a nil here means AppKit could not "
@@ -163,7 +172,7 @@ final class ScreenshotCaptureTests: XCTestCase {
         }
 
         XCTAssertEqual(
-            frames.count, Self.shots().count,
+            frames.count, Self.shots(funnel: funnel).count,
             "every screen must render; a missing frame would silently shorten the "
                 + "walkthrough rather than fail the docs build")
 
@@ -190,7 +199,7 @@ final class ScreenshotCaptureTests: XCTestCase {
 
     // MARK: - The screens, in the order a user meets them
 
-    private static func shots() -> [Shot] {
+    private static func shots(funnel: Funnel) -> [Shot] {
         let catalog = Catalog(
             generatedAt: "2026-08-01T00:00:00Z",
             entries: [
@@ -257,7 +266,7 @@ final class ScreenshotCaptureTests: XCTestCase {
             Shot(name: "01-welcome",
                  caption: "What would you like to do?",
                  view: AnyView(ModeChooserView()
-                    .environmentObject(AppModeModel()))),
+                    .environmentObject(AppModeModel(funnel: funnel)))),
 
             Shot(name: "02-choose-image",
                  caption: "Pick a system. A click opens the next step.",
