@@ -744,21 +744,35 @@ still runs `efibootmgr --bootorder`. The ESP snapshot includes `ubootefi.var`,
 and a restore replaces the new one with a synced temporary file and a rename.
 
 The OSTree-install route (`ostree_install.rs`) uses the file too. When
-`efivarfs` is read-only and the ESP holds `ubootefi.var`, these helpers and the initial shim and systemd-boot registration in `migration/boot.rs` (`register_shim_nvram`, `register_systemd_boot_nvram`) edit it
+`efivarfs` is read-only and the ESP holds `ubootefi.var`, these helpers edit it
 instead of running `efibootmgr --create` or `--bootorder`:
 
 - `ensure_systemd_boot_entry` creates or repoints the "Linux Boot Manager"
-  entry (`systemd-bootaa64.efi` on aarch64).
+  entry (`systemd-bootaa64.efi` on aarch64, `systemd-bootx64.efi` elsewhere).
 - `put_grub_first` creates the entry named after the target and puts it first in
   `BootOrder`, or puts the first shim/GRUB entry first. The old entries stay.
 - `set_boot_order_checked` writes `BootOrder`.
 
+`read_nvram` (and so `observe_transaction`, `clear_boot_next` and the checks
+after each write) reads the same file. The running kernel does not see an edit
+of `ubootefi.var` until the next boot, and the file is what the next boot
+uses. The install flow also looks for systemd-boot under the name of the
+architecture, so an Apple Silicon ESP (`systemd-bootaa64.efi`) passes the check
+before `ensure_systemd_boot_entry`. The transaction check
+`esp_files_restored` compares `ubootefi.var` on the ESP by "parses with a valid
+CRC", not by hash, because the route edits it in place after the restore. The
+snapshot copy must still match its journaled hash.
+
 A new entry copies the device-path nodes in front of the file path from an
-existing `Boot####` on the ESP partition. With no such entry it fails and does
-not invent a hard-drive node. The loader must exist on the ESP. The file is
-written through a sibling temporary file, synced and renamed, `ubootefi.var.bak`
-keeps the first version, and the result is read back. The other variables keep
-their bytes. Without the file, or with a writable `efivarfs`, these helpers run
+existing `Boot####` on the ESP partition. The partition is told by its
+hard-drive node, and its GUID is asked of the directory that holds
+`ubootefi.var` (the ESP, also when the file is in `<boot>/efi` or `/efi`). With
+no such entry the helper fails and does not invent a hard-drive node. An entry
+of the same name on the same partition is reused, also when it has no
+file-path node. The loader must exist on the ESP. The file is written through a
+sibling temporary file, synced and renamed, `ubootefi.var.bak` keeps the first
+version, and the result is read back. The other variables keep their bytes.
+Without the file, or with a writable `efivarfs`, these helpers run
 `efibootmgr` as before. `efibootmgr` writes are not available on U-Boot with a
 read-only `efivarfs`.
 
@@ -766,8 +780,8 @@ Open and unproven:
 
 - `migration/bootloader/live.rs`, `migration/rollback.rs`, `migration/boot.rs`
   and `boot_cleanup/live.rs` still call `efibootmgr`.
-- The OSTree-install route still reads firmware state (`read_nvram`,
-  `observe_transaction`) with `efibootmgr -v`. It has not been checked whether
-  that output shows an edit of `ubootefi.var` before the next boot.
+- `arm_transaction` in the OSTree-install route still arms the one-boot entry
+  with `efibootmgr --bootnext`, which cannot write on a read-only `efivarfs`.
+  The install then rolls back.
 - No run on real Apple Silicon hardware or a U-Boot VM has shown a boot entry
   selected after reboot or a rollback restoring the file (#1296).

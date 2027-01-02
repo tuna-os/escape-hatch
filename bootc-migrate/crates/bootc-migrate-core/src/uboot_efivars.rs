@@ -202,6 +202,21 @@ impl VarFile {
         self.set(GLOBAL_GUID, "BootOrder", ATTR_BOOT, data);
     }
 
+    /// `BootNext`, when it is set.
+    pub fn boot_next(&self) -> Option<u16> {
+        let v = self.get(&GLOBAL_GUID, "BootNext")?;
+        Some(u16::from_le_bytes(v.data.get(..2)?.try_into().ok()?))
+    }
+
+    /// Delete `BootNext`. Returns whether it was there. Other variables keep
+    /// their bytes and order.
+    pub fn clear_boot_next(&mut self) -> bool {
+        let before = self.vars.len();
+        self.vars
+            .retain(|v| !(v.guid == GLOBAL_GUID && v.name == "BootNext"));
+        self.vars.len() != before
+    }
+
     /// Put `num` first in `BootOrder`, without duplicating it.
     pub fn put_boot_first(&mut self, num: u16) {
         let mut order = self.boot_order();
@@ -389,9 +404,13 @@ impl VarFile {
     pub fn esp_device_prefix(&self, partuuid: Option<&str>) -> Result<Vec<u8>> {
         let mut found: Vec<Vec<u8>> = Vec::new();
         for num in self.boot_numbers() {
+            // Entries on one partition can differ in the nodes in front of
+            // the hard-drive node, so the partition is told by that node.
             if let Some(prefix) = self.device_prefix_of(num)
-                && hard_drive_node(&prefix).is_some()
-                && !found.contains(&prefix)
+                && let Some(node) = hard_drive_node(&prefix)
+                && !found
+                    .iter()
+                    .any(|p| hard_drive_node(p).is_some_and(|n| n == node))
             {
                 found.push(prefix);
             }
@@ -420,33 +439,47 @@ impl VarFile {
 
     /// Make sure a `Boot####` named `description` loads `loader` from the
     /// partition of `prefix`, and return its number. An entry of that name
-    /// and partition is kept (and pointed at `loader`, or made active, when
-    /// it is not); otherwise a new one takes the lowest free number.
+    /// on that partition (the hard-drive node decides, not the nodes in
+    /// front of it) is kept, and pointed at `loader`, or made active, when it
+    /// is not; an entry without a file-path node is written anew. Otherwise
+    /// a new one takes the lowest free number.
     pub fn upsert_boot_entry(
         &mut self,
         description: &str,
         loader: &str,
         prefix: &[u8],
     ) -> Result<u16> {
-        let existing = self.boot_numbers().into_iter().find(|n| {
+        let want = hard_drive_node(prefix);
+        let mut named = self.boot_numbers().into_iter().filter(|n| {
             self.description_of(*n)
                 .is_some_and(|d| d.eq_ignore_ascii_case(description))
-                && self.device_prefix_of(*n).as_deref() == Some(prefix)
+                && want.is_some()
+                && self
+                    .device_prefix_of(*n)
+                    .is_some_and(|p| hard_drive_node(&p) == want)
         });
+        let first = named.next();
+        // Prefer the entry that already loads `loader`.
+        let existing = named
+            .chain(first)
+            .find(|n| self.loader_is(*n, loader))
+            .or(first);
         let Some(num) = existing else {
             let num = self.free_boot_number()?;
             self.set_boot_entry(num, description, prefix, loader);
             return Ok(num);
         };
-        let same = self
-            .loader_of(num)
-            .is_some_and(|l| l.eq_ignore_ascii_case(loader));
-        if !self.is_active(num) {
+        if !self.is_active(num) || self.loader_of(num).is_none() {
             self.set_boot_entry(num, description, prefix, loader);
-        } else if !same {
+        } else if !self.loader_is(num, loader) {
             self.replace_loader(num, loader)?;
         }
         Ok(num)
+    }
+
+    fn loader_is(&self, num: u16, loader: &str) -> bool {
+        self.loader_of(num)
+            .is_some_and(|l| l.eq_ignore_ascii_case(loader))
     }
 
     /// A listing in the shape of `efibootmgr -v` (`Boot0001* name<TAB>File(...)`),
@@ -723,5 +756,114 @@ mod tests {
         assert!(!loader_on_esp(dir.path(), "\\EFI\\systemd\\b.efi"));
         assert!(!loader_on_esp(dir.path(), "\\EFI\\..\\EFI\\systemd\\a.efi"));
         assert!(!loader_on_esp(dir.path(), ""));
+    }
+
+    const SD: &str = "\\EFI\\systemd\\systemd-bootaa64.efi";
+
+    /// A controller node (vendor-defined hardware, 20 bytes) that a firmware
+    /// may put in front of the hard-drive node.
+    fn controller() -> Vec<u8> {
+        let mut n = vec![0x01, 0x04, 20, 0];
+        n.extend_from_slice(&[0x55; 16]);
+        n
+    }
+
+    /// An active `Boot####` that ends right after its hard-drive node.
+    fn partition_only_entry(f: &mut VarFile, num: u16, description: &str) {
+        let list: Vec<u8> = [hd(), END_NODE.to_vec()].concat();
+        let mut data = 1u32.to_le_bytes().to_vec();
+        data.extend_from_slice(&(list.len() as u16).to_le_bytes());
+        for u in description.encode_utf16().chain([0]) {
+            data.extend_from_slice(&u.to_le_bytes());
+        }
+        data.extend_from_slice(&list);
+        f.set(GLOBAL_GUID, &boot_var_name(num), ATTR_BOOT, data);
+    }
+
+    #[test]
+    fn upsert_writes_an_active_entry_that_has_no_file_path_node() {
+        let mut f = sample();
+        partition_only_entry(&mut f, 2, "Linux Boot Manager");
+        assert!(f.is_active(2));
+        assert_eq!(f.loader_of(2), None);
+        assert_eq!(f.device_prefix_of(2), Some(hd()));
+        let num = f
+            .upsert_boot_entry("Linux Boot Manager", SD, &hd())
+            .unwrap();
+        assert_eq!(num, 2, "the entry is updated, not duplicated");
+        assert_eq!(f.loader_of(2).as_deref(), Some(SD));
+        assert_eq!(f.device_prefix_of(2), Some(hd()));
+        assert_eq!(f.boot_numbers(), vec![1, 2]);
+        VarFile::parse(&f.serialize()).unwrap();
+    }
+
+    #[test]
+    fn upsert_reuses_an_entry_on_the_same_partition_behind_other_controller_nodes() {
+        let mut f = sample();
+        let behind = [controller(), hd()].concat();
+        f.set_boot_entry(2, "Linux Boot Manager", &behind, "\\EFI\\old.efi");
+        let num = f
+            .upsert_boot_entry("Linux Boot Manager", SD, &hd())
+            .unwrap();
+        assert_eq!(num, 2);
+        assert_eq!(f.boot_numbers(), vec![1, 2], "no duplicate entry");
+        assert_eq!(f.loader_of(2).as_deref(), Some(SD));
+        assert_eq!(
+            f.device_prefix_of(2),
+            Some(behind),
+            "the entry keeps its own nodes"
+        );
+    }
+
+    #[test]
+    fn upsert_prefers_the_entry_that_already_loads_the_loader() {
+        let mut f = sample();
+        f.set_boot_entry(2, "Linux Boot Manager", &hd(), "\\EFI\\old.efi");
+        f.set_boot_entry(3, "Linux Boot Manager", &hd(), SD);
+        assert_eq!(
+            f.upsert_boot_entry("Linux Boot Manager", SD, &hd())
+                .unwrap(),
+            3
+        );
+        assert_eq!(f.loader_of(2).as_deref(), Some("\\EFI\\old.efi"));
+    }
+
+    #[test]
+    fn upsert_does_not_take_an_entry_on_another_partition() {
+        let mut f = sample();
+        let mut other = hd();
+        other[24..40].fill(0xbb);
+        f.set_boot_entry(2, "Linux Boot Manager", &other, SD);
+        let num = f
+            .upsert_boot_entry("Linux Boot Manager", SD, &hd())
+            .unwrap();
+        assert_eq!(num, 0);
+        assert_eq!(f.device_prefix_of(0), Some(hd()));
+    }
+
+    #[test]
+    fn esp_prefix_without_a_guid_tells_partitions_by_the_drive_node() {
+        let mut f = sample();
+        f.set_boot_entry(2, "Other name", &[controller(), hd()].concat(), SD);
+        // Boot0001 has `hd()`, Boot0002 has the controller node in front:
+        // one partition, so the first prefix found is used.
+        assert_eq!(f.esp_device_prefix(None).unwrap(), hd());
+        let mut other = hd();
+        other[24..40].fill(0xbb);
+        f.set_boot_entry(3, "Disk two", &other, SD);
+        assert!(f.esp_device_prefix(None).is_err());
+    }
+
+    #[test]
+    fn boot_next_is_read_and_cleared_without_touching_other_variables() {
+        let mut f = sample();
+        assert_eq!(f.boot_next(), None);
+        assert!(!f.clear_boot_next());
+        f.set(GLOBAL_GUID, "BootNext", 0x7, 2u16.to_le_bytes().to_vec());
+        assert_eq!(f.boot_next(), Some(2));
+        let want = sample();
+        assert!(f.clear_boot_next());
+        assert_eq!(f.boot_next(), None);
+        assert_eq!(f.serialize(), want.serialize());
     }
 }

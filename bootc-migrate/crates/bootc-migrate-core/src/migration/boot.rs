@@ -963,12 +963,6 @@ fn install_systemd_boot_from_target(
 /// copy of shim at `\EFI\BOOT\BOOTX64.EFI` remains when this fails.
 fn register_shim_nvram(esp_path: &str, layout: &shim_chain::ShimLayout) -> bool {
     let loader = layout.loader();
-    // Read-only efivarfs (U-Boot): the entry goes into ubootefi.var (#1296).
-    if let Some(ok) =
-        crate::ostree_install::uboot_boot::register_on_host(esp_path, layout.label, &loader)
-    {
-        return ok;
-    }
     let listed = Command::new("efibootmgr")
         .arg("-v")
         .output()
@@ -1019,15 +1013,6 @@ fn register_shim_nvram(esp_path: &str, layout: &shim_chain::ShimLayout) -> bool 
 /// on failure instead of erroring, since the removable-media loader at \EFI\BOOT\BOOTX64.EFI
 /// keeps the system bootable as a last resort.
 pub(crate) fn register_systemd_boot_nvram(esp_path: &str) -> bool {
-    // Read-only efivarfs (U-Boot): the entry goes into ubootefi.var (#1296).
-    let uboot = crate::ostree_install::uboot_boot::register_on_host(
-        esp_path,
-        crate::ostree_install::uboot_boot::SYSTEMD_BOOT_LABEL,
-        crate::ostree_install::uboot_boot::systemd_boot_loader(std::env::consts::ARCH),
-    );
-    if let Some(ok) = uboot {
-        return ok;
-    }
     if let Ok(out) = Command::new("efibootmgr").arg("-v").output() {
         let txt = String::from_utf8_lossy(&out.stdout);
         if txt.lines().any(|l| l.contains("Linux Boot Manager")) {

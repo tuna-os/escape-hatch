@@ -31,13 +31,23 @@ pub(crate) fn host_var_file(esp: &str) -> Option<PathBuf> {
 }
 
 /// systemd-boot's loader on the ESP for CPU architecture `arch`
-/// (`std::env::consts::ARCH`).
-pub(crate) fn systemd_boot_loader(arch: &str) -> &'static str {
-    if arch == "aarch64" {
-        "\\EFI\\systemd\\systemd-bootaa64.efi"
-    } else {
-        "\\EFI\\systemd\\systemd-bootx64.efi"
-    }
+/// (`std::env::consts::ARCH`), as a firmware path: `\EFI\systemd\...`.
+pub(crate) fn systemd_boot_loader(arch: &str) -> String {
+    format!(
+        "\\{}",
+        super::esp_resident::systemd_boot_efi_for(arch).replace('/', "\\")
+    )
+}
+
+/// The ESP's partition GUID, asked of the directory that holds `var_file`.
+/// That directory is the ESP, also when `var_file_for` found the file in
+/// `<boot>/efi` or `/efi` and not in `esp` itself. `lookup` maps a directory
+/// to the PARTUUID of its partition.
+pub(crate) fn var_file_partuuid(
+    var_file: &Path,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    lookup(var_file.parent()?.to_str()?)
 }
 
 /// On a U-Boot host, register `loader` as `description`, first in
@@ -46,12 +56,11 @@ pub(crate) fn systemd_boot_loader(arch: &str) -> &'static str {
 /// whether the entry exists afterwards.
 pub(crate) fn register_with(
     var_file: Option<&Path>,
-    esp: &str,
     description: &str,
     loader: &str,
 ) -> Option<bool> {
     let var_file = var_file?;
-    let partuuid = super::esp_partuuid(esp);
+    let partuuid = var_file_partuuid(var_file, super::esp_partuuid);
     Some(
         match register_entry_in_file(var_file, description, loader, partuuid.as_deref(), true) {
             Ok(id) => {
@@ -74,7 +83,7 @@ pub(crate) fn register_with(
 
 /// [`register_with`] on the `ubootefi.var` of this host's ESP at `esp`.
 pub(crate) fn register_on_host(esp: &str, description: &str, loader: &str) -> Option<bool> {
-    register_with(host_var_file(esp).as_deref(), esp, description, loader)
+    register_with(host_var_file(esp).as_deref(), description, loader)
 }
 
 /// `BootOrder` as `efibootmgr` prints it: `0002,0000`.
@@ -84,6 +93,47 @@ fn order_string(file: &VarFile) -> String {
         .map(|n| format!("{n:04X}"))
         .collect::<Vec<_>>()
         .join(",")
+}
+
+/// What `efibootmgr -v` would print for `file`, for the parsers that read
+/// that: `BootNext`, `BootOrder` and one line per entry. The running kernel
+/// does not see an edit of `ubootefi.var` until the next boot, so the file
+/// is the state that the next boot will use.
+pub(crate) fn nvram_text(file: &VarFile) -> String {
+    let mut out = String::new();
+    if let Some(next) = file.boot_next() {
+        out.push_str(&format!("BootNext: {next:04X}\n"));
+    }
+    let order = order_string(file);
+    if !order.is_empty() {
+        out.push_str(&format!("BootOrder: {order}\n"));
+    }
+    out.push_str(&file.listing());
+    out
+}
+
+/// [`nvram_text`] of the file at `path`.
+pub(crate) fn read_nvram_in_file(path: &Path) -> Result<String> {
+    let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    Ok(nvram_text(&VarFile::parse(&bytes)?))
+}
+
+/// Delete `BootNext` from the file at `path`, and read it back. Nothing is
+/// written when it is not set.
+pub(crate) fn clear_boot_next_in_file(path: &Path) -> Result<()> {
+    let current = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    let mut file = VarFile::parse(&current)?;
+    if !file.clear_boot_next() {
+        return Ok(());
+    }
+    write_var_file(path, &file.serialize())?;
+    let written = VarFile::parse(
+        &std::fs::read(path).with_context(|| format!("reading {}", path.display()))?,
+    )?;
+    if let Some(next) = written.boot_next() {
+        bail!("BootNext clear was not observed: Boot{next:04X} remains armed");
+    }
+    Ok(())
 }
 
 /// Make the entry `description` on the ESP partition `partuuid` load
@@ -297,12 +347,11 @@ mod tests {
         let before = sample();
         let esp = esp_with(&before, &[SDBOOT]);
         let path = esp.path().join(FILE_NAME);
-        let dir = esp.path().to_str().unwrap();
-        assert_eq!(register_with(None, dir, "X", SDBOOT), None);
+        assert_eq!(register_with(None, "X", SDBOOT), None);
         let missing = "\\EFI\\none.efi";
-        assert_eq!(register_with(Some(&path), dir, "X", missing), Some(false));
+        assert_eq!(register_with(Some(&path), "X", missing), Some(false));
         assert_eq!(std::fs::read(&path).unwrap(), before.serialize());
-        assert_eq!(register_with(Some(&path), dir, "X", SDBOOT), Some(true));
+        assert_eq!(register_with(Some(&path), "X", SDBOOT), Some(true));
         let after = VarFile::parse(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(after.boot_order().first(), Some(&0));
         assert_eq!(after.loader_of(0).as_deref(), Some(SDBOOT));
@@ -312,9 +361,71 @@ mod tests {
     fn the_systemd_boot_loader_follows_the_architecture() {
         assert_eq!(systemd_boot_loader("aarch64"), SDBOOT);
         assert_eq!(
+            systemd_boot_loader("riscv64"),
+            systemd_boot_loader("x86_64")
+        );
+        assert_eq!(
             systemd_boot_loader("x86_64"),
             "\\EFI\\systemd\\systemd-bootx64.efi"
         );
+    }
+
+    #[test]
+    fn the_partuuid_is_asked_of_the_directory_that_holds_the_file() {
+        // `var_file_for` finds the file in `<boot>/efi`, not in `<boot>`: the
+        // ESP is the directory of the file, and the parent mount's PARTUUID
+        // would name the wrong partition.
+        let asked = std::cell::RefCell::new(Vec::new());
+        let lookup = |dir: &str| {
+            asked.borrow_mut().push(dir.to_string());
+            (dir == "/boot/efi").then(|| PARTUUID.to_string())
+        };
+        let var_file = Path::new("/boot/efi").join(FILE_NAME);
+        assert_eq!(
+            var_file_partuuid(&var_file, lookup).as_deref(),
+            Some(PARTUUID)
+        );
+        assert_eq!(*asked.borrow(), ["/boot/efi"]);
+    }
+
+    #[test]
+    fn the_nvram_text_lists_boot_next_order_and_entries() {
+        let mut f = sample();
+        assert_eq!(
+            nvram_text(&f),
+            format!("BootOrder: 0001,0000\nBoot0001* Fedora\tFile({SHIM})\n")
+        );
+        f.set(GLOBAL_GUID, "BootNext", 0x7, 1u16.to_le_bytes().to_vec());
+        assert!(nvram_text(&f).starts_with("BootNext: 0001\nBootOrder: 0001,0000\n"));
+    }
+
+    #[test]
+    fn boot_next_is_cleared_in_the_file_and_only_when_set() {
+        let mut armed = sample();
+        armed.set(GLOBAL_GUID, "BootNext", 0x7, 1u16.to_le_bytes().to_vec());
+        let esp = esp_with(&armed, &[]);
+        let path = esp.path().join(FILE_NAME);
+        clear_boot_next_in_file(&path).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), sample().serialize());
+        let cleared = std::fs::read(&path).unwrap();
+        std::fs::remove_file(path.with_file_name("ubootefi.var.bak")).unwrap();
+        clear_boot_next_in_file(&path).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), cleared);
+        assert!(
+            !path.with_file_name("ubootefi.var.bak").exists(),
+            "no write"
+        );
+    }
+
+    #[test]
+    fn the_file_in_a_sub_candidate_is_the_one_edited() {
+        let before = sample();
+        let boot = tempfile::tempdir().unwrap();
+        let efi = boot.path().join("efi");
+        std::fs::create_dir_all(&efi).unwrap();
+        std::fs::write(efi.join(FILE_NAME), before.serialize()).unwrap();
+        let found = uboot_var_file_in(RO, &uboot_esp_candidates(boot.path()));
+        assert_eq!(found, Some(efi.join(FILE_NAME)));
     }
 
     #[test]
