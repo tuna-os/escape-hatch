@@ -8,7 +8,9 @@ import pytest
 from test_migrate import BLUEFIN
 
 from tunaos_media_writer import go_back_sheet, strings
-from tunaos_media_writer.migrate import MigrateFlow, PlanResult, Route, ScanResult, load_offers
+from tunaos_media_writer.migrate import (
+    BOOTC_ROLLBACK, MigrateFlow, PlanResult, Route, ScanResult, WayBack, load_offers,
+)
 from tunaos_media_writer.window import Gio, GLib, MigratePages
 
 DAY = date(2026, 3, 4)
@@ -49,7 +51,9 @@ def confirming(booted=BLUEFIN, route=None):
 @pytest.mark.parametrize("booted, plan, route", [
     (None, None, Route.PACKAGE),
     (BLUEFIN, ("ostree", "composefs"), Route.COMPOSEFS),
-    (BLUEFIN, ("ostree", "ostree"), Route.OTHER),
+    (BLUEFIN, ("ostree", "ostree"), Route.BOOTC),
+    (BLUEFIN, ("composefs", "composefs"), Route.OTHER),
+    (BLUEFIN, None, Route.OTHER),
     (BLUEFIN, ("composefs", "ostree"), Route.OSTREE),
     (None, ("composefs", "ostree"), Route.PACKAGE),
 ])
@@ -62,12 +66,40 @@ def test_the_way_back_from_composefs_to_ostree_names_the_firmware_entry():
     assert "Linux Boot Manager" not in confirming(BLUEFIN, ("ostree", "ostree")).way_back
 
 
+def test_a_move_without_a_button_in_the_app_does_not_promise_one():
+    # composefs to composefs, and a route that is not known: parse_bootc_way_back()
+    # offers no row there, so the text sends the person to the boot menu.
+    for plan in (("composefs", "composefs"), None):
+        flow = confirming(BLUEFIN, plan)
+        assert flow.way_back == strings.MIGRATE_WAY_BACK != strings.MIGRATE_WAY_BACK_BOOTC
+    text = sheet(Route.OTHER)
+    assert strings.SHEET_STARTS_OTHER[0] in text and strings.SHEET_STARTS_BOOTC[0] not in text
+    assert "/etc" not in text
+
+
 def test_composefs_to_ostree_says_which_system_to_pick_in_a_menu():
     # With /boot on an encrypted root the new system is the menu's default, so
     # both a restart and "Linux Boot Manager" need the menu step.
     way_back = confirming(BLUEFIN, ("composefs", "ostree")).way_back
     assert strings.MENU_STEP in way_back
     assert sheet(Route.OSTREE).count(strings.MENU_STEP) == 2
+
+
+def test_a_move_from_ostree_to_ostree_goes_back_in_the_app_and_says_what_stays():
+    # The app goes back as it does after composefs: open it in the new system.
+    assert strings.SHEET_STARTS_BOOTC[:2] == strings.SHEET_STARTS_COMPOSEFS[:2]
+    text = sheet(Route.BOOTC)
+    assert "/etc" in text and "/var" in text
+    assert "/etc" not in sheet(Route.COMPOSEFS)
+    assert confirming(BLUEFIN, ("ostree", "ostree")).way_back == strings.MIGRATE_WAY_BACK_BOOTC
+
+
+def test_the_confirm_dialog_says_what_goes_back_after_a_bootc_rollback():
+    flow = MigrateFlow()
+    flow.probed(BLUEFIN, load_offers(), way_back=WayBack("Old", command=BOOTC_ROLLBACK, removable=False))
+    assert "/etc" in flow.go_back_confirm_body and "/var" in flow.go_back_confirm_body
+    flow.way_back_to = WayBack("Old")
+    assert flow.go_back_confirm_body == strings.MIGRATE_GO_BACK_CONFIRM_BODY
 
 
 def saving(path):

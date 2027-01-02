@@ -1,4 +1,6 @@
+import json
 import os
+from pathlib import Path
 
 import pytest
 
@@ -205,3 +207,276 @@ def test_an_arm_computer_gets_a_machine_it_has(home, tmp_path):
     argv = plan(tmp_path, machine="virt").qemu
     assert values_of(argv, "-machine")[0].split(",")[0] == "virt"
     assert "virtio-gpu-pci" in values_of(argv, "-device")
+
+
+# The document portal: a fake mount under XDG_RUNTIME_DIR and fake lookup and revoke callables.
+
+@pytest.fixture
+def portal(home, tmp_path, monkeypatch):
+    run = tmp_path / "run"
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(run))
+
+    class Portal:
+        hosts = {}  # document id -> host path
+        revoked = []
+
+        def mount(self, doc_id, host, *inner):
+            self.hosts[doc_id] = str(host)
+            # The portal shows an exported folder as <doc id>/<its name>.
+            path = run / "doc" / doc_id / Path(host).name
+            path.mkdir(parents=True, exist_ok=True)
+            for part in inner:
+                path = path / part
+                path.mkdir(exist_ok=True)
+            return path
+
+        def lookup(self, doc_id):
+            return self.hosts[doc_id]
+
+        def revoke(self, doc_id):
+            self.revoked.append(doc_id)
+
+    fake = Portal()
+    fake.hosts, fake.revoked = {}, []
+    return fake
+
+
+def portal_refused(path, reason, fake, **kwargs):
+    with pytest.raises(try_vm.ShareError) as error:
+        try_vm.add_share(str(path), portal_lookup=fake.lookup, **kwargs)
+    assert error.value.reason is reason
+    assert try_vm.shares() == []
+
+
+def test_a_portal_folder_is_accepted_and_keeps_its_sandbox_path(home, tmp_path, portal):
+    host = folder(tmp_path / "host", "Photos")
+    mounted = portal.mount("abc123", host)
+    share = try_vm.add_share(str(mounted), portal_lookup=portal.lookup)
+    assert (share.path, share.doc_id, share.host_path) == (str(mounted), "abc123", str(host))
+    assert try_vm.shares() == [share]
+
+
+def test_a_folder_inside_a_portal_document_uses_its_subpath(home, tmp_path, portal):
+    host = folder(tmp_path / "host", "Photos")
+    mounted = portal.mount("abc123", host, "2026", "trip")
+    share = try_vm.add_share(str(mounted), portal_lookup=portal.lookup)
+    assert share.host_path == str(host / "2026" / "trip")
+
+
+def test_a_subfolder_is_not_checked_under_a_doubled_folder_name(home, tmp_path, portal):
+    host = folder(tmp_path / "host", "Photos")
+    folder(host, "Photos")  # a real Photos/Photos that the bug would have landed on
+    mounted = portal.mount("abc123", host, "2026")
+    assert try_vm.add_share(str(mounted), portal_lookup=portal.lookup).host_path == str(host / "2026")
+
+
+def test_a_portal_path_that_is_not_under_the_exported_name_is_refused(home, tmp_path, portal):
+    host = folder(tmp_path / "host", "Photos")
+    mounted = portal.mount("abc123", host)
+    renamed = mounted.with_name("Other")
+    mounted.rename(renamed)
+    portal_refused(renamed, try_vm.Refusal.PORTAL, portal)
+
+
+def test_a_portal_folder_above_the_vm_data_folder_is_refused(home, portal):
+    os.makedirs(try_vm.data_dir(), exist_ok=True)
+    parent = Path(try_vm.data_dir()).parent
+    portal_refused(portal.mount("up", parent), try_vm.Refusal.VM_DATA, portal)
+
+
+def test_the_run_user_path_is_a_portal_path_too(home, tmp_path, portal, monkeypatch):
+    uid_root = tmp_path / "uid-run"
+    monkeypatch.setattr(os, "getuid", lambda: 4242)
+    monkeypatch.setattr(try_vm.os.path, "realpath",
+                        lambda p, _real=os.path.realpath: _real(p.replace("/run/user/4242", str(uid_root))))
+    mounted = folder(uid_root / "doc", "d1")
+    portal.hosts["d1"] = str(home)
+    portal_refused(mounted, try_vm.Refusal.TOO_WIDE, portal)
+
+
+@pytest.mark.parametrize("where", ["root", "home", "above", "data"])
+def test_a_portal_folder_that_is_a_wide_or_vm_folder_on_the_host_is_refused(home, tmp_path, portal, where):
+    host = {"root": "/", "home": str(home), "above": str(tmp_path),
+            "data": try_vm.data_dir()}[where]
+    os.makedirs(try_vm.data_dir(), exist_ok=True)
+    mounted = portal.mount("wide", host)
+    reason = try_vm.Refusal.VM_DATA if where == "data" else try_vm.Refusal.TOO_WIDE
+    portal_refused(mounted, reason, portal)
+
+
+def test_a_portal_folder_inside_the_vm_data_folder_is_refused(home, portal):
+    inside = folder(home / "app" / "data" / "try", "inside")
+    portal_refused(portal.mount("vm", inside), try_vm.Refusal.VM_DATA, portal)
+
+
+def test_a_portal_folder_inside_home_on_the_host_is_allowed(home, portal):
+    mounted = portal.mount("docs", folder(home, "Documents"))
+    assert try_vm.add_share(str(mounted), portal_lookup=portal.lookup).doc_id == "docs"
+
+
+@pytest.mark.parametrize("read_only", [False, True])
+def test_a_portal_folder_that_is_a_share_already_is_refused(home, tmp_path, portal, read_only):
+    host = folder(tmp_path / "host", "Photos")
+    first = try_vm.add_share(str(host), read_only=read_only)
+    portal_refused_after(portal.mount("same", host), portal, first, read_only=read_only)
+
+
+@pytest.mark.parametrize("outer,inner", [(True, False), (False, True)])
+def test_a_portal_folder_cannot_open_a_read_only_share(home, tmp_path, portal, outer, inner):
+    host = folder(tmp_path / "host", "Photos")
+    child = folder(host, "child")
+    first = try_vm.add_share(str(host), read_only=outer)
+    portal_refused_after(portal.mount("child", host, "child"), portal, first, read_only=inner)
+    assert child.is_dir()
+
+
+def portal_refused_after(mounted, fake, existing, **kwargs):
+    with pytest.raises(try_vm.ShareError) as error:
+        try_vm.add_share(str(mounted), portal_lookup=fake.lookup, **kwargs)
+    assert error.value.reason is try_vm.Refusal.OVERLAP
+    assert try_vm.shares() == [existing]
+
+
+def test_an_ordinary_folder_that_overlaps_a_portal_share_is_refused(home, tmp_path, portal):
+    host = folder(tmp_path / "host", "Photos")
+    try_vm.add_share(str(portal.mount("p", host)), portal_lookup=portal.lookup)
+    refused(str(host), try_vm.Refusal.OVERLAP)
+
+
+def test_two_folders_of_one_portal_document_can_be_shared(home, tmp_path, portal):
+    host = folder(tmp_path / "host", "Photos")
+    folder(host, "a"), folder(host, "b")
+    first = try_vm.add_share(str(portal.mount("d", host, "a")), portal_lookup=portal.lookup)
+    second = try_vm.add_share(str(portal.mount("d", host, "b")), portal_lookup=portal.lookup)
+    assert first.doc_id == second.doc_id
+
+
+def unresolvable(fake):
+    def lookup(doc_id):
+        raise OSError("portal error")
+    return lookup
+
+
+@pytest.mark.parametrize("answer", ["", "relative/path", "/host\0path", None, 5, b"/bytes"])
+def test_a_host_path_that_is_not_an_absolute_string_is_refused(home, tmp_path, portal, answer):
+    mounted = portal.mount("bad", tmp_path)
+    with pytest.raises(try_vm.ShareError) as error:
+        try_vm.add_share(str(mounted), portal_lookup=lambda doc_id: answer)
+    assert error.value.reason is try_vm.Refusal.PORTAL
+    assert try_vm.shares() == []
+
+
+def test_a_portal_that_cannot_answer_is_refused(home, portal):
+    mounted = portal.mount("gone", "/nowhere")
+    with pytest.raises(try_vm.ShareError) as error:
+        try_vm.add_share(str(mounted), portal_lookup=unresolvable(portal))
+    assert error.value.reason is try_vm.Refusal.PORTAL
+    assert try_vm.shares() == []
+
+
+def test_a_document_that_the_portal_does_not_know_is_refused(home, portal):
+    mounted = portal.mount("unknown", "/x")
+    portal.hosts.clear()
+    with pytest.raises(try_vm.ShareError) as error:
+        try_vm.add_share(str(mounted), portal_lookup=portal.lookup)
+    assert error.value.reason is try_vm.Refusal.PORTAL
+
+
+@pytest.mark.parametrize("name", ["", "by-app", "a b", "x" * 65])
+def test_a_portal_path_without_a_usable_document_id_is_refused(home, tmp_path, portal, name):
+    mounted = folder(tmp_path / "run" / "doc", name) if name else tmp_path / "run" / "doc"
+    mounted.mkdir(parents=True, exist_ok=True)
+    called = []
+    with pytest.raises(try_vm.ShareError) as error:
+        try_vm.add_share(str(mounted), portal_lookup=lambda doc_id: called.append(doc_id) or str(tmp_path))
+    assert error.value.reason is try_vm.Refusal.PORTAL
+    assert called == []
+
+
+def test_the_plan_gives_virtiofsd_the_sandbox_path(home, tmp_path, portal):
+    host = folder(tmp_path / "host", "Photos")
+    share = try_vm.add_share(str(portal.mount("abc", host)), read_only=True, portal_lookup=portal.lookup)
+    result = plan(tmp_path, portal_lookup=portal.lookup)
+    assert values_of(result.virtiofsd[0], "--shared-dir") == [share.path] != [str(host)]
+    assert "--readonly" in result.virtiofsd[0]
+
+
+def test_the_plan_checks_the_host_path_again(home, tmp_path, portal):
+    host = folder(tmp_path / "host", "Photos")
+    try_vm.add_share(str(portal.mount("abc", host)), portal_lookup=portal.lookup)
+    portal.hosts["abc"] = str(home)  # the document now points at home
+    with pytest.raises(try_vm.ShareError) as error:
+        plan(tmp_path, portal_lookup=portal.lookup)
+    assert error.value.reason is try_vm.Refusal.PORTAL  # and no longer has the folder's name
+    portal.hosts["abc"] = str(folder(tmp_path / "host", "Other"))  # a different folder
+    with pytest.raises(try_vm.ShareError):
+        plan(tmp_path, portal_lookup=portal.lookup)
+    del portal.hosts["abc"]  # the portal forgot it
+    with pytest.raises(try_vm.ShareError) as error:
+        plan(tmp_path, portal_lookup=portal.lookup)
+    assert error.value.reason is try_vm.Refusal.PORTAL
+
+
+def test_removing_a_portal_share_revokes_its_grant_and_keeps_the_files(home, tmp_path, portal):
+    host = folder(tmp_path / "host", "Photos")
+    (host / "a.jpg").write_bytes(b"a")
+    share = try_vm.add_share(str(portal.mount("abc", host)), portal_lookup=portal.lookup)
+    try_vm.remove_share(share.tag, portal_revoke=portal.revoke)
+    assert portal.revoked == ["abc"]
+    assert try_vm.shares() == []
+    assert (host / "a.jpg").read_bytes() == b"a"
+
+
+def test_a_grant_stays_while_another_share_uses_the_document(home, tmp_path, portal):
+    host = folder(tmp_path / "host", "Photos")
+    folder(host, "a"), folder(host, "b")
+    first = try_vm.add_share(str(portal.mount("d", host, "a")), portal_lookup=portal.lookup)
+    second = try_vm.add_share(str(portal.mount("d", host, "b")), portal_lookup=portal.lookup)
+    try_vm.remove_share(first.tag, portal_revoke=portal.revoke)
+    assert portal.revoked == []
+    try_vm.remove_share(second.tag, portal_revoke=portal.revoke)
+    assert portal.revoked == ["d"]
+
+
+def test_an_ordinary_share_or_an_unknown_tag_revokes_nothing(home, portal):
+    share = try_vm.add_share(str(folder(home, "Music")))
+    try_vm.remove_share("share-unknown", portal_revoke=portal.revoke)
+    assert try_vm.shares() == [share]
+    try_vm.remove_share(share.tag, portal_revoke=portal.revoke)
+    assert portal.revoked == [] and try_vm.shares() == []
+
+
+def test_a_failing_revoke_still_clears_the_list(home, tmp_path, portal):
+    share = try_vm.add_share(str(portal.mount("abc", folder(tmp_path / "host", "P"))),
+                             portal_lookup=portal.lookup)
+
+    def broken(doc_id):
+        raise RuntimeError("no portal")
+
+    try_vm.remove_share(share.tag, portal_revoke=broken)
+    assert try_vm.shares() == []
+
+
+def test_a_list_from_before_the_portal_still_reads(home, tmp_path):
+    shared = folder(home, "Music")
+    os.makedirs(try_vm.data_dir())
+    entry = {"path": str(shared), "tag": "share-1", "read_only": True}
+    with open(os.path.join(try_vm.data_dir(), "shares.json"), "w", encoding="utf-8") as fh:
+        json.dump([entry], fh)
+    (share,) = try_vm.shares()
+    assert (share.doc_id, share.host_path) == (None, None)
+    assert plan(tmp_path).virtiofsd[0][0] == "/b/virtiofsd"
+    try_vm.remove_share("share-1")
+    assert try_vm.shares() == []
+
+
+@pytest.mark.parametrize("extra", [
+    {"doc_id": "abc"}, {"host_path": "/h"}, {"doc_id": "a b", "host_path": "/h"},
+    {"doc_id": "abc", "host_path": "h"}, {"doc_id": 5, "host_path": "/h"}, {"doc_id": "abc", "host_path": 5},
+])
+def test_half_or_malformed_portal_fields_share_nothing(home, extra):
+    os.makedirs(try_vm.data_dir())
+    entry = {"path": "/x", "tag": "share-1", "read_only": False, **extra}
+    with open(os.path.join(try_vm.data_dir(), "shares.json"), "w", encoding="utf-8") as fh:
+        json.dump([entry], fh)
+    assert try_vm.shares() == []

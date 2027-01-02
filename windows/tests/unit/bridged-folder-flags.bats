@@ -31,14 +31,24 @@ setup() {
     printf '#!/bin/bash\n[[ "${*: -1}" == */wootc-host ]]\n' >"$STUBDIR/mountpoint"
     # Only this account's passwd entry, with its home in the test tree.
     printf '#!/bin/bash\n[[ "$1 $2" == "passwd $ME" ]] && echo "$ME:x:$(id -u):$(id -g)::$HOMEDIR:/bin/bash"\n' >"$STUBDIR/getent"
+    # Stands in for the descriptor-preserving writer: it needs the Windows-staged
+    # template and replaces the target with stdin, as the real one does.
+    cat >"$STUBDIR/wootc-ntfs-state-write" <<'STUB'
+#!/bin/bash
+printf 'state-write %s\n' "$*" >> "$CALLS"
+[[ -n "${STATE_WRITE_FAIL:-}" ]] && { echo "descriptor refusal" >&2; exit 1; }
+[[ -f "$1" ]] || { echo "no template" >&2; exit 1; }
+cat > "$2.tmp" && mv "$2.tmp" "$2"
+STUB
     ln -s "$ROOT/payload/migration/wootc-folder-flags" "$STUBDIR/wootc-folder-flags"
-    chmod +x "$STUBDIR/mount" "$STUBDIR/umount" "$STUBDIR/mountpoint" "$STUBDIR/getent"
+    chmod +x "$STUBDIR/wootc-ntfs-state-write" "$STUBDIR/mount" "$STUBDIR/umount" "$STUBDIR/mountpoint" "$STUBDIR/getent"
     export PATH="$STUBDIR:$PATH"
 
     D="$WOOTC_HOST/Users/$ME/Documents"
     P="$WOOTC_HOST/Users/$ME/Pictures"
     STATE="$WOOTC_HOST/wootc/folder-flags.json"
     mkdir -p "$WOOTC_HOST/wootc" "$D/Custom" "$D/Plain" "$P" "$HOMEDIR"
+    echo '{"state":"healthy"}' >"$WOOTC_HOST/wootc/state.json"
     echo hi >"$D/locked.txt"
     # DIRECTORY|ARCHIVE|READONLY, as Windows leaves its shell folders.
     ntfs_attrib "$D" 0x10000021
@@ -93,6 +103,36 @@ Users/$ME/Pictures 0x10000021" ]
     [[ "$output" == *"files/Documents: cleared the Windows read-only flag on 2 folder(s)"* ]]
     grep -qxF "mount --bind $D $HOMEDIR/Documents" "$CALLS"
     grep -qxF "mount --bind $P $HOMEDIR/Pictures" "$CALLS"
+}
+
+@test "the record is written through the descriptor-preserving helper with state.json as template" {
+    run "$ROOT/payload/migration/wootc-folder-flags" clear "$WOOTC_HOST" "$D"
+    [ "$status" -eq 0 ]
+    grep -qxF "state-write $WOOTC_HOST/wootc/state.json $STATE" "$CALLS"
+    [ "$(recorded)" = "Users/$ME/Documents 0x10000021
+Users/$ME/Documents/Custom 0x10000021" ]
+    [ -z "$(find "$WOOTC_HOST/wootc" -type f ! -name state.json ! -name folder-flags.json)" ]
+}
+
+@test "nothing is cleared when the helper fails, and no record is left" {
+    export STATE_WRITE_FAIL=1
+    run "$ROOT/payload/migration/wootc-folder-flags" clear "$WOOTC_HOST" "$D"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"nothing cleared"* ]]
+    [[ "$output" == *"descriptor refusal"* ]]
+    [ "$(ntfs_attrib "$D")" = 0x10000021 ]
+    [ "$(ntfs_attrib "$D/Custom")" = 0x10000021 ]
+    [ ! -e "$STATE" ]
+    [ -z "$(find "$WOOTC_HOST/wootc" -type f ! -name state.json)" ]
+}
+
+@test "nothing is cleared when the helper is missing" {
+    rm "$STUBDIR/wootc-ntfs-state-write"
+    run env PATH="$STUBDIR:/usr/bin:/bin" "$ROOT/payload/migration/wootc-folder-flags" clear "$WOOTC_HOST" "$D"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"nothing cleared"* ]]
+    [ "$(ntfs_attrib "$D")" = 0x10000021 ]
+    [ ! -e "$STATE" ]
 }
 
 @test "shutdown puts every recorded flag back and removes the record" {

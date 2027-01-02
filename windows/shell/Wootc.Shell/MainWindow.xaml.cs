@@ -1333,7 +1333,30 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         if (installGate is not { CanLeaveFailure: true, Progress: { } progress }) return;
         var grant = installGate.Grant;
         var image = configuration?.Images.FirstOrDefault(candidate => candidate.ImageRef == grant?.ImageRef);
-        var draft = HelpRequest.Build(progress, brand, image);
+        await ShowHelpDialogAsync(HelpRequest.Build(progress, brand, image));
+    }
+
+    // Get Help on the recovery, interrupted and failed manage pages.
+    private async void MaintenanceGetHelp_Click(object sender, RoutedEventArgs args)
+    {
+        if (!HelpRequest.OfferedOnMaintenance(controller.Route, controller.Snapshot, maintenanceGate)) return;
+        if (HelpRequest.BuildMaintenance(controller.Route, controller.Snapshot, maintenanceGate, BrandIdentity.ForScreens(brand, null), StepLabels.Find) is { } draft)
+            await ShowHelpDialogAsync(draft);
+    }
+
+    // One ContentDialog may be open at a time: a second click while it shows does nothing.
+    private bool helpDialogOpen;
+
+    private async Task ShowHelpDialogAsync(HelpDraft draft)
+    {
+        if (helpDialogOpen) return;
+        helpDialogOpen = true;
+        try { await ShowHelpDialogCoreAsync(draft); }
+        finally { helpDialogOpen = false; }
+    }
+
+    private async Task ShowHelpDialogCoreAsync(HelpDraft draft)
+    {
         var body = new StackPanel { Spacing = 12 };
         var draftText = new TextBox { Text = draft.Text, IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 240 };
         AutomationProperties.SetAutomationId(draftText, "HelpDraft");
@@ -1527,6 +1550,13 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     // is the default button, so Enter never starts an install.
     private async void Install_Click(object sender, RoutedEventArgs args) => await ConfirmInstallAsync();
 
+    private static string PreflightFolder() =>
+#if NATIVE_GALLERY
+        Path.Combine(Path.GetTempPath(), "Escape Hatch screen gallery");
+#else
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Escape Hatch");
+#endif
+
     private async Task ConfirmInstallAsync()
     {
         var gate = installGate;
@@ -1591,6 +1621,10 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         var answer = await dialog.ShowAsync();
         if (answer == ContentDialogResult.Primary)
         {
+            // Report only: the verdict does not gate the install.
+            var backupAnswer = new BackupAnswer(have.IsChecked == true ? BackupState.Confirmed : waive.IsChecked == true ? BackupState.Waived : BackupState.NotAnswered, copyPlace.Text, opened.IsChecked == true);
+            PreflightResult.TryWrite(PreflightFolder(), PreflightResult.Build(BrandIdentity.ForScreens(brand, picked), grant, newVolume, backupAnswer),
+                exception => System.Diagnostics.Trace.WriteLine($"The preflight result could not be written: {exception}"));
             var confirming = gate.ConfirmAsync(configurationSteps);
             UpdateInstallGate();
             await confirming;
@@ -1736,6 +1770,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         RemoveMovedLinux.Content = info is null || !view.OfferRemoveLinux ? "" : $"{MaintenanceText.RemoveLinux(shownBrand, info)}\n{MaintenanceText.RemoveLinuxDetail(shownBrand, info)}";
         if (!view.OfferRemoveLinux) RemoveMovedLinux.IsChecked = false;
         MaintenanceStatus.Text = view.Status;
+        Show(MaintenanceGetHelp, controller.Connection == ConnectionState.Ready && HelpRequest.OfferedOnMaintenance(controller.Route, controller.Snapshot, maintenanceGate));
         MaintenanceButtons.Children.Clear();
         foreach (var action in view.Buttons)
         {

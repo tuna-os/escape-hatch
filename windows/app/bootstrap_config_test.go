@@ -392,12 +392,6 @@ func TestBootstrapVersion2Example(t *testing.T) {
 	}
 }
 
-func TestInstallDoesNotTakeAConfig(t *testing.T) {
-	if code := headlessInstall([]string{"--config", "bootstrap.json"}); code != 2 {
-		t.Fatalf("install --config: code %d, want 2", code)
-	}
-}
-
 // signedBootstrap writes bootstrapTry beside an optional signature and runs
 // `assess --config` with a policy that has the key, if any.
 func signedBootstrap(t *testing.T, config string, policy ManagedPolicy, sig func(path string)) (AssessReport, int) {

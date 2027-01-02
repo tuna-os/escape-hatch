@@ -27,7 +27,10 @@ results into MigrateFlow. The window only calls the public methods here.
   --reboot`, which makes that entry the default and restarts. Removing it
   first runs `pkexec bootc-rebase commit --plan-json` and shows that plan,
   then runs `pkexec bootc-rebase commit --apply --yes`. After a change from
-  ostree to composefs, going back runs `rollback --reboot` instead.
+  ostree to composefs, going back runs `rollback --reboot` instead. After
+  a move from ostree to ostree, the previous deployment of `bootc status
+  --json` is the way back: going back runs `pkexec bootc rollback`, which
+  makes it the next start, and then `systemctl reboot`.
   `bootc-rebase status` also shows a move that has not started yet, on a
   bootc host and on a package host. When it fails, or reports unfinished
   work on stderr, the app does not promise that the old system starts.
@@ -44,6 +47,7 @@ from . import protocol, strings
 from .helper import HelperProcess, LineProcess
 from .host import PKEXEC_DISMISSED, PKEXEC_NOT_AUTHORIZED, Host
 from .migrate import (
+    BOOTC_ROLLBACK,
     CATALOG_PATH,
     Failure,
     HostKind,
@@ -60,6 +64,7 @@ from .migrate import (
     load_offers,
     nvidia_gpus,
     package_source,
+    parse_bootc_way_back,
     parse_host_report,
     parse_package_readiness,
     parse_removal_plan,
@@ -77,6 +82,22 @@ from .migrate import (
 # `bootc-rebase undo` refuses with these before it changes anything; the texts
 # come from `run_undo` in bootc-migrate-core/src/package_rollback.rs.
 UNDO_ENTRY_REFUSALS = ("package rollback entry is missing", "the previous system cannot start")
+
+# `bootc-rebase rollback` refuses with these before it changes the boot order;
+# the texts come from `verify_rollback_prerequisites`, `device_has_ostree_entry`
+# and `run_rollback` in bootc-migrate-core/src/migration/rollback.rs.
+ROLLBACK_ENTRY_REFUSALS = (
+    "No OSTree boot entry",
+    "cannot read the old system's /boot partition",
+    "the firmware did not keep the new Fedora boot entry",
+)
+ROLLBACK_REMOVED_REFUSALS = ("/sysroot/ostree not found",)
+ROLLBACK_NEEDS_UEFI_REFUSALS = ("rollback requires",)
+ROLLBACK_ALREADY_OLD_REFUSALS = ("already booted on OSTree",)
+
+
+def _mentions(stderr: list[str], texts: tuple[str, ...]) -> bool:
+    return any(text in line for line in stderr for text in texts)
 
 
 def _denied(code: int, stderr: list[str]) -> bool:
@@ -203,7 +224,7 @@ class MigrateController:
                 if booted is None:
                     self._probe_package()
                 else:
-                    self._probe_way_back(booted, booted_composefs("\n".join(out)))
+                    self._probe_way_back(booted, booted_composefs("\n".join(out)), "\n".join(out))
             elif not privileged:
                 self._status(privileged=True)
             elif _denied(code, err):
@@ -261,16 +282,23 @@ class MigrateController:
             self.flow.another_system_staged()
             finish()
 
-    def _probe_way_back(self, booted: str, composefs: bool) -> None:
+    def _probe_way_back(self, booted: str, composefs: bool, bootc_status: str) -> None:
         """A booted bootc system: did a move keep the old system beside it?
-        Any failure means no way back is offered."""
+        Any failure means no way back is offered. bootc_status is the
+        `bootc status --json` that found the booted system: when
+        bootc-rebase knows of no way back, its previous deployment may be one,
+        after a move from ostree to ostree."""
 
         def on_exit(code: int, out: list[str], err: list[str]) -> None:
             self._check_status(code, err, HostKind.BOOTC)
             status = "\n".join(out) if code == 0 else ""
             if reports_move_not_started(status, composefs=composefs, package_host=False):
                 self.flow.another_system_staged()
-            self._finish_probe(booted, way_back=parse_way_back(status))
+            offers = self._load_offers()
+            way_back = parse_way_back(status)
+            if way_back is None and code == 0 and not composefs and not self.flow.unfinished:
+                way_back = parse_bootc_way_back(bootc_status, offers)
+            self._finish_probe(booted, way_back=way_back, offers=offers)
 
         if self._run(self.host.argv(self._rebase("status")), on_exit) is None:
             self.flow.another_system_staged()
@@ -282,8 +310,10 @@ class MigrateController:
         if code != 0 or any(reports_unfinished_work(line, host) for line in stderr):
             self.flow.another_system_staged()
 
-    def _finish_probe(self, booted: str | None, denied: bool = False, way_back=None) -> None:
-        offers = self._load_offers() if booted is not None else []
+    def _finish_probe(self, booted: str | None, denied: bool = False, way_back=None,
+                      offers: list[Offer] | None = None) -> None:
+        if offers is None:
+            offers = self._load_offers() if booted is not None else []
         self.flow.probed(booted, offers, permission_denied=denied, way_back=way_back,
                          nvidia_gpus=self._nvidia_gpus())
 
@@ -412,6 +442,9 @@ class MigrateController:
         """Make the previous system the default and restart into it."""
         self.flow.go_back_started()
         way_back = self.flow.way_back_to
+        if way_back.command == BOOTC_ROLLBACK:
+            self._bootc_rollback(way_back.name)
+            return
         failed = strings.MIGRATE_GO_BACK_FAILED if way_back.command == "undo" else strings.MIGRATE_ROLLBACK_FAILED
 
         def on_exit(code: int, _out: list[str], err: list[str]) -> None:
@@ -420,13 +453,49 @@ class MigrateController:
                 return
             if _denied(code, err):
                 self.flow.go_back_failed(strings.MIGRATE_GO_BACK_PERMISSION, changed=False)
-            elif way_back.command == "undo" and any(text in line for line in err for text in UNDO_ENTRY_REFUSALS):
+            elif way_back.command == "undo" and _mentions(err, UNDO_ENTRY_REFUSALS):
                 self.flow.go_back_failed(strings.MIGRATE_GO_BACK_ENTRY_MISSING, changed=False)
+            elif way_back.command == "rollback" and _mentions(err, ROLLBACK_ENTRY_REFUSALS):
+                self.flow.go_back_failed(strings.MIGRATE_GO_BACK_ENTRY_MISSING, changed=False)
+            elif way_back.command == "rollback" and _mentions(err, ROLLBACK_REMOVED_REFUSALS):
+                self.flow.go_back_failed(strings.MIGRATE_GO_BACK_ALREADY_REMOVED, changed=False)
+            elif way_back.command == "rollback" and _mentions(err, ROLLBACK_NEEDS_UEFI_REFUSALS):
+                self.flow.go_back_failed(strings.MIGRATE_GO_BACK_NEEDS_UEFI, changed=False)
+            elif way_back.command == "rollback" and _mentions(err, ROLLBACK_ALREADY_OLD_REFUSALS):
+                self.flow.go_back_failed(strings.MIGRATE_GO_BACK_ALREADY_OLD, changed=False)
             else:
                 self.flow.go_back_failed(failed)
 
         if self._run(self.host.argv(self._rebase(way_back.command, "--reboot"), privileged=True), on_exit) is None:
             self.flow.go_back_failed(failed, changed=False)
+
+    def _bootc_rollback(self, name: str) -> None:
+        """`bootc rollback` makes the previous deployment the next start and
+        changes nothing else. Then the computer restarts, in a second step,
+        so that a failure says which system starts next."""
+
+        def restarted(code: int, _out: list[str], _err: list[str]) -> None:
+            if code == 0:
+                self.flow.go_back_finished()  # the computer is restarting
+            else:
+                self._rollback_not_restarted(name)
+
+        def on_exit(code: int, _out: list[str], err: list[str]) -> None:
+            if code == 0:
+                if self._run(self.host.argv(["systemctl", "reboot"]), restarted) is None:
+                    self._rollback_not_restarted(name)
+            elif _denied(code, err):
+                self.flow.go_back_failed(strings.MIGRATE_GO_BACK_PERMISSION, changed=False)
+            else:
+                self.flow.go_back_failed(strings.MIGRATE_BOOTC_ROLLBACK_FAILED, changed=False)
+
+        if self._run(self.host.argv(["bootc", "rollback"], privileged=True), on_exit) is None:
+            self.flow.go_back_failed(strings.MIGRATE_BOOTC_ROLLBACK_FAILED, changed=False)
+
+    def _rollback_not_restarted(self, name: str) -> None:
+        """The previous system is set to start next, and the restart did not run."""
+        self.flow.go_back_not_restarted(strings.MIGRATE_BOOTC_ROLLBACK_NOT_RESTARTED.format(
+            name=name or strings.MIGRATE_PREVIOUS_SYSTEM_PLAIN))
 
     def plan_removal(self, done: Callable[[RemovalPlan | None, str], None]) -> None:
         """Ask what removing the previous system would delete.

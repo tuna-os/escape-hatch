@@ -2225,7 +2225,7 @@ class MigratePages:
         """Ask before going back: it restarts the computer."""
         if self.flow.way_back_to is None or self.flow.busy or self.flow.planning_removal:
             return
-        dialog = Adw.AlertDialog(heading=self.flow.go_back_title, body=strings.MIGRATE_GO_BACK_CONFIRM_BODY)
+        dialog = Adw.AlertDialog(heading=self.flow.go_back_title, body=self.flow.go_back_confirm_body)
         dialog.add_response("cancel", strings.CANCEL)
         dialog.add_response("go-back", strings.MIGRATE_GO_BACK_CONFIRM)
         dialog.set_response_appearance("go-back", Adw.ResponseAppearance.DESTRUCTIVE)
