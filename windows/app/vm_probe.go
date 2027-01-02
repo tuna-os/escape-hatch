@@ -27,6 +27,19 @@ func newVMProbeCommand(qemuPath, workingDir string, args ...string) *exec.Cmd {
 	return cmd
 }
 
+// vmProbeFailureReason explains in plain language why the Linux window cannot
+// run, from what QEMU printed as it stopped.
+func vmProbeFailureReason(stderr string) string {
+	lower := strings.ToLower(stderr)
+	switch {
+	case strings.Contains(lower, "whpx") || strings.Contains(lower, "hypervisor"):
+		return "Linux cannot run in a window because Windows virtualization is turned off or blocked on this PC. Turn on \"Windows Hypervisor Platform\" in Windows Features and virtualization in the PC firmware settings, or install with the restart option instead."
+	case strings.Contains(lower, "memory") || strings.Contains(lower, "alloc"):
+		return "Linux cannot run in a window because this PC has too little free memory right now. Close other apps and try again, or install with the restart option instead."
+	}
+	return "Linux stopped before it could start in a window on this PC. You can still install with the restart option."
+}
+
 type vmExecutionProbeResult struct {
 	Status      string
 	Detail      string
@@ -40,19 +53,19 @@ func runVMExecutionProbe(ctx context.Context, cmd *exec.Cmd, serialPath string, 
 	result := vmExecutionProbeResult{Status: "failed"}
 	serial, err := os.OpenFile(serialPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
-		result.Detail = "Could not create a private VM execution probe."
+		result.Detail = "Linux in a window could not be checked on this PC. You can still install with the restart option."
 		return result
 	}
 	serial.Close()
 	if err = cmd.Start(); err != nil {
-		result.Detail = fmt.Sprintf("Could not start the VM execution probe: %v", err)
+		result.Detail = fmt.Sprintf("Linux in a window could not be started to check this PC (%v). You can still install with the restart option.", err)
 		return result
 	}
 	job, err := own(cmd)
 	if err != nil {
 		cmd.Process.Kill()
 		cmd.Wait()
-		result.Detail = "Could not own the VM execution probe."
+		result.Detail = "Linux in a window could not be checked safely on this PC. You can still install with the restart option."
 		return result
 	}
 	done := make(chan error, 1)
@@ -64,11 +77,11 @@ func runVMExecutionProbe(ctx context.Context, cmd *exec.Cmd, serialPath string, 
 		select {
 		case <-ctx.Done():
 			result.Status = "timed_out"
-			result.Detail = "The guest execution check did not finish within its time limit. A slow or busy PC can cause this; it does not prove this PC is unsupported. Close other apps and try again."
+			result.Detail = "Checking whether Linux can run in a window took too long. A slow or busy PC, or too little free memory, can cause this; it does not mean this PC is unsupported. Close other apps and try again, or install with the restart option."
 			return result
 		case err := <-done:
 			done <- err // leave the single completion for the cleanup barrier
-			result.Detail = "The VM execution probe exited before guest code reported success."
+			result.Detail = "Linux in a window stopped before it could start on this PC. You can still install with the restart option."
 			return result
 		case <-ticker.C:
 			data, err := readLocalMetadata(serialPath, 8192)

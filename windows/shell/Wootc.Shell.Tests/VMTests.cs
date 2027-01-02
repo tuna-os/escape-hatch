@@ -243,7 +243,12 @@ public sealed class VMScreenTests
         var view = VMScreen.For(unable, Brand, null, "", noSystemYet: true);
         Assert.Equal("synthetic reason", Line(view, "VMReason"));
         Assert.Contains(InstallDisclosure.ActionLabel(Brand), Line(view, "VMRestartTrial"));
-        Assert.Empty(view.Buttons);
+        // Only the restart trial is offered unless the engine offers more.
+        Assert.Equal(new[] { VMScreen.FallbackRestartTrial }, view.Buttons.Select(button => button.Id));
+        var more = VMScreen.For(unable, Brand, null, "", noSystemYet: true, offersSwitchKeep: true, offersReplaceWindows: true);
+        Assert.Equal(new[] { VMScreen.FallbackRestartTrial, VMScreen.FallbackSwitchKeep, VMScreen.FallbackReplaceWindows }, more.Buttons.Select(button => button.Id));
+        Assert.All(more.Buttons, button => Assert.True(button.Enabled));
+        Assert.Equal(new[] { VMScreen.FallbackRestartTrial, VMScreen.FallbackReplaceWindows }, VMScreen.For(unable, Brand, null, "", noSystemYet: true, offersReplaceWindows: true).Buttons.Select(button => button.Id));
         // With an installation there is no first trial to offer.
         Assert.DoesNotContain(VMScreen.For(unable, Brand, null, "").Lines, line => line.Id == "VMRestartTrial");
     }
@@ -254,7 +259,9 @@ public sealed class VMScreenTests
     public async Task APcThatCanRunTheWindowOrNeedsItsRuntimeGetsNoRestartOffer(bool available, bool runtimeNeeded)
     {
         await using var gate = await Opened(VMGateTests.Status("absent", prepare: new NativeVMCapability { Available = available, RuntimeNeeded = runtimeNeeded }));
-        Assert.DoesNotContain(VMScreen.For(gate, Brand, null, "", noSystemYet: true).Lines, line => line.Id == "VMRestartTrial");
+        var view = VMScreen.For(gate, Brand, null, "", noSystemYet: true, offersSwitchKeep: true, offersReplaceWindows: true);
+        Assert.DoesNotContain(view.Lines, line => line.Id == "VMRestartTrial");
+        Assert.DoesNotContain(view.Buttons, button => button.Id.StartsWith("VMFallback"));
     }
 
     [Fact]
