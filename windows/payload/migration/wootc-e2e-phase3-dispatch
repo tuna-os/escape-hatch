@@ -18,11 +18,38 @@ log_kmsg() {
 
 log_kmsg "Phase-3 dispatch started"
 
-target="$(tr -d '\r\n ' < "$REQUEST" 2>/dev/null || true)"
+# Line 1 is the target. An optional line 2 is exactly backend=fisherman or
+# backend=bootc (which Graduate installer the test wants). Anything else is
+# refused before a migration starts.
+target=""
+backend=fisherman
+request_bad=""
+{
+    IFS= read -r line1 || true
+    IFS= read -r line2 || true
+    IFS= read -r line3 || true
+    IFS= read -r line4 || true
+} < <(tr -d '\r' < "$REQUEST" 2>/dev/null || true)
+target="${line1//[[:space:]]/}"
+if [[ -n "$line3$line4" ]]; then
+    request_bad="unexpected extra content"
+elif [[ -n "$line2" ]]; then
+    case "$line2" in
+        backend=fisherman | backend=bootc) backend="${line2#backend=}" ;;
+        *) request_bad="unknown second line" ;;
+    esac
+fi
 log_kmsg "target read from request: '$target'"
 
 run_migration() {
     echo "target=$target"
+    if [[ -n "$request_bad" ]]; then
+        echo "ERROR=invalid request ($request_bad)"
+        log_kmsg "ERROR: invalid request ($request_bad); no migration started"
+        return 67
+    fi
+    echo "backend=$backend"
+    log_kmsg "Graduate backend requested: $backend"
     case "$target" in
         /dev/sd[a-z]|/dev/vd[a-z]|/dev/xvd[a-z]|/dev/nvme[0-9]n[0-9]) ;;
         *) echo "ERROR=invalid target"; log_kmsg "ERROR: invalid target $target"; return 64 ;;
@@ -51,8 +78,13 @@ run_migration() {
     fi
 
     log_kmsg "Starting wootc-go-native migrate to $target..."
-    WOOTC_GN_ALLOW_DESTRUCTIVE=1 \
-        /var/usrlocal/bin/wootc-go-native migrate --to-disk "$target" --execute
+    if [[ "$backend" == bootc ]]; then
+        WOOTC_GN_ALLOW_DESTRUCTIVE=1 WOOTC_GN_BACKEND=bootc \
+            /var/usrlocal/bin/wootc-go-native migrate --to-disk "$target" --execute
+    else
+        WOOTC_GN_ALLOW_DESTRUCTIVE=1 \
+            /var/usrlocal/bin/wootc-go-native migrate --to-disk "$target" --execute
+    fi
 }
 
 # Every line the migration prints also goes, timestamped, to the progress file

@@ -15,3 +15,9 @@ wootc_bootc_backend_ran() {
     done
     return 1
 }
+
+# wootc_gn_bootc_backend_ran <progress log> — Graduate's own "Installing … via
+# <backend>" line, which go-native writes before the install starts.
+wootc_gn_bootc_backend_ran() {
+    [ -r "$1" ] && grep -aqE 'Installing .* via bootc' "$1"
+}
