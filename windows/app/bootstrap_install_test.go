@@ -194,7 +194,13 @@ func TestInstallConfigRefusalsNeverRun(t *testing.T) {
 		{"not-json", ManagedPolicy{}, "mode: try", false, nil, exitManagedFailed, reasonConfigNotJSON},
 		{"migrate-disabled", ManagedPolicy{DisableMigrate: true}, bootstrapTry, false, nil, exitManagedPolicy, reasonPolicyMigrateDisabled},
 		{"image-not-allowed", ManagedPolicy{AllowedImages: []string{"bluefin"}}, bootstrapTry, false, nil, exitManagedPolicy, reasonPolicyImageNotAllowed},
-		{"switch-keep", ManagedPolicy{}, strings.Replace(bootstrapTry, `"try"`, `"switch-keep"`, 1), false, nil, exitManagedNotEligible, reasonConfigModeUnavailable},
+		{"keep-bitlocker", ManagedPolicy{}, bootstrapKeep, false, func(d *managedDeps) {
+			d.systemInfo = func() SystemInfo {
+				return SystemInfo{IsUEFI: true, Is64Bit: true, SecureBootKnown: true, BitLockerOn: true, BitLockerState: "on"}
+			}
+		}, exitManagedNotEligible, reasonBitLockerUnsupported},
+		{"keep-unattended", keyed, strings.Replace(v2(`"interaction":"unattended","match":{"serialNumbers":["sn1"]},`), `"try"`, `"switch-keep"`, 1), true, nil, exitManagedNotEligible, reasonConfigInteractionUnavailable},
+		{"keep-confirm-once", keyed, strings.Replace(v2(`"interaction":"confirm-once",`), `"try"`, `"switch-keep"`, 1), true, nil, exitManagedNotEligible, reasonConfigInteractionUnavailable},
 		{"switch-replace", ManagedPolicy{}, strings.Replace(bootstrapTry, `"try"`, `"switch-replace"`, 1), false, nil, exitManagedNotEligible, reasonConfigModeUnavailable},
 		{"verified-unattended", keyed, v2(`"interaction":"unattended","match":{"serialNumbers":["sn1"]},`), true, nil, exitManagedNotEligible, reasonConfigInteractionUnavailable},
 		{"verified-confirm-once", keyed, v2(`"interaction":"confirm-once",`), true, nil, exitManagedNotEligible, reasonConfigInteractionUnavailable},
@@ -264,6 +270,19 @@ func TestInstallConfigTry(t *testing.T) {
 	}
 	if strings.Contains(stderr, "hunter2") {
 		t.Fatal("the password was printed")
+	}
+}
+
+const bootstrapKeep = `{"schemaVersion":1,"image":"dakota","mode":"switch-keep","diskSizeGB":64,"account":{"username":"alice"}}`
+
+func TestInstallConfigSwitchKeep(t *testing.T) {
+	var rec installConfigRun
+	r, code, stderr := installWithConfig(t, configInstallDeps(ManagedPolicy{}, "yes\nhunter2\n", &rec), bootstrapKeep, true)
+	if code != exitManagedOK || r.State != "armed" || len(rec.runs) != 1 {
+		t.Fatalf("code %d state %q runs %d: %s", code, r.State, len(rec.runs), stderr)
+	}
+	if c := rec.runs[0]; !c.SwitchKeep || c.ReplaceWindows || c.Bootloader != "auto" || c.Encryption != "none" {
+		t.Fatalf("config %+v", c)
 	}
 }
 
