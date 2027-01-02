@@ -821,7 +821,7 @@ impl DiskScanCache {
 /// one build share a scan; failures are not cached, so a retry really retries.
 ///
 /// A complete scan of a verified digest is also saved in the scan cache
-/// directory, so `--plan`, `--dry-run` and the real run share it. An image
+/// directory, so `--dry-run` and the real run share it. An image
 /// that was not verified has no digest to name a file by, and is never read
 /// from or written to the disk cache.
 ///

@@ -552,9 +552,7 @@ fn estimate_remaining(downloaded: u64, remaining: u64, elapsed: Duration) -> Opt
         return None;
     }
     let seconds = remaining as f64 * elapsed.as_secs_f64() / downloaded as f64;
-    seconds
-        .is_finite()
-        .then(|| Duration::from_secs_f64(seconds.ceil()))
+    Duration::try_from_secs_f64(seconds.ceil()).ok()
 }
 
 fn format_eta(eta: Duration) -> String {
@@ -2075,6 +2073,11 @@ mod tests {
             assert_eq!(format_eta(Duration::from_secs(secs)), want);
         }
         assert_eq!(estimate_remaining(0, 10, Duration::from_secs(1)), None);
+        assert_eq!(estimate_remaining(1, u64::MAX, Duration::MAX), None);
+        assert_eq!(
+            estimate_remaining(1, u64::MAX, Duration::from_secs(u64::MAX)),
+            None
+        );
         assert_eq!(
             estimate_remaining(10, 30, Duration::from_secs(2)),
             Some(Duration::from_secs(6))
