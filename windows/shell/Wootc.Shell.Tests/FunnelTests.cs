@@ -22,11 +22,9 @@ public sealed class FunnelTests : IDisposable
     {
         public readonly List<HttpRequestMessage> Requests = [];
         public Exception? Failure;
-        public Action? OnSend;
         public IEnumerable<string> Steps { get { lock (Requests) return Requests.Select(request => request.RequestUri!.Query.Split('&')[0].Replace("?p=funnel/", "")).ToArray(); } }
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            OnSend?.Invoke();
             lock (Requests) Requests.Add(request);
             return Failure is null ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)) : Task.FromException<HttpResponseMessage>(Failure);
         }
@@ -180,18 +178,30 @@ public sealed class FunnelTests : IDisposable
         }
     }
 
+    // Holds the request at the seam until the test lets it go, and tells when it got there.
+    private sealed class RequestGate
+    {
+        private readonly TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Func<Task> Hold => () => { entered.TrySetResult(); return release.Task; };
+        public Task Entered => entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        public void Release() => release.TrySetResult();
+    }
+
     [Fact]
     public async Task NoRequestStartsAfterTheOptOutReturned()
     {
         var recorder = new Recorder();
         var funnel = On(recorder);
-        var gate = new TaskCompletionSource();
-        funnel.BeforeRequest = () => gate.Task;
+        var gate = new RequestGate();
+        funnel.BeforeRequest = gate.Hold;
         funnel.Send("app_open");
+        // The request is built and waits at the gate: the opt-out comes after the check would have passed.
+        await gate.Entered;
         funnel.SetEnabled(false);
-        gate.SetResult();
+        gate.Release();
         await funnel.WaitAsync();
-        Assert.Empty(recorder.Steps);
+        Assert.Empty(recorder.Requests);
     }
 
     [Fact]
@@ -199,12 +209,14 @@ public sealed class FunnelTests : IDisposable
     {
         var recorder = new Recorder();
         var funnel = On(recorder);
-        var gate = new TaskCompletionSource();
-        funnel.BeforeRequest = () => gate.Task;
+        var gate = new RequestGate();
+        funnel.BeforeRequest = gate.Hold;
         funnel.Send("app_open");
-        gate.SetResult();
+        await gate.Entered;
+        Assert.Empty(recorder.Requests);
+        gate.Release();
         await funnel.WaitAsync();
-        Assert.Single(recorder.Steps);
+        Assert.Single(recorder.Requests);
     }
 
     [Fact]
