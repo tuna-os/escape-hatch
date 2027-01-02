@@ -185,7 +185,8 @@ public sealed class GalleryTests
         // Step 4: the plan in plain words, after the engine's check.
         await session.WaitFor("InstallLinux", element => element.IsEnabled);
         Assert.NotEmpty(session.Find("ReviewLine0").Name);
-        await Shoot("review", "InstallLinux", await session.Reach("ReviewBack", "InstallLinux"));
+        Assert.True(session.Find("ReviewSaveRecoverySheet").IsEnabled);
+        await Shoot("review", "InstallLinux", await session.Reach("ReviewBack", "ReviewSaveRecoverySheet", "InstallLinux"));
         Assert.Null(session.Maybe("ReadVMStatus")); // the unproven Linux window needs an opt-in
         await session.Press("InstallLinux");
         await session.WaitFor("InstallConfirmation");

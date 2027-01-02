@@ -23,7 +23,7 @@ The unattended fleet example does not run unattended yet.
 PXE and HTTP Boot delivery do not exist yet.
 [ADR 0005](../../docs/adr/0005-bootstrap-config-delivery-and-trust.md) proposes
 the delivery options, signing and machine matching. Of these, only the `match`
-check and the signature check of `assess --config`, and `install --config` for `try`, or `switch-keep` without BitLocker, with `confirm-each`, are built.
+check and the signature check of `assess --config`, `install --config` for `try`, or `switch-keep` without BitLocker, with `confirm-each`, and `--discover` (USB stick discovery on a running Windows, unit tests only) are built.
 The PXE-delivered example shows only the file.
 It names a custom image that does not exist. Use your own image and repository.
 
@@ -38,6 +38,28 @@ You cannot use `--image` with `--config`.
 The result is the [`assess` result](group-policy.md#assess) with a `plan` object.
 The exit codes are the [same](group-policy.md#exit-codes).
 Group Policy limits win over the file.
+
+### Find the file on a USB stick
+
+```powershell
+wootc-engine.exe assess --discover --json
+```
+
+`--discover` looks for `\tunaos\bootstrap.json` at the root of each removable drive, A to Z,
+and checks the one file it finds like `--config` does. It is covered by unit tests only and is
+unproven on real Windows hardware. It fails with exit 30 and no plan when:
+
+- no removable drive has the file (`config-not-found`);
+- two or more removable drives have it (`config-multiple-found`; neither file is read);
+- `tunaos` is not a folder, or `bootstrap.json` is a link or not a regular file (`config-unreadable`).
+
+A removable drive with no disk in it (an empty card reader, or a stick pulled out during the scan)
+counts as a drive without the file, and the search goes on to the next drive. Any other read error
+on a drive is `config-unreadable`.
+
+You cannot use `--discover` with `--config` or `--image` (exit 2, before any drive is scanned).
+`install --discover` does the same for `install` ([below](#install-from-a-file)).
+The result, the exit codes and the Group Policy limits are the same as for `--config`, above.
 
 ## Fields
 
@@ -100,9 +122,13 @@ real Windows hardware.
   `--bootloader`, `--flatpaks`) with exit 2, before it reads the file.
   With `--json` it prints `policy-flag-override` or `password-flag-refused`.
   Only `--no-reboot` and `--json` can go with `--config`.
+- `install --discover [--no-reboot=false] [--json]` takes the file from a removable drive
+  ([how](#find-the-file-on-a-usb-stick)) and then runs exactly as `--config`. It refuses
+  `--config`, stray arguments and the flags above with exit 2 before it scans a drive. A discovery
+  failure is a `failed` result with exit 30.
 
-Unattended and confirm-once runs, USB discovery, PXE and
-`switch-replace` are not built.
+Unattended and confirm-once runs, PXE, UEFI HTTP Boot, a booted-stick runner and
+`switch-replace` are not built. USB discovery on a running Windows is built (unit tests only).
 
 ## Signature
 
@@ -223,6 +249,8 @@ The exit code is then 20 and the result has a plan.
 
 | Reason code | Cause |
 |---|---|
+| `config-not-found` | `--discover` only: no removable drive has `\tunaos\bootstrap.json`. |
+| `config-multiple-found` | `--discover` only: two or more removable drives have it. Remove all but one. |
 | `config-mode-unavailable` | The mode is `switch-replace`. |
 | `config-interaction-unavailable` | `install --config` only: a verified file has `confirm-once` or `unattended`. |
 | `config-signer-required` | The image needs a signer, and the file or the reference does not name one. |

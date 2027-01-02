@@ -120,9 +120,7 @@ fn inspect(
     let disk = mounted(disk_point);
     let readable = |m: &package_host::MountFacts| package_host::layers_readable(sys, &m.source);
     let layers = disk.as_ref().filter(|m| readable(m));
-    let esp = ["/efi", "/boot/efi", "/boot"]
-        .into_iter()
-        .find(|p| mounted(p).is_some_and(|m| m.fs_type == "vfat"));
+    let esp = package_host::esp_mount_point(mountinfo);
     let check = |name, verdict, detail: String| Check {
         name,
         verdict,
@@ -241,6 +239,8 @@ mod tests {
             root_read_only: false,
             free_root_bytes: Some(1 << 40),
             free_boot_bytes: Some(1 << 30),
+            esp: None,
+            esp_mounted: false,
             package_managers_running: Vec::new(),
             pacman_lock: false,
             selinux: SelinuxMode::Enforcing,

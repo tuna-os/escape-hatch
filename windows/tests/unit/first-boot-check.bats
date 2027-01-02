@@ -612,3 +612,8 @@ for key, entry in report["recovery"].items():
 for key, item in json.loads(sys.argv[1])["recovery"].items():
     assert not any(sys.argv[2] in step for step in item["steps"]), key' "$output" "$entry"
 }
+
+@test "the opt-in count of the first-boot outcome behaves" {
+    run python3 -m unittest discover -s "$BATS_TEST_DIRNAME" -p test_first_boot_check_count.py
+    [ "$status" -eq 0 ]
+}
