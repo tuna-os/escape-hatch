@@ -1445,6 +1445,24 @@ def test_parse_way_back():
     assert parse_way_back("  Rollback entry: Previous system\n") == WayBack("")
 
 
+@pytest.mark.parametrize("extra", [
+    "  State: staged, not booted yet. Reboot to start the new system.\n",  # before the first restart
+    "  Commit: not applicable (booted the rollback entry; boot the new deployment to commit)\n",  # after Go back
+    "  Commit: done, nothing legacy remains\n",  # the old system is already removed
+])
+def test_the_old_package_system_has_no_way_back_to_offer(extra):
+    """`Rollback entry:` stays in the report while the old system runs, and
+    after the commit. Only a running new system can go back."""
+    status = "  Route: package -> ostree via PackageInstall\n  Rollback entry: Previous system\n" + extra
+    assert parse_way_back(status) is None
+
+
+def test_a_new_system_that_can_still_commit_has_a_way_back():
+    status = ("  Route: package -> ostree via PackageInstall\n  Migrated from: Ubuntu\n"
+              "  Rollback entry: Previous system\n  Commit: available — run `bootc-rebase commit` when ready\n")
+    assert parse_way_back(status) == WayBack("Ubuntu")
+
+
 # -- the way back after a move from ostree to ostree ---------------------
 def recorded(name):
     """A `bootc status --json` of a host, as bootc prints it."""

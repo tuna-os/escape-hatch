@@ -634,6 +634,18 @@ def scenario(app: Application, out: str):
     start_group, start_go_back, start_remove, _spinner = win.start_way_back
     assert start_group.get_visible() and start_go_back.get_title() == migrate.go_back_row.get_title()
     assert start_remove.get_visible() and start_remove.get_title() == migrate.remove_row.get_title()
+    # Where the flow does not take the way back (a dismissed password prompt),
+    # neither page offers it, and the confirmations do nothing.
+    migrate.flow.step = MigrateStep.UNAVAILABLE
+    migrate.flow._changed()
+    assert not start_group.get_visible() and not migrate.go_back_group.get_visible()
+    dialog = getattr(migrate, "go_back_dialog", None)
+    migrate.confirm_remove()
+    migrate.confirm_go_back()
+    assert not migrate.flow.planning_removal and getattr(migrate, "go_back_dialog", None) is dialog
+    migrate.flow.step = MigrateStep.CHOOSE
+    migrate.flow._changed()
+    assert start_group.get_visible() and migrate.go_back_group.get_visible()
     shot("7-migrate-way-back")
     # Remove reads the plan of the tool first; the button waits for two answers.
     os.environ["FAKE_HOST_WAY_BACK"] = "named"

@@ -554,7 +554,6 @@ class MainWindow(Adw.ApplicationWindow):
         step = flow.step
         entering = step is not self._rendered_step
         self._rendered_step = step
-        self.render_way_back(self.go_back_group, self.go_back_row, self.remove_row, self.remove_spinner)
         if entering and step is Step.LOADING:
             self.controller.load_catalog()
             if not flow.listings:
@@ -1803,11 +1802,14 @@ class MigratePages:
     def render_way_back(self, group: Adw.PreferencesGroup, go_back: Adw.ActionRow, remove: Adw.ActionRow,
                          spinner: Adw.Spinner) -> None:
         flow = self.flow
-        group.set_visible(flow.way_back_to is not None)
+        # Only where the flow accepts the way back: not after the password
+        # prompt of a full probe was dismissed, nor during a move.
+        shown = flow.way_back_to is not None and flow.step in WAY_BACK_STEPS
+        group.set_visible(shown)
         go_back.set_title(GLib.markup_escape_text(flow.go_back_title))
         go_back.set_subtitle(GLib.markup_escape_text(flow.go_back_subtitle))
         go_back.set_sensitive(not (flow.busy or flow.planning_removal))
-        remove.set_visible(flow.way_back_to is not None and flow.way_back_to.removable)
+        remove.set_visible(shown and flow.way_back_to.removable)
         remove.set_title(GLib.markup_escape_text(flow.remove_title))
         remove.set_subtitle(GLib.markup_escape_text(flow.remove_subtitle))
         remove.set_sensitive(not (flow.busy or flow.planning_removal))
@@ -1840,6 +1842,7 @@ class MigratePages:
             for tile in self.picked_logos:
                 tile.show_offer(flow.selected)
         self._apply_brand()
+        self.render_way_back(self.go_back_group, self.go_back_row, self.remove_row, self.remove_spinner)
         entering = step is not self._rendered_step
         self._rendered_step = step
         name = flow.selected.title if flow.selected else ""
@@ -2240,7 +2243,8 @@ class MigratePages:
 
     def confirm_go_back(self) -> None:
         """Ask before going back: it restarts the computer."""
-        if self.flow.way_back_to is None or self.flow.busy or self.flow.planning_removal:
+        if (self.flow.way_back_to is None or self.flow.step not in WAY_BACK_STEPS or self.flow.busy
+                or self.flow.planning_removal):
             return
         dialog = Adw.AlertDialog(heading=self.flow.go_back_heading, body=self.flow.go_back_confirm_body)
         dialog.add_response("cancel", strings.CANCEL)
@@ -2260,7 +2264,8 @@ class MigratePages:
     def confirm_remove(self) -> None:
         """Read what removing would delete, then ask: it cannot be undone."""
         way_back = self.flow.way_back_to
-        if way_back is None or not way_back.removable or self.flow.busy or self.flow.planning_removal:
+        if (way_back is None or not way_back.removable or self.flow.step not in WAY_BACK_STEPS
+                or self.flow.busy or self.flow.planning_removal):
             return
         self.controller.plan_removal(self._show_removal)
 

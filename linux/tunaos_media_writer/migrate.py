@@ -699,11 +699,16 @@ def parse_way_back(stdout: str) -> WayBack | None:
     `Commit:` step removed it."""
     fields = _status_fields(stdout)
     name = fields.get("Migrated from", "")
+    # Not booted yet, or the old system runs: `State:` or `Commit: not
+    # applicable`. Already removed: `Commit: done`. The report of a package
+    # move stays after all of these, so it alone does not make a way back.
+    available = fields.get("Commit", "").startswith("available") and "State" not in fields
     if fields.get("Route", "").endswith("composefs via CoreMigration"):
-        # Not booted yet, or the old system runs: `Commit: not applicable`.
-        available = fields.get("Commit", "").startswith("available") and "State" not in fields
         return WayBack(name, command="rollback", removable=False) if available else None
-    return WayBack(name) if fields.get("Rollback entry") else None
+    if not fields.get("Rollback entry"):
+        return None
+    # An older tool prints no `Commit:` line: the report alone says it.
+    return WayBack(name) if available or ("Commit" not in fields and "State" not in fields) else None
 
 
 def _deployment_image(deployment: object) -> str:
