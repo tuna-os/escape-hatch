@@ -15,12 +15,22 @@
 #      and so do its later Windows restarts, which have no BootNext (the OEM
 #      summary check restarts Windows to repair the fixture account). The unit
 #      does not write again after its first success.
+# Between steps 3 and 4, when step 3 passed, "Go back to Windows" (#1164) runs in
+# the same guest:
+#   a. wootc-go-back-windows, its menu entry and its polkit action are installed;
+#   b. --go against an efibootmgr stub with no Windows entry, and with an
+#      inactive one, exits non-zero, says in plain words why, and leaves the real
+#      BootNext unset (switch-keep-go-back-refusal);
+#   c. with the guest's network switched off (nmcli, when present), --go starts
+#      Windows once by BootNext (switch-keep-go-back);
+#   d. a plain Windows restart starts Linux again, because BootOrder was never
+#      changed (switch-keep-round-trip).
 # The unit exits 0 also when it leaves the boot order alone, so its own result
 # proves nothing: the firmware's list is the evidence.
 #
-# Callers provide qga_call, qga_windows_probe, the result API, step, info,
-# vm_screendump, capture_vm_diagnostics, deadline_in, past_deadline and
-# ARTIFACT_DIR.
+# Callers provide qga_call, qga_windows_probe, qga_linux_probe, qga_wait_windows,
+# qga_powershell, the result API, step, info, vm_screendump,
+# capture_vm_diagnostics, deadline_in, past_deadline and ARTIFACT_DIR.
 
 # switch_keep_options_valid — no stage that needs Windows to stay the default
 # start, and no install that this check cannot restart or that installs nothing.
@@ -179,7 +189,149 @@ swk_default_check() {
         product_pass switch-keep-restart "Switch and keep: a restart with no BootNext started Linux again (Boot$why)"
     else
         product_fail "Switch and keep: after the restart, $why"
+        return 0
     fi
+    SWK_DEFAULT_OK=true
+}
+
+# swk_go_back_installed — 0 when the program, its menu entry and its polkit
+# action are in the guest, 1 when one is missing, 2 when there was no answer.
+swk_go_back_installed() {
+    local out
+    out=$(swk_sh 'for f in /var/usrlocal/bin/wootc-go-back-windows /var/usrlocal/share/applications/wootc-go-back-windows.desktop /etc/polkit-1/actions/org.tunaos.wootc.policy; do [ -e "$f" ] || echo "missing=$f"; done; echo SWK_DONE') || true
+    printf '%s\n' "$out" | grep -qx SWK_DONE || return 2
+    printf '%s\n' "$out" | grep '^missing=' | sed 's/^/    go-back: /' || true
+    ! printf '%s\n' "$out" | grep -q '^missing='
+}
+
+# swk_go_back_fixture <missing|broken> — runs --go against an efibootmgr stub
+# whose list has no Windows entry, or an inactive one. Nothing may restart.
+swk_go_back_fixture() {
+    local script
+    script=$(cat <<'EOF'
+d=$(mktemp -d) || exit 1
+trap 'rm -rf "$d"' EXIT
+printf '%s\n' 'BootCurrent: 0004' 'BootOrder: 0004' 'Boot0004* wootc HD(1,GPT,aa)/File(\EFI\fedora\shimx64.efi)' > "$d/list"
+[ "$kind" = broken ] && printf '%s\n' 'Boot0000 Windows Boot Manager HD(1,GPT,aa)/File(\EFI\Microsoft\Boot\bootmgfw.efi)' >> "$d/list"
+printf '#!/bin/sh\ncat "%s/list"\n' "$d" > "$d/efi"
+chmod 755 "$d/efi"
+out=$(EFIBOOTMGR="$d/efi" WOOTC_SYSTEMCTL_BIN=/bin/false /var/usrlocal/bin/wootc-go-back-windows --go 2>/dev/null)
+echo "rc=$?"
+printf '%s' "$out" | python3 -c '
+import json, sys
+a = json.load(sys.stdin)
+m = a["message"]
+print("state=" + a["state"])
+print("drive=" + a["drive"])
+print("message=" + ("yes" if m.strip() else "no"))
+print("raw=" + ("yes" if any(w in m.lower() for w in ("traceback", "efibootmgr:", "errno", "exception", "command not found")) else "no"))
+' || echo parse=failed
+if efibootmgr -v | grep -q '^BootNext:'; then echo bootnext=set; else echo bootnext=none; fi
+echo SWK_DONE
+EOF
+)
+    swk_sh "kind=$1
+$script" 120
+}
+
+# swk_go_back_refusal — the refusals of --go, as a newcomer would meet them.
+swk_go_back_refusal() {
+    local kind state out
+    for kind in missing broken; do
+        state=entry-$kind
+        out=$(swk_go_back_fixture "$kind")
+        if ! printf '%s\n' "$out" | grep -qx SWK_DONE; then
+            infra_fail "Go back to Windows: no answer to the $state check"
+            return 1
+        fi
+        printf '%s\n' "$out" | sed "s/^/    go-back $kind: /"
+        if printf '%s\n' "$out" | grep -qE '^rc=[1-9][0-9]*$' \
+            && printf '%s\n' "$out" | grep -qx "state=$state" \
+            && printf '%s\n' "$out" | grep -qx 'drive=found' \
+            && printf '%s\n' "$out" | grep -qx 'message=yes' \
+            && printf '%s\n' "$out" | grep -qx 'raw=no' \
+            && printf '%s\n' "$out" | grep -qx 'bootnext=none'; then
+            continue
+        fi
+        product_fail "Go back to Windows: with the Windows entry $kind it did not refuse in plain words ($state, drive found, no BootNext)"
+        return 1
+    done
+    product_pass switch-keep-go-back-refusal "Go back to Windows: it refuses, in plain words and with no restart, when the Windows entry is missing or inactive, and says the Windows drive is still here"
+}
+
+# swk_go_back_evidence — the screen and the diagnostics of a go back that failed.
+swk_go_back_evidence() {
+    vm_screendump switch-keep-go-back-failed
+    capture_vm_diagnostics || true
+}
+
+# swk_go_back_run — Go back with the network off, then the plain restart of
+# Windows. Returns 0 when Linux is up again at the end, 1 otherwise.
+swk_go_back_run() {
+    local net after="$ARTIFACT_DIR/switch-keep-after-round-trip.txt" why deadline seen="" wait_secs
+    wait_secs="${WOOTC_E2E_SWITCH_KEEP_BOOT_SECS:-900}"
+    net=$(swk_sh 'if command -v nmcli >/dev/null 2>&1 && nmcli networking off >/dev/null 2>&1; then echo network=off; else echo network=unchanged; fi' 60 || true)
+    case "$net" in
+        network=off) net="with the network off" ;;
+        *) net="with the network left as it was (nmcli is not in the guest)" ;;
+    esac
+    # The restart can end the guest agent's session before it answers.
+    swk_sh '/var/usrlocal/bin/wootc-go-back-windows --go >/dev/null 2>&1; true' 60 || true
+    if ! WOOTC_WINDOWS_WAIT_REPORT=warn qga_wait_windows "$wait_secs"; then
+        swk_go_back_evidence
+        if qga_linux_probe; then
+            product_fail "Go back to Windows: $net, it did not start Windows"
+        else
+            infra_fail "Go back to Windows: no answer from the guest after the request"
+        fi
+        return 1
+    fi
+    product_pass switch-keep-go-back "Go back to Windows: $net, BootNext started Windows"
+    vm_screendump switch-keep-go-back-windows
+
+    # A plain restart, as a person does next: only BootOrder decides.
+    qga_powershell 'cmd.exe /c "shutdown.exe /r /t 1 /f >NUL 2>&1"' >/dev/null 2>&1 || true
+    deadline=$(deadline_in "$wait_secs")
+    while ! past_deadline "$deadline"; do
+        if qga_linux_probe; then seen=linux; break; fi
+        sleep "${WOOTC_E2E_SWITCH_KEEP_POLL_SECS:-10}"
+    done
+    if [ "$seen" != linux ]; then
+        swk_go_back_evidence
+        if qga_windows_probe; then
+            product_fail "Go back to Windows: a plain Windows restart did not start Linux again"
+        else
+            infra_fail "Go back to Windows: no answer from the guest after the Windows restart"
+        fi
+        return 1
+    fi
+    # The network was switched off for this check only.
+    swk_sh 'command -v nmcli >/dev/null 2>&1 && nmcli networking on >/dev/null 2>&1; true' 60 || true
+    if ! swk_observe "$after"; then
+        infra_fail "Go back to Windows: efibootmgr could not be read after the round trip"
+        return 1
+    fi
+    sed 's/^/    efi: /' "$after"
+    if grep -q '^BootNext:' "$after"; then
+        product_fail "Go back to Windows: BootNext is still pending after the round trip"
+    elif why=$(switch_keep_verdict "$(cat "$after")"); then
+        product_pass switch-keep-round-trip "Go back to Windows: Windows started once, then a plain restart started Linux again (Boot$why first in BootOrder)"
+    else
+        product_fail "Go back to Windows: after the round trip, $why"
+    fi
+}
+
+# swk_go_back_check — steps a to d of the header. Leaves Linux up when it can.
+swk_go_back_check() {
+    local rc=0
+    swk_go_back_installed || rc=$?
+    case "$rc" in
+        0) ;;
+        2) infra_fail "Go back to Windows: no answer about what is installed"; return 0 ;;
+        *) product_fail "Go back to Windows: the program, its menu entry or its polkit action is not installed"; return 0 ;;
+    esac
+    swk_go_back_refusal || return 0
+    swk_go_back_run || true
 }
 
 # switch_keep_check <reset-command> — starts in the installed Linux. Whatever
@@ -187,9 +339,14 @@ swk_default_check() {
 # rest of the run. Returns 1 only when that could not be done.
 switch_keep_check() {
     step "Switch and keep: Linux must be the default start, with Windows kept..."
+    SWK_DEFAULT_OK=false
     swk_default_check "$1"
     # A restart that fell into Windows is already where the run goes next.
     if qga_windows_probe; then return 0; fi
+    if [ "$SWK_DEFAULT_OK" = true ]; then
+        swk_go_back_check
+        if qga_windows_probe; then return 0; fi
+    fi
     local answer
     # A refusal is an answer of its own: silence, or a list that could not be
     # read, says nothing about the product.

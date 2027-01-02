@@ -71,13 +71,54 @@ qga_call() {
     windows_booted && return 1
     [ -e "$FAKE/lost" ] && return 1
     local script="${4//\/proc\/sys\/kernel\/random\/boot_id/$FAKE/boot_id}"
+    script="${script//\/var\/usrlocal\/bin\/wootc-go-back-windows/$FAKE/go-back}"
+    script="${script//\/var\/usrlocal\/share\/applications\/wootc-go-back-windows.desktop/$FAKE/go-back.desktop}"
+    script="${script//\/etc\/polkit-1\/actions\/org.tunaos.wootc.policy/$FAKE/go-back.policy}"
     "$2" "$3" "$script"
+}
+qga_linux_probe() { [ ! -e "$FAKE/lost" ] && ! windows_booted; }
+qga_wait_windows() {
+    local end=$(( $(date +%s) + $1 ))
+    while ! windows_booted; do
+        past_deadline "$end" && return 1
+        sleep 0.1
+    done
+}
+# A plain Windows restart: the firmware starts the first entry of BootOrder.
+qga_powershell() {
+    windows_booted || return 1
+    [ -e "$FAKE/windows-restart-stays" ] && return 0
+    cut -d, -f1 "$FAKE/order" > "$FAKE/current"
+    echo third > "$FAKE/boot_id"
 }
 reset_vm() { :; }
 source "$LIB"
 switch_keep_check reset_vm
 echo "rc=$?"
 '''
+
+FAKE_GO_BACK = '''#!/bin/sh
+# Like wootc-go-back-windows --go: the fixture run (EFIBOOTMGR set) refuses.
+if [ -n "$EFIBOOTMGR" ]; then
+    if [ -e "$FAKE/go-back-restarts-on-fixture" ]; then
+        efibootmgr -n 0000
+        echo '{"state": "restarting", "drive": "found", "message": "The computer restarts into Windows now."}'
+        exit 0
+    fi
+    [ -e "$FAKE/go-back-leaves-bootnext" ] && echo 0000 > "$FAKE/next"
+    case "$("$EFIBOOTMGR" -v)" in *Microsoft*) state=entry-broken ;; *) state=entry-missing ;; esac
+    message="Windows is not on this computer's startup list."
+    [ -e "$FAKE/go-back-raw-error" ] && message="efibootmgr: could not read the list"
+    printf '{"state": "%s", "drive": "found", "message": "%s"}\\n' "$state" "$message"
+    exit 1
+fi
+efibootmgr -n 0000 || exit 1
+echo '{"state": "restarting", "drive": "found", "message": "The computer restarts into Windows now."}'
+[ -e "$FAKE/go-back-no-restart" ] || systemctl reboot
+'''
+
+ALL_PASSES = ['switch-keep-default', 'switch-keep-restart', 'switch-keep-go-back-refusal',
+              'switch-keep-go-back', 'switch-keep-round-trip']
 
 DONE = ('LoadState=loaded\nActiveState=inactive\nResult=success\nExecMainStatus=0\n'
         'ExecMainStartTimestampMonotonic=12345\n')
@@ -97,6 +138,12 @@ class SwitchKeepCheck(unittest.TestCase):
         self.put('entries', WINDOWS + '\n' + LINUX)
         self.put('boot_id', 'first')
         self.put('unit', DONE)
+        self.put('go-back', FAKE_GO_BACK)
+        (self.root / 'go-back').chmod(0o755)
+        self.put('go-back.desktop', '')
+        self.put('go-back.policy', '')
+        self.put('nmcli', '#!/bin/sh\necho "$*" >> "$FAKE/nmcli.log"\n')
+        (self.root / 'nmcli').chmod(0o755)
 
     def put(self, name, text):
         (self.root / name).write_text(text)
@@ -171,10 +218,82 @@ class SwitchKeepCheck(unittest.TestCase):
 
     def test_linux_first_and_windows_listed_passes_and_arms_windows(self):
         out = self.check()
-        self.assertEqual(self.passes(out), ['switch-keep-default', 'switch-keep-restart'])
+        self.assertEqual(self.passes(out), ALL_PASSES)
         self.assertNotIn('FAIL', out)
         self.assertIn('rc=0', out)
         self.assertEqual(self.next_boot(), '0000')
+
+    def test_a_run_of_go_back_passes_with_the_network_off_and_a_round_trip(self):
+        out = self.check()
+        self.assertEqual(self.records(out, 'FAIL') + self.records(out, 'INFRA'), [])
+        self.assertEqual((self.root / 'nmcli.log').read_text().split('\n')[:2], ['networking off', 'networking on'])
+        self.assertEqual((self.root / 'restarts').read_text().split(), ['no-bootnext', 'had-bootnext'])
+
+    def assert_go_back_stops_after(self, out, passes):
+        self.assertEqual(self.passes(out), passes)
+        self.assertTrue(self.records(out, 'FAIL'), out)
+        self.assertEqual(self.records(out, 'INFRA'), [])
+        self.assertIn('rc=0', out)
+        self.assertEqual(self.next_boot(), '0000')
+
+    def assert_missing_is_a_product_failure(self, name):
+        (self.root / name).unlink()
+        self.assert_go_back_stops_after(self.check(), ['switch-keep-default', 'switch-keep-restart'])
+
+    def test_a_missing_program_is_a_product_failure(self):
+        self.assert_missing_is_a_product_failure('go-back')
+
+    def test_a_missing_menu_entry_is_a_product_failure(self):
+        self.assert_missing_is_a_product_failure('go-back.desktop')
+
+    def test_a_missing_polkit_action_is_a_product_failure(self):
+        self.assert_missing_is_a_product_failure('go-back.policy')
+
+    def test_a_go_back_that_restarts_on_a_broken_entry_is_a_product_failure(self):
+        self.put('go-back-restarts-on-fixture', '')
+        out = self.check()
+        self.assertEqual(self.passes(out), ['switch-keep-default', 'switch-keep-restart'])
+        self.assertTrue(self.records(out, 'FAIL'), out)
+
+    def test_a_refusal_in_raw_tool_words_is_a_product_failure(self):
+        self.put('go-back-raw-error', '')
+        self.assert_go_back_stops_after(self.check(), ['switch-keep-default', 'switch-keep-restart'])
+
+    def test_a_refusal_that_leaves_bootnext_set_is_a_product_failure(self):
+        self.put('go-back-leaves-bootnext', '')
+        self.assert_go_back_stops_after(self.check(), ['switch-keep-default', 'switch-keep-restart'])
+
+    def test_a_refusal_that_exits_zero_is_a_product_failure(self):
+        self.put('go-back', FAKE_GO_BACK.replace('    exit 1\nfi', '    exit 0\nfi', 1))
+        self.assert_go_back_stops_after(self.check(), ['switch-keep-default', 'switch-keep-restart'])
+
+    def test_a_go_back_that_does_not_start_windows_is_a_product_failure(self):
+        self.put('go-back-no-restart', '')
+        self.assert_go_back_stops_after(
+            self.check(), ['switch-keep-default', 'switch-keep-restart', 'switch-keep-go-back-refusal'])
+
+    def test_a_windows_restart_that_stays_in_windows_is_a_product_failure(self):
+        self.put('windows-restart-stays', '')
+        out = self.check()
+        self.assertEqual(self.passes(out), ['switch-keep-default', 'switch-keep-restart',
+                                            'switch-keep-go-back-refusal', 'switch-keep-go-back'])
+        self.assertTrue(self.records(out, 'FAIL'), out)
+        self.assertEqual(self.records(out, 'INFRA'), [])
+        self.assertIn('rc=0', out)
+
+    def test_a_round_trip_that_leaves_windows_first_is_a_product_failure(self):
+        self.put('go-back', FAKE_GO_BACK.replace(
+            'systemctl reboot', 'echo 0000,0004 > "$FAKE/order"; systemctl reboot'))
+        out = self.check()
+        self.assertNotIn('switch-keep-round-trip', self.passes(out))
+        self.assertTrue(self.records(out, 'FAIL'), out)
+
+    def test_a_guest_that_never_answers_after_go_back_is_not_a_product_failure(self):
+        self.put('go-back', FAKE_GO_BACK.replace('systemctl reboot', 'touch "$FAKE/lost"'))
+        out = self.check()
+        self.assertEqual(self.passes(out), ['switch-keep-default', 'switch-keep-restart', 'switch-keep-go-back-refusal'])
+        self.assertEqual(self.records(out, 'FAIL'), [])
+        self.assertTrue(self.records(out, 'INFRA'), out)
 
     def later_restart(self):
         """A restart the run makes after the return used up BootNext."""
@@ -189,7 +308,7 @@ class SwitchKeepCheck(unittest.TestCase):
     def test_a_later_restart_starts_windows_and_keeps_every_entry(self):
         self.put('order', '0004,0007,0000,0009')
         out = self.check()
-        self.assertEqual(self.passes(out), ['switch-keep-default', 'switch-keep-restart'])
+        self.assertEqual(self.passes(out), ALL_PASSES)
         self.assertEqual(self.records(out, 'FAIL'), [])
         self.assertIn('rc=0', out)
         self.assertEqual(self.order(), '0000,0004,0007,0009')
@@ -217,7 +336,7 @@ class SwitchKeepCheck(unittest.TestCase):
     def test_the_restart_has_no_bootnext(self):
         self.put('next', '0004')
         self.assertIn('switch-keep-restart', self.passes(self.check()))
-        self.assertEqual((self.root / 'restarts').read_text().split(), ['no-bootnext'])
+        self.assertEqual((self.root / 'restarts').read_text().split()[0], 'no-bootnext')
 
     def test_windows_still_first_fails_without_a_restart(self):
         self.put('order', '0000,0004')

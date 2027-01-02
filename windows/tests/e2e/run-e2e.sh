@@ -596,9 +596,9 @@ fi
 # "Switch and keep" (#948): both halves must be observed.
 if [ "${SWITCH_KEEP:-false}" = true ]; then
     if [ -n "$RESULT_REQUIRED" ]; then
-        RESULT_REQUIRED="$RESULT_REQUIRED,switch-keep-default,switch-keep-restart"
+        RESULT_REQUIRED="$RESULT_REQUIRED,switch-keep-default,switch-keep-restart,switch-keep-go-back-refusal,switch-keep-go-back,switch-keep-round-trip"
     else
-        RESULT_REQUIRED="switch-keep-default,switch-keep-restart"
+        RESULT_REQUIRED="switch-keep-default,switch-keep-restart,switch-keep-go-back-refusal,switch-keep-go-back,switch-keep-round-trip"
     fi
 fi
 # The same for the boot through the small startup stage (ADR 0007).

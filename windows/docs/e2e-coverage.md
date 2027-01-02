@@ -159,3 +159,22 @@ output in every cell; no harness fault was found and none was patched.
 - Not run: `login`, `go-back` and `linux-does-not-start` as tried by a person;
   `windows-entry` after "Remove Windows"; the failure cases (no Wi-Fi, missing
   boot entry); real hardware; screenshots.
+## Go back to Windows after "switch and keep" (#1164)
+
+`tests/e2e/lib/switch-keep.sh` (`WOOTC_E2E_SWITCH_KEEP=1`) now also runs
+`wootc-go-back-windows` in the Phase-2 guest, after `switch-keep-default` passed.
+Each check has its own verdict, and the run requires all three:
+
+- `switch-keep-go-back-refusal`: the program, its menu entry and its polkit
+  action are installed. `--go` against an `EFIBOOTMGR` stub with no Windows entry,
+  and with an inactive one, exits non-zero, gives a plain-language message, says
+  the Windows drive is still found, shows no raw tool error, and leaves the real
+  BootNext unset.
+- `switch-keep-go-back`: with the guest network off (`nmcli networking off`,
+  when `nmcli` exists; the message says when it did not), `--go` starts Windows.
+- `switch-keep-round-trip`: a plain Windows restart (`shutdown.exe /r /t 1 /f`)
+  starts Linux again, with Linux first in BootOrder and no BootNext pending.
+
+Not run: no VM run has used these checks yet. The unit test
+`tests/unit/test_switch_keep_check.py` covers them against a fake firmware. The
+round trip stays unproven until a hosted run passes all three verdicts.

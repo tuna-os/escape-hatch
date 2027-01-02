@@ -63,12 +63,16 @@ REQUIRED = {
 # switch-keep-default and switch-keep-restart: Linux is the default start with
 # Windows kept, and a restart proves it (lib/switch-keep.sh,
 # WOOTC_E2E_SWITCH_KEEP=1, #948).
+# switch-keep-go-back-refusal, switch-keep-go-back and switch-keep-round-trip:
+# "Go back to Windows" refuses in plain words, starts Windows once with the
+# network off, and a plain Windows restart starts Linux again (#1164).
 # luks-unlock-prompt and luks-root: an install with a disk passphrase asks for
 # it at boot and runs from a root on LUKS (lib/luks-passphrase.sh,
 # run-e2e.sh --luks-passphrase, #604).
 OPTIONAL = {'gui-install', 'native-shell', 'native-shell-unelevated', 'native-engine-elevated',
             'user-data-second-boot', 'own-kernel-boot', 'native-own-kernel-boot', 'stage1-boot',
             'switch-keep-default', 'switch-keep-restart', 'stage1-changed-file',
+            'switch-keep-go-back-refusal', 'switch-keep-go-back', 'switch-keep-round-trip',
             'linux-room-made', 'linux-room-returned',
             'linux-graduated', 'linux-graduated-windows-return', 'linux-native-boot', 'linux-room-kept',
             'linux-uninstall-kept',
