@@ -110,6 +110,15 @@ class ScheduledWorkflows(unittest.TestCase):
                         self.assertNotIn(start, starts, f"same time as {starts.get(start)}")
                         starts[start] = name
 
+    def test_t2_golden_path_pilot_runs_weekly(self):
+        self.assertIn("t2-golden-path.yml", self.scheduled)
+        cron = crons(self.scheduled["t2-golden-path.yml"])
+        self.assertEqual(len(cron), 1)
+        minute, hour, day, month, weekday = cron[0].split()
+        self.assertTrue(minute.isdigit() and hour.isdigit(), cron[0])
+        self.assertEqual((day, month), ("*", "*"))
+        self.assertTrue(weekday.isdigit(), cron[0])
+
 
 if __name__ == "__main__":
     unittest.main()
