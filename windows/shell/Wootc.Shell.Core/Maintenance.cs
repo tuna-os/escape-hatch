@@ -212,9 +212,9 @@ public static class MaintenanceText
     public static string FailedAttempt(string? stepLabel) =>
         $"Your last install attempt didn't finish (stopped at \"{(string.IsNullOrEmpty(stepLabel) ? "an early step" : stepLabel)}\"). " +
         "Nothing outside the installation folder was changed and no Linux boot is armed. " +
-        "Choose Reinstall below to try again, or Uninstall to clean everything up.";
+        $"Choose Reinstall below to try again, or {SwitchStrings.GoBack} to clean everything up.";
     public const string OrphanedTitle = "Leftover boot files found";
-    public const string OrphanedBody = "The Linux disk file is gone, but a startup entry and boot files remain. Uninstall below removes them — Windows is unaffected either way.";
+    public static string OrphanedBody => $"The Linux disk file is gone, but a startup entry and boot files remain. {SwitchStrings.GoBack} below removes them — Windows is unaffected either way.";
     public static string DiskLine(UninstallInfo info) =>
         (info.DiskPath.Length != 0 ? info.DiskPath : "C:\\wootc\\disks\\root.disk") + (info.DiskSizeGB != 0 ? $" ({Round(info.DiskSizeGB)} GB)" : "");
     public static string DiskBody(Branding brand) => $"Your {brand.Name} installation lives here. Removing it leaves Windows completely intact.";

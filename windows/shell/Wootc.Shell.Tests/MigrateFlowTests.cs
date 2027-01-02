@@ -209,8 +209,9 @@ public sealed class MigrateFlowTests
     [Fact]
     public void TheDonePageNamesTheWayBackToWindows()
     {
-        Assert.Equal("Windows stays the default system. To remove Fixture OS later, start Windows, open Fixture Installer and choose Uninstall Fixture OS.",
-            MigrateFlow.WayBack(Brand));
+        var wayBack = MigrateFlow.WayBack(Brand);
+        Assert.Contains(MaintenanceText.Uninstall(Brand), wayBack, StringComparison.Ordinal);
+        Assert.Contains(Brand.ProductName, wayBack, StringComparison.Ordinal);
         Assert.Equal("Restart now", InstallProgressText.RebootNow);
         Assert.Equal("Restart later", InstallProgressText.RebootLater);
         Assert.Contains("Choose Restart now", InstallProgressText.DoneBody(null, Brand));

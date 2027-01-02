@@ -190,6 +190,7 @@ public sealed class MaintenanceScreenTests
         var before = MaintenanceScreen.For(StartupRoute.Manage, Snapshot("failed"), null, Brand, id => id == "installer.synthetic" ? "Synthetic step" : id)!;
         Assert.Equal("Manage Fixture OS", Line(before, "ManageTitle"));
         Assert.Contains("(stopped at \"Synthetic step\")", Line(before, "ManageFailedAttempt"));
+        Assert.Contains(SwitchStrings.GoBack, Line(before, "ManageFailedAttempt"), StringComparison.Ordinal);
         Assert.DoesNotContain(before.Lines, line => line.Id == "ManageCardTitle");
         Assert.False(Enabled(before, "UninstallLinux"));
         Assert.True(Enabled(before, "ReadInstallation"));
@@ -473,6 +474,10 @@ public sealed class MaintenanceScreenTests
             Assert.Equal(actions.Where(id => id != "RepairBoot"), Offered(MaintenanceScreen.For(StartupRoute.Interrupted, snapshot, refused, Brand, id => id)!, onlyEnabled: true));
         }
     }
+
+    [Fact]
+    public void TheLeftoverFilesMessageNamesTheButtonAsTheManagePageLabelsIt() =>
+        Assert.Contains(SwitchStrings.GoBack, MaintenanceText.OrphanedBody, StringComparison.Ordinal);
 
     [Fact]
     public void InterruptedWithoutARecoveryRecordOffersNothing() =>

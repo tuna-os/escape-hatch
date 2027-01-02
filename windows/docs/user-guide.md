@@ -576,7 +576,7 @@ If the installer does not open, open it from the Start menu.
 The PC restarts into the new system one time, and Windows stays your default system.
 
 After three tries that do not start the new system, the installer does not show **Continue** again.
-Then use **Uninstall** or **Reinstall**.
+Then use **Go back** or **Reinstall**.
 From a command prompt, `wootc.exe recover --continue` does the same steps.
 
 <a id="8-go-linux-only-phase-3"></a>
@@ -609,7 +609,7 @@ Keep both systems until you have verified your work and a separate backup.
 Open **Settings → Apps → Installed apps** and find the matching product.
 The older generic build registers **TunaOS (wootc)**; branded/native setup
 names follow their package identity. Check their appearance in the real Settings UI.
-Open that app and choose **Uninstall** on Manage for the engine's data choices.
+Open that app and choose **Go back** on Manage for the engine's data choices.
 
 The uninstaller tries to:
 
