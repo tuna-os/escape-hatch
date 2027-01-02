@@ -43,15 +43,6 @@ else:
     sys.exit(2)
 '''
 
-FAKE_NMCLI = '''#!/bin/sh
-echo "$*" >> "$FAKE/nmcli.log"
-case "$*" in
-    "networking off") [ -e "$FAKE/nmcli-stays-on" ] || echo disabled > "$FAKE/net" ;;
-    "networking on") echo enabled > "$FAKE/net" ;;
-    networking) cat "$FAKE/net" 2>/dev/null || echo enabled ;;
-esac
-'''
-
 FAKE_IP = '''#!/bin/sh
 echo "$*" >> "$FAKE/ip.log"
 up() { [ -e "$FAKE/ip-$1-down" ] || echo "$1"; }
@@ -68,11 +59,13 @@ esac
 FAKE_SYSTEMCTL = '''#!/bin/sh
 case "$1" in
     show) cat "$FAKE/unit" ;;
+    stop|start) echo "$1 $2" >> "$FAKE/nm.log" ;;
     reboot)
         [ -e "$FAKE/next" ] && echo had-bootnext >> "$FAKE/restarts" || echo no-bootnext >> "$FAKE/restarts"
         if [ -e "$FAKE/next" ]; then n=$(cat "$FAKE/next"); rm "$FAKE/next"; else n=$(cut -d, -f1 "$FAKE/order"); fi
         echo "$n" > "$FAKE/current"
         echo second > "$FAKE/boot_id"
+        rm -f "$FAKE/ip-eth0-down" "$FAKE/ip-wlan0-down"
         if [ -e "$FAKE/lost-at-reboot" ]; then touch "$FAKE/lost"; fi ;;
 esac
 '''
@@ -175,7 +168,7 @@ class SwitchKeepCheck(unittest.TestCase):
         self.put('explain.py', FAKE_EXPLAIN)
         self.put('go-back.desktop', '')
         self.put('go-back.policy', '')
-        for name, body in (('nmcli', FAKE_NMCLI), ('ip', FAKE_IP)):
+        for name, body in (('ip', FAKE_IP),):
             self.put(name, body)
             (self.root / name).chmod(0o755)
 
@@ -260,8 +253,10 @@ class SwitchKeepCheck(unittest.TestCase):
     def test_a_run_of_go_back_passes_with_the_network_off_and_a_round_trip(self):
         out = self.check()
         self.assertEqual(self.records(out, 'FAIL') + self.records(out, 'INFRA'), [])
-        self.assertEqual((self.root / 'nmcli.log').read_text().split('\n')[:3],
-                         ['networking off', 'networking', 'networking on'])
+        self.assertEqual((self.root / 'nm.log').read_text().split('\n')[:2],
+                         ['stop NetworkManager.service', 'start NetworkManager.service'])
+        self.assertFalse((self.root / 'ip-eth0-down').exists())
+        self.assertFalse((self.root / 'ip-wlan0-down').exists())
         self.assertEqual((self.root / 'restarts').read_text().split(), ['no-bootnext', 'had-bootnext'])
 
     def assert_go_back_stops_after(self, out, passes):
@@ -314,12 +309,7 @@ class SwitchKeepCheck(unittest.TestCase):
     def test_a_go_back_that_does_not_start_windows_leaves_the_network_on(self):
         self.put('go-back-no-restart', '')
         self.check()
-        self.assertEqual((self.root / 'nmcli.log').read_text().split('\n')[-2], 'networking on')
-
-    def test_without_nmcli_a_go_back_that_does_not_start_windows_leaves_the_links_up(self):
-        self.without_nmcli()
-        self.put('go-back-no-restart', '')
-        self.check()
+        self.assertEqual((self.root / 'nm.log').read_text().split('\n')[-2], 'start NetworkManager.service')
         self.assertFalse((self.root / 'ip-eth0-down').exists())
         self.assertFalse((self.root / 'ip-wlan0-down').exists())
 
@@ -336,21 +326,14 @@ class SwitchKeepCheck(unittest.TestCase):
         """Linux is started later in the run, by the firmware's BootOrder."""
         (self.root / 'current').write_text(self.order().split(',')[0])
 
-    def test_a_windows_restart_that_stays_in_windows_leaves_the_network_on_for_the_next_linux_boot(self):
-        self.put('windows-restart-stays', '')
-        out = self.check()
-        self.assertTrue(self.records(out, 'FAIL'), out)
-        self.linux_boots_again()
-        self.assertEqual((self.root / 'net').read_text().strip(), 'enabled')
-
-    def test_without_nmcli_a_windows_restart_that_stays_in_windows_leaves_the_links_up(self):
-        self.without_nmcli()
+    def test_a_windows_restart_that_stays_in_windows_keeps_no_offline_state_for_the_next_linux_boot(self):
         self.put('windows-restart-stays', '')
         out = self.check()
         self.assertTrue(self.records(out, 'FAIL'), out)
         self.linux_boots_again()
         self.assertFalse((self.root / 'ip-eth0-down').exists())
         self.assertFalse((self.root / 'ip-wlan0-down').exists())
+        self.assertEqual([p.name for p in self.root.iterdir() if 'net' in p.name.lower() and p.name != 'nm.log'], [])
 
     def test_a_round_trip_that_leaves_windows_first_is_a_product_failure(self):
         self.put('go-back', FAKE_GO_BACK.replace(
@@ -375,22 +358,13 @@ class SwitchKeepCheck(unittest.TestCase):
         # The unreadable firmware was met: the one failure of efibootmgr was used up.
         self.assertFalse((self.root / 'efi-fail-once').exists())
 
-    def without_nmcli(self):
-        (self.root / 'nmcli').unlink()
-        self.assertNotIn('nmcli', subprocess.run(
-            ['bash', '-c', 'command -v nmcli'], env=dict(os.environ, PATH=f'{self.root}:/usr/bin:/bin'),
-            capture_output=True, text=True).stdout)
-
-    def test_without_nmcli_the_ip_fallback_confirms_offline_and_brings_the_links_back(self):
-        self.without_nmcli()
+    def test_the_links_go_down_and_come_back_without_touching_lo(self):
         out = self.check()
         self.assertEqual(self.passes(out), ALL_PASSES)
         self.assertEqual(self.records(out, 'FAIL') + self.records(out, 'INFRA'), [])
         log = (self.root / 'ip.log').read_text()
         self.assertIn('link set eth0 down', log)
         self.assertIn('link set wlan0 up', log)
-        self.assertFalse((self.root / 'ip-eth0-down').exists())
-        self.assertFalse((self.root / 'ip-wlan0-down').exists())
         self.assertNotIn('link set lo', log)
 
     def assert_offline_not_confirmed(self):
@@ -400,13 +374,8 @@ class SwitchKeepCheck(unittest.TestCase):
         self.assertEqual(self.records(out, 'INFRA'), [])
         self.assertEqual((self.root / 'restarts').read_text().split(), ['no-bootnext'])
 
-    def test_without_nmcli_and_with_links_that_stay_up_go_back_fails(self):
-        self.without_nmcli()
+    def test_with_links_that_stay_up_go_back_fails(self):
         self.put('ip-refuses', '')
-        self.assert_offline_not_confirmed()
-
-    def test_a_network_that_nmcli_does_not_report_disabled_fails_go_back(self):
-        self.put('nmcli-stays-on', '')
         self.assert_offline_not_confirmed()
 
     def later_restart(self):

@@ -21,9 +21,10 @@
 #   b. --go against an efibootmgr stub with no Windows entry, and with an
 #      inactive one, exits non-zero, says in plain words why, and leaves the real
 #      BootNext unset (switch-keep-go-back-refusal);
-#   c. with the guest's network switched off (nmcli, when present), --go starts
-#      Windows once by BootNext (switch-keep-go-back). The network goes on again
-#      as soon as --go returns, so a Linux boot later in the run is not offline;
+#   c. with the guest's network switched off (NetworkManager stopped, every link
+#      but lo down, nothing kept across a reboot), --go starts Windows once by
+#      BootNext (switch-keep-go-back). The network goes on again after the round
+#      trip or a failed go back;
 #   d. a plain Windows restart starts Linux again, because BootOrder was never
 #      changed (switch-keep-round-trip).
 # The unit exits 0 also when it leaves the boot order alone, so its own result
@@ -249,7 +250,7 @@ swk_go_back_refusal() {
     local kind state out
     for kind in missing broken; do
         state=entry-$kind
-        out=$(swk_go_back_fixture "$kind")
+        out=$(swk_go_back_fixture "$kind" || true)
         if ! printf '%s\n' "$out" | grep -qx SWK_DONE; then
             infra_fail "Go back to Windows: no answer to the $state check"
             return 1
@@ -279,27 +280,22 @@ swk_go_back_evidence() {
     capture_vm_diagnostics || true
 }
 
-# Guest scripts: network off, confirmed, and on again. Without nmcli every
-# interface other than lo is taken down, and brought up again from the list
-# that the kernel gives, so nothing has to survive the reboot.
+# Guest scripts: network off, confirmed, and on again. NetworkManager is
+# stopped and every interface other than lo is taken down with ip, so nothing
+# is written that a reboot keeps ("nmcli networking off" would persist across
+# the restart of --go and leave a later Linux boot offline). The links come
+# back from the list that the kernel gives, so nothing has to be saved.
 # shellcheck disable=SC2016 # runs in the guest
-SWK_NET_OFF='if command -v nmcli >/dev/null 2>&1; then
-    nmcli networking off >/dev/null 2>&1
-    if [ "$(nmcli networking 2>/dev/null)" = disabled ]; then echo network=off; else echo network=failed; fi
-    exit 0
-fi
+SWK_NET_OFF='systemctl stop NetworkManager.service >/dev/null 2>&1
 names() { ip -o link show "$@" 2>/dev/null | awk -F": " "{print \$2}" | sed "s/@.*//" | grep -vx lo; }
 for dev in $(names); do ip link set "$dev" down >/dev/null 2>&1; done
 if [ -z "$(names up)" ] && ip -o link show up >/dev/null 2>&1; then echo network=off; else echo network=failed; fi
 exit 0'
 # shellcheck disable=SC2016
-SWK_NET_ON='if command -v nmcli >/dev/null 2>&1; then
-    nmcli networking on >/dev/null 2>&1
-else
-    for dev in $(ip -o link show 2>/dev/null | awk -F": " "{print \$2}" | sed "s/@.*//" | grep -vx lo); do
-        ip link set "$dev" up >/dev/null 2>&1
-    done
-fi
+SWK_NET_ON='for dev in $(ip -o link show 2>/dev/null | awk -F": " "{print \$2}" | sed "s/@.*//" | grep -vx lo); do
+    ip link set "$dev" up >/dev/null 2>&1
+done
+systemctl start NetworkManager.service >/dev/null 2>&1
 exit 0'
 
 # swk_go_back_run — Go back with the network off, then the plain restart of
@@ -321,12 +317,9 @@ swk_go_back_run() {
     net="with the network confirmed off"
     # The restart can end the guest agent's session before it answers. The
     # program has finished its work when it returns: BootNext is set and the
-    # restart is requested. The network goes on again at once, while Linux is
-    # still up, because NetworkManager keeps "networking off" across reboots and
-    # a Windows that does not return to Linux would leave the next Linux boot
-    # of the run offline.
-    swk_sh "/var/usrlocal/bin/wootc-go-back-windows --go >/dev/null 2>&1
-$SWK_NET_ON" 60 || true
+    # restart is requested. The network is not put back here: the restart
+    # itself clears it, because nothing was written that a reboot keeps.
+    swk_sh "/var/usrlocal/bin/wootc-go-back-windows --go >/dev/null 2>&1" 60 || true
     if ! WOOTC_WINDOWS_WAIT_REPORT=warn qga_wait_windows "$wait_secs"; then
         swk_go_back_evidence
         if qga_linux_probe; then

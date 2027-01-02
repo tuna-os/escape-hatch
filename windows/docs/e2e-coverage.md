@@ -163,7 +163,7 @@ output in every cell; no harness fault was found and none was patched.
 ## Go back to Windows after "switch and keep" (#1164)
 
 `tests/e2e/lib/switch-keep.sh` (`WOOTC_E2E_SWITCH_KEEP=1`) now also runs
-`wootc-go-back-windows` in the Phase-2 guest, after `switch-keep-default` passed.
+`wootc-go-back-windows` in the Phase-2 guest, after both `switch-keep-default` and `switch-keep-restart` passed.
 Each check has its own verdict, and the run requires all three:
 
 - `switch-keep-go-back-refusal`: the program, its menu entry and its polkit
@@ -177,12 +177,13 @@ Each check has its own verdict, and the run requires all three:
   other state, and hold no raw tool output. A firmware that cannot be read fails
   this check. The check pins no sentence.
 - `switch-keep-go-back`: with the guest network confirmed off, `--go` starts
-  Windows. The pass requires the confirmation: `nmcli networking off` and then
-  `nmcli networking` printing `disabled`, or, when `nmcli` is missing, every
-  interface except `lo` taken down with `ip link set` and `ip -o link show up`
-  listing only `lo`. When offline cannot be confirmed the check fails and does
-  not go on to the round trip. The network is turned on again as soon as `--go`
-  returns, and again after the round trip or a failed go back.
+  Windows. The network is off when `NetworkManager.service` is stopped, every
+  interface except `lo` is taken down with `ip link set`, and `ip -o link show
+  up` lists only `lo`. Nothing is written that a reboot keeps (no
+  `nmcli networking off`), so a Windows that does not return to Linux leaves the
+  next Linux boot online. When offline cannot be confirmed the check fails and
+  does not go on to the round trip. The links come up and NetworkManager starts
+  again after the round trip or a failed go back.
 - `switch-keep-round-trip`: a plain Windows restart (`shutdown.exe /r /t 1 /f`)
   starts Linux again, with Linux first in BootOrder and no BootNext pending.
 
