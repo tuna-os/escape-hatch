@@ -841,6 +841,15 @@ QGA_MSI_URL="${WOOTC_QGA_MSI_URL:-https://fedorapeople.org/groups/virt/virtio-wi
 # PYTHON_BIN=python3.14 on Homebrew systems).
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 
+# qga_print_failures RESULT: on a failed run, print what the harness saw when it
+# could not observe the guest (#1241), so that the log tail shows it.
+qga_print_failures() {
+    local file="${ARTIFACT_DIR:-}/qga-failures.log"
+    [ "${1:-0}" -ne 0 ] && [ -s "$file" ] || return 0
+    echo "=== QGA failure evidence ($file)"
+    cat "$file" 2>/dev/null || true
+}
+
 cleanup() {
     local result=$?
     wootc_result_abort "$WOOTC_RESULT_LEDGER" "$RUN_ID" "$result" || result=1
@@ -882,6 +891,7 @@ cleanup() {
     # Last, so that the tail of a failed job log shows why (#777). Silent
     # unless an own-kernel boot was diagnosed.
     own_kernel_print_diagnosis
+    qga_print_failures "$result"
     exit "$result"
 }
 trap cleanup EXIT

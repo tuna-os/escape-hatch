@@ -1089,6 +1089,27 @@ jobs:
           text=${text//$'\n'/%0A}
           printf '::error title=Graduation boot silent::%s\n' "$text"
 
+      # What the harness saw when it could not observe the guest (#1241).
+      # It is guest text: no workflow command runs from it.
+      - name: Show QGA failure evidence
+        if: failure() && steps.safe_logs.outcome == 'success'
+        run: |
+          run_id=$(sed -n 's/^run_id=//p' /tmp/evidence/run-e2e.current 2>/dev/null | head -1 || true)
+          record="/tmp/evidence/$run_id/qga-failures.log"
+          [ -s "$record" ] || exit 0
+          token=$(cat /proc/sys/kernel/random/uuid)
+          echo "::stop-commands::$token"
+          cat "$record"
+          printf '\n::%s::\n' "$token"
+          { echo '### QGA failure evidence'; echo; sed 's/^/    /' "$record"; } >> "$GITHUB_STEP_SUMMARY"
+          text=$(cat "$record")
+          # Cut before escaping, so that no escape is split.
+          text=${text:0:3000}
+          text=${text//'%'/%25}
+          text=${text//$'\r'/%0D}
+          text=${text//$'\n'/%0A}
+          printf '::error title=QGA failure evidence::%s\n' "$text"
+
       # The own-kernel boot check (#717): which kernel ran, and why it is wrong.
       # It is guest text: one escaped annotation.
       - name: Show why the own-kernel boot check failed
@@ -1144,11 +1165,24 @@ jobs:
             /tmp/evidence/failure-ledger.txt
             /tmp/evidence/phase2-initramfs-list.txt
             /tmp/evidence/disk-filesystems.txt
+            /tmp/evidence/*/qga-failures.log
             /tmp/evidence/*/luks-root.txt
             /tmp/evidence/*/luks-unlock-prompt*.png
             /tmp/evidence/*/luks-unlock-prompt*.ppm
           retention-days: 14
           if-no-files-found: warn
+
+      - name: Upload QGA failure logs
+        uses: actions/upload-artifact@v7.0.2
+        if: failure() && steps.safe_logs.outcome == 'success'
+        with:
+          name: qga-failures-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            /tmp/evidence/*/qga-failures.log
+            /tmp/evidence/failure-ledger.txt
+            /tmp/evidence/run-e2e-console.log
+          retention-days: 14
+          if-no-files-found: ignore
 
       # The same for an own-kernel run (#717, #777), text logs only: its menus,
       # the facts of the booted Linux, the esp-sync log and the serial tail are
