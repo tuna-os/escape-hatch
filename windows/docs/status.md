@@ -45,6 +45,12 @@ The native-cycle matrix below records Windows seed → deploy → native Linux b
 [ADR 0004](adr/0004-restore-vm-first-product.md) needs a usable Linux VM,
 with persistent user work, before native promotion. That gate remains open.
 
+Update, 2027-01-02: the arrival page of the new system (`wootc-first-boot-check`,
+[#1133](https://github.com/tuna-os/escape-hatch/issues/1133)) has an opt-in switch
+to count its outcome (`app_first_boot_ok` or `app_first_boot_problem`, see
+[funnel.md](../../docs/funnel.md)). Unit cases cover it with a stub sender. It is
+unproven on a real system: no VM run or hardware run has seen the request.
+
 ## Development-worktree checks — 2026-11-02
 
 These checks exercise the current source work. They are not a released artifact,

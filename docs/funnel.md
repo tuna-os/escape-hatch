@@ -31,6 +31,8 @@ The names start with `app_` to keep them apart from the website's.
 | `app_keep_chosen` | The move is confirmed and keeps the old system. Every move of the Linux and Mac apps does. On Windows only "Switch now, keep" without "Replace Windows" does, and today's Windows app does not offer that choice to people, so it sends none |
 | `app_move_finished` | The move ends well, before the restart. On a Mac: the install ends and the recovery steps start |
 | `app_move_failed` | The move fails |
+| `app_first_boot_ok` | The arrival page of a Windows move ran its checks, and every check is ok or not yet due |
+| `app_first_boot_problem` | The same page found a problem, or a check that it could not read |
 
 Not counted: "Try first" and "replace the old system", which the Linux and Mac
 apps do not offer. The Windows app offers them. A "Try first" move on Windows
@@ -39,8 +41,14 @@ never `app_keep_chosen`, and neither does "Replace Windows". The Windows app set
 "Switch now, keep" only in its E2E drive mode, which never counts, so Windows
 sends no `app_keep_chosen` at all. Do not read those counts as nobody keeping
 Windows.
-The first start of the new system and "go back" happen outside this run of the
-app, so no app counts them.
+"Go back" happens outside this run of the app, so no app counts it. The first
+start of the new system is counted only on a Windows move, and not by the apps
+above: the arrival page "Check Your New System" of the new system asks for it.
+It has its own switch, **Share whether this check found a problem**, under
+"Good to know". It is off until the person turns it on. The page says that the
+server sees the IP address. Only the name of the outcome goes out, at most once
+for each start of the computer, so "Check again" does not count twice. The Linux
+and Mac arrival screens do not count yet.
 
 The counts are a sample of the people who said yes. They are not linked
 visits: nothing connects one step to another.
@@ -58,5 +66,10 @@ On Windows it is the file `funnel` in `%LocalAppData%\Escape Hatch`, with only
 `yes` or `no`. A file that cannot be read, or holds anything else, means no.
 If the Windows app cannot store a switch to off, it stops counting at once and
 says so, because the old `yes` could start counting again at the next start.
+On the arrival page of the new system, the answer is the file `first-boot-count`
+in `wootc` under `XDG_CONFIG_HOME`, with only `yes` or `no`. The boot that was
+counted is kept in `first-boot-counted` under `XDG_STATE_HOME`. The page never
+sends in `--json` mode, which the E2E runs use, or when `WOOTC_FUNNEL_ENDPOINT`
+is empty.
 Tests, the drive mode (`WOOTC_E2E_DRIVE=1`) of the Windows app and the
 `--fake-helper` test mode of the Mac app never count.

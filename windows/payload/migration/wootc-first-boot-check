@@ -4,7 +4,9 @@
 # only what is wrong. It checks network, the bridged Windows folders, the apps
 # the user chose, sound, the Windows boot entry and updates, with plain recovery
 # steps. It runs as the normal user, works offline, changes nothing on the
-# system, saves its result in the user's home and sends nothing.
+# system and saves its result in the user's home. It sends nothing, unless the
+# person turns on the switch "Share whether this check found a problem" on the
+# page: then one opt-in count for each boot (docs/funnel.md). Never with --json.
 #
 # A check is ok only from what it observed. A probe that cannot be read, or
 # that does not cover the whole claim, is unknown. "pending" is only for an
@@ -22,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.request
 
 _ = gettext.translation("wootc", fallback=True).gettext
 
@@ -31,6 +34,12 @@ UPDATERS = ("uupd", "bootc-fetch-apply-updates", "rpm-ostreed-automatic")
 # and only the person can tell that their password works.
 ALWAYS = ("login", "go-back", "linux-does-not-start")
 RECEIPT = "/etc/wootc/flatpak-install.json"
+# The opt-in count of the outcome of this check (docs/funnel.md). An empty
+# WOOTC_FUNNEL_ENDPOINT means never send.
+FUNNEL_ENDPOINT = "https://bootables.goatcounter.com/count"
+# GoatCounter drops a User-Agent without a space and a slash.
+FUNNEL_USER_AGENT = "Escape Hatch/app"
+FUNNEL_TIMEOUT = 5
 # Stages of "Remove Windows" (payload/graduate/removewin.go). From "converted"
 # on, the folders that were connected are copied into Linux and nothing
 # connects them.
@@ -556,6 +565,91 @@ def save(result):
         print(f"wootc-first-boot-check: the result was not saved: {error}", file=sys.stderr)
 
 
+def funnel_endpoint():
+    return os.environ.get("WOOTC_FUNNEL_ENDPOINT", FUNNEL_ENDPOINT)
+
+
+def config_path():
+    config = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    return os.path.join(config, "wootc", "first-boot-count")
+
+
+def count_enabled():
+    """The person's answer. Off unless the file says yes."""
+    try:
+        with open(config_path(), encoding="ascii") as stream:
+            return stream.read(16).strip() == "yes"
+    except (OSError, ValueError):
+        return False
+
+
+def set_count_enabled(enabled):
+    """Store only the answer. A "no" that cannot be stored removes an old "yes"."""
+    path = config_path()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="ascii") as stream:
+            stream.write("yes\n" if enabled else "no\n")
+    except OSError:
+        if not enabled:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+
+def outcome_name(result):
+    """A problem or an unknown check is a problem; ok and pending are ok."""
+    bad = any(item["status"] in ("problem", "unknown") for item in result["checks"])
+    return "app_first_boot_problem" if bad else "app_first_boot_ok"
+
+
+def boot_id():
+    try:
+        with open(os.environ.get("WOOTC_BOOT_ID", "/proc/sys/kernel/random/boot_id"),
+                  encoding="ascii") as stream:
+            return stream.read(64).strip()
+    except (OSError, ValueError):
+        return ""
+
+
+def send_count(url):
+    with urllib.request.urlopen(urllib.request.Request(
+            url, headers={"User-Agent": FUNNEL_USER_AGENT}), timeout=FUNNEL_TIMEOUT):
+        pass
+
+
+def count_outcome(result, send=send_count):
+    """Send the outcome once for this boot, if the person said yes. Returns
+    whether a request was made. A failed request is ignored: no retry, no queue.
+    Only the name goes out: no check names, versions or details.
+    """
+    endpoint = funnel_endpoint()
+    boot = boot_id()
+    if not endpoint or not boot or not count_enabled():
+        return False
+    state = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    path = os.path.join(state, "wootc", "first-boot-counted")
+    try:
+        with open(path, encoding="ascii") as stream:
+            if stream.read(64).strip() == boot:
+                return False
+    except (OSError, ValueError):
+        pass
+    # The boot is remembered before the request, so that no failure sends twice.
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="ascii") as stream:
+            stream.write(boot + "\n")
+    except OSError:
+        return False
+    try:
+        send(f"{endpoint}?p=funnel/{outcome_name(result)}&e=true")
+    except Exception:  # noqa: BLE001 - no retry and no queue
+        pass
+    return True
+
+
 def build_gui():
     import threading
     import gi
@@ -584,13 +678,21 @@ def build_gui():
 
         def start(self):
             self.again.set_sensitive(False)
+            self.result = None
             self.scroll.set_child(Gtk.Label(label=_("Checking…"), wrap=True))
 
             def work():
                 result = report()
                 save(result)
+                count_outcome(result)
                 GLib.idle_add(self.render, result)
             threading.Thread(target=work, daemon=True).start()
+
+        def share_changed(self, row, _param):
+            set_count_enabled(row.get_active())
+            if row.get_active() and self.result:
+                result = self.result
+                threading.Thread(target=count_outcome, args=(result,), daemon=True).start()
 
         def render(self, result):
             body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
@@ -639,6 +741,16 @@ def build_gui():
                     title=escape(f"{item['title']}: {words[item['status']]}"),
                     subtitle=escape(item["detail"])))
             more.add(checked)
+            if funnel_endpoint():
+                self.result = result
+                share = Adw.SwitchRow(
+                    title=escape(_("Share whether this check found a problem")),
+                    subtitle=escape(_("Off unless you turn it on. It sends only the word ok or "
+                                      "problem, once for each start of this computer. The "
+                                      "server sees your IP address.")),
+                    active=count_enabled())
+                share.connect("notify::active", self.share_changed)
+                more.add(share)
             self.scroll.set_child(Adw.Clamp(maximum_size=600, child=body))
             self.again.set_sensitive(True)
 
