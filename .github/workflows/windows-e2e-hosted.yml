@@ -34,6 +34,9 @@ on:
       # the guest a spare 64G drive (WOOTC_E2E_DISK2_SIZE) and passes --phase3.
       # Windows + root.disk stay untouched, so the run remains reversible.
       phase3: { type: boolean, default: false }
+      # Test only (docs/adr/0001): with phase3, bootc makes the Graduate step
+      # install with WOOTC_GN_BACKEND=bootc. auto (or empty) keeps Graduate's own default.
+      graduate_backend: { type: string, default: 'auto' }
       # Offline axis (#217): the guest VM gets no network device, and the
       # deployer must install from an OCI bundle staged over QGA. Passes
       # --offline. Script path only (run-e2e.sh refuses it with gui_install).
@@ -840,6 +843,7 @@ jobs:
           WOOTC_E2E_FILESYSTEM: ${{ inputs.filesystem }}
           # Empty string → the deployer's own default backend (fisherman).
           WOOTC_E2E_BACKEND: ${{ inputs.backend }}
+          WOOTC_E2E_GN_BACKEND: ${{ inputs.graduate_backend }}
           # WOOTC_E2E_SNAPSHOT_IN is set by the pull step above on a cache hit.
           # Drive mode gate for the app's E2E bindings (inert otherwise).
           WOOTC_E2E_GUI_DOCUMENTS: ${{ inputs.gui_documents && '1' || '0' }}

@@ -231,8 +231,9 @@ and the deployer still copies fisherman into the installed system. Both
 bootstraps and the Windows build use them until the new paths are proven.
 
 The Graduate path is behind `WOOTC_GN_BACKEND=bootc` in `wootc-go-native`. The
-default is `fisherman`, and nothing sets the switch. The path is **UNPROVEN**:
-only unit tests with stubbed disk and container tools have run it. It writes no
+default is `fisherman`. The phase3 E2E can now turn the switch on (see below),
+but the path is **UNPROVEN**: only unit tests with stubbed disk and container
+tools have run it. It writes no
 recipe. It takes an ostree image with grub2 from bootupd, on xfs, ext4 or
 btrfs, and uses the disk and container steps of `deploy-bootc.sh`, which
 `deploy.sh` installs next to `wootc-go-native`.
@@ -258,8 +259,12 @@ It leaves these out:
 - A check that the installed system starts. Labels, the account, the carried
   settings, the network profiles and the Flatpaks are unproven on a real system.
 
-Before it can be the default: an end-to-end `phase3` run, a way for that test
-to turn the switch on, and composefs.
+The switch for the test now exists: a second request line `backend=bootc` that
+the phase3 dispatcher turns into `WOOTC_GN_BACKEND=bootc` for the migrate call,
+`WOOTC_E2E_GN_BACKEND=bootc` in `run-e2e.sh`, and the `graduate_backend` input
+of `windows-e2e-nightly.yml`. Nothing sets it by default. Before Graduate can be
+the default: a passed `phase3` run with the switch on, on an ostree image, and
+composefs, which the path still refuses.
 
 ## Proof for each move
 
@@ -270,7 +275,7 @@ are 52881728922 (Apple silicon, stand-in image) and 52895085723 (Intel, QEMU).
 |---|---|---|
 | Mac | `macos-selftest.yml`, job `install-selftest` (Apple silicon branch), and `macos-bootstrap-x86_64.yml`, job `build-and-boot`, the bootc backend step (Intel branch) | The default target is a stand-in image; a dispatch with `install_target_image=ghcr.io/tuna-os/bonito:gnome-asahi` uses the real one. The Apple silicon `bootc` step installs btrfs, so CI does not repeat that ext4 install. The Intel one installs ext4. Apple hardware is not run. |
 | Deployer | All three: (1) `windows-e2e-matrix.yml`, the composefs, ostree, btrfs, offline and BitLocker cells. (2) LUKS: `windows-e2e-nightly.yml` dispatched with `gui_install=true` and `luks_passphrase=true`. (3) The `oci:` source: the same workflow with `gui_install=true`, `engine_install=true` and `image=ghcr.io/hanthor/bst-template-test:latest` ([custom images](../../windows/docs/custom-images.md)). | No matrix cell installs Linux with LUKS, and no offline cell uses a composefs image. The LUKS dispatch uses an ostree image by default, so LUKS with composefs needs its own `image` input. Run (3) counts only when the deployer log shows an `oci:` source and the first Linux start passes the image digest check; the current path has not proven this yet. TPM2 stays refused. |
-| Graduate | `windows-e2e-nightly.yml` dispatched with `phase3=true`, for an ostree and a composefs image | The hosted matrix skips its `phase3=on` cells. A spare physical disk is not run. |
+| Graduate | `windows-e2e-nightly.yml` dispatched with `phase3=true` and `graduate_backend=bootc` on an ostree image (for example `ghcr.io/tuna-os/yellowfin:gnome`). The path stays UNPROVEN until that run passes. Composefs stays refused. | The hosted matrix skips its `phase3=on` cells. A spare physical disk is not run. |
 
 The tests that call fisherman change in the same PR as their call site. These
 include `test-agent-disk.sh`, `test-agent-install.sh`, the `validate-recipe` job

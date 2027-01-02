@@ -18,6 +18,7 @@ own QEMU and virtiofsd, `--display gtk` and a genisoimage that runs outside it.
 """
 
 import argparse
+import dataclasses
 import hashlib
 import http.client
 import os
@@ -46,9 +47,6 @@ DOWNLOAD_SECONDS = 600
 DOWNLOAD_ATTEMPTS = 3
 RETRY_SECONDS = 10
 READY_SECONDS = 30
-# virtiofsd logs this after it has dropped its capabilities and opened the
-# folder. Its socket exists before that.
-READY_LINE = "Waiting for vhost-user socket connection"
 GUEST_SECONDS = 600
 
 CHECKS = ("mount", "read-host-file", "write-file", "read-only-read", "read-only-write",
@@ -131,32 +129,7 @@ def run(*argv: str) -> None:
     subprocess.run(argv, check=True, timeout=300)
 
 
-def start(argv: list[str], log: str, children: list[subprocess.Popen]) -> subprocess.Popen:
-    print("+", " ".join(argv), flush=True)
-    with open(log, "wb") as out:
-        child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
-    children.append(child)
-    return child
-
-
-def check_running(daemon: subprocess.Popen) -> None:
-    assert daemon.poll() is None, f"virtiofsd exited with {daemon.returncode}"
-
-
-def wait_until_ready(socket: str, log: str, daemon: subprocess.Popen) -> None:
-    """Does not connect to the socket: virtiofsd serves one connection only."""
-    deadline = time.monotonic() + READY_SECONDS
-    while True:
-        check_running(daemon)
-        with open(log, encoding="utf-8", errors="replace") as fh:
-            if READY_LINE in fh.read() and os.path.exists(socket):
-                break
-        assert time.monotonic() < deadline, f"virtiofsd is not ready at {socket}"
-        time.sleep(0.1)
-    check_running(daemon)
-
-
-def boot(work: str, options: argparse.Namespace, children: list[subprocess.Popen]) -> None:
+def boot(work: str, options: argparse.Namespace) -> None:
     folders = {name: os.path.join(work, name) for name in ("rw", "ro", "home", "run", "seed")}
     for path in folders.values():
         os.mkdir(path)
@@ -195,21 +168,16 @@ def boot(work: str, options: argparse.Namespace, children: list[subprocess.Popen
     seed = os.path.join(work, "seed.iso")
     run(*shlex.split(options.genisoimage), "-quiet", "-output", seed, "-volid", "cidata", "-joliet", "-rock", folders["seed"])
 
-    for share, daemon in zip((writable, read_only), plan.virtiofsd, strict=True):
-        log = os.path.join(work, f"{share.tag}.log")
-        child = start(daemon, log, children)
-        wait_until_ready(os.path.join(folders["run"], f"{share.tag}.sock"), log, child)
-
     argv = list(plan.qemu)
     if options.display == "none":
         argv[argv.index("-display") + 1] = "none"
     serial = os.path.join(work, "serial.log")
     argv += ["-drive", f"file={seed},format=raw,if=virtio,readonly=on",
              "-serial", f"file:{serial}", "-monitor", "none", "-no-reboot"]
-    for child in children:  # the first may have exited while the second started
-        check_running(child)
-    qemu = start(argv, os.path.join(work, "qemu.log"), children)
-    code = qemu.wait(timeout=GUEST_SECONDS)
+    print("+", " ".join(argv), flush=True)
+    with try_vm.start_vm(dataclasses.replace(plan, qemu=argv), log_dir=work,
+                         ready_timeout=READY_SECONDS) as vm:
+        code = vm.wait(timeout=GUEST_SECONDS)
     assert code == 0, f"QEMU exited with {code}"
 
     with open(serial, encoding="utf-8", errors="replace") as fh:
@@ -246,16 +214,12 @@ def main() -> int:
                         "both see this path can pass files to each other")
     parser.add_argument("--image", help="an already downloaded copy of the guest image")
     options = parser.parse_args()
-    children: list[subprocess.Popen] = []
     with tempfile.TemporaryDirectory(prefix="tryvm-", dir=options.work_dir) as work:
         passed = False
         try:
-            boot(work, options, children)
+            boot(work, options)
             passed = True
         finally:
-            for child in children:
-                child.kill()
-                child.wait(timeout=30)
             if not passed:
                 for name in sorted(os.listdir(work)):
                     if name.endswith(".log"):

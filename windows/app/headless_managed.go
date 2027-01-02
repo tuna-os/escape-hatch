@@ -235,7 +235,7 @@ func runAssess(args []string, d managedDeps, stdout, stderr io.Writer) int {
 			default:
 				fmt.Fprintln(stdout, "The file is not signed: it has no signature file.")
 			}
-			fmt.Fprintln(stdout, "install --config can install from it only in mode try with confirm-each (not run on real Windows hardware); switch-keep, switch-replace and unattended are not supported.")
+			fmt.Fprintln(stdout, "install --config can install from it in mode try, or in mode switch-keep without BitLocker, with confirm-each only (unit tests only, unproven on real Windows hardware); switch-replace and unattended are not supported.")
 		}
 	}
 	return code
@@ -351,6 +351,10 @@ func assess(ctx context.Context, d managedDeps, imageFlag string, config *Bootst
 		if refusal != nil {
 			machine = append(machine, *refusal)
 		}
+		if config.Mode == modeSwitchKeep && si.BitLockerOn && !hasReason(machine, reasonBitLockerUnsupported) {
+			machine = append(machine, AssessReason{Code: reasonBitLockerUnsupported,
+				Message: "BitLocker drive encryption is on. This release cannot keep Windows and add Linux on an encrypted drive C:."})
+		}
 		if config.Mode == modeSwitchReplace {
 			machine = append(machine, AssessReason{Code: reasonConfigModeUnavailable,
 				Message: "This release cannot replace Windows from a config file."})
@@ -375,6 +379,15 @@ func assess(ctx context.Context, d managedDeps, imageFlag string, config *Bootst
 	}
 	report.State = "eligible"
 	return report, exitManagedOK
+}
+
+func hasReason(reasons []AssessReason, code string) bool {
+	for _, r := range reasons {
+		if r.Code == code {
+			return true
+		}
+	}
+	return false
 }
 
 // nextActionFor tells an administrator what to do about a reason code.

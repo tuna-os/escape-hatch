@@ -638,24 +638,58 @@ pub fn fetch_probe_files(image_ref: &str) -> anyhow::Result<ProbeFiles> {
     crate::registry::fetch_probe_files_via_registry(image_ref)
 }
 
-/// Scan a target image via registry streaming and return its [`Capabilities`].
+type ScanCache = std::sync::Mutex<std::collections::HashMap<String, Capabilities>>;
+
+/// Scan a target image and return its [`Capabilities`].
 ///
 /// One run asks for the same image's capabilities several times (the
-/// composefs gate, the cross-base gate, the hardware check), and each scan
-/// streams every layer of the image. Successful scans are cached for the
-/// life of the process; failures are not, so a retry really retries.
+/// composefs gate, the cross-base gate, the hardware check), and each registry
+/// scan streams every layer of the image. Successful scans are cached for the
+/// life of the process, keyed by the verified digest once the image has been
+/// verified ([`crate::image_signature::verify_target`]) so that two names for
+/// one build share a scan; failures are not cached, so a retry really retries.
+///
+/// With [`crate::local_scan::LOCAL_SCAN_ENV`]`=1`, a verified image that is
+/// already in rootful podman storage with the same digest is read from its
+/// mount instead of the registry.
 pub fn scan_target_image(image_ref: &str) -> anyhow::Result<Capabilities> {
-    use std::collections::HashMap;
-    use std::sync::{Mutex, OnceLock};
-    static CACHE: OnceLock<Mutex<HashMap<String, Capabilities>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(caps) = cache.lock().ok().and_then(|c| c.get(image_ref).cloned()) {
+    static CACHE: std::sync::OnceLock<ScanCache> = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    let accepted = crate::image_signature::accepted_target(image_ref);
+    let key = scan_cache_key(image_ref, accepted.as_ref().map(|t| t.pinned.as_str()));
+    scan_through_cache(cache, &key, || {
+        if crate::local_scan::enabled()
+            && let Some(target) = &accepted
+        {
+            match crate::local_scan::fetch_probe_files(target) {
+                Ok(probe) => {
+                    println!("Scanning the local copy of {}", target.follow);
+                    return Ok(probe);
+                }
+                Err(e) => {
+                    eprintln!("Local image scan unavailable ({e:#}); streaming from the registry.")
+                }
+            }
+        }
+        fetch_probe_files(image_ref)
+    })
+}
+
+fn scan_cache_key(image_ref: &str, verified_pin: Option<&str>) -> String {
+    verified_pin.unwrap_or(image_ref).to_string()
+}
+
+fn scan_through_cache(
+    cache: &ScanCache,
+    key: &str,
+    fetch: impl FnOnce() -> anyhow::Result<ProbeFiles>,
+) -> anyhow::Result<Capabilities> {
+    if let Some(caps) = cache.lock().ok().and_then(|c| c.get(key).cloned()) {
         return Ok(caps);
     }
-    let probe = fetch_probe_files(image_ref)?;
-    let caps = assemble(&probe);
+    let caps = assemble(&fetch()?);
     if let Ok(mut c) = cache.lock() {
-        c.insert(image_ref.to_string(), caps.clone());
+        c.insert(key.to_string(), caps.clone());
     }
     Ok(caps)
 }
@@ -663,6 +697,43 @@ pub fn scan_target_image(image_ref: &str) -> anyhow::Result<Capabilities> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scan_cache_is_keyed_by_verified_digest_and_skips_failures() {
+        let cache = ScanCache::default();
+        let calls = std::cell::Cell::new(0);
+        let probe = || {
+            calls.set(calls.get() + 1);
+            Ok(ProbeFiles {
+                prepare_root: Some("[composefs]\nenabled = true\n".into()),
+                ..Default::default()
+            })
+        };
+        let pin = "ghcr.io/x/y@sha256:aaa";
+        // Two names for one verified build share one scan.
+        let k1 = scan_cache_key("ghcr.io/x/y:latest", Some(pin));
+        let k2 = scan_cache_key("ghcr.io/x/y:stable", Some(pin));
+        assert!(
+            scan_through_cache(&cache, &k1, probe)
+                .unwrap()
+                .composefs_capable
+        );
+        assert!(
+            scan_through_cache(&cache, &k2, probe)
+                .unwrap()
+                .composefs_capable
+        );
+        assert_eq!(calls.get(), 1);
+        // Another digest, or an unverified name, is a miss.
+        let other = scan_cache_key("ghcr.io/x/y:latest", Some("ghcr.io/x/y@sha256:bbb"));
+        scan_through_cache(&cache, &other, probe).unwrap();
+        scan_through_cache(&cache, &scan_cache_key("ghcr.io/x/y:latest", None), probe).unwrap();
+        assert_eq!(calls.get(), 3);
+        // A failed scan is not cached.
+        assert!(scan_through_cache(&cache, "bad", || anyhow::bail!("down")).is_err());
+        scan_through_cache(&cache, "bad", probe).unwrap();
+        assert_eq!(calls.get(), 4);
+    }
 
     #[test]
     fn base_change_names_what_the_gates_ask_about() {

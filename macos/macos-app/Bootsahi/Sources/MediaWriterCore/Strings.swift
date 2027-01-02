@@ -323,6 +323,25 @@ public enum Strings {
     public static let openIssueButton = String(localized: "Open an Issue")
     public static let reportSaveFailed = String(localized: "Could not save the report.")
 
+    // The offline go-back sheet
+    public static let goBackSaveButton = String(localized: "Save Go-Back Instructions…")
+    public static let goBackSaveHint = String(localized: "Optional. Print it, or copy it to a phone or another drive, before you start. It works with no network.")
+    public static let goBackSaved = String(localized: "Saved. Keep it where you can read it without this Mac.")
+    public static let goBackSaveFailed = String(localized: "Could not save the instructions. You can still start the move.")
+    public static let goBackSheetTitle = String(localized: "Go back to macOS: instructions")
+    public static let goBackSheetUnproven = String(localized: "These steps are not yet proven on a real Mac or with a newcomer.")
+    public static let goBackSheetStarts = String(localized: "If the new system starts")
+    public static let goBackSheetFails = String(localized: "If the new system does not start, or has no Wi-Fi")
+    public static let goBackSheetFailSteps = [
+        String(localized: "Shut down the Mac. Wait until the screen is dark."),
+        String(localized: "Press and hold the power button until the startup options appear."),
+        String(localized: "Choose your macOS disk (usually \u{201C}Macintosh HD\u{201D}). You need no network and no Terminal."),
+        String(localized: "If the Mac shows recoveryOS steps instead, finish them as the guide says, then try again."),
+        String(localized: "On the first start of the new system, Wi-Fi may not work. Keep a network cable or a USB network adapter near."),
+    ]
+    public static let goBackSheetNever = String(localized: "Do not erase, format, or repartition the disk to get back. That removes files.")
+    public static let goBackSheetHelp = String(localized: "Help, when these steps do not work:")
+
     public static let cancelledNotice = String(localized: "Canceled. If writing had already started, write the USB stick again before using it.")
 
     // Errors synthesised by the app (the helper provides its own messages)

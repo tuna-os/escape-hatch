@@ -40,7 +40,7 @@ public sealed class GalleryTests
         public readonly Window Window;
         public readonly string Scene;
 
-        public Session(string scene, bool linuxWindow = false, string? executable = null)
+        public Session(string scene, bool linuxWindow = false, string? executable = null, IReadOnlyDictionary<string, string>? environment = null)
         {
             Scene = scene;
             string exe = executable ?? Executable;
@@ -48,6 +48,8 @@ public sealed class GalleryTests
             start.Environment["WOOTC_NATIVE_GALLERY_SCENE"] = scene;
             if (linuxWindow) start.Environment["WOOTC_EXPERIMENTAL_VM"] = "1";
             else start.Environment.Remove("WOOTC_EXPERIMENTAL_VM");
+            start.Environment.Remove("WOOTC_NATIVE_GALLERY_FUNNEL");
+            foreach (var (name, value) in environment ?? new Dictionary<string, string>()) start.Environment[name] = value;
             process = Process.Start(start) ?? throw new InvalidOperationException("The gallery did not start");
             _ = process.Handle;
             application = Application.Attach(process.Id);
@@ -199,9 +201,9 @@ public sealed class GalleryTests
     // One session of the gallery. When it fails, failure.png shows the window
     // at that moment; a picture that cannot be taken must not
     // hide why the scene failed.
-    private static async Task Scene(string scene, Func<Session, Task> steps, bool linuxWindow = false, string? executable = null)
+    private static async Task Scene(string scene, Func<Session, Task> steps, bool linuxWindow = false, string? executable = null, IReadOnlyDictionary<string, string>? environment = null)
     {
-        using var session = new Session(scene, linuxWindow, executable);
+        using var session = new Session(scene, linuxWindow, executable, environment);
         try { await steps(session); }
         catch
         {
@@ -213,6 +215,28 @@ public sealed class GalleryTests
             catch { /* The scene's own exception says more. */ }
             throw;
         }
+    }
+
+    // Opting in, through the prompt or the switch, counts later steps only:
+    // app_open is never sent in the run that was already open.
+    [Fact]
+    public async Task OptingInSendsNoAppOpenInTheRunAlreadyOpen()
+    {
+        string sent = Path.Combine(Path.GetTempPath(), "Escape Hatch screen gallery", "funnel-sent");
+        await Scene("fresh", async session =>
+        {
+            var yes = await session.WaitFor("FunnelYes");
+            yes.Patterns.Invoke.Pattern.Invoke();
+            var toggle = (await session.WaitFor("FunnelSwitch", e => e.Patterns.Toggle.IsSupported)).Patterns.Toggle.Pattern;
+            await session.WaitFor("FunnelSwitch", _ => toggle.ToggleState.Value == FlaUI.Core.Definitions.ToggleState.On);
+            toggle.Toggle();
+            await session.WaitFor("FunnelSwitch", _ => toggle.ToggleState.Value == FlaUI.Core.Definitions.ToggleState.Off);
+            toggle.Toggle();
+            await session.WaitFor("FunnelSwitch", _ => toggle.ToggleState.Value == FlaUI.Core.Definitions.ToggleState.On);
+            await Task.Delay(2000);
+            Assert.DoesNotContain("app_open", File.ReadAllText(sent));
+            Assert.Equal("", File.ReadAllText(sent).Trim());
+        }, environment: new Dictionary<string, string> { ["WOOTC_NATIVE_GALLERY_FUNNEL"] = "ask" });
     }
 
     [Fact]
