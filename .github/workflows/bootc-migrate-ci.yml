@@ -83,6 +83,42 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # Real-podman proof of the rootless -> rootful image transfer in
+  # migration/pull.rs: a digest-matching rootless image is copied into root's
+  # store with no registry pull, and another digest is refused.
+  rootless-podman-transfer:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: bootc-migrate
+      - name: Pull a small image rootless, by digest
+        run: |
+          podman pull quay.io/libpod/alpine:latest
+          digest=$(podman image inspect --format '{{.Digest}}' quay.io/libpod/alpine:latest)
+          echo "IT_IMAGE=quay.io/libpod/alpine@${digest}" >> "$GITHUB_ENV"
+          # runuser sets XDG_RUNTIME_DIR to this directory for rootless podman.
+          sudo mkdir -p "/run/user/$(id -u)"
+          sudo chown "$(id -u):$(id -g)" "/run/user/$(id -u)"
+          sudo chmod 700 "/run/user/$(id -u)"
+          podman pull "quay.io/libpod/alpine@${digest}"
+      - name: Build the test binary
+        run: |
+          cargo test -p bootc-migrate-core --all-features --no-run --message-format=json \
+            | jq -r 'select(.profile.test == true and .executable != null and .target.name == "bootc_migrate_core") | .executable' \
+            > test-binary.txt
+          test "$(wc -l < test-binary.txt)" -eq 1
+      - name: Transfer as root
+        run: |
+          sudo env "SUDO_USER=$USER" "BOOTC_MIGRATE_IT_IMAGE=$IT_IMAGE" "PATH=$PATH" \
+            "$(cat test-binary.txt)" --ignored --exact \
+            migration::pull::tests::rootless_transfer_on_a_real_podman_host --nocapture
+
   # Workflow-file lint: catches broken expressions/needs/inputs in the CI
   # definitions themselves before they bite at dispatch time. Scoped to this
   # tree's workflows; the root `Workflow lint` covers every workflow.
@@ -148,7 +184,7 @@ jobs:
   # other gate must feed into it.
   required-checks:
     if: always()
-    needs: [validate, cargo-deny, coverage, actionlint, e2e]
+    needs: [validate, cargo-deny, coverage, actionlint, rootless-podman-transfer, e2e]
     runs-on: ubuntu-26.04
     timeout-minutes: 5  # 13 runs: max 0.1 min
     # No checkout here, so the workflow default (bootc-migrate) does not exist

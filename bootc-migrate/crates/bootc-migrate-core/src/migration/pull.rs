@@ -1064,6 +1064,78 @@ mod tests {
         assert_eq!(SystemHost.capture(&["pwd".into()]).as_deref(), Some("/"));
     }
 
+    /// Real podman, as root under `sudo` (the CI job `rootless-podman-transfer`):
+    /// `BOOTC_MIGRATE_IT_IMAGE` is a `name@sha256:…` ref that the invoking user
+    /// already pulled rootless.
+    #[test]
+    #[ignore = "needs root, SUDO_USER and a rootless podman image (BOOTC_MIGRATE_IT_IMAGE)"]
+    fn rootless_transfer_on_a_real_podman_host() {
+        use std::cell::Cell;
+
+        struct CountingHost {
+            pulls: Cell<usize>,
+            fail_pull: bool,
+        }
+        impl PodmanHost for CountingHost {
+            fn env(&self, key: &str) -> Option<String> {
+                SystemHost.env(key)
+            }
+            fn capture(&self, argv: &[String]) -> Option<String> {
+                SystemHost.capture(argv)
+            }
+            fn save_load(&self, save: &[String], load: &[String]) -> Option<String> {
+                SystemHost.save_load(save, load)
+            }
+            fn pull(&self, image: &str) -> Result<()> {
+                self.pulls.set(self.pulls.get() + 1);
+                if self.fail_pull {
+                    anyhow::bail!("registry pull of {image} refused by the test");
+                }
+                SystemHost.pull(image)
+            }
+        }
+
+        let Ok(image) = std::env::var("BOOTC_MIGRATE_IT_IMAGE") else {
+            return;
+        };
+        let digest = pinned_digest(&image)
+            .expect("BOOTC_MIGRATE_IT_IMAGE must be name@sha256:<digest>")
+            .to_string();
+        assert!(
+            SystemHost.capture(&["id".into(), "-u".into()]).as_deref() == Some("0"),
+            "run as root"
+        );
+        assert!(std::env::var("SUDO_USER").is_ok(), "SUDO_USER must be set");
+
+        // Start from an empty rootful store; the image may not be there yet.
+        let _ = SystemHost.capture(&["podman".into(), "rmi".into(), image.clone()]);
+        assert!(podman_manifest_digest(&SystemHost, &image).is_none());
+
+        let host = CountingHost {
+            pulls: Cell::new(0),
+            fail_pull: false,
+        };
+        let resolved = refresh_target_image_with(&host, &image).expect("transfer");
+        assert_eq!(host.pulls.get(), 0, "the rootless copy must avoid the pull");
+        assert_eq!(resolved.manifest_digest, digest);
+        assert_eq!(
+            podman_manifest_digest(&SystemHost, &image).as_deref(),
+            Some(digest.as_str()),
+            "root's store resolves the pinned ref"
+        );
+
+        // Same repo, another valid digest: the rootless copy must be refused.
+        let repo = image.split_once('@').unwrap().0;
+        let other = format!("{repo}@{OTHER}");
+        let host = CountingHost {
+            pulls: Cell::new(0),
+            fail_pull: true,
+        };
+        let err = refresh_target_image_with(&host, &other).expect_err("mismatch is refused");
+        assert_eq!(host.pulls.get(), 1, "a mismatch falls back to the pull");
+        assert!(err.to_string().contains("refused by the test"), "{err}");
+    }
+
     #[test]
     fn sha256_digest_validation_requires_full_hex_digest() {
         assert!(is_sha256_digest(
