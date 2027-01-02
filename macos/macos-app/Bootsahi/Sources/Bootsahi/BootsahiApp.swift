@@ -168,6 +168,7 @@ struct AppRootView: View {
             switch app.screen {
             case .chooser: ModeChooserView()
             case .installCheck: InstallCheckView()
+            case .tryCheck: TryCheckView()
             case .install: ContentView()
             case .write: WriteRootView()
             case .turnedOff: TurnedOffView()
