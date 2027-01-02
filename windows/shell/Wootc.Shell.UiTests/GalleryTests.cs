@@ -407,6 +407,14 @@ public sealed class GalleryTests
                 await recovery.WaitFor("RecoveryBootState");
                 var reached = await recovery.Reach("RemoveLinux", "KeepWindowsOnly", "RepairBoot");
                 await Capture(recovery, "recovery", "RemoveLinux", reached);
+                // Get Help shows the whole draft and does not send it.
+                await recovery.Press("MaintenanceGetHelp");
+                await recovery.WaitFor("HelpDraft", element => !element.Properties.IsOffscreen.ValueOrDefault, 10);
+                Assert.False(string.IsNullOrEmpty(recovery.Find("HelpDraft").Patterns.Value.Pattern.Value.ValueOrDefault), "The Get Help draft is empty");
+                await recovery.WaitFor("HelpOpen");
+                await recovery.WaitFor("HelpSave");
+                await Capture(recovery, "recovery-help", "HelpOpen", []);
+                Keyboard.Type(VirtualKeyShort.ESCAPE);
             });
             using (HighContrast.On())
             {
@@ -426,7 +434,7 @@ public sealed class GalleryTests
             Directory.CreateDirectory(Output);
             File.WriteAllText(Path.Combine(Output, "gallery.json"), JsonSerializer.Serialize(new { source = "recorded fixtures (shell/Wootc.Shell.Gallery)", shots }, new JsonSerializerOptions { WriteIndented = true }));
         }
-        string[] screens = ["startup", "system", "apps", "account", "review", "install-confirm", "progress", "done-mok-guide", "done", "done-restart-failed", "install-failed", "install-failed-help", "writer", "writer-untested", "usb-start", "usb-choose", "usb-own-image", "usb-this-computer", "usb-systems", "usb-systems-rows", "usb-system", "usb-confirm", "usb-building", "usb-writing", "usb-done", "interrupted", "manage", "manage-uninstall-confirm", "linux-window", "recovery", "startup-high-contrast"];
+        string[] screens = ["startup", "system", "apps", "account", "review", "install-confirm", "progress", "done-mok-guide", "done", "done-restart-failed", "install-failed", "install-failed-help", "writer", "writer-untested", "usb-start", "usb-choose", "usb-own-image", "usb-this-computer", "usb-systems", "usb-systems-rows", "usb-system", "usb-confirm", "usb-building", "usb-writing", "usb-done", "interrupted", "manage", "manage-uninstall-confirm", "linux-window", "recovery", "recovery-help", "startup-high-contrast"];
         Assert.Equal(screens, shots.Select(shot => shot.Screen));
         foreach (var shot in shots) Assert.True(new FileInfo(Path.Combine(Output, shot.File)).Length > 0);
     }
