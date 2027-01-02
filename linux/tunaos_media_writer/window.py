@@ -236,18 +236,28 @@ class MainWindow(Adw.ApplicationWindow):
         modes.connect(self._render_mode)
         self._render_drives(controller.drives)
         self._render(flow)
-        migrate_flow.connect(lambda _flow: self.migrate.render_way_back(*self.start_way_back))
+        migrate_flow.connect(self._render_way_back_change)
         self.migrate.render_way_back(*self.start_way_back)
         self._render_mode(modes.mode)
         self._apply_policy()  # until the policy is here, no mode takes a click
         flow.rules.when_loaded(self._apply_policy)
 
+    def _render_way_back_change(self, flow: MigrateFlow) -> None:
+        self.migrate.render_way_back(*self.start_way_back)
+        self._sensitize_mode_rows()
+
+    def _sensitize_mode_rows(self) -> None:
+        # A probe must not start while the old system is being changed or removed.
+        idle = not (self.migrate.flow.busy or self.migrate.flow.planning_removal)
+        for mode, row in self.mode_rows.items():
+            row.set_sensitive(idle and self.modes.allows(mode))
+
     # -- the organization's policy -----------------------------------
     def _apply_policy(self) -> None:
         rules = self.flow.rules
+        self._sensitize_mode_rows()
         for mode, row in self.mode_rows.items():
             allowed = self.modes.allows(mode)
-            row.set_sensitive(allowed)
             if rules.loaded and not allowed:
                 row.set_subtitle(strings.TURNED_OFF)
         # The rows that lead from one list of systems to the other.

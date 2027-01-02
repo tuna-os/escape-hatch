@@ -5,7 +5,6 @@ programs are fake."""
 
 import json
 import os
-import time
 from pathlib import Path
 
 import pytest
@@ -1885,8 +1884,7 @@ def test_a_failed_status_on_the_opening_page_offers_no_way_back(host, run_until,
     monkeypatch.setenv("FAKE_HOST_STATUS", "fail")
     flow, ctl = opening_page(host, Rules(Policy()))
     ctl.find_way_back()
-    run_until(lambda: os.path.exists(os.environ["FAKE_HOST_LOG"]))
-    time.sleep(0.5)  # the exit of the process comes after its log line
+    run_until(lambda: bool(ctl.details))  # the details are filled when the process has exited
     assert flow.way_back_to is None
 
 
@@ -2112,3 +2110,19 @@ def test_the_not_kept_programs_are_those_of_the_kind_of_host():
 
 def test_an_unreadable_computer_check_shows_nothing_as_kept():
     all_unproven(kept_review(None))
+
+
+def test_no_probe_while_the_old_system_is_being_changed(host):
+    flow = MigrateFlow()
+    flow.way_back_found(WayBack("Ubuntu"))
+    ctl = MigrateController(flow, host)
+    flow.removal_plan_started()
+    ctl.probe()
+    with pytest.raises(InvalidTransition):
+        flow.probe_started()
+    assert flow.step is MigrateStep.PROBING and flow.way_back_to is not None
+    assert not os.path.exists(os.environ["FAKE_HOST_LOG"])
+    flow.removal_planned(None)
+    flow.go_back_started()
+    ctl.probe()
+    assert flow.going_back and not os.path.exists(os.environ["FAKE_HOST_LOG"])

@@ -173,7 +173,7 @@ class MigrateController:
             self.probe()
 
     def probe(self) -> None:
-        if self.flow.rules.migrate_off:
+        if self.flow.rules.migrate_off or self.flow.busy or self.flow.planning_removal:
             return
         self._probed = True
         self._fetch_listings()

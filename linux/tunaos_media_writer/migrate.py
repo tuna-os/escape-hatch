@@ -1182,6 +1182,8 @@ class MigrateFlow:
     # -- transitions -------------------------------------------------
     def probe_started(self) -> None:
         self._require(MigrateStep.PROBING, MigrateStep.UNAVAILABLE)
+        if self.busy or self.planning_removal:
+            raise InvalidTransition("the old system is being changed")
         self.step = MigrateStep.PROBING
         self.unavailable = None
         self._changed()
