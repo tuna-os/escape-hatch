@@ -561,6 +561,10 @@ public static class NativeProofDesktop {
     public static uint GetWindowThreadProcessId(IntPtr w, out uint p) { p = (int)w >= 100 ? UInt32.Parse(Field(w, 0, "")) : (uint)((int)w * 11); return 1; }
     public static int GetClassName(IntPtr w, StringBuilder t, int size) { t.Append(Field(w, 1, Class)); return t.Length; }
     public static int GetWindowText(IntPtr w, StringBuilder t, int size) { t.Append(Field(w, 2, Title)); return t.Length; }
+    public static bool Visible = true;
+    public static int Cloaked = 0;
+    public static bool IsWindowVisible(IntPtr w) { return Visible; }
+    public static int DwmGetWindowAttribute(IntPtr w, int a, out int v, int size) { v = Cloaked; return 0; }
     public static bool SetForegroundWindow(IntPtr w) { Log.Add("front " + w); return false; }
     public static bool ShowWindow(IntPtr w, int c) { Log.Add("show " + w + " " + c); return true; }
     public static bool ShowWindowAsync(IntPtr w, int c) { Log.Add("async " + w + " " + c); return true; }
@@ -603,7 +607,7 @@ function Look($Front) {
         """(calls, reason) of each look; `fronts` is the window in front at each."""
         source = (ROOT / 'tests/e2e/native-proof-observer.ps1').read_text()
         functions = [re.search(rf'^function {name}\b.*?^}}', source, re.M | re.S)[0]
-                     for name in ('Get-ForegroundText', 'Get-BehindStep', 'Get-HostedText')
+                     for name in ('Get-ForegroundText', 'Get-BehindStep', 'Get-HostedText', 'Get-ShownText')
                      if re.search(rf'^function {name}\b', source, re.M)]
         observe = re.search(r'^function Observe\b.*?(?=^    \$controls = )', source, re.M | re.S)
         self.assertIsNotNone(observe, 'Observe does not start with the look for the window in front')
@@ -653,6 +657,19 @@ function Look($Front) {
                 self.assertIn("hosts 'SystemSettings', class 'Windows.UI.Core.CoreWindow', title 'Sign in'", looks[0][1])
                 # The report adds no step and no window to act on.
                 self.assertEqual([calls for calls, _ in looks], [calls for calls, _ in self.looks('return', [2] * 200, process)])
+
+    def test_the_foreground_window_says_whether_it_can_be_seen(self):
+        # #1234: the frame in front of run 53143169978 was in no captured frame.
+        for visible, cloaked, said in (('$true', 0, 'visible yes, cloaked no'), ('$false', 0, 'visible no, cloaked no'),
+                                       ('$true', 2, 'visible yes, cloaked yes')):
+            with self.subTest(said=said):
+                source = (ROOT / 'tests/e2e/native-proof-observer.ps1').read_text()
+                function = re.search(r'^function Get-ShownText\b.*?^}', source, re.M | re.S)[0]
+                script = '\n'.join([self.DESKTOP, function, f"[NativeProofDesktop]::Visible = {visible}",
+                                    f"[NativeProofDesktop]::Cloaked = {cloaked}", 'Get-ShownText ([IntPtr]2)'])
+                self.assertEqual(subprocess.check_output([PWSH, '-NoProfile', '-Command', script], text=True).strip(), said)
+        why = self.looks('return', [2])[0][1]
+        self.assertIn('visible yes, cloaked no', why)
 
     def test_a_frame_without_another_apps_window_says_so(self):
         why = self.looks('return', [2], hosted=('22:ApplicationFrameTitleBarWindow::explorer',))[0][1]

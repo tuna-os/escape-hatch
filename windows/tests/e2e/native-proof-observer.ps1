@@ -15,6 +15,8 @@ public static class NativeProofDesktop {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr window, StringBuilder text, int size);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, IntPtr className, IntPtr title);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
     [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr window, int command);
@@ -121,10 +123,26 @@ function Get-HostedText($Frame, $FrameProcess) {
     }
     return "hosts '$($parts[0])', class '$($parts[1])', title '$($parts[2])'"
 }
+# Whether a window can be seen at all, in a few words. Run 53143169978 (#1234)
+# shows why: GetForegroundWindow named an untitled explorer frame for 903s,
+# while every captured frame and the screenshot show the app maximised and
+# alone on the desktop. So that frame was not visible to a person: most likely
+# hidden or cloaked (DWMWA_CLOAKED is 14), not a blocker to dismiss. The
+# evidence was taken before the hosted-window report, so it does not say what
+# the frame hosts. This only reads.
+function Get-ShownText($Window) {
+    [int]$cloaked = 0
+    $result = [NativeProofDesktop]::DwmGetWindowAttribute($Window, 14, [ref]$cloaked, 4)
+    $visible = if ([NativeProofDesktop]::IsWindowVisible($Window)) { 'yes' } else { 'no' }
+    $hidden = if ($result -ne 0) { 'unknown' } elseif ($cloaked -ne 0) { 'yes' } else { 'no' }
+    return "visible $visible, cloaked $hidden"
+}
 # What to do on the nth look in a row that finds the app behind. In run
 # 51298043806 an explorer ApplicationFrameWindow without a title stayed in front
 # for the whole wait, while the observer only repeated 'ask'. The cause is not
-# known. Every 20th look goes further: first restore our own window, then
+# known. Run 53143169978 timed out the same way, yet no captured frame shows
+# any blocker (see Get-ShownText), so no harmless window is proven to dismiss.
+# Every 20th look goes further: first restore our own window, then
 # minimise that one kind of blocker. Minimising did not help in run
 # 51834243345, and the cause is still unknown. So from look 200, every 80th look
 # posts WM_CLOSE to that blocker instead, if it still has no title. That closing
@@ -202,7 +220,7 @@ function Observe($Journey, $Required) {
             if ($step -eq 'restore-app') { [NativeProofDesktop]::BringWindowToTop($process.MainWindowHandle) | Out-Null }
         }
         [NativeProofDesktop]::SetForegroundWindow($process.MainWindowHandle) | Out-Null
-        $front = "not in front ($(Get-ForegroundText $foregroundProcess $class $title); shell $($process.Id)$tries"
+        $front = "not in front ($(Get-ForegroundText $foregroundProcess $class $title), $(Get-ShownText $foreground); shell $($process.Id)$tries"
         # Only the hosted window is cut: with the journey name the state stays
         # under the 300 characters the harness prints.
         $room = [Math]::Max(0, 290 - "$Journey".Length - $front.Length)
