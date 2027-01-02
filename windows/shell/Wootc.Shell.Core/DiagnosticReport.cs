@@ -183,6 +183,7 @@ public sealed record DiagnosticReport(string Text)
         (new Regex(@"\b\d{6}(?:-\d{6}){7}\b", Options), Redacted),
         (new Regex(@"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|eyJ[\w-]+\.[\w-]+\.[\w-]+)", Options), Redacted),
         (new Regex(@"(?i)(\b[a-z][a-z0-9+.-]*://[^\s?#""'<>]*)\?[^\s""'<>]*", Options), "${1}?" + Redacted),
+        (new Regex(@"(?i)(\b[a-z][a-z0-9+.-]*://[^\s#""'<>]*)#[^\s""'<>]*", Options), "${1}#" + Redacted),
         (new Regex(@"(://)[^/\s]+@", Options), "${1}" + Redacted + "@"),
         (new Regex(@"(?im)((?:^|[^\w-])--?[\w-]*(?:password|passwd|passphrase|secret|token|api-?key|private-key|access-key|psk)[ \t]+)[^\r\n]+", Options), "${1}" + Redacted),
         (new Regex(@"(?i)((?:" + SecretWords + "|" + AccountWords + ")" + ValueSep + @")[^\r\n]+", Options), "${1}" + Redacted),

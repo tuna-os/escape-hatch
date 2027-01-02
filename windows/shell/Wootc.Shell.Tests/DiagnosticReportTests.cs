@@ -107,6 +107,17 @@ public sealed class DiagnosticReportTests : IDisposable
         AssertClean(text);
     }
 
+    [Theory]
+    [InlineData("see https://example.test/reset#opaque-secret now", "https://example.test/reset#<redacted> now")]
+    [InlineData("see https://example.test/a?x=1#opaque-secret now", "https://example.test/a?<redacted> now")]
+    [InlineData("see https://example.test/reset#frag?opaque-secret now", "https://example.test/reset#<redacted> now")]
+    public void ScrubRemovesUrlFragments(string input, string expected)
+    {
+        string clean = DiagnosticReport.Scrub(input, "nobody-here", "nobody-host");
+        Assert.Equal(expected, clean);
+        Assert.DoesNotContain("opaque-secret", clean, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task TheInstallReportSaysNotRunBeforeAnyCheck()
     {
