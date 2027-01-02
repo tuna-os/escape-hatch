@@ -1,6 +1,8 @@
 # The "Get Help" buttons fill these fields in through the link, by id: the
-# Linux app (linux/tunaos_media_writer/help_request.py) and the Windows app
-# (windows/shell/Wootc.Shell.Core/HelpRequest.cs). Change all together.
+# Linux app (linux/tunaos_media_writer/help_request.py), the Windows app
+# (windows/shell/Wootc.Shell.Core/HelpRequest.cs) and the Mac app
+# (macos/macos-app/Bootsahi/Sources/Bootsahi/Models/HelpRequest.swift).
+# Change all together.
 name: Get help
 description: Something went wrong when you moved to a new system.
 labels: ["support", "newcomer"]

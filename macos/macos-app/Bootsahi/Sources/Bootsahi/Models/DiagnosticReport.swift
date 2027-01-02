@@ -145,7 +145,7 @@ struct DiagnosticReport: Identifiable {
     }
 
     /// `value` only when all of it has the shape `pattern`.
-    private static func checked(_ value: String?, _ pattern: String) -> String? {
+    static func checked(_ value: String?, _ pattern: String) -> String? {
         value.flatMap { $0.range(of: "\\A(?:\(pattern))\\z", options: .regularExpression) == nil ? nil : $0 }
     }
 
