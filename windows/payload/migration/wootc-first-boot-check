@@ -6,8 +6,8 @@
 # steps. It runs as the normal user, works offline, changes nothing on the
 # system and saves its result in the user's home. The page works offline. It
 # sends nothing, unless the person turns on the switch "Share whether this check
-# found a problem" on the page: then one opt-in count for each boot, only ok or
-# problem (docs/funnel.md). Never with --json.
+# found a problem" on the page: then one opt-in count, once, for the first start
+# of the new system, only ok or problem (docs/funnel.md). Never with --json.
 #
 # A check is ok only from what it observed. A probe that cannot be read, or
 # that does not cover the whole claim, is unknown. "pending" is only for an
