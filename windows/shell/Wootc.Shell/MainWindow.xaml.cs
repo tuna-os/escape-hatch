@@ -43,6 +43,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     // frontend's startE2EDrive. The engine answers the drive channel only when
     // its own environment enables it too.
     private readonly bool driveMode = Environment.GetEnvironmentVariable("WOOTC_E2E_DRIVE") == "1";
+    // Opt-in step counts. The drive mode and the screen gallery never send.
+    private readonly Funnel funnel;
+    private bool settingFunnel;
     // The kind of account the window runs in, from its own token.
     private readonly WindowsAccount account = WindowsAccountProbe.Current();
     private E2EDriveLoop? drive;
@@ -108,6 +111,16 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         AppsDisclosure.Text = ConsumerConfiguration.AppsDisclosure;
         PreviewStatus.Text = MigrateFlow.Intro;
         SystemIntro.Text = MigrateFlow.SystemIntro;
+        FunnelPrompt.Title = FunnelText.Heading;
+        FunnelPrompt.Message = FunnelText.Body;
+        FunnelYesButton.Content = FunnelText.Yes;
+        AutomationProperties.SetName(FunnelYesButton, FunnelText.Yes);
+        FunnelNoButton.Content = FunnelText.No;
+        AutomationProperties.SetName(FunnelNoButton, FunnelText.No);
+        FunnelSwitch.Header = FunnelText.Switch;
+        AutomationProperties.SetName(FunnelSwitch, FunnelText.Switch);
+        FunnelSwitch.OnContent = FunnelText.SwitchSubtitle;
+        FunnelSwitch.OffContent = FunnelText.SwitchSubtitle;
         ShowExperimentalSwitch.Header = MigrateFlow.ShowExperimental;
         AutomationProperties.SetName(ShowExperimentalSwitch, MigrateFlow.ShowExperimental);
         ExperimentalWarning.Title = MigrateFlow.ExperimentalWarningTitle;
@@ -182,7 +195,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         policy = RegistryPolicySource.ReadMachinePolicy(OrganizationPolicy.PolicyKey(brandJson));
         // The writer's list and links reach systems from outside the catalog;
         // policy or brand can limit that choice.
+        funnel = CreateFunnel();
         writer = CreateWriter(ChoiceRefusals.For(policy, brand));
+        FunnelWatch.Writer(funnel, writer);
         writer.Changed += () => DispatcherQueue.TryEnqueue(() =>
         {
             if (!closing && !MigrateShown) Show(ModeBackButton, requestedPage != MigratePage.Mode && writer.OffersLeave);
@@ -214,6 +229,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         // The startup read starts once the window shows, so the Windows
         // permission prompt never comes before the window.
         RootScroll.Loaded += (_, _) => { loaded = true; ShowMode(); };
+        if (funnel.Enabled) funnel.Send("app_open");
 #if !NATIVE_GALLERY
         if (driveMode) StartDrive();
 #endif
@@ -239,6 +255,54 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         {
             System.Diagnostics.Trace.WriteLine($"MSIX E2E environment probe could not be written: {exception}");
         }
+    }
+
+    private Funnel CreateFunnel()
+    {
+#if NATIVE_GALLERY
+        // A temporary choice of "no": the switch shows, nothing asks or sends.
+        string choice = Path.Combine(Path.GetTempPath(), "Escape Hatch screen gallery", "funnel");
+        Directory.CreateDirectory(Path.GetDirectoryName(choice)!);
+        File.WriteAllText(choice, "no\n");
+        return Funnel.Silent(choice);
+#else
+        return driveMode ? Funnel.Unavailable : Funnel.Live();
+#endif
+    }
+
+    private void ShowFunnel()
+    {
+        settingFunnel = true;
+        try
+        {
+            FunnelSwitch.Visibility = funnel.Available ? Visibility.Visible : Visibility.Collapsed;
+            FunnelSwitch.IsOn = funnel.Enabled;
+            FunnelPrompt.IsOpen = funnel.ShouldAsk;
+        }
+        finally { settingFunnel = false; }
+    }
+
+    private void AnswerFunnel(bool share)
+    {
+        funnel.SetEnabled(share);
+        FunnelPrompt.IsOpen = false;
+        ShowFunnel();
+        if (share) funnel.Send("app_open");
+    }
+
+    private void FunnelYes_Click(object sender, RoutedEventArgs args) => AnswerFunnel(true);
+    private void FunnelNo_Click(object sender, RoutedEventArgs args) => AnswerFunnel(false);
+
+    // Closing the question means no.
+    private void FunnelPrompt_Closed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        if (!settingFunnel && funnel.ShouldAsk) AnswerFunnel(false);
+    }
+
+    private void FunnelSwitch_Toggled(object sender, RoutedEventArgs args)
+    {
+        if (settingFunnel || FunnelSwitch.IsOn == funnel.Enabled) return;
+        AnswerFunnel(FunnelSwitch.IsOn);
     }
 
     // The helper and its write-medium engine sit beside the shell; staged
@@ -1473,7 +1537,14 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     private void ReviewBack_Click(object sender, RoutedEventArgs args) => GoBack(MigratePage.Review);
 
     // ShowMode, not RenderPage alone: the mode page is a page of both modes.
-    private void GoNext(MigratePage from) { requestedPage = MigrateFlow.After(from, controller.Route); ShowMode(); }
+    private void GoNext(MigratePage from)
+    {
+        // Leaving the start page without choosing Share is a no.
+        if (from == MigratePage.Mode && funnel.ShouldAsk) AnswerFunnel(false);
+        requestedPage = MigrateFlow.After(from, controller.Route);
+        if (from == MigratePage.System && requestedPage == MigratePage.Apps) funnel.Send("app_image_chosen");
+        ShowMode();
+    }
     private void GoBack(MigratePage from) { requestedPage = MigrateFlow.Before(from, controller.Route); ShowMode(); }
 
     // A changed plan (replace) waits for a check still running on the old plan;
@@ -1486,6 +1557,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         if (installGate is null)
         {
             installGate = new InstallGate(connector, configurationBrandId);
+            FunnelWatch.Gate(funnel, installGate);
             installGate.Changed += () => DispatcherQueue.TryEnqueue(() => { if (!closing) UpdateInstallGate(); });
         }
         var preparing = replaceRunningCheck ? installGate.ReplaceAsync(draft) : installGate.PrepareAsync(draft);
@@ -1984,6 +2056,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         if (MoveListings.MayRename(page)) ShowMoves();
         bool turnedOff = modes.Initial == ShellMode.TurnedOff;
         Show(ModePage, !turnedOff && page == MigratePage.Mode);
+        if (!turnedOff && page == MigratePage.Mode) ShowFunnel();
         // Every other page without a Back of its own; an install has none.
         ShowModeBack(page);
         Show(StatusPage, page == MigratePage.Status);

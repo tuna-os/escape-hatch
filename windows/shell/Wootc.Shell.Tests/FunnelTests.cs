@@ -1,0 +1,316 @@
+using System.Net;
+using Wootc.Shell.Core;
+using Wootc.Shell.Core.MediaWriter;
+using Wootc.Shell.Engine;
+using Xunit;
+
+namespace Wootc.Shell.Tests;
+
+// The opt-in step counts (docs/funnel.md). No test reaches the real endpoint:
+// every request goes to a recording handler.
+public sealed class FunnelTests : IDisposable
+{
+    private readonly string folder = Path.Combine(Path.GetTempPath(), $"wootc-funnel-{Guid.NewGuid():N}");
+    private string Choice => Path.Combine(folder, "funnel");
+
+    public void Dispose()
+    {
+        if (Directory.Exists(folder)) Directory.Delete(folder, true);
+    }
+
+    private sealed class Recorder : HttpMessageHandler
+    {
+        public readonly List<HttpRequestMessage> Requests = [];
+        public Exception? Failure;
+        public IEnumerable<string> Steps { get { lock (Requests) return Requests.Select(request => request.RequestUri!.Query.Split('&')[0].Replace("?p=funnel/", "")).ToArray(); } }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            lock (Requests) Requests.Add(request);
+            return Failure is null ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)) : Task.FromException<HttpResponseMessage>(Failure);
+        }
+    }
+
+    private Funnel On(Recorder recorder)
+    {
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Choice, "yes\n");
+        return new Funnel(Choice, recorder);
+    }
+
+    [Fact]
+    public async Task CountingIsOffUntilThePersonSaysYes()
+    {
+        var recorder = new Recorder();
+        var funnel = new Funnel(Choice, recorder);
+        Assert.True(funnel.Available);
+        Assert.False(funnel.Enabled);
+        Assert.True(funnel.ShouldAsk);
+        funnel.Send("app_open");
+        await funnel.WaitAsync();
+        Assert.Empty(recorder.Steps);
+    }
+
+    [Theory]
+    [InlineData("maybe")]
+    [InlineData("YES")]
+    [InlineData("")]
+    [InlineData("no")]
+    public async Task AnythingButYesIsOff(string stored)
+    {
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Choice, stored);
+        var recorder = new Recorder();
+        var funnel = new Funnel(Choice, recorder);
+        Assert.False(funnel.Enabled);
+        Assert.False(funnel.ShouldAsk);
+        funnel.Send("app_open");
+        await funnel.WaitAsync();
+        Assert.Empty(recorder.Steps);
+    }
+
+    [Fact]
+    public async Task AnUnreadableChoiceIsOff()
+    {
+        Directory.CreateDirectory(Choice);
+        var recorder = new Recorder();
+        var funnel = new Funnel(Choice, recorder);
+        Assert.False(funnel.Enabled);
+        Assert.False(funnel.ShouldAsk);
+        funnel.Send("app_open");
+        await funnel.WaitAsync();
+        Assert.Empty(recorder.Steps);
+    }
+
+    [Fact]
+    public async Task AFunnelWithoutATransportNeverAsksOrSends()
+    {
+        var funnel = Funnel.Unavailable;
+        Assert.False(funnel.Available);
+        Assert.False(funnel.ShouldAsk);
+        funnel.SetEnabled(true);
+        Assert.False(funnel.Enabled);
+        funnel.Send("app_open");
+        await funnel.WaitAsync();
+    }
+
+    [Fact]
+    public async Task TheRequestIsTheExactUrlAndOnlyTheFixedHeader()
+    {
+        var recorder = new Recorder();
+        var funnel = On(recorder);
+        funnel.Send("app_download_started");
+        await funnel.WaitAsync();
+        var request = Assert.Single(recorder.Requests);
+        Assert.Equal(HttpMethod.Get, request.Method);
+        Assert.Equal("https://bootables.goatcounter.com/count?p=funnel/app_download_started&e=true", request.RequestUri!.AbsoluteUri);
+        var header = Assert.Single(request.Headers);
+        Assert.Equal("User-Agent", header.Key);
+        Assert.Equal("Escape Hatch/app", string.Join(" ", header.Value));
+        Assert.Null(request.Content);
+    }
+
+    [Fact]
+    public async Task EachStepIsSentOnceForARun()
+    {
+        var recorder = new Recorder();
+        var funnel = On(recorder);
+        funnel.Send("app_open");
+        funnel.Send("app_open");
+        funnel.Send("app_image_chosen");
+        await funnel.WaitAsync();
+        Assert.Equal(["app_image_chosen", "app_open"], recorder.Steps.Order());
+    }
+
+    [Theory]
+    [InlineData("app_first_boot")]
+    [InlineData("funnel/app_open")]
+    [InlineData("app_open&x=1")]
+    [InlineData("")]
+    public async Task AnUnknownNameIsRefused(string name)
+    {
+        var recorder = new Recorder();
+        var funnel = On(recorder);
+        funnel.Send(name);
+        await funnel.WaitAsync();
+        Assert.Empty(recorder.Steps);
+    }
+
+    [Fact]
+    public async Task TheNineNamesOfTheDocsAreTheWholeSet()
+    {
+        var recorder = new Recorder();
+        var funnel = On(recorder);
+        foreach (string name in Funnel.Events) funnel.Send(name);
+        await funnel.WaitAsync();
+        Assert.Equal(9, Funnel.Events.Count);
+        Assert.Equal(Funnel.Events.Order(), recorder.Steps.Order());
+    }
+
+    [Fact]
+    public async Task TurningOffStopsSendingAtOnceAndStaysOff()
+    {
+        var recorder = new Recorder();
+        var funnel = On(recorder);
+        funnel.Send("app_open");
+        await funnel.WaitAsync();
+        funnel.SetEnabled(false);
+        funnel.Send("app_image_chosen");
+        await funnel.WaitAsync();
+        Assert.Equal(["app_open"], recorder.Steps);
+        Assert.Equal("no", File.ReadAllText(Choice).Trim());
+        Assert.False(new Funnel(Choice, new Recorder()).Enabled);
+    }
+
+    [Fact]
+    public async Task NothingFromBeforeYesIsSentLater()
+    {
+        var recorder = new Recorder();
+        var funnel = new Funnel(Choice, recorder);
+        funnel.Send("app_image_chosen");
+        funnel.SetEnabled(true);
+        await funnel.WaitAsync();
+        Assert.Empty(recorder.Steps);
+        Assert.Equal("yes", File.ReadAllText(Choice).Trim());
+        Assert.False(funnel.ShouldAsk);
+    }
+
+    [Fact]
+    public async Task AFailedRequestIsDroppedWithoutARetry()
+    {
+        var recorder = new Recorder { Failure = new HttpRequestException("offline") };
+        var funnel = On(recorder);
+        funnel.Send("app_open");
+        await funnel.WaitAsync();
+        funnel.Send("app_open");
+        await funnel.WaitAsync();
+        Assert.Single(recorder.Requests);
+    }
+
+    // The writer's steps: choosing, then the download that ends well.
+    private static FakeHelperLauncher Helper(bool downloadFails)
+    {
+        return new FakeHelperLauncher(run =>
+        {
+            switch (run.Subcommand[0])
+            {
+                case "catalog": run.Emit(MediaWriterFlowTests.Catalog); return Task.FromResult(0);
+                case "drives": run.Emit(MediaWriterFlowTests.Stick); return Task.FromResult(0);
+                case "build":
+                    run.Emit("""{"event":"progress","phase":"download","current":1,"total":10,"unit":"bytes","message":"Downloading"}""");
+                    if (downloadFails)
+                    {
+                        run.Emit("""{"event":"error","kind":"network","message":"The download failed."}""");
+                        return Task.FromResult(1);
+                    }
+                    run.Emit("""{"event":"progress","phase":"unpack","current":1,"total":10,"unit":"bytes","message":"Building"}""");
+                    run.Emit("""{"event":"done","path":"staged.iso","bytes":2000000000,"sha256":"ab"}""");
+                    return Task.FromResult(0);
+                default:
+                    run.Emit("""{"event":"done","device":"usb-SanDisk_Ultra_4C53","bytes":2000000000,"verified":true}""");
+                    return Task.FromResult(0);
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData(false, new[] { "app_image_chosen", "app_download_started", "app_download_finished" })]
+    [InlineData(true, new[] { "app_image_chosen", "app_download_started" })]
+    public async Task TheWriterCountsChoiceAndDownloadButNotAFailedDownload(bool downloadFails, string[] expected)
+    {
+        var recorder = new Recorder();
+        var funnel = On(recorder);
+        string cache = Path.Combine(folder, "cache");
+        var flow = new MediaWriterFlow(new MediaHelperClient("tunaos-media-helper.exe", Helper(downloadFails), Path.Combine(cache, "runs"), pollInterval: TimeSpan.FromMilliseconds(10)), cache, "linux/amd64");
+        FunnelWatch.Writer(funnel, flow);
+        await flow.LoadAsync();
+        flow.SelectDrive("usb-SanDisk_Ultra_4C53");
+        flow.Continue();
+        await flow.WriteAsync();
+        await funnel.WaitAsync();
+        Assert.Equal(downloadFails ? WriterScreen.Failed : WriterScreen.Done, flow.Screen);
+        Assert.Equal(expected.Order(), recorder.Steps.Order());
+    }
+
+    private static NativeInstallGrant Granting(InstallConfig plan, string session, bool replace) => new()
+    {
+        SchemaVersion = 1, Session = session, BrandId = "fixture-brand", IntentId = "0123456789abcdef0123456789abcdef", ImageRef = plan.ImageRef,
+        StorageDrive = plan.StorageDrive, DiskSizeGB = plan.DiskSizeGB, Encryption = plan.Encryption, ReplaceWindows = replace,
+    };
+
+    private static async Task<(InstallGate Gate, InstallGateTests.FakeConnector Connector, Recorder Recorder, Funnel Funnel)> Started(Funnel funnel, Recorder recorder, bool replace = false, Exception? refusal = null)
+    {
+        var connector = new InstallGateTests.FakeConnector
+        {
+            Configure = session =>
+            {
+                session.Grant = (plan, id) => Granting(plan, id, replace);
+                session.Refusal = refusal;
+            },
+        };
+        var gate = new InstallGate(connector, "fixture-brand");
+        FunnelWatch.Gate(funnel, gate);
+        await gate.PrepareAsync(InstallGateTests.Plan());
+        return (gate, connector, recorder, funnel);
+    }
+
+    [Fact]
+    public async Task TheGateCountsPassKeepAndFinish()
+    {
+        var recorder = new Recorder();
+        var (gate, connector, _, funnel) = await Started(On(recorder), recorder);
+        await using var _gate = gate;
+        await gate.ConfirmAsync(InstallGateTests.Steps);
+        foreach (var update in InstallProgressTests.Replay("success.ndjson")) connector.Sessions[0].Emit(update);
+        await funnel.WaitAsync();
+        Assert.Equal(InstallGateState.Finished, gate.State);
+        Assert.Equal(["app_keep_chosen", "app_move_finished", "app_preflight_pass"], recorder.Steps.Order());
+    }
+
+    [Fact]
+    public async Task TheGateCountsARefusalAsAFailedPreflight()
+    {
+        var recorder = new Recorder();
+        var (gate, _, _, funnel) = await Started(On(recorder), recorder, refusal: new InvalidDataException("not fit"));
+        await using var _gate = gate;
+        await funnel.WaitAsync();
+        Assert.Equal(InstallGateState.Refused, gate.State);
+        Assert.Equal(["app_preflight_fail"], recorder.Steps);
+    }
+
+    [Fact]
+    public async Task TheGateCountsAFailedInstall()
+    {
+        var recorder = new Recorder();
+        var (gate, connector, _, funnel) = await Started(On(recorder), recorder);
+        await using var _gate = gate;
+        await gate.ConfirmAsync(InstallGateTests.Steps);
+        foreach (var update in InstallProgressTests.Replay("failure-after-arm.ndjson")) connector.Sessions[0].Emit(update);
+        await funnel.WaitAsync();
+        Assert.Equal(InstallGateState.Failed, gate.State);
+        Assert.Equal(["app_keep_chosen", "app_move_failed", "app_preflight_pass"], recorder.Steps.Order());
+    }
+
+    [Fact]
+    public async Task ReplacingWindowsIsNotCountedAsKeeping()
+    {
+        var recorder = new Recorder();
+        var (gate, connector, _, funnel) = await Started(On(recorder), recorder, replace: true);
+        await using var _gate = gate;
+        await gate.ConfirmAsync(InstallGateTests.Steps);
+        foreach (var update in InstallProgressTests.Replay("success.ndjson")) connector.Sessions[0].Emit(update);
+        await funnel.WaitAsync();
+        Assert.Equal(["app_move_finished", "app_preflight_pass"], recorder.Steps.Order());
+    }
+
+    [Fact]
+    public async Task TheGateSendsNothingWhileOff()
+    {
+        var recorder = new Recorder();
+        var (gate, connector, _, funnel) = await Started(new Funnel(Choice, recorder), recorder);
+        await using var _gate = gate;
+        await gate.ConfirmAsync(InstallGateTests.Steps);
+        foreach (var update in InstallProgressTests.Replay("success.ndjson")) connector.Sessions[0].Emit(update);
+        await funnel.WaitAsync();
+        Assert.Empty(recorder.Steps);
+    }
+}
