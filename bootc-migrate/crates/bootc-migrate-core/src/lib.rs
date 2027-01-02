@@ -29,6 +29,7 @@
 //! - [`registry`] — disk-bounded, layer-at-a-time file extraction from OCI images
 //! - [`host_report`] — read-only, unprivileged report of the starting system
 //! - [`side_by_side`] — read-only check for the move beside the old system
+//! - [`side_by_side_observe`] — read-only readers of the state that the resume planner needs
 //! - [`side_by_side_resume`] — the next action of that move's set-up step after a stop
 //! - [`preflight`] — system introspection and migration readiness checks
 //! - [`migration`] — the phase 0–5 migration pipeline, bootloader/BLS handling,
@@ -88,6 +89,7 @@ pub mod rpmdb_sqlite;
 pub mod scan;
 pub mod selinux;
 pub mod side_by_side;
+pub mod side_by_side_observe;
 pub mod side_by_side_resume;
 pub mod software_report;
 pub mod source_host;

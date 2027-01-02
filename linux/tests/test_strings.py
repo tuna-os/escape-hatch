@@ -2,6 +2,7 @@
 projects, and other projects can ship it. The name appears with the system."""
 
 import os
+import re
 import xml.etree.ElementTree as ET
 
 from tunaos_media_writer import APP_ID, protocol, strings
@@ -16,9 +17,11 @@ def texts(value):
     if isinstance(value, str):
         yield value
     elif isinstance(value, dict):
-        yield from value.values()
-    elif isinstance(value, tuple):
-        yield from value
+        for item in value.values():
+            yield from texts(item)
+    elif isinstance(value, (tuple, list)):
+        for item in value:
+            yield from texts(item)
 
 
 def test_only_the_texts_about_a_tunaos_system_name_it():
@@ -31,6 +34,21 @@ def test_the_store_description_names_no_system():
     root = ET.parse(os.path.join(DATA, f"{APP_ID}.metainfo.xml")).getroot()
     shown = [root.findtext("name"), root.findtext("summary"), *root.find("description").itertext()]
     assert not [text for text in shown if strings.TUNAOS in text]
+
+
+PROMISES_FILES_STAY = re.compile(r"\b(files|settings|data)\b[^.]*\bstay", re.IGNORECASE)
+
+
+def test_no_text_promises_that_files_stay_before_a_result_is_known():
+    promising = {name for name, value in vars(strings).items()
+                 if name.isupper() and any(PROMISES_FILES_STAY.search(text) for text in texts(value))}
+    assert not promising
+
+
+def test_the_store_description_promises_no_kept_files():
+    root = ET.parse(os.path.join(DATA, f"{APP_ID}.metainfo.xml")).getroot()
+    shown = " ".join(root.find("description").itertext())
+    assert not PROMISES_FILES_STAY.search(" ".join(shown.split()))
 
 
 def test_a_download_error_names_the_picked_system():

@@ -240,12 +240,13 @@ the partition only to prepare the layout and cloud-init seed.
 | Fedora Cloud | btrfs `root` and `home` subvolumes | image's UEFI layout | rpm/dnf |
 | Fedora Workstation | btrfs `root` and `home` subvolumes | separate ext4 `/boot` added by the helper | rpm/dnf |
 | Ubuntu Cloud | ext4 | image's UEFI layout | dpkg/apt |
+| Debian Cloud | ext4 | image's UEFI layout | dpkg/apt |
 
 The Workstation source uses the Fedora Cloud disk as its reproducible seed.
 It then installs the Workstation environment through `dnf`. This tests a
 package-managed GNOME/GDM system. It uses the same btrfs layout for home and a
-separate `/boot`. Thus it does not test another bootc image. The Ubuntu cell is
-ext4/dpkg and passes `--accept-cross-base` explicitly when
+separate `/boot`. Thus it does not test another bootc image. The Ubuntu and Debian cells are
+ext4/dpkg and pass `--accept-cross-base` explicitly when
 moving to `fedora-bootc`.
 
 ---

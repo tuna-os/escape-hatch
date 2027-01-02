@@ -152,8 +152,13 @@ later ([#1160](https://github.com/tuna-os/escape-hatch/issues/1160)). The
 proposal of Linux apps for the Mac's apps, and the person's choice
 (`TryVMApps.swift`), are there too. The app catalog has no data for each
 architecture, so the caller must say which Flatpaks have no build for the guest.
-That data is still missing. No app screen and no VM uses any of the three. No VM
-is built, and nothing has run on a real Mac. It does not change the Alpha gates
+That data is still missing. `TryVMPlan.swift` joins the pieces into a plan: the
+guest architecture and image (arm64 stays arm64, x86_64 becomes amd64, with no
+fallback to emulation, to another architecture or to an `-asahi` image), memory,
+CPUs, a 40 GB sparse disk, the shared folders and the chosen Flatpaks. It holds
+no carry-over share yet. No `Virtualization.framework` code, no app screen and
+no VM uses the plan or the other pieces. No VM is built, and nothing has run on
+a real Mac. It does not change the Alpha gates
 above.
 
 ## Catalog currency contract
