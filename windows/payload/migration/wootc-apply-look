@@ -126,7 +126,7 @@ map_candidates() {
         firefox.exe)              c="org.mozilla.firefox firefox" ;;
         chrome.exe)               c="com.google.Chrome google-chrome google-chrome-stable org.chromium.Chromium chromium" ;;
         chromium.exe)             c="org.chromium.Chromium chromium" ;;
-        msedge.exe|microsoftedge*.exe) c="com.microsoft.Edge microsoft-edge com.google.Chrome org.mozilla.firefox" ;;
+        msedge.exe|microsoftedge*.exe) c="com.google.Chrome com.microsoft.Edge microsoft-edge org.mozilla.firefox" ;;
         brave.exe)                c="com.brave.Browser brave-browser" ;;
         vivaldi.exe)              c="com.vivaldi.Vivaldi vivaldi-stable vivaldi" ;;
         opera.exe)                c="com.opera.Opera opera" ;;
@@ -172,7 +172,7 @@ map_candidates() {
             *[!a-z0-9]firefox[!a-z0-9]*)   c="org.mozilla.firefox firefox" ;;
             *[!a-z0-9]chromium[!a-z0-9]*)  c="org.chromium.Chromium chromium" ;;
             *[!a-z0-9]chrome[!a-z0-9]*)    c="com.google.Chrome google-chrome" ;;
-            *[!a-z0-9]edge[!a-z0-9]*)      c="com.microsoft.Edge microsoft-edge com.google.Chrome" ;;
+            *[!a-z0-9]edge[!a-z0-9]*)      c="com.google.Chrome com.microsoft.Edge microsoft-edge" ;;
             *[!a-z0-9]brave[!a-z0-9]*)     c="com.brave.Browser brave-browser" ;;
             *[!a-z0-9]vivaldi[!a-z0-9]*)   c="com.vivaldi.Vivaldi vivaldi-stable vivaldi" ;;
             *[!a-z0-9]opera[!a-z0-9]*)     c="com.opera.Opera opera" ;;
