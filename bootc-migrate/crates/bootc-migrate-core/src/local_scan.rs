@@ -25,39 +25,44 @@ pub(crate) fn pinned_digest(pinned: &str) -> Option<&str> {
     pinned.rsplit_once('@').map(|(_, digest)| digest)
 }
 
-/// Whether `podman image inspect --format '{{.Digest}} {{range .RepoDigests}}…'`
-/// output names `want`. The output is one digest or reference per line.
-pub(crate) fn inspect_names_digest(inspect_output: &str, want: &str) -> bool {
-    inspect_output
-        .lines()
-        .map(str::trim)
+/// The image ID from `podman image inspect --format '{{.Id}}\n{{.Digest}}\n
+/// {{range .RepoDigests}}…'` output, when the output names `want`. The first
+/// line is the ID; the rest are digests or `repo@digest` references.
+pub(crate) fn image_id_if_target(inspect_output: &str, want: &str) -> Option<String> {
+    let mut lines = inspect_output.lines().map(str::trim);
+    let id = lines.next().filter(|l| !l.is_empty())?;
+    lines
         .any(|l| !l.is_empty() && (l == want || pinned_digest(l) == Some(want)))
+        .then(|| id.to_string())
 }
 
-fn local_image_is_target(target: &VerifiedTarget) -> Result<()> {
-    let want = pinned_digest(&target.pinned)
-        .with_context(|| format!("{} is not pinned to a digest", target.pinned))?;
+fn inspect_id(image: &str, want: &str) -> Result<String> {
     let out = Command::new("podman")
         .args([
             "image",
             "inspect",
             "--format",
-            "{{.Digest}}\n{{range .RepoDigests}}{{.}}\n{{end}}",
-            &target.follow,
+            "{{.Id}}\n{{.Digest}}\n{{range .RepoDigests}}{{.}}\n{{end}}",
+            image,
         ])
         .output()
         .context("failed to execute podman image inspect")?;
     if !out.status.success() {
         bail!(
-            "{} is not in local podman storage: {}",
-            target.follow,
+            "{image} is not in local podman storage: {}",
             String::from_utf8_lossy(&out.stderr).trim()
         );
     }
-    if !inspect_names_digest(&String::from_utf8_lossy(&out.stdout), want) {
-        bail!("local {} is not the verified build {want}", target.follow);
-    }
-    Ok(())
+    image_id_if_target(&String::from_utf8_lossy(&out.stdout), want)
+        .with_context(|| format!("local {image} is not the verified build {want}"))
+}
+
+/// The immutable ID of the local image that is the verified build: found by
+/// its pinned digest first, else by the name the person gave.
+fn local_target_image_id(target: &VerifiedTarget) -> Result<String> {
+    let want = pinned_digest(&target.pinned)
+        .with_context(|| format!("{} is not pinned to a digest", target.pinned))?;
+    inspect_id(&target.pinned, want).or_else(|_| inspect_id(&target.follow, want))
 }
 
 /// Probe the locally stored image that was verified as `target`. Fails, so
@@ -67,8 +72,9 @@ pub(crate) fn fetch_probe_files(target: &VerifiedTarget) -> Result<ProbeFiles> {
     if !rustix::process::geteuid().is_root() {
         bail!("local image scan needs rootful podman storage");
     }
-    local_image_is_target(target)?;
-    let mount = crate::migration::PodmanImageMount::new(&target.follow)?;
+    // Mount by image ID, so a tag that moves after the check changes nothing.
+    let id = local_target_image_id(target)?;
+    let mount = crate::migration::PodmanImageMount::new(&id)?;
     Ok(crate::registry::fetch_probe_files_from_root(&mount.path))
 }
 
@@ -78,16 +84,19 @@ mod tests {
 
     #[test]
     fn inspect_output_must_name_the_verified_digest() {
-        let out = "sha256:aaa\nghcr.io/x/y@sha256:aaa\nghcr.io/x/y@sha256:bbb\n";
-        for (want, ok) in [
-            ("sha256:aaa", true),
-            ("sha256:bbb", true),
-            ("sha256:ccc", false),
-            ("", false),
+        let out = "sha256:id1\nsha256:aaa\nghcr.io/x/y@sha256:aaa\nghcr.io/x/y@sha256:bbb\n";
+        for (want, id) in [
+            ("sha256:aaa", Some("sha256:id1")),
+            ("sha256:bbb", Some("sha256:id1")),
+            ("sha256:ccc", None),
+            ("", None),
         ] {
-            assert_eq!(inspect_names_digest(out, want), ok, "{want}");
+            assert_eq!(image_id_if_target(out, want).as_deref(), id, "{want}");
         }
-        assert!(!inspect_names_digest("\n\n", "sha256:aaa"));
+        assert_eq!(image_id_if_target("\n\n", "sha256:aaa"), None);
+        assert_eq!(image_id_if_target("", "sha256:aaa"), None);
+        // An ID alone, with no digest that matches, is not the target.
+        assert_eq!(image_id_if_target("sha256:aaa\n", "sha256:aaa"), None);
     }
 
     #[test]

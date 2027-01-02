@@ -1093,6 +1093,22 @@ mod tests {
 
     const DIGEST: &str = "sha256:1111111111111111111111111111111111111111111111111111111111111111";
     const IMAGE: &str = "ghcr.io/tuna-os/example";
+
+    #[test]
+    fn accepted_target_returns_only_what_verify_target_accepted() {
+        let name = "ghcr.io/tuna-os/accepted-target-test:stable";
+        assert_eq!(accepted_target(name), None);
+        let target = VerifiedTarget {
+            follow: name.to_string(),
+            pinned: format!("ghcr.io/tuna-os/accepted-target-test@{DIGEST}"),
+        };
+        ACCEPTED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((name.to_string(), target.clone()));
+        assert_eq!(accepted_target(name), Some(target));
+        assert_eq!(accepted_target("ghcr.io/tuna-os/other:stable"), None);
+    }
     /// What a test certificate says about the run that it was issued to.
     #[derive(Clone, Copy)]
     struct Run {
