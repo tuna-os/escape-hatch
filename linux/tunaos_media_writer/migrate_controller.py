@@ -87,6 +87,8 @@ ROLLBACK_ENTRY_REFUSALS = (
     "the firmware did not keep the new Fedora boot entry",
 )
 ROLLBACK_REMOVED_REFUSALS = ("/sysroot/ostree not found",)
+ROLLBACK_NEEDS_UEFI_REFUSALS = ("rollback requires",)
+ROLLBACK_ALREADY_OLD_REFUSALS = ("already booted on OSTree",)
 
 
 def _mentions(stderr: list[str], texts: tuple[str, ...]) -> bool:
@@ -440,6 +442,10 @@ class MigrateController:
                 self.flow.go_back_failed(strings.MIGRATE_GO_BACK_ENTRY_MISSING, changed=False)
             elif way_back.command == "rollback" and _mentions(err, ROLLBACK_REMOVED_REFUSALS):
                 self.flow.go_back_failed(strings.MIGRATE_GO_BACK_ALREADY_REMOVED, changed=False)
+            elif way_back.command == "rollback" and _mentions(err, ROLLBACK_NEEDS_UEFI_REFUSALS):
+                self.flow.go_back_failed(strings.MIGRATE_GO_BACK_NEEDS_UEFI, changed=False)
+            elif way_back.command == "rollback" and _mentions(err, ROLLBACK_ALREADY_OLD_REFUSALS):
+                self.flow.go_back_failed(strings.MIGRATE_GO_BACK_ALREADY_OLD, changed=False)
             else:
                 self.flow.go_back_failed(failed)
 

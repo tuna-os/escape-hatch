@@ -367,8 +367,11 @@ host's polkit agent asks for the administrator password.
    "start entry is missing or incomplete" one as for `undo`. When it refuses
    because the old system was already removed (`/sysroot/ostree` is gone),
    the message says that the old system is no longer on this computer, that
-   nothing was changed, and to ask for help. Any other failure, and a
-   refused password, keep their own messages.
+   nothing was changed, and to ask for help. When it refuses because the
+   computer did not start in UEFI mode, the message says so and that nothing
+   was changed. When it refuses because the computer already started the old
+   system, the message says that Go Back is not needed. Any other failure,
+   and a refused password, keep their own messages.
    Under it, "Remove NAME" deletes the old system permanently. The app first
    runs `pkexec bootc-rebase commit --plan-json`, which changes nothing. A
    dialog then shows the old system, each folder that is deleted and its size,

@@ -128,11 +128,13 @@ fn old_system_has_boot_entry(
 // The refusals of `rollback` before it changes the boot order. The Linux app
 // (linux/tunaos_media_writer/migrate_controller.py) matches short substrings
 // of these: "rollback requires", "/sysroot/ostree not found",
-// "No OSTree boot entry", "cannot read the old system's /boot partition" and
-// "the firmware did not keep the new Fedora boot entry".
+// "already booted on OSTree", "No OSTree boot entry", "cannot read the old
+// system's /boot partition" and "the firmware did not keep the new Fedora boot
+// entry".
 const NEEDS_UEFI_MESSAGE: &str = "rollback requires UEFI firmware.";
 const OSTREE_REMOVED_MESSAGE: &str = "/sysroot/ostree not found — commit has already removed the OSTree deployment. \
      Rollback is not possible after commit.";
+const ALREADY_ON_OSTREE_MESSAGE: &str = "already booted on OSTree — nothing to rollback.";
 const NO_BOOT_ENTRY_MESSAGE: &str = "No OSTree boot entry (loader/entries/ostree-*.conf) found in /boot, \
      /sysroot/boot or the old system's own /boot partition.";
 const FIRMWARE_DID_NOT_KEEP_MESSAGE: &str =
@@ -157,7 +159,7 @@ pub fn verify_rollback_prerequisites() -> Result<()> {
     // 3. Booted state check: must currently be booted into composefs deployment
     let cmdline = std::fs::read_to_string("/proc/cmdline").unwrap_or_default();
     if !crate::composefs_karg::present(&cmdline) {
-        bail!("already booted on OSTree — nothing to rollback.");
+        bail!(ALREADY_ON_OSTREE_MESSAGE);
     }
 
     // 4. OSTree BLS entry check: the old system's /boot must still list it
@@ -576,6 +578,10 @@ mod tests {
             (
                 FIRMWARE_DID_NOT_KEEP_MESSAGE.to_string(),
                 "the firmware did not keep the new Fedora boot entry",
+            ),
+            (
+                ALREADY_ON_OSTREE_MESSAGE.to_string(),
+                "already booted on OSTree",
             ),
         ] {
             assert!(message.contains(needle), "{message:?} lost {needle:?}");

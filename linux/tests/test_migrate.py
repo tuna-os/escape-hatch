@@ -1509,6 +1509,8 @@ def test_go_back_with_a_missing_boot_entry_is_told_plainly(host, run_until, monk
     ("boot-unreadable", strings.MIGRATE_GO_BACK_ENTRY_MISSING),
     ("firmware-lost", strings.MIGRATE_GO_BACK_ENTRY_MISSING),
     ("removed", strings.MIGRATE_GO_BACK_ALREADY_REMOVED),
+    ("no-uefi", strings.MIGRATE_GO_BACK_NEEDS_UEFI),
+    ("already-old", strings.MIGRATE_GO_BACK_ALREADY_OLD),
     ("fail", strings.MIGRATE_ROLLBACK_FAILED),
 ])
 def test_composefs_go_back_refusals_are_told_plainly(host, run_until, monkeypatch, rollback, notice):
@@ -1521,6 +1523,7 @@ def test_composefs_go_back_refusals_are_told_plainly(host, run_until, monkeypatc
     run_until(lambda: not flow.going_back)
     assert notice in notices
     for other in (strings.MIGRATE_GO_BACK_ENTRY_MISSING, strings.MIGRATE_GO_BACK_ALREADY_REMOVED,
+                  strings.MIGRATE_GO_BACK_NEEDS_UEFI, strings.MIGRATE_GO_BACK_ALREADY_OLD,
                   strings.MIGRATE_ROLLBACK_FAILED):
         assert other == notice or other not in notices
     assert not flow.busy
