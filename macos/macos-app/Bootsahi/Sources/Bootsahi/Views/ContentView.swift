@@ -32,7 +32,12 @@ struct ContentView: View {
                 // The reason is backend text for a bug report, not for the
                 // user to act on. It sits one click away, selectable.
                 StatusPage(windowTitle: Strings.movePageTitle, symbol: "minus.circle.fill",
-                           title: Text(Strings.moveFailedTitle(name: name)), message: Text(Strings.moveFailedBody)) {
+                           title: Text(Strings.moveFailedTitle(name: name)), message: Text(verbatim: "\(Strings.moveFailedBody)\n\n\(HelpRequest.installSafety(flow))")) {
+                    HelpButton {
+                        HelpRequest.install(flow)
+                    } report: {
+                        .install(flow, check: app.compatibility(hardware: hardware), hardware: hardware)
+                    }
                     DetailsButton(text: reason)
                     ReportButton {
                         .install(flow, check: app.compatibility(hardware: hardware), hardware: hardware)
