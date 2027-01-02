@@ -34,6 +34,7 @@ from tunaos_media_writer.migrate import (
     package_source,
     parse_package_readiness,
     parse_scan,
+    parse_bootc_way_back,
     parse_way_back,
     plan_implemented,
     plan_route,
@@ -54,6 +55,7 @@ CHECKOUT_COPY = os.path.join(os.path.dirname(HERE), "tunaos_media_writer", "data
 BOOTC_MIGRATE_SOURCES = os.path.join(REPO, "bootc-migrate", "catalog", "sources.json")
 BLUEFIN = "ghcr.io/ublue-os/bluefin:stable"
 DAKOTA = "ghcr.io/projectbluefin/dakota:stable"
+BLUEFIN_TITLE = next(o.title for o in load_offers() if o.image_ref == BLUEFIN)
 
 
 # -- the embedded catalog ----------------------------------------------
@@ -960,7 +962,7 @@ def host(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{tmp_path / 'host' / 'bin'}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("FAKE_HOST_LOG", str(tmp_path / "host.log"))
     for name in ("BOOTC", "BOOTED", "PKEXEC", "SCAN", "REBASE", "REBOOT", "DELAY", "ROOT", "WAY_BACK", "UNDO", "COMMIT",
-                 "CHANGES", "SOURCE", "READY", "STATUS", "PREFLIGHT"):
+                 "CHANGES", "SOURCE", "READY", "STATUS", "PREFLIGHT", "PREVIOUS", "ROLLBACK"):
         monkeypatch.delenv(f"FAKE_HOST_{name}", raising=False)
     pci = tmp_path / "pci"
     pci.mkdir()
@@ -1440,6 +1442,133 @@ def test_parse_way_back():
     status = "  Migrated from: Fedora Linux 43 (Cloud Edition)\n  Rollback entry: Previous system\n"
     assert parse_way_back(status) == WayBack("Fedora Linux 43 (Cloud Edition)")
     assert parse_way_back("  Rollback entry: Previous system\n") == WayBack("")
+
+
+# -- the way back after a move from ostree to ostree ---------------------
+def recorded(name):
+    """A `bootc status --json` of a host, as bootc prints it."""
+    return (Path(HERE) / "fixtures" / f"bootc-status-{name}.json").read_text(encoding="utf-8")
+
+
+def test_a_previous_deployment_of_another_system_is_the_way_back():
+    way_back = parse_bootc_way_back(recorded("after-move"), load_offers())
+    assert way_back == WayBack(BLUEFIN_TITLE, command=migrate.BOOTC_ROLLBACK, removable=False)
+
+
+def test_the_old_system_is_named_only_when_it_is_known():
+    way_back = parse_bootc_way_back(recorded("after-move-unknown-system"), load_offers())
+    assert way_back == WayBack("", command=migrate.BOOTC_ROLLBACK, removable=False)
+    assert parse_bootc_way_back(recorded("after-move-unknown-system"), []) == way_back
+
+
+@pytest.mark.parametrize("status", [
+    recorded("no-previous"),
+    recorded("after-update"),  # the update replaced the old system: same image twice
+    recorded("rollback-queued"),  # the old system already starts next
+    "",
+    "not json",
+    "[]",
+    '{"status": null}',
+    '{"status": {"booted": {"image": null}, "rollback": {"image": null}}}',
+    '{"status": {"booted": {"image": {"image": {"image": 7}}}, "rollback": {"image": {"image": {"image": 8}}}}}',
+])
+def test_no_way_back_without_a_previous_system(status):
+    assert parse_bootc_way_back(status, load_offers()) is None
+
+
+def test_a_composefs_host_keeps_its_own_way_back():
+    status = json.loads(recorded("after-move"))
+    status["status"]["booted"]["composefs"] = {"verity": "0"}
+    assert parse_bootc_way_back(json.dumps(status), load_offers()) is None
+
+
+def moved_host(host, monkeypatch, previous=BLUEFIN, booted="ghcr.io/tuna-os/bonito:gnome"):
+    monkeypatch.setenv("FAKE_HOST_BOOTED", booted)
+    if previous:
+        monkeypatch.setenv("FAKE_HOST_PREVIOUS", previous)
+
+
+def test_a_moved_bootc_host_shows_go_back(host, run_until, monkeypatch):
+    moved_host(host, monkeypatch)
+    flow, _ctl = probed(host, run_until)
+    assert flow.way_back_to == WayBack(BLUEFIN_TITLE, command=migrate.BOOTC_ROLLBACK, removable=False)
+    assert flow.go_back_title == strings.MIGRATE_GO_BACK.format(name=BLUEFIN_TITLE)
+    assert not flow.way_back_to.removable  # "Remove the old system" is #1165
+
+
+@pytest.mark.parametrize("previous, booted", [
+    (None, "ghcr.io/tuna-os/bonito:gnome"),  # no previous deployment
+    ("ghcr.io/tuna-os/bonito:gnome", "ghcr.io/tuna-os/bonito:gnome"),  # a later update replaced it
+])
+def test_a_bootc_host_without_the_old_system_shows_no_go_back(host, run_until, monkeypatch, previous, booted):
+    moved_host(host, monkeypatch, previous, booted)
+    flow, _ctl = probed(host, run_until)
+    assert flow.step is MigrateStep.CHOOSE and flow.way_back_to is None and flow.go_back_title == ""
+
+
+def test_no_go_back_when_the_status_cannot_be_read(host, run_until, monkeypatch):
+    moved_host(host, monkeypatch)
+    monkeypatch.setenv("FAKE_HOST_STATUS", "fail")
+    flow, _ctl = probed(host, run_until)
+    assert flow.step is MigrateStep.CHOOSE and flow.way_back_to is None
+
+
+def test_no_go_back_while_a_move_has_not_started(host, run_until, monkeypatch):
+    moved_host(host, monkeypatch)
+    monkeypatch.setenv("FAKE_HOST_WAY_BACK", "composefs-staged")
+    flow, _ctl = probed(host, run_until)
+    assert flow.way_back_to is None
+
+
+def test_going_back_sets_the_previous_system_and_restarts(host, run_until, monkeypatch):
+    moved_host(host, monkeypatch)
+    flow, ctl = probed(host, run_until)
+    ctl.go_back()
+    assert flow.busy
+    run_until(lambda: ["systemctl", "reboot"] in host.calls())
+    calls = host.calls()
+    assert ["flatpak-spawn", "--host", "pkexec", "bootc", "rollback"] in calls
+    assert calls.index(["systemctl", "reboot"]) > calls.index(["pkexec", "bootc", "rollback"])
+    assert flow.unfinished  # another system starts next
+
+
+@pytest.mark.parametrize("env, notice, restarts", [
+    ({"FAKE_HOST_ROLLBACK": "1"}, strings.MIGRATE_BOOTC_ROLLBACK_FAILED, False),
+    ({"FAKE_HOST_PKEXEC": "dismiss"}, strings.MIGRATE_GO_BACK_PERMISSION, False),
+    ({"FAKE_HOST_REBOOT": "1"}, strings.MIGRATE_BOOTC_ROLLBACK_NOT_RESTARTED.format(name=BLUEFIN_TITLE), True),
+])
+def test_a_failed_rollback_says_which_system_starts_next(host, run_until, monkeypatch, env, notice, restarts):
+    moved_host(host, monkeypatch)
+    flow, ctl = probed(host, run_until)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    notices = []
+    flow.connect(lambda f: notices.append(f.take_notice()))
+    ctl.go_back()
+    run_until(lambda: not flow.going_back)
+    assert notice in notices and not flow.busy
+    assert (["systemctl", "reboot"] in host.calls()) is restarts
+    assert flow.unfinished is restarts
+
+
+def test_a_failed_restart_leaves_no_go_back_and_ends_with_the_restart(host, run_until, monkeypatch, tmp_path):
+    # `bootc rollback` worked: a second one would cancel it.
+    moved_host(host, monkeypatch)
+    state = tmp_path / "unfinished"
+    flow = MigrateFlow(state_path=str(state), boot_id="boot-1")
+    ctl = MigrateController(flow, host)
+    ctl.enter()
+    run_until(lambda: flow.step is not MigrateStep.PROBING)
+    assert flow.way_back_to is not None
+    monkeypatch.setenv("FAKE_HOST_REBOOT", "1")
+    ctl.go_back()
+    run_until(lambda: not flow.going_back)
+    assert flow.way_back_to is None and flow.go_back_title == ""
+    assert flow.unfinished and state.read_text() == "boot-1"
+    assert host.calls().count(["pkexec", "bootc", "rollback"]) == 1
+    restarted = MigrateFlow(state_path=str(state), boot_id="boot-2")
+    assert not restarted.unfinished
+    assert not state.exists()
 
 
 def test_no_way_back_without_a_rollback_entry(host, run_until):

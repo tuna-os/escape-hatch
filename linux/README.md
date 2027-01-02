@@ -372,6 +372,24 @@ host's polkit agent asks for the administrator password.
    was changed. When it refuses because the computer already started the old
    system, the message says that Go Back is not needed. Any other failure,
    and a refused password, keep their own messages.
+   After a move from ostree to ostree, the app offers "Go back" when `bootc
+   status --json` (already read for the probe) lists a previous deployment
+   of another image than the running one. The row names the old system when
+   an offer of the catalog has that image, and is otherwise unnamed. The row
+   is absent when there is no previous deployment, when it is the same image
+   as the running one (a later update replaced the old system), when a
+   rollback is already queued, when bootc-rebase reports a move that has not
+   started, and when the status cannot be read. The app runs `pkexec bootc
+   rollback`, which makes that deployment the next start and changes nothing
+   else, and then `systemctl reboot`. The dialog and the go-back sheet say
+   that `/etc` belongs to each deployment, so changes to it in the new system
+   do not come along, and that `/var` is shared. If `bootc rollback` fails,
+   the message says that the system that runs now starts again. If only the
+   restart fails, it names the old system as the one that starts next. The
+   app cannot tell a first move from a later switch between two images:
+   after going back, the new system is the previous deployment, and the row
+   names it. There is no "Remove" row there. Unproven: unit tests with
+   hand-written `bootc status --json` files only, no VM run.
    Under it, "Remove NAME" deletes the old system permanently. The app first
    runs `pkexec bootc-rebase commit --plan-json`, which changes nothing. A
    dialog then shows the old system, each folder that is deleted and its size,

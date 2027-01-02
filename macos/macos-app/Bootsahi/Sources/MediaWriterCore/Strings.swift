@@ -24,6 +24,14 @@ public enum Strings {
     // TunaOS system. The app offers other systems too, and other projects can
     // ship it. After the choice, texts take the system's own name.
 
+    // The opt-in step counts (docs/funnel.md).
+    public static let funnelHeading = String(localized: "Share Which Steps You Reach?")
+    public static let funnelBody = String(localized: "This helps to find where people get stuck. Only the names of steps are counted, such as “download started”, by the counting service GoatCounter. No files and no names are sent, but the service sees the IP address of the request, as any website does. You can turn this off at any time on the start page.")
+    public static let funnelNo = String(localized: "Don’t Share")
+    public static let funnelYes = String(localized: "Share")
+    public static let funnelSwitch = String(localized: "Share step counts")
+    public static let funnelSwitchSubtitle = String(localized: "Only the names of the steps you reach. No files or names. The counting service sees your IP address.")
+
     // Start page
     public static let startTitle = SwitchStrings.startTitle
     public static let modeMove = SwitchStrings.modeMove
