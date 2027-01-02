@@ -222,6 +222,25 @@ The route uses this contract:
   The old system's entry stays for `undo`; `commit --apply` deletes it if it can
   identify it, and the `commit` plan says which entry that is.
 
+### Retry a failed install: `--drop-state`
+
+A failed install can leave `/ostree`, `/state` or `/composefs` behind, and the
+next run then refuses. `bootc-rebase rebase --drop-state` removes that leftover
+state and installs again, without a manual `rm -rf`. It works on package-host
+routes only. With `--dry-run` it lists the paths and removes nothing, asks
+nothing and needs no root; the dry-run preflight then carries on with the
+leftovers still in place and can still refuse because of them. It removes only
+`/ostree`, `/state`, `/composefs`, and `boot-transaction.json` and
+`package-install-report.json` under `/var/lib/bootc-rebase`. It keeps `/home`,
+`/var`, the old system's files and the `package-rollback/` snapshot. It asks
+you to type `drop state` before it removes anything. It refuses when the
+running system boots from composefs or OSTree, when a boot transaction can
+still be resumed or may be armed to boot, or when something is mounted inside a
+path it would remove. The
+[retry guide](docs/retry-a-failed-install.md) gives every refusal and compares
+retry with backup, drop state and full erase. Full erase is not implemented
+yet, and the Linux app has no dialog for this flag yet.
+
 ## Architecture
 
 ```mermaid
@@ -482,7 +501,39 @@ the sole default with timeout 0.
 | `--force`             | Proceed past non-fatal warnings                                    |
 | `--accept-cross-base` | Migrate to a target from another OS family with the cross-family `/etc` policy (see below). `--force` does not imply it |
 | `--accept-hardware-gaps` | Migrate although the hardware check (see below) expects hardware that works today to stop working. `--force` does not imply it |
+| `--drop-state`        | `bootc-rebase` on a package host only: remove the leftovers of a failed install, after a typed confirmation, then install again. See [Retry a failed install](#retry-a-failed-install---drop-state) |
 | `--debug-boot`        | For tests only. The new boot entry gets boot diagnostics in place of your `quiet` and splash arguments: `plymouth.enable=0 systemd.log_target=console systemd.journald.forward_to_console=1 systemd.show_status=1`. There is then no boot splash and no graphical LUKS prompt, and PID 1 messages go to the console, not to the journal. `BOOTC_MIGRATE_DEBUG_BOOT=1` does the same. The tool does not read the `CI` variable |
+
+`--skip-preflight` omits these checks, and only these. They are listed by
+route:
+
+- ostree to composefs (`bootc-migrate` and `bootc-rebase`): the
+  pending-transaction gate. In `bootc-migrate` it also lets the run continue
+  on a permissive placeholder report when the host preflight itself fails.
+- ostree to ostree (`bootc-rebase`): the pending-transaction gate.
+- ostree to composefs and composefs to composefs (`bootc-rebase`): the refusal
+  of a target whose `prepare-root.conf` does not enable composefs.
+- composefs to ostree and package to ostree (`bootc-rebase`): the Secure Boot
+  check against the target's EFI loaders, and the refusals when the target
+  ships no bootc or no bootupd. Both routes share one installer.
+
+It does not skip the target scan, the software report (which only the package
+route makes), the hardware check (`--accept-hardware-gaps` still decides it),
+the devicetree check, the image signature check, or the cross-family gate,
+which still needs `--accept-cross-base`. The ostree to composefs migration core
+takes no `--skip-preflight` choice for the Secure Boot loader check: it still
+runs when Secure Boot is on.
+
+To make the target scan fast without `--skip-preflight`, set
+`BOOTC_MIGRATE_LOCAL_SCAN=1` as root. When the signature-checked build is
+already in rootful podman storage (`podman image inspect` of its pinned digest,
+else of the name you gave, lists that digest), the scan mounts it by image ID
+and reads the mounted image instead of streaming layers from the registry,
+and reports the same kernel, bootloader payload, composefs capability and
+software inventory. On a digest mismatch, a missing image or a non-root run, it
+streams from the registry as before. Within one run the scan result is reused
+across gates, keyed by image digest; it is not saved between runs, and `--plan`
+still does not scan.
 
 The new boot entry keeps `quiet`, `rhgb` and `splash` from your current
 command line. When your command line asks for a splash (`rhgb` or `splash`)

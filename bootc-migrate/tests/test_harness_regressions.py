@@ -942,11 +942,14 @@ MODE="$1"
 class CommittedAccountChecks(unittest.TestCase):
     """#1132: after the commit, the account, login, SSH key and profile stay."""
 
-    def run_check(self, broken="", before="uid=1000(realuser) groups=1000(realuser)"):
+    def run_check(self, broken="", before="uid=1000(realuser) groups=1000(realuser)",
+                  sysroot_now="5000"):
         # check_committed with the guest replaced by a stub. `broken` names the
         # one item that the commit lost.
         start = HARNESS.index("        check_committed() {")
         end = HARNESS.index("\n        }\n", start) + 11
+        helper_start = HARNESS.index("        avail_bytes() {")
+        helper = HARNESS[helper_start : HARNESS.index("\n        }\n", helper_start) + 11]
         stubs = r"""
 set -euo pipefail
 SSH_OPTS=; SCRIPT_DIR="$PWD/tests"
@@ -960,16 +963,25 @@ ssh() {
         *home-package-marker*) echo package-home-data ;;
         *os-release*) printf Bonito ;;
         "efibootmgr -v") printf 'Boot0001* Bonito\tHD(1)/\\EFI\\fedora\\shimx64.efi\n' ;;
+        *"df -B1"*"/sysroot"*) echo "$SYSROOT_NOW" ;;
+        *"df -B1"*"/boot"*) echo 100 ;;
+        *e2e-reclaim-probe*) [ "$BROKEN" != probe ] ;;
+        *"commit --plan-json"*) [ "$BROKEN" = replan ] ;;
+        *"ls -A /sysroot"*) [ "$BROKEN" = touched ] && date +%s%N || echo listing ;;
+        *rollback.json*) [ "$BROKEN" != back ] ;;
     esac
 }
 """
-        return subprocess.run(
-            ["bash", "-c", stubs + HARNESS[start:end] + 'check_committed "after commit"'],
-            cwd=ROOT,
-            env={**os.environ, "BROKEN": broken, "ID_BEFORE": before,
-                 "REALUSER_ID": before, "USER_HOME": "/var/home/realuser"},
-            capture_output=True, text=True, check=False,
-        )
+        with tempfile.TemporaryDirectory() as state:
+            return subprocess.run(
+                ["bash", "-c", stubs + helper + HARNESS[start:end] + 'check_committed "after commit"'],
+                cwd=ROOT,
+                env={**os.environ, "BROKEN": broken, "ID_BEFORE": before,
+                     "REALUSER_ID": before, "USER_HOME": "/var/home/realuser", "STATE": state,
+                     "SYSROOT_AVAIL_BEFORE": "1000", "BOOT_AVAIL_BEFORE": "100",
+                     "SYSROOT_NOW": sysroot_now},
+                capture_output=True, text=True, check=False,
+            )
 
     def test_an_intact_account_passes(self):
         result = self.run_check()
@@ -987,6 +999,65 @@ ssh() {
                 result = self.run_check(broken)
                 self.assertEqual(result.stdout.count("FAIL:"), 1, result.stdout + result.stderr)
                 self.assertIn(message, result.stdout)
+
+    def test_each_space_reclaim_failure_fails(self):
+        # #1165: free space that did not grow, a full /var, a second commit
+        # that still has a plan, a changed /sysroot, and a snapshot that is back.
+        for broken, sysroot_now, message in (
+            ("", "1000", "no more free bytes"),
+            ("", "", "unreadable"),
+            ("probe", "5000", "probe write"),
+            ("replan", "5000", "second commit"),
+            ("touched", "5000", "changed /sysroot"),
+            ("back", "5000", "is back"),
+        ):
+            with self.subTest(broken or sysroot_now):
+                result = self.run_check(broken, sysroot_now=sysroot_now)
+                self.assertEqual(result.stdout.count("FAIL:"), 1, result.stdout + result.stderr)
+                self.assertIn(message, result.stdout)
+
+    def test_the_reclaimed_space_is_read_from_the_same_path_before_and_after(self):
+        helper = HARNESS[HARNESS.index("        avail_bytes() {") :]
+        helper = helper[: helper.index("\n        }\n")]
+        self.assertIn("df -B1 --output=avail", helper)
+        self.assertLess(HARNESS.index("SYSROOT_AVAIL_BEFORE=$(avail_bytes /sysroot"),
+                        HARNESS.index("APP_OUT=$(app_way_back remove)"))
+        self.assertIn("avail_now=$(avail_bytes /sysroot", HARNESS)
+
+    def test_the_app_is_installed_before_the_free_bytes_are_read(self):
+        # The Flatpak runtime lands on /sysroot. Installed after the baseline,
+        # it would eat the space that the commit frees (review of #1341).
+        start = HARNESS.index("SYSROOT_AVAIL_BEFORE=$(avail_bytes /sysroot")
+        prepare = HARNESS.index("app_prepare | ", HARNESS.rindex("step \"=== package-install: commit", 0, start))
+        self.assertLess(prepare, start)
+        between = HARNESS[start : HARNESS.index("check_committed() {", start)]
+        for install in ("flatpak install", "APP_NEEDS_CMD", "app.flatpak", "app_prepare"):
+            self.assertNotIn(install, between)
+
+    def test_only_the_prepare_step_installs_the_app(self):
+        start = HARNESS.index("app_prepare() {")
+        prepare = HARNESS[start : HARNESS.index("\napp_drive() {", start)]
+        drive = HARNESS[HARNESS.index("\napp_drive() {") : HARNESS.index("\napp_way_back() {")]
+        self.assertIn("flatpak install", prepare)
+        self.assertIn("APP_NEEDS_CMD", prepare)
+        self.assertNotIn("flatpak install", drive)
+        self.assertNotIn("APP_NEEDS_CMD", drive)
+        self.assertIn("app_prepare", drive)
+
+    def test_the_plan_is_read_without_applying_before_the_removal(self):
+        start = HARNESS.index("SYSROOT_AVAIL_BEFORE=$(avail_bytes /sysroot")
+        block = HARNESS[start : HARNESS.index("APP_OUT=$(app_way_back remove)", start)]
+        self.assertIn("bootc-rebase commit --plan-json", block)
+        self.assertNotIn("--apply", block)
+        for kept in ("/sysroot/usr", "/sysroot/etc", "/var/lib/bootc-rebase/package-rollback.json"):
+            self.assertIn(kept, block)
+
+    def test_the_app_is_cancelled_first_and_its_dialog_is_shot_to_the_bottom(self):
+        driver = (ROOT / "tests/app-way-back-driver.py").read_text()
+        remove = driver[driver.index('if action == "remove":') : driver.index("def main()")]
+        self.assertLess(remove.index("app-remove-dialog-bottom.png"), remove.index('"response", "cancel"'))
+        self.assertLess(remove.index('"response", "cancel"'), remove.index('"response", "remove"'))
+        self.assertIn("get_extra_child", driver)
 
     def test_an_account_missing_before_the_commit_fails(self):
         result = self.run_check(before="")

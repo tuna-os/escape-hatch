@@ -60,6 +60,16 @@ enum InstallStage {
         latestRule(in: log)?.phase
     }
 
+    /// Every stage the log ever named, not only the latest: a download that
+    /// fails after the disk was resized still leaves the disk resized.
+    static func phases(in log: [BackendMessage]) -> Set<Phase> {
+        var seen = Set<Phase>()
+        for message in log where [.progress, .info, .message].contains(message.level) {
+            if let rule = rule(for: message.text) { seen.insert(rule.phase) }
+        }
+        return seen
+    }
+
     private static func rule(for text: String) -> (keys: [String], phase: Phase, stage: String)? {
         let lowered = text.lowercased()
         return rules.first { rule in rule.keys.contains { lowered.contains($0) } }

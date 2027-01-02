@@ -64,12 +64,19 @@ Private data is removed from this report, but some can be missed.
 
 ### Mac app
 
-1. On the failure page, choose **Make a Report**.
-2. Read the text, then choose **Save…**.
-3. Choose **Open an Issue**, and drag the saved file into the text of the issue.
+After a move or a USB write failed, choose **Get Help** on the page that says
+so. The window shows the whole draft of an issue: the step where it stopped,
+whether macOS still starts, the Mac model and what you expected. The draft
+holds no error text, file names or names of people. Nothing is sent until you
+choose **Open on GitHub** and then **Submit new issue**. With no GitHub account,
+choose **Open on GitHub**, then **Sign up**, and come back to the same link. To
+send it later or from a phone, choose **Save Draft…** and copy the file to the
+phone.
 
-The Mac report holds only versions, the Mac model, the step that failed,
-check results and error codes. It holds no log and no message text.
+To attach details, choose **Make a Report** in the same window, read the text,
+then choose **Save…** and drag the saved file into the issue. The Mac report
+holds only versions, the Mac model, the step that failed, check results and
+error codes. It holds no log and no message text.
 
 ### Windows app
 

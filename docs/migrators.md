@@ -79,12 +79,12 @@ Where each control sits today, read from the code:
   replace" row below.
 - Windows app: `MaintenanceView` in
   `windows/shell/Wootc.Shell.Core/Maintenance.cs`. The Manage page offers
-  "Uninstall {name}". The Recovery and Interrupted pages offer "Remove
+  "Go back" (`SwitchStrings.GoBack`). The Recovery and Interrupted pages offer "Remove
   {name}". Each takes Linux away, so it acts as the way back. The Windows app
   cannot remove Windows while Windows runs.
 - Linux after a move from Windows: separate tools in
-  `windows/payload/migration/`. `wootc-go-back-windows` is "Go Back to
-  Windows". `wootc-go-native-gui` is "Remove Windows…", opened from
+  `windows/payload/migration/`. `wootc-go-back-windows` is "Go back".
+  `wootc-go-native-gui` is "Remove the old system…", opened from
   `wootc-remove-windows-notice`, and `wootc-graduate remove-windows` is the
   command behind it.
 - macOS: neither control.
@@ -109,9 +109,11 @@ The PRs that reach the target, in order:
    rows on the choose page only.
 2. Windows: give the Linux-side tools after a move the shared names and the
    same order, "Go back" then "Remove the old system", and name the Windows
-   app's Manage page controls to match. Blocked by
-   [#1233](https://github.com/tuna-os/escape-hatch/issues/1233), which
-   corrects the switch-and-keep texts.
+   app's Manage page controls to match. The code is done (the shared names in
+   `windows/payload/migration/` and "Go back" on the Manage page); it is
+   unproven: no run has shown the new names. The Windows app still cannot
+   offer "Remove the old system". [#1233](https://github.com/tuna-os/escape-hatch/issues/1233)
+   is closed.
 3. Linux: offer "Remove the old system" after ostree to composefs, where it is
    hidden today. Blocked by
    [#1134](https://github.com/tuna-os/escape-hatch/issues/1134), the

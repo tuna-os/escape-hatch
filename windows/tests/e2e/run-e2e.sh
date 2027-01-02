@@ -1975,6 +1975,17 @@ case "$E2E_BACKEND" in
     auto|bootc) ;;
     *) fail "Unsupported E2E backend: $E2E_BACKEND"; exit 2 ;;
 esac
+# Which installer Graduate (--phase3) uses, test only: auto = wootc-go-native's
+# own default; WOOTC_E2E_GN_BACKEND=bootc sets WOOTC_GN_BACKEND=bootc for it.
+E2E_GN_BACKEND="${WOOTC_E2E_GN_BACKEND:-auto}"
+case "$E2E_GN_BACKEND" in
+    auto|bootc) ;;
+    *) fail "Unsupported E2E Graduate backend: $E2E_GN_BACKEND"; exit 2 ;;
+esac
+if [ "$E2E_GN_BACKEND" = bootc ] && [ "${RUN_PHASE3:-false}" != true ]; then
+    fail "WOOTC_E2E_GN_BACKEND=bootc needs --phase3: it only changes the Graduate step"
+    exit 2
+fi
 # MOK enrollment axis (#248): the GUI path gets wootc.mok=enroll from the app's
 # catalog (imageNeedsMok); the script path asks the SAME catalog field here so
 # setup-wootc.ps1 queues the enrollment for the same images. Keyed on the
@@ -5830,13 +5841,17 @@ if [ "${RUN_PHASE3:-false}" = true ]; then
     pass "Phase 3: graduate target = $P3_TARGET (verified blank)"
 
     mark_phase phase3
+    P3_BACKEND_LINE=""
+    [ "$E2E_GN_BACKEND" = bootc ] && P3_BACKEND_LINE="'backend=bootc'"
+    info "Phase 3: Graduate backend: $E2E_GN_BACKEND"
+    printf '%s\n' "$E2E_GN_BACKEND" > "$ARTIFACT_DIR/phase3-graduate-backend.log"
     step "Phase 3: graduating to native disk (this installs the OS onto $P3_TARGET)..."
     # virt_qemu_ga_t cannot execute container_runtime_exec_t (by design), so
     # direct QGA execution cannot run podman/bootc. This marker exists only in
     # --phase3 builds and activates a narrow systemd path unit. PID 1 performs
     # the same guarded migration and publishes an explicit result under /run.
     qga_call exec /bin/sh -c \
-        "rm -f /run/wootc-e2e-phase3.result /run/wootc-e2e-phase3.progress; printf '%s\\n' '$P3_TARGET' > /run/wootc-e2e-phase3.request" \
+        "rm -f /run/wootc-e2e-phase3.result /run/wootc-e2e-phase3.progress; printf '%s\\n' '$P3_TARGET' $P3_BACKEND_LINE > /run/wootc-e2e-phase3.request.tmp && mv -f /run/wootc-e2e-phase3.request.tmp /run/wootc-e2e-phase3.request" \
         >/dev/null
     # The migration pulls the image over the guest's network, then installs
     # it; how long that takes depends on the runner and the image. A fixed
@@ -5906,6 +5921,11 @@ if [ "${RUN_PHASE3:-false}" = true ]; then
     printf '%s\n' "$P3_RESULT" | tail -40
     if ! echo "$P3_RESULT" | grep -q '^EXIT=0$'; then
         fail "Phase 3: privileged migration service failed ($(echo "$P3_RESULT" | grep '^EXIT=' | tail -1))"
+        exit 1
+    fi
+    if [ "$E2E_GN_BACKEND" = bootc ] \
+        && ! wootc_gn_bootc_backend_ran "$ARTIFACT_DIR/phase3-progress.log"; then
+        fail "Phase 3: the progress log does not show the bootc Graduate path running"
         exit 1
     fi
     if qga_call exec /bin/sh -c \

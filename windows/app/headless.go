@@ -163,7 +163,7 @@ func headlessInstall(args []string) int {
 	managed := fs.Bool("managed", false, "take every choice from the ManagedInstall Group Policy (docs/group-policy.md)")
 	passwordStdin := fs.Bool("password-stdin", false, "with -managed: read the password from one line of standard input")
 	asJSON := fs.Bool("json", false, "with -managed or -config: print one JSON result object")
-	configPath := fs.String("config", "", "bootstrap config file: mode try with confirm-each only; asks for the password (docs/bootstrap-config.md)")
+	configPath := fs.String("config", "", "bootstrap config file: mode try or switch-keep with confirm-each only; asks for the password (docs/bootstrap-config.md)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}

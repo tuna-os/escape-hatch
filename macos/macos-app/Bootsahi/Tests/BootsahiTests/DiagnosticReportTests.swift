@@ -294,7 +294,8 @@ final class DiagnosticReportTests: XCTestCase {
         for (backend, user, code) in cases {
             let flow = InstallFlowViewModel.fixture(step: .diskSlider)
             flow.backup = BackupAnswer(state: .waived)
-            flow.start(backend, environment: [:], effectiveUserID: user)
+            flow.start(backend, environment: [:], effectiveUserID: user,
+                       preflightDirectory: try Fixture.temporaryDirectory())
             XCTAssertEqual(flow.failureCode, code)
         }
     }

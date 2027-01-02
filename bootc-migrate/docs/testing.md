@@ -731,3 +731,18 @@ failed before migration in three harness paths:
 The remaining failures in that run (read-only stateroot `/var`, failed service
 health, and SSH readiness) need separate diagnosis. These input fixes do not
 waive those checks or establish that the full migration passes.
+
+## U-Boot file-backed EFI variables
+
+On U-Boot firmware (Aurora on Apple Silicon), `efivarfs` is mounted read-only
+and `efibootmgr` writes fail with `EROFS`. U-Boot keeps its variables in
+`ubootefi.var` on the ESP. Package rollback (`package_rollback::run_undo`) now
+restores the saved `BootOrder` by editing that file when `efivarfs` is read-only
+and the file exists on the ESP (`/boot`, `/boot/efi` or `/efi`); it writes a
+temporary file and renames it, and keeps `ubootefi.var.bak`. Everywhere else it
+still runs `efibootmgr --bootorder`. The ESP snapshot includes `ubootefi.var`,
+and a restore replaces the new one with a synced temporary file and a rename.
+
+Open and unproven: `ensure_systemd_boot_entry` and `put_grub_first` still call
+`efibootmgr`, and no run on real Apple Silicon hardware or a U-Boot VM has shown
+a boot entry selected after reboot or a rollback restoring the file (#1296).

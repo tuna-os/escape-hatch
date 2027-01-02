@@ -89,7 +89,14 @@ lists without them still read. This is unit-tested with a fake portal only.
 `virtiofsd` on a live document portal mount and the folder chooser are
 unproven or absent.
 
-The app starts none of these commands. QEMU and `virtiofsd` are not in the
+`try_vm.start_vm` runs the plan: it starts each `virtiofsd` with its log under
+a log folder, waits for its ready line and socket (without connecting), checks
+every daemon still runs, then starts QEMU. On an early exit, a timeout or a QEMU
+that does not start it stops every process and raises `VmError`. `VmSession`
+has `wait`, `stop` (terminate, then kill after a grace period) and works as a
+context manager. Unit-tested with fake processes; the boot check below uses it.
+
+No screen calls it. QEMU and `virtiofsd` are not in the
 released Flatpak (only in the test bundle below), and there are no screens and no product guest image. The disk that `create_disk` makes is empty, with no GPT.
 
 ### The boot check in CI
