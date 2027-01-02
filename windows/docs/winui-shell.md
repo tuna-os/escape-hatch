@@ -646,7 +646,9 @@ recovery keys, URL credentials (whatever characters the password holds), queries
 and fragments, SIDs, MAC and IP addresses, UUIDs, email addresses, profile paths,
 and the names of the person and the computer: the Windows and Linux account and
 computer names the person typed, the full name and the names in the deployer's
-log lines. `DiagnosticReportTests` plant
+log lines. For an image that the person typed (**Use your own image**), the USB writer
+report shows `own image (name not shown)`, and removes the image, the signer
+repository and their parts from the error and the detail lines. `DiagnosticReportTests` plant
 fake secrets and check that none survives. These tests are unproven until CI's
 `Core startup contract` job runs them. The dialogs and the
 `install-failed-report` screenshot are unproven until the gallery runs in CI.

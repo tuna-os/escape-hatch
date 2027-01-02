@@ -388,4 +388,92 @@ public sealed class DiagnosticReportTests : IDisposable
         Assert.DoesNotContain("private-thing-7q", text, StringComparison.Ordinal);
         Assert.Contains("Image: own image (name not shown)", text, StringComparison.Ordinal);
     }
+
+    private const string OwnRepository = "secretproject-9f3k/private-thing-7q";
+    private const string OwnImage = "ghcr.io/" + OwnRepository;
+
+    // A flow with the own image checked and a stick chosen; build is the helper's answer to the staging.
+    private async Task<MediaWriterFlow> OwnImageFlowAsync(Func<FakeHelperRun, Task<int>> build)
+    {
+        var launcher = new FakeHelperLauncher(run =>
+        {
+            switch (run.Subcommand[0])
+            {
+                case "catalog": run.Emit(MediaWriterFlowTests.Catalog); break;
+                case "drives": run.Emit(MediaWriterFlowTests.Stick); break;
+                case "check-image":
+                    run.Emit($$"""{"event":"signature","image":"{{OwnImage}}:latest","signedBy":"{{OwnRepository}}","method":"keyless","platformDigest":"sha256:cd","installer":true}""");
+                    break;
+                case "build": return build(run);
+                default: return Task.FromResult(2);
+            }
+            return Task.FromResult(0);
+        });
+        var flow = new MediaWriterFlow(new MediaHelperClient("tunaos-media-helper.exe", launcher, Path.Combine(cache, "runs"), pollInterval: TimeSpan.FromMilliseconds(10)), cache, "linux/amd64");
+        await flow.LoadAsync();
+        await flow.CheckOwnImageAsync(OwnImage, OwnRepository);
+        Assert.Equal("", flow.OwnImageProblem);
+        flow.SelectDrive("usb-SanDisk_Ultra_4C53");
+        flow.Continue();
+        await flow.WriteAsync();
+        Assert.Equal(WriterScreen.Failed, flow.Screen);
+        return flow;
+    }
+
+    private static void AssertNoOwnName(string text)
+    {
+        Assert.DoesNotContain("secretproject-9f3k", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("private-thing-7q", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheWriterReportLeavesOutTheOwnImageThatTheHelperNamesInAFailure()
+    {
+        var flow = await OwnImageFlowAsync(run =>
+        {
+            run.Emit($$"""{"event":"log","level":"info","message":"pulling {{OwnImage}}:latest"}""");
+            run.Emit($$"""{"event":"error","kind":"network","message":"pull {{OwnImage}}:latest: unauthorized"}""");
+            return Task.FromResult(1);
+        });
+        // The app shows this to the person; the report must not.
+        Assert.Contains("private-thing-7q", flow.Outcome!.Message, StringComparison.Ordinal);
+        Assert.Contains(flow.Details, line => line.Contains("private-thing-7q", StringComparison.Ordinal));
+
+        string text = DiagnosticReport.ForWriter(Env, flow).Text;
+        AssertNoOwnName(text);
+        Assert.Contains("Image: own image (name not shown)", text, StringComparison.Ordinal);
+        Assert.Contains("unauthorized", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheWriterReportLeavesOutTheOwnImageAndSignerOfAMismatch()
+    {
+        var flow = await OwnImageFlowAsync(run =>
+        {
+            run.Emit($$"""{"event":"signature","image":"{{OwnImage}}:latest","signedBy":"someone-else/other-repo","method":"keyless","platformDigest":"sha256:cd","installer":true}""");
+            run.Emit("""{"event":"done","path":"staged.iso","bytes":1,"sha256":"ab"}""");
+            return Task.FromResult(0);
+        });
+        Assert.Equal("verify-mismatch", flow.Outcome!.ErrorKind);
+        Assert.Contains("private-thing-7q", flow.Outcome.Message, StringComparison.Ordinal);
+
+        string text = DiagnosticReport.ForWriter(Env, flow).Text;
+        AssertNoOwnName(text);
+        Assert.Contains("Error kind: verify-mismatch", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheWriterReportLeavesOutAnOwnImageAfterTheNextImageIsChosen()
+    {
+        var flow = await OwnImageFlowAsync(run =>
+        {
+            run.Emit($$"""{"event":"error","kind":"network","message":"pull {{OwnImage}}:latest: unauthorized"}""");
+            return Task.FromResult(1);
+        });
+        flow.Back();
+        flow.SelectImage("bonito:gnome:linux/amd64");
+        Assert.Equal("bonito:gnome:linux/amd64", flow.SelectedImage!.TargetId);
+
+        AssertNoOwnName(DiagnosticReport.ForWriter(Env, flow).Text);
+    }
 }

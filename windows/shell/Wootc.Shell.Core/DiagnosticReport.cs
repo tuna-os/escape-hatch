@@ -138,8 +138,48 @@ public sealed record DiagnosticReport(string Text)
         lines.Add($"Exit code: {(outcome?.ExitCode is { } code ? code.ToString() : "none")}");
         lines.Add($"Error: {Or(outcome?.Message, "none")}");
         lines.Add($"Catalog problem: {Or(flow.Problem, "none")}");
-        return Build(env, lines, flow.Details);
+        // The helper's error, its log and the app's own messages name the
+        // image that the person typed, so Scrub must learn its names.
+        var own = OwnImageNames(flow);
+        return Build(own.Count == 0 ? env : env with { Known = [.. env.Known ?? [], .. own] }, lines, flow.Details);
     }
+
+    // The names in the images that the person typed (Use Your Own Image) and
+    // the repositories that they named as the signer: each whole, and each
+    // part of the path. A registry path is not a secret to Scrub. The images
+    // of the signed catalog and Bootables are not the person's.
+    private static List<string> OwnImageNames(MediaWriterFlow flow)
+    {
+        var names = new List<string>();
+        IEnumerable<WriterImage?> candidates = flow.Images;
+        foreach (var image in candidates.Append(flow.SelectedImage))
+        {
+            if (image is not { Bootables: { Typed: true } typed }) continue;
+            string reference = typed.Image;
+            names.Add(reference);
+            names.Add(image.Label);
+            // Without the tag or the digest, as a message may name it.
+            int cut = reference.IndexOfAny(['@', ':']);
+            string untagged = cut > 0 ? reference[..cut] : reference;
+            names.Add(untagged);
+            int slash = untagged.IndexOf('/');
+            if (slash >= 0) names.Add(untagged[(slash + 1)..]);
+            names.AddRange(Parts(untagged));
+            string repository = CustomImage.SignerRepository(typed.Signer);
+            names.Add(typed.Signer);
+            names.Add(repository);
+            names.Add(typed.SignedBy);
+            names.AddRange(Parts(repository));
+            int at = typed.Signer.IndexOf('@');
+            // The branch is a name of the person's too, unless it is the usual one.
+            if (at >= 0 && typed.Signer[(at + 1)..] is { Length: > 2 } branch && branch is not ("main" or "master")) names.Add(branch);
+        }
+        return names.Where(name => !string.IsNullOrWhiteSpace(name)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    // A path part of three characters or more: a shorter one would take the
+    // same letters out of every word of the report.
+    private static IEnumerable<string> Parts(string path) => path.Split('/').Where(part => part.Length > 2);
 
     // An own image is named by the person, so its name never goes in the report.
     private static string WriterImageLine(WriterImage? image) =>
