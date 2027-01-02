@@ -273,12 +273,13 @@ composefs, which the path still refuses.
 says `Phase 3: Graduate backend: bootc` and `image=ghcr.io/tuna-os/yellowfin:gnome`
 (ostree). The Graduate path stays **UNPROVEN**: this run failed.
 
-- Proven by the log: the deployer pulled the image, Phase 2 reached its real
-  root, Graduate wrote `/dev/sdb` and applied the SELinux labels, set BootNext
-  (`Boot0006`), and the native system booted from the graduated install
-  (`[PASS] Phase 3 native system booted from the graduated install
-  (non-loopback)`). D-Bus, logind, `graphical.target`, gdm and the sysusers check
-  passed there.
+- Reported by the log, **unproven**: no picture of this run was opened, so no
+  claim below counts as proven. The log says that the deployer pulled the image,
+  Phase 2 reached its real root, Graduate wrote `/dev/sdb` and applied the
+  SELinux labels, set BootNext (`Boot0006`), and the native system booted from
+  the graduated install (`[PASS] Phase 3 native system booted from the graduated
+  install (non-loopback)`). D-Bus, logind, `graphical.target`, gdm and the
+  sysusers check passed there, per the log.
 - Failed, two checks, each reported by the run:
   1. **Phase 2 units.** `FAIL: unit failed: tunaos-branding-contract.service`.
      `mcelog.service` also failed, but it is on the known-failure list. The

@@ -337,7 +337,8 @@ The lane stays unproven until a new run produces these and someone opens them.
 
 Run 53269790558 (`windows-e2e-nightly.yml`, main `b0dd4ba3`,
 `ghcr.io/tuna-os/yellowfin:gnome`, `Phase 3: Graduate backend: bootc`) **failed**.
-The native system booted (proven). Two checks failed: the branding contract
+The log reports that the native system booted; this is unproven, because no
+picture of the run was opened. Two checks failed: the branding contract
 unit (`boot.efi`: the firmware entry `wootc Deployer` made by `setup-wootc.ps1`),
 and one mislabeled path, `/etc/foomatic/hashes.d/hashes.new`
 (tuna-os/tunaOS#6062). Both are open findings with no known-failure entry. The
