@@ -84,15 +84,10 @@ struct InstallCheckView: View {
     var body: some View {
         page.task {
             await app.checkThisMac()
-            countCheck()
+            // The person went back before the check ended: nothing to count.
+            guard !Task.isCancelled else { return }
+            app.countCheck(hardware: hardware)
         }
-    }
-
-    /// The check of this Mac lets the move go on, or it does not.
-    private func countCheck() {
-        guard let check else { return }
-        let passes = app.installChoice(hardware: hardware) == .available && check.beside.verdict != .noGo
-        app.funnel.send(name: passes ? "app_preflight_pass" : "app_preflight_fail")
     }
 
     private var check: MacCompatibility? { app.compatibility(hardware: hardware) }

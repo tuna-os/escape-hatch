@@ -54,8 +54,9 @@ public final class Funnel: @unchecked Sendable {
         self.key = key
         self.transport = transport
         self.queue = queue
-        // Anything but a stored "yes" is off, also an unreadable value.
-        on = defaults?.string(forKey: key) == "yes"
+        // Anything but a stored "yes" is off, also an unreadable value, and a
+        // funnel that cannot send is never on.
+        on = defaults != nil && transport != nil && defaults?.string(forKey: key) == "yes"
     }
 
     public var available: Bool { defaults != nil && transport != nil }
@@ -143,7 +144,15 @@ public final class FunnelWatch {
         if step == .destination, before != .destination { funnel.send(name: "app_image_chosen") }
         if downloading {
             let after = step == .progress && state.stage != .downloading
-            if after || step == .done { funnel.send(name: "app_download_finished") }
+            // `.done` also holds a failed job: a failed download is not a finished one.
+            var finished = after
+            if step == .done {
+                switch state.outcome {
+                case .wroteDrive?, .savedISO?: finished = true
+                case .failed?, nil: break
+                }
+            }
+            if finished { funnel.send(name: "app_download_finished") }
             downloading = step == .progress && !after
         } else if step == .progress, state.stage == .downloading {
             downloading = true

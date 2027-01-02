@@ -25,7 +25,7 @@ The names start with `app_` to keep them apart from the website's.
 | `app_open` | The app starts, with counting already on |
 | `app_image_chosen` | A system is picked, for a USB stick or to move this computer |
 | `app_download_started` | The download for a USB installer starts |
-| `app_download_finished` | That download ends and the next stage starts |
+| `app_download_finished` | That download ends well and the next stage starts. A failed download is not counted |
 | `app_preflight_pass` | The check of this computer lets the move go on. On a Mac: the check page |
 | `app_preflight_fail` | The check refuses, finds the system unfit, or cannot finish |
 | `app_keep_chosen` | The move is confirmed. Every move of the Linux and Mac apps keeps the old system |
@@ -48,4 +48,4 @@ The app asks once, at the first start. Closing the question means no. The
 switch **Share step counts** on the start page changes the answer at any time.
 Only the answer is stored. On Linux it is in `tunaos-media-writer/funnel` under
 `XDG_CONFIG_HOME`. On a Mac it is the preference `shareStepCounts` of the app.
-Tests and the drive mode of the Mac app never count.
+Tests, the drive mode and the `--fake-helper` test mode of the Mac app never count.

@@ -147,7 +147,7 @@ The code is in [`macos-app/MacMove`](macos-app/MacMove), and the
 - [x] Counts of the steps that a person reaches, as in the Linux app
       ([`docs/funnel.md`](../docs/funnel.md)). Off until the person says yes.
       The code is `MediaWriterCore/Funnel.swift`, the tests are
-      `FunnelTests`, and none of them sends. The start page has the switch.
+      `FunnelTests` and `AppFunnelTests`, and none of them sends. The start page has the switch.
 - [ ] Not counted: "try first", "replace the old system", the first start of
       the new system and "go back". The app has no such step, or it
       happens outside the run of the app.

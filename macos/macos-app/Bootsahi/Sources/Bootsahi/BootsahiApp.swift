@@ -26,7 +26,7 @@ struct BootsahiApp: App {
         _app = StateObject(wrappedValue: AppModeModel(screen: E2EDrive.isEnabled ? .install : .chooser,
                                                       policy: policy,
                                                       hasInstallBackend: InstallBackend.locate()?.canStart() ?? false,
-                                                      funnel: .live()))
+                                                      funnel: options.fakeHelper == nil ? Funnel.live() : Funnel.unavailable))
         _writer = StateObject(wrappedValue: options.makeWriter())
     }
 
@@ -150,7 +150,7 @@ struct AppRootView: View {
             writerWatch = FunnelWatch(app.funnel, state: writer.state)
         }
         .onReceive(writer.$state) { writerWatch?.written($0) }
-        .onReceive(flow.$step) { Self.count($0, app.funnel) }
+        .onReceive(flow.$step) { app.count($0) }
         .onReceive(writer.$moves) { flow.show(moves: $0) }
         .alert(Strings.linkErrorTitle, isPresented: Binding(
             get: { app.linkRefusal != nil },
@@ -159,17 +159,6 @@ struct AppRootView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(app.linkRefusal ?? "")
-        }
-    }
-
-    /// The steps of the Mac install that the counts name.
-    private static func count(_ step: InstallFlowViewModel.Step, _ funnel: Funnel) {
-        switch step {
-        case .options: funnel.send(name: "app_image_chosen")
-        case .installing: funnel.send(name: "app_keep_chosen") // every move keeps macOS
-        case .recoveryWalkthrough, .done: funnel.send(name: "app_move_finished")
-        case .failed: funnel.send(name: "app_move_failed")
-        case .welcome, .catalog, .diskSlider: break
         }
     }
 

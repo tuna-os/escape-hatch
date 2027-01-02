@@ -93,7 +93,33 @@ final class AppModeModel: ObservableObject {
     func setSharesStepCounts(_ share: Bool) {
         funnel.setEnabled(share)
         sharesStepCounts = funnel.enabled
-        if funnel.enabled { funnel.send(name: "app_open") }
+    }
+
+    /// The count for a step of the Mac install, nil for a step that has none.
+    static func funnelName(for step: InstallFlowViewModel.Step) -> String? {
+        switch step {
+        case .options: return "app_image_chosen"
+        case .installing: return "app_keep_chosen" // every move keeps macOS
+        case .recoveryWalkthrough, .done: return "app_move_finished"
+        case .failed: return "app_move_failed"
+        case .welcome, .catalog, .diskSlider: return nil
+        }
+    }
+
+    func count(_ step: InstallFlowViewModel.Step) {
+        if let name = Self.funnelName(for: step) { funnel.send(name: name) }
+    }
+
+    /// The check of this Mac lets the move go on, or it does not. nil while
+    /// the check runs.
+    func preflightFunnelName(hardware: HardwareGate.Status) -> String? {
+        guard let check = compatibility(hardware: hardware) else { return nil }
+        let passes = installChoice(hardware: hardware) == .available && check.beside.verdict != .noGo
+        return passes ? "app_preflight_pass" : "app_preflight_fail"
+    }
+
+    func countCheck(hardware: HardwareGate.Status) {
+        if let name = preflightFunnelName(hardware: hardware) { funnel.send(name: name) }
     }
 
     /// The install choice. The policy wins over the hardware gate, so a Mac

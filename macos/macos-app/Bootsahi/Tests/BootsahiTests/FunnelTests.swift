@@ -127,4 +127,58 @@ final class FunnelTests: XCTestCase {
         XCTAssertEqual(sink.requests.compactMap { $0.url?.query },
                        ["p=funnel/app_download_started&e=true", "p=funnel/app_download_finished&e=true"])
     }
+
+    func testWriterWatchCountsImageChosenOnce() {
+        let (funnel, sink) = make()
+        funnel.setEnabled(true)
+        var state = FlowState()
+        let watch = FunnelWatch(funnel, state: state)
+        state.step = .destination
+        watch.written(state)
+        state.step = .choose
+        watch.written(state)
+        state.step = .destination
+        watch.written(state)
+        funnel.wait()
+        XCTAssertEqual(sink.requests.compactMap { $0.url?.query }, ["p=funnel/app_image_chosen&e=true"])
+    }
+
+    func testWriterWatchCountsASavedISOAsFinished() {
+        let (funnel, sink) = make()
+        funnel.setEnabled(true)
+        var state = FlowState()
+        let watch = FunnelWatch(funnel, state: state)
+        state.step = .progress
+        state.stage = .downloading
+        watch.written(state)
+        state.step = .done
+        state.outcome = .savedISO(URL(fileURLWithPath: "/tmp/x.iso"))
+        watch.written(state)
+        funnel.wait()
+        XCTAssertEqual(sink.requests.compactMap { $0.url?.query },
+                       ["p=funnel/app_download_started&e=true", "p=funnel/app_download_finished&e=true"])
+    }
+
+    func testWriterWatchDoesNotCountAFailedDownloadAsFinished() {
+        let (funnel, sink) = make()
+        funnel.setEnabled(true)
+        var state = FlowState()
+        let watch = FunnelWatch(funnel, state: state)
+        state.step = .progress
+        state.stage = .downloading
+        watch.written(state)
+        state.step = .done
+        state.outcome = .failed(message: "no network")
+        watch.written(state)
+        funnel.wait()
+        XCTAssertEqual(sink.requests.compactMap { $0.url?.query }, ["p=funnel/app_download_started&e=true"])
+    }
+
+    func testAFunnelThatCannotSendIsOffEvenWithAStoredYes() {
+        defaults.set("yes", forKey: "shareStepCounts")
+        let funnel = Funnel(defaults: defaults, transport: nil)
+        XCTAssertFalse(funnel.available)
+        XCTAssertFalse(funnel.enabled)
+        XCTAssertTrue(make().0.enabled, "with a transport the stored yes holds")
+    }
 }
