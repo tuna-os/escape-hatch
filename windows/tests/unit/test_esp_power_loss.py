@@ -25,15 +25,20 @@ RESULTS = ['esp-power-loss-interrupted', 'esp-power-loss-try-again', 'esp-power-
 
 WINDOWS = '{9dea862c-5cdd-4e70-acc1-f32b344d4795}'
 WOOTC = '{11111111-2222-3333-4444-555555555555}'
+# What armed.json records: the files wootc-owned.txt claims. setupSignedChain
+# writes the menus without a claim, so armed.json has no hash for them.
 HASHES = {
-    'EFI/fedora/shimx64.efi': 'aa', 'EFI/fedora/grubx64.efi': 'bb', 'EFI/fedora/grub.cfg': 'cc',
-    'EFI/wootc/grub.cfg': 'dd', 'EFI/wootc/deployer-vmlinuz': 'ee', 'EFI/wootc/deployer-initramfs.img': 'ff',
+    'EFI/fedora/shimx64.efi': 'aa', 'EFI/fedora/grubx64.efi': 'bb',
+    'EFI/wootc/deployer-vmlinuz': 'ee', 'EFI/wootc/deployer-initramfs.img': 'ff',
 }
+MENUS = {'EFI/fedora/grub.cfg': 'cc', 'EFI/wootc/grub.cfg': 'dd'}
+# What the ESP holds when nothing is missing.
+ESP = {**HASHES, **MENUS}
 
 
 def snapshot(verdict='interrupted', now=None, leftovers=(), order=None, sequence=(), armed=None, canonical=None):
     armed = HASHES if armed is None else armed
-    now = dict(armed) if now is None else now
+    now = {**armed, **MENUS} if now is None else now
     order = [WINDOWS, WOOTC] if order is None else order
     canonical = {'deployer-vmlinuz': 'ee', 'deployer-initramfs.img': 'ff'} if canonical is None else canonical
     lines = ['snapshot-begin', f'verdict={verdict}', 'state=deploying', f'armed-guid={WOOTC}']
@@ -56,7 +61,7 @@ def snapshot(verdict='interrupted', now=None, leftovers=(), order=None, sequence
     return '\n'.join(lines) + '\n'
 
 
-CUT = dict(now={**HASHES, 'EFI/wootc/deployer-initramfs.img': 'missing'},
+CUT = dict(now={**ESP, 'EFI/wootc/deployer-initramfs.img': 'missing'},
            leftovers=['EFI/wootc/phase2-vmlinuz', 'EFI/fedora/grub.cfg.new'])
 
 
@@ -86,7 +91,7 @@ class Check(unittest.TestCase):
         cases = {
             'the verdict is not interrupted': snapshot(verdict='healthy', **CUT),
             'the deployer initramfs is still there': snapshot(leftovers=['EFI/wootc/phase2-vmlinuz']),
-            'no Phase 2 leftover': snapshot(now={**HASHES, 'EFI/wootc/deployer-initramfs.img': 'missing'}),
+            'no Phase 2 leftover': snapshot(now={**ESP, 'EFI/wootc/deployer-initramfs.img': 'missing'}),
             'Linux is first in displayorder': snapshot(order=[WOOTC, WINDOWS], **CUT),
         }
         for why, text in cases.items():
@@ -103,16 +108,27 @@ class Check(unittest.TestCase):
         self.assertEqual(self.run_check(before, good, cmd='restored')[0], 0)
         bad = {
             'a leftover remains': snapshot(sequence=[WOOTC], leftovers=['EFI/wootc/phase2-vmlinuz']),
-            'the deployer pair is not back': snapshot(sequence=[WOOTC], now={**HASHES, 'EFI/wootc/deployer-initramfs.img': 'missing'}),
-            'a menu has other bytes': snapshot(sequence=[WOOTC], now={**HASHES, 'EFI/fedora/grub.cfg': 'zz'}),
+            'the deployer pair is not back': snapshot(sequence=[WOOTC], now={**ESP, 'EFI/wootc/deployer-initramfs.img': 'missing'}),
+            'a menu has other bytes': snapshot(sequence=[WOOTC], now={**ESP, 'EFI/fedora/grub.cfg': 'zz'}),
             'the entry is not armed': snapshot(),
             'Windows lost the first place': snapshot(sequence=[WOOTC], order=[WOOTC, WINDOWS]),
             'the copy differs from C:\\wootc\\install': snapshot(sequence=[WOOTC], canonical={'deployer-vmlinuz': '00'}),
-            'the install recorded no menu hash': snapshot(sequence=[WOOTC], armed={k: v for k, v in HASHES.items() if k != 'EFI/wootc/grub.cfg'}),
+            'a menu is gone': snapshot(sequence=[WOOTC], now={k: v for k, v in ESP.items() if k != 'EFI/wootc/grub.cfg'}),
+            'the install recorded no hash for the deployer pair': snapshot(sequence=[WOOTC], armed={k: v for k, v in HASHES.items() if 'deployer' not in k}),
         }
         for why, text in bad.items():
             with self.subTest(why):
                 self.assertEqual(self.run_check(before, text, cmd='restored')[0], 3)
+
+    def test_the_menus_are_judged_against_the_snapshot_before_not_armed_json(self):
+        # armed.json never holds a menu hash: a run that has none is healthy.
+        before = snapshot(**CUT)
+        self.assertNotIn('armed-hash EFI/fedora/grub.cfg', before)
+        self.assertEqual(self.run_check(before, snapshot(sequence=[WOOTC]), cmd='restored')[0], 0)
+        after = snapshot(sequence=[WOOTC])
+        self.assertEqual(self.run_check(after, after, cmd='repaired')[0], 0)
+        changed = snapshot(sequence=[WOOTC], now={**ESP, 'EFI/wootc/grub.cfg': 'zz'})
+        self.assertEqual(self.run_check(after, changed, cmd='repaired')[0], 3)
 
     def test_try_again_needs_something_to_clean(self):
         self.assertEqual(self.run_check(snapshot(), snapshot(sequence=[WOOTC]), cmd='restored')[0], 4)
@@ -129,7 +145,7 @@ class Check(unittest.TestCase):
         after = snapshot(sequence=[WOOTC])
         self.assertEqual(self.run_check(after, after, cmd='repaired', output='repair-boot complete\n')[0], 0)
         self.assertEqual(self.run_check(after, snapshot(sequence=[]), cmd='repaired')[0], 3)
-        self.assertEqual(self.run_check(after, snapshot(sequence=[WOOTC], now={**HASHES, 'EFI/fedora/shimx64.efi': 'missing'}),
+        self.assertEqual(self.run_check(after, snapshot(sequence=[WOOTC], now={**ESP, 'EFI/fedora/shimx64.efi': 'missing'}),
                                         cmd='repaired')[0], 3)
 
 

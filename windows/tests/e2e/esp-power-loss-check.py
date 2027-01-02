@@ -107,13 +107,24 @@ def armed_in_sequence(snap):
     return bool(snap['guid']) and snap['guid'] in values(snap['fwbootmgr'], 'bootsequence')
 
 
-def chain_problems(snap):
-    """What differs between the ESP and the hashes recorded at install."""
+def chain_problems(snap, before):
+    """What differs between the ESP and what the install wrote.
+
+    armed.json records the files that wootc-owned.txt claims: the signed chain
+    and the deployer pair. The menus (grub.cfg) are written without a claim, so
+    their reference is the snapshot taken before the recover command.
+    """
     problems = []
     armed = snap['armed']
-    for rel in DEPLOYER_PAIR + MENUS:
+    for rel in DEPLOYER_PAIR:
         if rel not in armed:
             problems.append(f'armed.json records no hash for {rel}')
+    for rel in MENUS:
+        have, was = snap['now'].get(rel, 'missing'), before['now'].get(rel, 'missing')
+        if have == 'missing':
+            problems.append(f'{rel} is missing')
+        elif was != 'missing' and have != was:
+            problems.append(f'{rel} is not what it was before')
     for rel, want in sorted(armed.items()):
         have = snap['now'].get(rel, 'missing')
         if have != want:
@@ -142,8 +153,8 @@ def interrupted(path):
                'on the ESP, Windows Boot Manager first')
 
 
-def armed_checks(snap, what):
-    problems = chain_problems(snap)
+def armed_checks(snap, before, what):
+    problems = chain_problems(snap, before)
     if snap['leftovers']:
         problems.append('Phase 2 leftovers remain: ' + ', '.join(snap['leftovers']))
     if not armed_in_sequence(snap):
@@ -177,7 +188,7 @@ def restored(before, after, out, rc):
     bad = output_problem(out, rc, 'recover -try-again')
     if bad:
         return 3, bad
-    verdict = armed_checks(snap, 'after Try again')
+    verdict = armed_checks(snap, was, 'after Try again')
     if verdict:
         return verdict
     return 0, (f'Try again removed {len(was["leftovers"])} Phase 2 leftover(s), restored the deployer pair, '
@@ -185,12 +196,12 @@ def restored(before, after, out, rc):
 
 
 def repaired(before, after, out, rc):
-    parse(before)
+    was = parse(before)
     snap = parse(after)
     bad = output_problem(out, rc, 'recover -repair-boot')
     if bad:
         return 3, bad
-    verdict = armed_checks(snap, 'after Repair boot')
+    verdict = armed_checks(snap, was, 'after Repair boot')
     if verdict:
         return verdict
     return 0, 'Repair boot kept the chain and menus at the recorded hashes, armed bootsequence; Windows still first'
