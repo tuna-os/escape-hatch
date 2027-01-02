@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import MacMoveCore
 import MediaWriterCore
 
 /// Drives the wizard flow from DESIGN.md: welcome -> catalog -> disk-space
