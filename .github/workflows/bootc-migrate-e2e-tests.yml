@@ -243,6 +243,15 @@ jobs:
             echo "E2E_BOOT_TXN_FAULT=${{ matrix.scenario.boot_txn_fault || '' }}"
           } >> "$GITHUB_ENV"
 
+      - name: Live local-image scan (rootful podman)
+        if: ${{ strategy.job-index == 0 && matrix.scenario.target == 'ghcr.io/projectbluefin/dakota:stable' }}
+        run: |
+          set -eux
+          TEST_BIN=$(cargo test --release -p bootc-migrate-core --lib --no-run --message-format=json \
+            | jq -r 'select(.executable != null and (.target.kind | index("lib"))) | .executable' | tail -n 1)
+          sudo env BOOTC_MIGRATE_LOCAL_SCAN=1 BOOTC_MIGRATE_LOCAL_SCAN_TEST_IMAGE="$TARGET_IMAGE" \
+            "$TEST_BIN" --ignored --exact --nocapture local_scan::tests::live_local_scan_with_rootful_podman
+
       - name: Disk space before E2E
         run: df -h /
 

@@ -87,7 +87,7 @@ A branded single-file build, such as `Bazzite-Installer.exe`, takes the same com
 It only reads; it never writes, arms or restarts anything.
 Without `--image`, it uses the `ManagedInstall` image, then `DefaultImage`.
 `assess --config FILE` checks a [bootstrap config](bootstrap-config.md) file and shows its plan.
-`install --config FILE` installs from such a file only for `try` with `confirm-each`: a person confirms and types the password ([how](bootstrap-config.md#install-from-a-file)). It is unproven on real Windows hardware. `switch-keep`, `switch-replace` and `unattended` are not supported.
+`install --config FILE` installs from such a file only for `try` or `switch-keep` (without BitLocker) with `confirm-each`: a person confirms and types the password ([how](bootstrap-config.md#install-from-a-file)). It is unproven on real Windows hardware. `switch-replace` and `unattended` are not supported.
 
 With `--json`, it writes one JSON object to standard output:
 

@@ -36,6 +36,7 @@ on:
       gui_install: { description: 'Run native install through the Windows GUI', type: boolean, default: false }
       gui_frontend: { description: 'GUI that gui_install drives: native (shipped WinUI shell, the only option)', type: choice, options: [native], default: native }
       phase3: { description: 'Run rung-3 graduate (full 1→2→3 onto a blank 2nd disk)', type: boolean, default: false }
+      graduate_backend: { description: 'Graduate installer with phase3: bootc = wootc-go-native with WOOTC_GN_BACKEND=bootc (unproven, docs/adr/0001); auto = its default', type: choice, options: [auto, bootc], default: auto }
       bootloader: { description: 'Force Phase-2 bootloader: grub2 (ostree) | systemd (composefs) | blank=auto', type: string, default: '' }
       replace_windows: { description: '"Replace Windows" stages 1 and 3 (#35): needs gui_install; room made, Linux moved into it and booted natively, uninstall refuses, then the space is given back', type: boolean, default: false }
       remove_windows: { description: '"Remove Windows" stage 4 (#35): needs replace_windows; after stage 3, Windows is deleted and its space goes to Linux; the run ends in Linux', type: boolean, default: false }
@@ -83,6 +84,7 @@ jobs:
       # Scheduled runs (no inputs) drive the shipped installer.
       gui_frontend: ${{ github.event.inputs.gui_frontend || 'native' }}
       phase3: ${{ github.event.inputs.phase3 == 'true' }}
+      graduate_backend: ${{ github.event.inputs.graduate_backend || 'auto' }}
       bootloader: ${{ github.event.inputs.bootloader || '' }}
       replace_windows: ${{ github.event.inputs.replace_windows == 'true' }}
       remove_windows: ${{ github.event.inputs.remove_windows == 'true' }}

@@ -9,6 +9,12 @@ The Windows 11 VM uses UEFI Secure Boot and a TPM 2.0 emulator. The harness
 verifies those features and KVM acceleration from QEMU's command line before
 it waits for installation.
 
+`WOOTC_E2E_GN_BACKEND=bootc` (the `graduate_backend` input of
+`windows-e2e-nightly.yml`) makes the `--phase3` Graduate step run with
+`WOOTC_GN_BACKEND=bootc`; it needs `--phase3`, and the run fails unless the
+progress log shows that path. The default is `auto`. See
+[ADR 0001](../../../docs/adr/0001-replace-fisherman-recipe-path.md).
+
 ## Architecture
 
 ```
