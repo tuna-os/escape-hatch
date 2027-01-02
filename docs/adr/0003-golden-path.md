@@ -95,19 +95,48 @@ does not count toward the hardware gate. Run 53198340582 was the first green
 cycle, on digest
 `sha256:38faea18986611070ec0344d404070f681c406e19664f03907da26e2b77ee17a`.
 
-Run 53231506008 was the second green cycle and the first measured one. Its
-`t2-cost` artifact records 45.516666666666666 job-minutes, 49 billed minutes
-and 43.8 wall-clock minutes. The image digest of that run is in its plan
-output and record artifact; it is not in `t2-cost.json`, so it is not copied
-here.
+Run 53231506008 was the second green cycle and the first measured one, on
+digest
+`sha256:38faea18986611070ec0344d404070f681c406e19664f03907da26e2b77ee17a`.
+Its `t2-cost` artifact records 45.516666666666666 job-minutes, 49 billed
+minutes and 43.8 wall-clock minutes.
 
-The `t2-cost` artifact measures each cycle from now on. The pilot report needs
-at least 2 measured cycles, so one more measured cycle is needed. A weekly
-schedule starts the cycles; it matches the 7-day evidence age in
-`t2_matrix.py`.
+Run 53259290810 was the third green cycle and the second measured one, on the
+same digest. Its `t2-cost` artifact records 46.21666666666667 job-minutes,
+48 billed minutes and 42.3 wall-clock minutes.
 
-Not done: interruption and go-back cells, the T3 hardware rotation, publishing
-results to Bootables, and the flake policy.
+The `t2-cost` artifact measures each cycle. A weekly schedule starts the
+cycles; it matches the 7-day evidence age in `t2_matrix.py`.
+
+### Pilot report
+
+Two measured cycles (53231506008 and 53259290810):
+
+| Measure | Cycle 1 | Cycle 2 | Mean |
+|---|---|---|---|
+| Job-minutes | 45.52 | 46.22 | 45.87 |
+| Billed minutes | 49 | 48 | 48.5 |
+| Wall-clock minutes | 43.8 | 42.3 | 43.05 |
+
+- **Cost per gated entry/path:** one cell costs about 46 job-minutes and 48.5
+  billed minutes per run. The `e2e / e2e` job is about 31 of them.
+  Nothing is gated yet, so this is the cost of the one pilot cell.
+- **Coverage:** one golden-path VM cell: tuna-os/bonito-gnome from Windows,
+  "switch and keep", amd64, through the script path. It has no interruption,
+  go-back or T3 hardware cells.
+- **Flake and failure rate:** 0 failures in the 3 recorded cycles (53198340582,
+  53231506008, 53259290810). The run history outside those cycles was not
+  queried, and 3 runs are too few to set a flake rate.
+- **Budget sizing:** at about 46 job-minutes (48.5 billed) per cell, the weekly
+  schedule costs about 46 job-minutes a week for the one cell. A nightly run of
+  the same cell would cost about 322 job-minutes a week. A matrix of N cells
+  costs about 46 x N job-minutes per run. Size the matrix to the budget by
+  gating fewer entries, not by thinning the evidence per entry. Digest-skip
+  caching applies: the last two cycles ran the same digest. The workflow stays
+  weekly and non-gating.
+
+Not done: interruption and go-back cells, the remaining golden-path paths, the
+T3 hardware rotation, publishing results to Bootables, and the flake policy.
 
 ## Consequences
 
