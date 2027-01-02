@@ -353,6 +353,19 @@ Read from `recovery-evidence-recovery-bcd-arming-win11pro-53106557689`
 `disk-filesystems.txt`, `screenshot.png` and all 60 frames `video/frames/f000417.png`
 to `f000595.png`.
 
+Pictures opened in an image viewer (not only measured):
+
+- `screenshot.png` (1280x800): a black screen. No logo, text, cursor or window.
+- `video/frames/f000417.png`, the first frame: a black screen.
+- `video/frames/f000508.png`, a frame near the middle: a black screen.
+- `video/frames/f000595.png`, the last frame: a black screen.
+
+The other 56 frames were not opened. ImageMagick measured all 60 frames as
+1280x800 with maximum pixel value 0, so no frame has a non-zero pixel that
+would have been worth opening. The four opened pictures agree with that
+measurement: none shows a spinning boot logo, a BSOD, Automatic Repair, a logon
+screen or a desktop.
+
 - Stages 1 to 4 passed. Stage 2 observed a new boot. Stage 4 restored the boot
   order, the ESP and the power settings to the baseline.
 - The serial log shows the firmware started `Windows Boot Manager` from the
@@ -361,7 +374,8 @@ to `f000595.png`.
 - After that handoff, Windows never answered: no new boot id in 600 s
   (`Windows new boot could not be observed`), `qemu-status.txt` says
   `running`, QEMU used 99% CPU (`ps` in `container.log`), and the
-  screenshot and all 60 frames are fully black (maximum pixel value 0).
+  screenshot and all 60 frames are fully black (maximum pixel value 0; the
+  four pictures listed above were opened and show a black screen).
 - Verdict: **Windows did not boot to a usable state; the harness did not lose
   sight of a running Windows.** A QGA-only failure would show a drawn screen
   (logon, desktop, Automatic Repair). Here nothing was ever drawn.
