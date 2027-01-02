@@ -165,7 +165,8 @@ public sealed record DiagnosticReport(string Text)
     private const string SecretWords =
         @"(?:password|passwd|passphrase|pwd|psk|secret|token|api[_-]?key|private[_-]?key|access[_-]?key|" +
         @"authorization|key ?material|key content|recovery[ _-]?(?:key|password)|personsid|ssid(?: name| \d+)?|all user profile|" +
-        @"cookie|sess(?:ion)?[_-]?id|(?<![a-z])sid)" +
+        @"cookie|sess(?:ion)?[_-]?id|(?<![a-z])sid|" +
+        @"(?<![a-z])(?:serial(?:[ _-]?number)?|wwn|ident))" +
         @"(?:[_-]?(?:hash|access[_-]?key|key|id|value))*";
     private const string AccountWords = @"(?:user[ _-]?name|full[ _-]?name)";
     private const string HostWords = @"(?:host|computer)[ _-]?name";
@@ -193,6 +194,8 @@ public sealed record DiagnosticReport(string Text)
         (new Regex(@"(?i)(\b[a-z][a-z0-9+.-]*://[^\s?#""']*)\?[^\s""'<>]*", Options), "${1}?" + Redacted),
         (new Regex(@"(?i)(\b[a-z][a-z0-9+.-]*://[^\s#""']*)#[^\s""'<>]*", Options), "${1}#" + Redacted),
         (new Regex(@"(?im)((?:^|[^\w-])--?[\w-]*(?:password|passwd|passphrase|secret|token|api-?key|private-key|access-key|psk)[ \t]+)[^\r\n]+", Options), "${1}" + Redacted),
+        // The helper's device-changed error: identity "<serial>" != "<serial>".
+        (new Regex(@"(?i)(\bidentity\s+)[^\r\n]+", Options), "${1}" + Redacted),
         (new Regex(@"(?i)((?:" + SecretWords + "|" + AccountWords + ")" + ValueSep + @")[^\r\n]+", Options), "${1}" + Redacted),
         (new Regex(@"\bS-1-(?:5-21|12-1)(?:-\d+)+", Options), Redacted),
         (new Regex(@"\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b", Options), Redacted),
@@ -257,8 +260,8 @@ public sealed record DiagnosticReport(string Text)
                     Learn(names, match.Groups[2].Value);
         foreach (Match match in ProfilePath.Matches(text))
         {
-            int end = match.Index + match.Length;
-            if (end == text.Length || text[end] is '\\' or '/' or '\r' or '\n') Learn(names, match.Groups[2].Value);
+            // The name stops at a slash, a quote or any other character a name cannot hold.
+            Learn(names, match.Groups[2].Value);
         }
 
         foreach (var (pattern, with) in Rules) text = pattern.Replace(text, with);

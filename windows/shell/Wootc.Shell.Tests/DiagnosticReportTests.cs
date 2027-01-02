@@ -149,6 +149,30 @@ public sealed class DiagnosticReportTests : IDisposable
         Assert.EndsWith("\nnext", clean, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("device-changed: identity \"WD-WX12A34B5678\" != \"SN9988776655\"")]
+    [InlineData("drive serial: WD-WX12A34B5678 / SN9988776655")]
+    [InlineData("{\"serialNumber\": \"WD-WX12A34B5678\", \"wwn\": \"SN9988776655\"}")]
+    public void ScrubRemovesDriveSerials(string line)
+    {
+        string clean = DiagnosticReport.Scrub($"write\n{line}\nnext", "nobody-here", "nobody-host");
+        Assert.DoesNotContain("WX12A34B5678", clean, StringComparison.Ordinal);
+        Assert.DoesNotContain("SN9988776655", clean, StringComparison.Ordinal);
+        Assert.StartsWith("write\n", clean, StringComparison.Ordinal);
+        Assert.EndsWith("\nnext", clean, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("opened \"C:\\Users\\Alice\"; account Alice failed")]
+    [InlineData("opened 'C:\\Users\\Alice' for Alice")]
+    [InlineData("opened <C:\\Users\\Alice> by Alice")]
+    [InlineData("opened /home/Alice, then Alice left")]
+    public void ScrubLearnsAProfileNameBeforeAnyBoundary(string line)
+    {
+        string clean = DiagnosticReport.Scrub(line, "nobody-here", "nobody-host");
+        Assert.DoesNotContain("Alice", clean, StringComparison.Ordinal);
+    }
+
     // The lines of the deployer that carry a name (the nameRules of app/bundle_scrub.go).
     [Theory]
     [InlineData("account full name from windows: Jane Quincy Public", "account full name from windows: <redacted>")]
