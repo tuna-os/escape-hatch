@@ -456,7 +456,7 @@ diagnosis() { sed -n '/^--- end of run ---$/,$p' <<<"$output" | grep '^own-kerne
         cache_downloaded_iso() { :; }; container() { :; }
         capture_vm_diagnostics() { echo "vm diagnostics"; }
         host_stop_vm() { echo "stopping the VM"; }
-        own_kernel_print_diagnosis() { echo DIAGNOSIS; }
+        own_kernel_print_diagnosis() { echo DIAGNOSIS; }; qga_print_failures() { :; }
         DOCKER=container VIDEO_STARTED=false KEEP_CONTAINER=false
         eval "$(sed -n "/^cleanup() {/,/^}/p" "$E2E")"
         false
