@@ -15,7 +15,7 @@ Where a run checked something, the record names the run.
 | Map | Today |
 |---|---|
 | [`apps.json`](../../bootc-migrate/catalog/apps.json), the shared catalog | 37 apps, with a name to show, rpm, deb, pacman, Windows and macOS names, and for each whether the Flatpak is the same app or a replacement. A separate list for answers without a Flatpak (web version, no equivalent) holds WhatsApp, and no other answer. The Windows app, the deployer, `wootc-detect-apps` and the Mac import read it, and so does the software report, through its Rust reader `bootc_migrate_core::app_mapping`. |
-| [`app-catalog.json`](../../windows/app/data/app-catalog.json) | A byte copy of `apps.json` for the Windows build, checked by `catalog_sync.py --check`. It replaces `app-flatpaks.json`, which is deleted. The Windows app offers a choice per app from it, and the deployer installs the chosen Flatpaks. |
+| [`app-catalog.json`](../../windows/app/data/app-catalog.json) and [`Resources/apps.json`](../../macos/macos-app/Bootsahi/Sources/Bootsahi/Resources/apps.json) | Byte copies of `apps.json`, for the Windows build and for the Bootsahi app. `catalog_sync.py` writes both and `--check` fails on a difference in either. The Windows copy replaces `app-flatpaks.json`, which is deleted. The Windows app offers a choice per app from it, and the deployer installs the chosen Flatpaks. |
 | `flatpak_id` in [`software_report.rs`](../../bootc-migrate/crates/bootc-migrate-core/src/software_report.rs) | 22 package names for the package-host software report. The report asks the catalog first and falls back to this table. 10 of its Flatpaks, all GNOME apps, are not in the shared catalog. |
 | AppData scan in [`wootc-detect-apps`](../../windows/payload/migration/wootc-detect-apps) | The folder checks, in code. The Flatpak, session and note of each app, and WhatsApp, come from the catalog. A browser detector maps Edge to Chrome through the catalog. So a Windows move does map Edge, although the install form does not offer it. Without the catalog, an AppData app is recorded with no Flatpak. |
 | `map_candidates` in [`wootc-apply-look`](../../windows/payload/migration/wootc-apply-look) | Program and shortcut names to launchers, to restore taskbar pins and desktop shortcuts (it copies the launcher into `~/Desktop`). It installs nothing. A test takes each Windows program of the catalog and checks that its pin and its shortcut resolve to the Flatpak that the catalog installs. |
@@ -204,9 +204,10 @@ Each item is one PR or more.
 4. **Done.** Settle Teams, PuTTY and Edge. Move the Windows table and the
    AppData maps to the catalog, and add the test for `map_candidates`, for pins
    and desktop shortcuts. Every catalog entry has a `name`, WhatsApp is the
-   first listed answer, and `windows/app/data/app-catalog.json` is a checked
-   copy of the catalog. No proof cell changed: the tests use fixtures, not the
-   inventory of a real computer.
+   first listed answer, and `windows/app/data/app-catalog.json` and
+   `macos/macos-app/Bootsahi/Sources/Bootsahi/Resources/apps.json` are checked
+   copies of the catalog, and `catalog_sync.py` writes and checks both. No proof
+   cell changed: the tests use fixtures, not the inventory of a real computer.
 5. **This is next.** Add the apps of `flatpak_id` to the catalog, and make the software report
    read it.
 6. Windows: ask before the inventory, and cut `programs.json` to the fields

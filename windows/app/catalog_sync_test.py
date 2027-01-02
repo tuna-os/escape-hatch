@@ -212,6 +212,9 @@ class CatalogCommandTests(unittest.TestCase):
         self.apps_path = self.root.parent / "bootc-migrate" / "catalog" / "apps.json"
         self.apps_path.parent.mkdir(parents=True)
         self.apps_path.write_bytes(b'{"version": 1, "applications": []}\n')
+        self.macos_apps = self.root.parent / catalog.MACOS_APP_CATALOG
+        self.macos_apps.parent.mkdir(parents=True)
+        self.macos_apps.write_bytes(self.apps_path.read_bytes())
         self.doc = shared(BLUEFIN, MAC_ONLY, PROVEN)
         snapshot_raw = catalog.render(SNAPSHOT)
         self.shared_path.write_bytes(catalog.render(self.doc))
@@ -228,6 +231,7 @@ class CatalogCommandTests(unittest.TestCase):
     def snapshot(self):
         files = {path.name: path.read_bytes() for path in self.data.iterdir()}
         files["brand"] = self.brand.read_bytes()
+        files["macos-apps"] = self.macos_apps.read_bytes()
         return files
 
     def command(self, *args):
@@ -294,6 +298,24 @@ class CatalogCommandTests(unittest.TestCase):
         self.apps_path.write_bytes(b'{"version": 1,\n "applications": [{"id": "gimp"}]}\n')
         self.assertEqual(self.command(), 0)
         self.assertEqual((self.data / catalog.APP_CATALOG_FILE).read_bytes(), self.apps_path.read_bytes())
+        self.assertEqual(self.command("--check"), 0)
+
+    def test_macos_app_catalog_drift_fails_the_check_without_writing(self):
+        self.macos_apps.write_bytes(b'{"version": 1, "applications": [{"id": "gimp"}]}\n')
+        before = self.snapshot()
+        with self.assertRaisesRegex(ValueError, "Bootsahi .*apps.json drift"):
+            self.command("--check")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_missing_macos_app_catalog_copy_fails_the_check(self):
+        self.macos_apps.unlink()
+        with self.assertRaises(OSError):
+            self.command("--check")
+
+    def test_regenerating_copies_the_shared_apps_json_to_the_macos_app(self):
+        self.apps_path.write_bytes(b'{"version": 1,\n "applications": [{"id": "gimp"}]}\n')
+        self.assertEqual(self.command(), 0)
+        self.assertEqual(self.macos_apps.read_bytes(), self.apps_path.read_bytes())
         self.assertEqual(self.command("--check"), 0)
 
     def test_tunaos_snapshot_pin_drift_is_rejected(self):

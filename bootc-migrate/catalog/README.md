@@ -48,10 +48,13 @@ for `teams`, or "WhatsApp" for the listed answer `whatsapp`. The bundled file
 has a `name` on every record. The Rust reader takes it as optional and refuses
 a blank name, a name of more than 128 bytes, or one with a control character.
 
-Windows reads the same file. `windows/app/data/app-catalog.json` is a byte copy
-of `apps.json`. Run `python3 app/catalog_sync.py` from `windows/` after an edit
-here to refresh it, and `python3 app/catalog_sync.py --check` fails on a
-difference. The Windows engine embeds the copy and the deployer installs from
+Windows and macOS read the same file through two byte copies:
+`windows/app/data/app-catalog.json` and
+`macos/macos-app/Bootsahi/Sources/Bootsahi/Resources/apps.json`. Run
+`python3 app/catalog_sync.py` from `windows/` after an edit here to refresh both,
+and `python3 app/catalog_sync.py --check` fails on a difference in either. The
+Bootsahi test `testBundledAppsCatalogIsTheMigrationCatalog` checks the macOS
+copy too. The Windows engine embeds the copy and the deployer installs from
 it. `wootc-detect-apps` reads the Flatpak, portability and note of the AppData
 and browser apps from it, and takes WhatsApp from `listedAnswers`. The folders
 that show an app on a Windows profile stay in the script. The engine never

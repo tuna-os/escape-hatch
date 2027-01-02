@@ -16,6 +16,8 @@ Generated, never edited by hand:
   app/data/images.json             the catalog the app embeds and packaging/E2E read
   app/data/app-catalog.json        a byte copy of ../bootc-migrate/catalog/apps.json,
                                    the app catalog the app embeds and the payload reads
+  ../macos/macos-app/Bootsahi/Sources/Bootsahi/Resources/apps.json
+                                   the same byte copy, which Bootsahi bundles
   app/branding/tunaos/images.json  the TunaOS brand catalog
 
 The TunaOS brand lists TunaOS images first. It shows one as green only when
@@ -41,6 +43,8 @@ PLATFORM = "windows-x86_64"
 SNAPSHOT_URL = "https://iso.tunaos.org/catalog-snapshot.json"
 SNAPSHOT_FILE = "tunaos-catalog-snapshot.json"
 APP_CATALOG_FILE = "app-catalog.json"
+# Bootsahi bundles the same file; the path is relative to the repository root.
+MACOS_APP_CATALOG = "macos/macos-app/Bootsahi/Sources/Bootsahi/Resources/apps.json"
 TUNAOS_BRAND_CATALOG = "app/branding/tunaos/images.json"
 TUNAOS_REPOSITORY_PREFIX = "ghcr.io/tuna-os/"
 # Repositories whose Actions runs are install runs of this installer: wootc's
@@ -270,6 +274,9 @@ def main(argv=None):
         require((data / APP_CATALOG_FILE).read_bytes() == apps,
                 f"app-catalog.json drift from {apps_path.parent.parent.name}/catalog/{apps_path.name}; "
                 "run python3 app/catalog_sync.py and review the diff")
+        require((args.root.parent / MACOS_APP_CATALOG).read_bytes() == apps,
+                f"Bootsahi {MACOS_APP_CATALOG} drift from {apps_path.parent.parent.name}/catalog/{apps_path.name}; "
+                "run python3 app/catalog_sync.py and review the diff")
         print(f"Catalog synchronized with {shared_path.name}; "
               f"TunaOS snapshot {provenance['tunaosSnapshot']['generatedAt']}")
     else:
@@ -280,6 +287,7 @@ def main(argv=None):
             (data / "catalog-provenance.json").write_bytes(render(provenance))
         (data / "images.json").write_bytes(generated)
         (data / APP_CATALOG_FILE).write_bytes(apps)
+        (args.root.parent / MACOS_APP_CATALOG).write_bytes(apps)
         brand_path.write_bytes(brand)
     return 0
 

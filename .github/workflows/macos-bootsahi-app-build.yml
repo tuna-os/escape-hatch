@@ -31,6 +31,8 @@ on:
       - "helper/**"
       - "catalog/go.mod"
       - "catalog/embed.go"
+      # Bootsahi bundles a byte copy of it (TrySetupTests checks they are equal).
+      - "bootc-migrate/catalog/apps.json"
       - "brand/**"
       - "macos/scripts/build-media-helper.sh"
       - "macos/scripts/build-app.sh"
