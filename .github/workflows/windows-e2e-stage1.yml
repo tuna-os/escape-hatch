@@ -3,16 +3,17 @@ name: E2E small startup stage
 # Phase 2 through the small startup stage of ADR 0007 (#715): the hosted KVM
 # Windows VM E2E with Secure Boot on and the normal 512 MiB ESP. The installed
 # Linux must boot through the stage, and Windows must return with a clean
-# volume. See windows/tests/e2e/lib/stage1.sh. Run 51799757566 on main passed,
-# and its records and both captures were opened. PROVEN, for this path only:
-# Linux booted through the stage and Windows returned to its sign-in screen
-# (expired password). Secure Boot True and C: not dirty are recorded, and no
-# capture can show them. The artifact had no ESP grub.cfg.
-# IMPLEMENTED, NOT RUN: after that boot, one byte of the staged initramfs
-# changes and the stage must stop (stage1-changed-file); the stage prints memory
-# samples, which are not a measured peak.
-# NOT RUN: a missing file (unit tests only), peak memory, CPU microcode, Phase 1
-# through the stage, a 200 MiB ESP, uninstall.
+# volume. See windows/tests/e2e/lib/stage1.sh. Run 53199049383 on main (commit
+# ec4b8433) passed stage1-boot and stage1-changed-file, and every record and
+# both captures were opened. PROVEN, for this path only: Linux booted through
+# the stage; a changed initrd made the stage stop with "wootc: STOPPED: <path>
+# has the wrong SHA-256"; Windows returned with C: not dirty and the file was
+# restored. The ESP grub.cfg files are present and match the command line. The
+# captures show the Bluefin welcome dialog and the Windows sign-in screen
+# (expired password). Secure Boot True is recorded; no capture shows it.
+# The memory lines in the serial record are samples, not a measured peak.
+# NOT RUN: a missing file (unit tests only), peak memory, CPU microcode on a
+# real PC, Phase 1 through the stage, a 200 MiB ESP, uninstall.
 #
 # It runs once a week, and a person or the control plane can dispatch it. The
 # nightly and the release gate do not call it. No secret is used.
