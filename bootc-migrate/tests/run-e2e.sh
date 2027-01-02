@@ -784,6 +784,23 @@ assert_package_install() {
         # "Switch now, replace": delete the previous system for good.
         step "=== package-install: commit (remove the previous system) ==="
         REALUSER_ID=$(ssh $SSH_OPTS root@localhost "id realuser" || true)
+        # #1165: free bytes before anything goes, to prove the space comes back.
+        avail_bytes() {
+            ssh $SSH_OPTS root@localhost "sync; df -B1 --output=avail '$1' | tail -n1 | tr -d ' '"
+        }
+        SYSROOT_AVAIL_BEFORE=$(avail_bytes /sysroot || true)
+        BOOT_AVAIL_BEFORE=$(avail_bytes /boot || true)
+        echo "  free bytes before commit: /sysroot=$SYSROOT_AVAIL_BEFORE /boot=$BOOT_AVAIL_BEFORE"
+        case "$SYSROOT_AVAIL_BEFORE" in
+            ''|*[!0-9]*) soft_fail "could not read the free bytes of /sysroot before the commit ($SYSROOT_AVAIL_BEFORE)" ;;
+        esac
+        # The plan alone changes nothing: it succeeds, and the old system stays.
+        ssh $SSH_OPTS root@localhost "/var/tmp/bootc-rebase commit --plan-json" \
+            | sed 's/^/  [plan] /' \
+            || soft_fail "bootc-rebase commit --plan-json failed before the commit"
+        ssh $SSH_OPTS root@localhost \
+            "test -d /sysroot/usr && test -d /sysroot/etc && test -f /var/lib/bootc-rebase/package-rollback.json" || {
+            soft_fail "commit --plan-json changed the old system: /sysroot/usr, /sysroot/etc or the rollback snapshot is gone"; }
         if [ -n "${E2E_APP_FLATPAK:-}" ]; then
             APP_OUT=$(app_way_back remove)
             echo "$APP_OUT"
@@ -829,6 +846,31 @@ assert_package_install() {
             ssh $SSH_OPTS root@localhost \
                 "test -f /etc/NetworkManager/system-connections/e2e-package.nmconnection" || {
                 soft_fail "$when: the NetworkManager profile is gone"; }
+            # #1165: the freed space is usable, not only unlisted.
+            local avail_now boot_now
+            avail_now=$(avail_bytes /sysroot || true)
+            boot_now=$(avail_bytes /boot || true)
+            echo "  free bytes $when: /sysroot=$avail_now (before: $SYSROOT_AVAIL_BEFORE) /boot=$boot_now (before: $BOOT_AVAIL_BEFORE)"
+            case "$avail_now:$SYSROOT_AVAIL_BEFORE" in
+                *[!0-9:]*|:*|*:) soft_fail "$when: the free bytes of /sysroot are unreadable (now: $avail_now, before: $SYSROOT_AVAIL_BEFORE)" ;;
+                *) [ "$avail_now" -gt "$SYSROOT_AVAIL_BEFORE" ] || {
+                    soft_fail "$when: /sysroot has no more free bytes than before the commit ($avail_now, before: $SYSROOT_AVAIL_BEFORE)"; } ;;
+            esac
+            ssh $SSH_OPTS root@localhost \
+                "probe=/var/tmp/e2e-reclaim-probe && dd if=/dev/zero of=\$probe bs=1M count=16 conv=fsync status=none && test \"\$(stat -c %s \$probe)\" = 16777216 && rm -f \$probe" || {
+                soft_fail "$when: a probe write on /var failed"; }
+            # A second commit has nothing to remove: it fails and touches nothing.
+            local listing_before listing_after
+            listing_before=$(ssh $SSH_OPTS root@localhost "ls -A /sysroot | sha256sum")
+            if ssh $SSH_OPTS root@localhost "/var/tmp/bootc-rebase commit --plan-json" >/dev/null 2>&1; then
+                soft_fail "$when: a second commit --plan-json succeeded, but the old system is gone"
+            fi
+            listing_after=$(ssh $SSH_OPTS root@localhost "ls -A /sysroot | sha256sum")
+            [ -n "$listing_before" ] && [ "$listing_before" = "$listing_after" ] || {
+                soft_fail "$when: a second commit --plan-json changed /sysroot"; }
+            ssh $SSH_OPTS root@localhost \
+                "test ! -e /sysroot/usr && test ! -e /sysroot/etc && test ! -e /var/lib/bootc-rebase/package-rollback.json" || {
+                soft_fail "$when: the old system or its rollback snapshot is back after a second commit --plan-json"; }
         }
         check_committed "after commit"
         ssh $SSH_OPTS root@localhost "systemctl reboot" || true
