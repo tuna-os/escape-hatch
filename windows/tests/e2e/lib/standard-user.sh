@@ -22,7 +22,8 @@
 # mokEnroll key (for example ghcr.io/ublue-os/bluefin:stable), where
 # standard-account-continue is a required assertion; on any other image their
 # counts are "not-measured". The counts are in standard-user-prompts.txt. They
-# prove nothing until someone has opened the standard-user-uac-*.png captures.
+# prove nothing until someone has opened the standard-user-uac-*.png captures
+# (.ppm on a host without ffmpeg).
 #
 # Needs qga_powershell, qga_restart_windows, gui_prepare_account,
 # gui_settle_pending_servicing, gui_wait_interactive_session,
@@ -226,6 +227,29 @@ Write-Output ("standard-user-ready sid=" + $u.SID.Value)' 2>&1 | tr -d '\r') || 
         *"\\$STANDARD_USER_NAME") pass "Windows signed in to the standard account $out ($STANDARD_USER_SID)" ;;
         *) infra_fail "standard-account: the interactive account is '$out', not $STANDARD_USER_NAME"; return 1 ;;
     esac
+}
+
+# The native GUI install sets WOOTC_E2E_DRIVE=1 for the whole machine. Left
+# there, the app that the logon task opens after MokManager runs in drive mode:
+# it connects an engine at once and asks for a password that a person's PC does
+# not ask for. The app and engine that are running keep their own environment,
+# so the reboot directive still works.
+standard_user_clear_drive_env() {
+    local out
+    # shellcheck disable=SC2016 # PowerShell variables are literal.
+    out=$(qga_powershell '$ErrorActionPreference = "Stop"
+$key = "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+Remove-ItemProperty -LiteralPath $key -Name WOOTC_E2E_DRIVE -ErrorAction SilentlyContinue
+$state = "absent"
+if ((Get-Item -LiteralPath $key).GetValueNames() -contains "WOOTC_E2E_DRIVE") { $state = "present" }
+Write-Output "standard-user-drive-env=$state"' 2>&1) || out="${out:-}"$'\nthe guest call failed'
+    out="${out//$'\r'/}"
+    if [[ "$out" != *"the guest call failed"* ]] && grep -qx 'standard-user-drive-env=absent' <<< "$out"; then
+        info "  standard-account: WOOTC_E2E_DRIVE removed from the machine environment"
+        return 0
+    fi
+    infra_fail "standard-account: WOOTC_E2E_DRIVE is not proven removed, so the prompt counts would be wrong (guest said: ${out:0:300})"
+    return 1
 }
 
 # Prints the PID of consent.exe, the UAC prompt, or nothing. Never fails:
