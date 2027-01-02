@@ -12,7 +12,7 @@ require (
 	github.com/sigstore/protobuf-specs v0.5.3-0.20270101214804-bb3557206623
 	github.com/sigstore/sigstore v1.11.4
 	github.com/sigstore/sigstore-go v1.4.2
-	github.com/tuna-os/iso-builder/safedrives v0.0.0-20270101142344-df9a9f11bfe8
+	github.com/tuna-os/iso-builder/safedrives v0.0.0-20270102083203-814acf943295
 	github.com/tuna-os/media-writer/catalog v0.0.0
 	github.com/tuna-os/tacklebox v0.2.1-0.20270102074426-52f12c26e0df
 	golang.org/x/sys v0.51.0
