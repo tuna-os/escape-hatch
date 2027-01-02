@@ -1,5 +1,6 @@
 import AppKit
 import MacMoveCore
+import MediaWriterCore
 import SwiftUI
 import XCTest
 @testable import Bootsahi
@@ -110,6 +111,12 @@ final class MoveWelcomeTests: XCTestCase {
         let t2 = MoveCopy.note(.broadcomWifi, generation: .intelT2)
         XCTAssertFalse((t2 ?? "").isEmpty)
         XCTAssertNotEqual(t2, MoveCopy.note(.broadcomWifi, generation: .intelNoT2))
+    }
+
+    /// The plan page gives each line one icon, so a copy change must keep the count.
+    func testThePlanKeepsOneNonEmptyLinePerIcon() {
+        XCTAssertEqual(Strings.movePlan.count, 5)
+        XCTAssertFalse(Strings.movePlan.contains { $0.isEmpty })
     }
 
     // ── Drive mode is the only way in ─────────────────────────────────────
