@@ -489,14 +489,17 @@ READY = "[INFO  virtiofsd] Waiting for vhost-user socket connection...\n"
 class Fake:
     """A child process: poll() gives the next code, then repeats the last."""
 
-    def __init__(self, *codes, ignores_terminate=False):
+    def __init__(self, *codes, ignores_terminate=False, stuck=False):
+        self.stuck = stuck
         self.codes = list(codes) or [None]
         self.returncode = None
         self.ignores_terminate = ignores_terminate
         self.calls = []
 
     def poll(self):
-        if self.calls and not self.ignores_terminate or "kill" in self.calls:
+        if self.stuck:
+            self.returncode = None
+        elif self.calls and not self.ignores_terminate or "kill" in self.calls:
             self.returncode = -9
         else:
             self.returncode = self.codes.pop(0) if len(self.codes) > 1 else self.codes[0]
@@ -510,6 +513,8 @@ class Fake:
 
     def wait(self, timeout=None):
         self.calls.append("wait")
+        if self.stuck:
+            raise subprocess.TimeoutExpired("fake", timeout)
         if self.ignores_terminate and "kill" not in self.calls:
             raise subprocess.TimeoutExpired("fake", timeout)
         return 0
@@ -608,3 +613,31 @@ def test_stop_leaves_an_exited_process_alone(tmp_path):
     done = Fake(0)
     try_vm.VmSession(done, []).stop()
     assert done.calls == []
+
+
+def test_daemon_that_does_not_spawn_is_a_vm_error_and_stops_the_earlier_ones(tmp_path):
+    first = Fake()
+    spawn = spawner(tmp_path, [first, PermissionError("virtiofsd")])
+    with pytest.raises(try_vm.VmError, match="virtiofsd did not start"):
+        try_vm.start_vm(vm_plan(tmp_path), log_dir=str(tmp_path), spawner=spawn)
+    assert "terminate" in first.calls
+
+
+def test_an_unreadable_daemon_log_is_a_vm_error(tmp_path):
+    with pytest.raises(try_vm.VmError, match="log is unreadable"):
+        try_vm.start_vm(vm_plan(tmp_path, 1), log_dir=str(tmp_path), spawner=lambda argv, log: Fake())
+
+
+def test_stop_reaches_every_process_when_one_cannot_be_stopped(tmp_path):
+    qemu, daemon = Fake(stuck=True), Fake()
+    with pytest.raises(subprocess.TimeoutExpired):
+        try_vm.VmSession(qemu, [daemon], grace=0.1).stop()
+    assert "terminate" in daemon.calls
+
+
+def test_a_failed_cleanup_does_not_replace_the_start_error(tmp_path):
+    stuck, second = Fake(stuck=True), Fake(1)
+    spawn = spawner(tmp_path, [stuck, second])
+    with pytest.raises(try_vm.VmError, match="exited with 1"):
+        try_vm.start_vm(vm_plan(tmp_path), log_dir=str(tmp_path), grace=0.1, spawner=spawn)
+    assert "kill" in stuck.calls
