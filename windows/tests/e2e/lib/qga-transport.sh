@@ -175,8 +175,21 @@ wootc_qga_boot_configure() {
     [ "$#" -eq 1 ] && [[ "$1" = /* ]] && [ -f "$1" ] || return 2
     WOOTC_QGA_BOOT_PARSER="$1"
 }
+# What the harness saw when it could not observe the guest (#1241). Appended,
+# so each failure of a run stays. Without an artifact directory, no file.
+qga_record_failure() {
+    [ -n "${ARTIFACT_DIR:-}" ] || return 0
+    local file="$ARTIFACT_DIR/qga-failures.log"
+    { printf '=== %s (%s)\n' "$1" "$(date -u +%FT%TZ)"; shift; printf '%s\n' "$@"; } >> "$file" 2>/dev/null || return 0
+    info "Guest observation evidence: $file"
+}
+# One bounded line from a file of guest or agent error text.
+qga_error_line() {
+    head -c 1000 "$1" 2>/dev/null | tr '\r\n' '  '
+}
+# Errors go to $WOOTC_QGA_OBSERVE_ERR when the caller sets it.
 qga_windows_boot_observe() {
-    local budget="$1" result
+    local budget="$1" result receipt errors="${WOOTC_QGA_OBSERVE_ERR:-/dev/null}"
     wootc_qga_valid_timeout "$budget" || return 2
     [ "$budget" -le 5 ] || budget=5
     # shellcheck disable=SC2016
@@ -188,9 +201,11 @@ if ($null -eq $system.LastBootUpTime) { throw "Missing Windows boot observation"
 $bootTime = $system.LastBootUpTime.ToFileTimeUtc()
 $record = @{ schemaVersion = 1; os = $env:OS; bootId = "$bootTime" }
 $record | ConvertTo-Json -Compress -Depth 3
-' 2>/dev/null) || return 1
-    result=$(printf '%s' "$result" | python3 "${WOOTC_QGA_BOOT_PARSER:?Configure Windows boot parser first}") || return 1
-    printf '%s\n' "$result"
+' 2>"$errors") || return $?
+    receipt=$(printf '%s' "$result" | python3 "${WOOTC_QGA_BOOT_PARSER:?Configure Windows boot parser first}" 2>>"$errors") || {
+        printf 'boot record refused: %q\n' "${result:0:500}" >> "$errors"; return 1;
+    }
+    printf '%s\n' "$receipt"
 }
 # Why a restart showed no new boot. The wait's timeout is the same for a Windows
 # that did not boot and for a harness that cannot read it (#1198). Call it only
@@ -216,20 +231,27 @@ qga_classify_reboot_failure() {
     info "Windows restart verdict: $WOOTC_QGA_REBOOT_VERDICT"
 }
 qga_wait_reboot() {
-    local label="$1" before="${2-}" budget="${3-600}" deadline remaining observed pause
+    local label="$1" before="${2-}" budget="${3-600}" deadline remaining observed pause errors
     [[ "$before" =~ ^[1-9][0-9]{8,18}$ ]] && wootc_qga_valid_timeout "$budget" || {
         infra_fail "Windows restart requires a successful pre-request boot observation"; return 2;
     }
     WOOTC_QGA_REBOOT_BEFORE="$before"
+    WOOTC_QGA_LAST_IDENTITY="none"
+    errors=$(mktemp "${TMPDIR:-/tmp}/wootc-qga-boot.XXXXXX") || errors=/dev/null
     deadline=$(( $(date +%s) + budget ))
     while [ "$(date +%s)" -lt "$deadline" ]; do
         remaining=$((deadline - $(date +%s)))
-        if observed=$(qga_windows_boot_observe "$remaining"); then
+        : > "$errors"
+        if observed=$(WOOTC_QGA_OBSERVE_ERR="$errors" qga_windows_boot_observe "$remaining"); then
+            WOOTC_QGA_LAST_IDENTITY="bootId $observed"
             wootc_phase_boundary
             if [ "$observed" != "$before" ]; then
                 pass "Windows new boot observed: $label"
+                [ "$errors" = /dev/null ] || rm -f "$errors"
                 return 0
             fi
+        else
+            WOOTC_QGA_LAST_IDENTITY="observation exit $?: $(qga_error_line "$errors")"
         fi
         remaining=$((deadline - $(date +%s)))
         [ "$remaining" -gt 0 ] || break
@@ -237,11 +259,13 @@ qga_wait_reboot() {
         [ "$remaining" -ge "$pause" ] || pause="$remaining"
         sleep "$pause"
     done
+    [ "$errors" = /dev/null ] || rm -f "$errors"
     infra_fail "Windows new boot could not be observed for $label within the deadline"
     return 1
 }
 qga_restart_windows() {
     local label="$1" budget="${2-600}" deadline baseline_deadline remaining before requested pause
+    local errors rc=0 reply
     WOOTC_QGA_REBOOT_BEFORE=""
     wootc_qga_valid_timeout "$budget" || { infra_fail "Invalid Windows restart deadline"; return 2; }
     deadline=$(( $(date +%s) + budget ))
@@ -266,6 +290,7 @@ qga_restart_windows() {
     [ "$remaining" -gt 0 ] || { infra_fail "Windows restart deadline expired before request"; return 1; }
     [ "$remaining" -le 60 ] || remaining=60
     # One request only. Failure/timeout is ambiguous and must not be replayed.
+    errors=$(mktemp "${TMPDIR:-/tmp}/wootc-qga-request.XXXXXX") || errors=/dev/null
     # shellcheck disable=SC2016
     requested=$(WOOTC_QGA_CALL_TIMEOUT="$remaining" qga_powershell '
 $ErrorActionPreference = "Stop"
@@ -273,14 +298,28 @@ cmd.exe /d /c "shutdown.exe /a >NUL 2>&1"
 shutdown.exe /r /t 1 /f
 if ($LASTEXITCODE -ne 0) { throw "Windows restart request refused" }
 Write-Output "windows-restart-requested"
-' 2>/dev/null) || { infra_fail "Windows restart request failed: $label"; return 1; }
+' 2>"$errors") || rc=$?
+    # %q keeps line ends and stray bytes of the reply readable.
+    reply=$(printf '%q' "${requested:0:1000}")
+    local request_evidence=("acknowledgment: $reply" "request exit: $rc" "request errors: $(qga_error_line "$errors")" "baseline: $before")
+    [ "$errors" = /dev/null ] || rm -f "$errors"
     requested=$(printf '%s' "$requested" | tr -d '\r\n')
-    [ "$requested" = windows-restart-requested ] || {
-        infra_fail "Windows restart request acknowledgment is unknown: $label"; return 1;
-    }
+    if [ "$rc" -ne 0 ] || [ "$requested" != windows-restart-requested ]; then
+        local what="restart request acknowledgment is unknown"
+        [ "$rc" -eq 0 ] || what="restart request failed"
+        qga_record_failure "$label: $what" "${request_evidence[@]}" "last Windows identity: bootId $before (the baseline; nothing is read after this)"
+        infra_fail "Windows $what: $label"; return 1
+    fi
     remaining=$((deadline - $(date +%s)))
-    [ "$remaining" -gt 0 ] || { infra_fail "Windows restart deadline expired after request"; return 1; }
-    qga_wait_reboot "$label" "$before" "$remaining"
+    [ "$remaining" -gt 0 ] || {
+        qga_record_failure "$label: deadline expired after request" "${request_evidence[@]}"
+        infra_fail "Windows restart deadline expired after request"; return 1;
+    }
+    qga_wait_reboot "$label" "$before" "$remaining" || {
+        rc=$?
+        qga_record_failure "$label: new boot not observed" "${request_evidence[@]}" "last Windows identity: $WOOTC_QGA_LAST_IDENTITY"
+        return "$rc"
+    }
 }
 
 
@@ -288,11 +327,17 @@ Write-Output "windows-restart-requested"
 # remaining deadline; direct callers use the default five-second budget.
 # shellcheck disable=SC2120
 qga_windows_probe() {
-    local os probe_timeout="${1-5}"
+    local os probe_timeout="${1-5}" errors rc=0
     wootc_qga_valid_timeout "$probe_timeout" || return 2
     [ "$probe_timeout" -le 5 ] || probe_timeout=5
-    os=$(WOOTC_QGA_CALL_TIMEOUT="$probe_timeout" qga_powershell '$env:OS' 2>/dev/null) || return 1
+    errors=$(mktemp "${TMPDIR:-/tmp}/wootc-qga-probe.XXXXXX") || errors=/dev/null
+    # shellcheck disable=SC2016 # PowerShell variable, not shell.
+    os=$(WOOTC_QGA_CALL_TIMEOUT="$probe_timeout" qga_powershell '$env:OS' 2>"$errors") || rc=$?
     os=$(printf '%s' "$os" | tr -d '\r\n')
+    # Kept for the failure evidence of a wait that ends without an identity.
+    WOOTC_QGA_LAST_IDENTITY="qga exit $rc, answer $(printf '%q' "${os:0:100}"), errors: $(qga_error_line "$errors")"
+    [ "$errors" = /dev/null ] || rm -f "$errors"
+    [ "$rc" -eq 0 ] || return 1
     if [[ "$os" == Windows_NT ]]; then
         # A phase observed in the Linux guest cannot describe a Windows action.
         wootc_phase_boundary

@@ -130,7 +130,7 @@ qga_call() {{
         start=source.index('qga_windows_boot_observe() {')
         end=source.index('qga_wait_reboot() {',start)
         section=source[start:end]
-        guard="' 2>/dev/null) || return 1"
+        guard='\' 2>"$errors") || return $?'
         self.assertIn(guard,section)
         with tempfile.TemporaryDirectory() as tmp:
             mutant=Path(tmp)/'mutant.sh'

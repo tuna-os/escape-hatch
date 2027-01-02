@@ -1037,6 +1037,7 @@ qga_wait_windows() {
     started=$(date +%s)
     deadline=$((started + budget))
     next_idle_check=$((started + 900))
+    WOOTC_QGA_LAST_IDENTITY="none"
     while [ "$(date +%s)" -lt "$deadline" ]; do
         remaining=$((deadline - $(date +%s)))
         if qga_windows_probe "$remaining"; then
@@ -1061,6 +1062,7 @@ qga_wait_windows() {
                     idle_hits=$((idle_hits + 1))
                     warn "Windows identity unavailable; observed guest CPU ${cpu}% (${idle_hits}/3 samples)"
                     if [ "$idle_hits" -ge 3 ]; then
+                        qga_record_failure "Windows identity wait ($budget s): repeated low CPU" "last Windows identity: $WOOTC_QGA_LAST_IDENTITY"
                         "$report" "Windows identity unavailable with repeated low CPU; startup observation refused"
                         return 1
                     fi
@@ -1078,6 +1080,7 @@ qga_wait_windows() {
         [ "$remaining" -ge "$pause" ] || pause="$remaining"
         sleep "$pause"
     done
+    qga_record_failure "Windows identity wait ($budget s): Windows identity unavailable within the deadline" "last Windows identity: $WOOTC_QGA_LAST_IDENTITY"
     "$report" "Windows identity unavailable within the deadline"
     return 1
 }
@@ -3198,6 +3201,7 @@ recovery_check() {
     # 2. Windows reboot test
     step "Recovery Stage 2: Rebooting Windows to verify clean boot without Automatic Repair..."
     if ! qga_restart_windows "Windows after interruption" 600; then
+        vm_screendump recovery-stage2-no-boot   # the guest as the wait left it
         qga_classify_reboot_failure
         product_fail "Recovery: no new Windows boot was observed after the interruption (verdict: $WOOTC_QGA_REBOOT_VERDICT)"
         recovery_evidence
@@ -3256,6 +3260,7 @@ recovery_check() {
     # 5. Post-uninstall reboot
     step "Recovery Stage 5: Final reboot to verify Windows boots cleanly after uninstall..."
     if ! qga_restart_windows "Windows after recovery uninstall" 600; then
+        vm_screendump recovery-stage5-no-boot   # the guest as the wait left it
         qga_classify_reboot_failure
         product_fail "Recovery: no new Windows boot was observed after the recovery uninstall (verdict: $WOOTC_QGA_REBOOT_VERDICT)"
         recovery_evidence

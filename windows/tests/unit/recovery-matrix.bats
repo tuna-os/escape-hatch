@@ -168,7 +168,8 @@ recover() {
             echo restart >> "$CALLS"
             [ "$(grep -c "^restart" "$CALLS")" != "${RESTART_FAILS:-0}" ]
         }
-        qga_classify_reboot_failure() { WOOTC_QGA_REBOOT_VERDICT=same-boot; }
+        qga_classify_reboot_failure() { echo classify >> "$CALLS"; WOOTC_QGA_REBOOT_VERDICT=same-boot; }
+        vm_screendump() { echo "screendump $1" >> "$CALLS"; }
         qga_powershell() {
             case "$1" in
                 *setup-wootc.ps1*)
@@ -198,6 +199,16 @@ recover() {
     RESTART_FAILS=2 recover
     [ "$status" -eq 1 ]
     printf '%s\n' "$output" | grep '^product_fail' | grep -q 'same-boot'
+}
+
+@test "a failed restart takes the screen before the classification, and still fails" {
+    for stage in 1:2 2:5; do
+        rm -f "$BATS_TEST_TMPDIR/calls"
+        RESTART_FAILS=${stage%:*} recover
+        [ "$status" -eq 1 ]
+        [ "$(grep -E '^(screendump|classify)' "$BATS_TEST_TMPDIR/calls" | paste -sd,)" = "screendump recovery-stage${stage#*:}-no-boot,classify" ]
+        [[ "$output" == *product_fail* ]]
+    done
 }
 
 @test "the retry of the setup gets more than the 60 s default of one guest call" {

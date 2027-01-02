@@ -14,6 +14,7 @@ public static class NativeProofDesktop {
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr window, StringBuilder text, int size);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, IntPtr className, IntPtr title);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
     [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr window, int command);
@@ -90,6 +91,36 @@ function Get-MissingControlText($Mode, $Journey, $Id, $Controls) {
     $text = "$text; app says: $says" -replace '[\x00-\x1f]+', ' '
     return $text.Substring(0, [Math]::Min(290 - "$Journey".Length, $text.Length))
 }
+# An ApplicationFrameWindow is only the frame of another app's window, so its
+# own process and empty title do not name it (#1234). Name what it hosts: the
+# CoreWindow child, or else the first child of another process. This only
+# reads. No step acts on the hosted window. The process comes first, because
+# the caller cuts the end to keep the state short.
+function Get-HostedText($Frame, $FrameProcess) {
+    $child = [IntPtr]::Zero
+    $found = $null
+    for ($i = 0; $i -lt 32; $i++) {
+        $child = [NativeProofDesktop]::FindWindowEx($Frame, $child, [IntPtr]::Zero, [IntPtr]::Zero)
+        if ($child -eq [IntPtr]::Zero) { break }
+        [uint32]$owner = 0
+        [NativeProofDesktop]::GetWindowThreadProcessId($child, [ref]$owner) | Out-Null
+        $class = New-Object Text.StringBuilder 256
+        [NativeProofDesktop]::GetClassName($child, $class, $class.Capacity) | Out-Null
+        $core = $class.ToString() -ceq 'Windows.UI.Core.CoreWindow'
+        if ($core -or (-not $found -and $owner -ne $FrameProcess)) {
+            $title = New-Object Text.StringBuilder 256
+            [NativeProofDesktop]::GetWindowText($child, $title, $title.Capacity) | Out-Null
+            $found = @((Get-Process -Id $owner -ErrorAction SilentlyContinue).ProcessName, "$class", "$title")
+        }
+        if ($core) { break }
+    }
+    if (-not $found) { return "hosts no other app's window" }
+    $parts = foreach ($part in $found) {
+        $line = "$part" -replace '[\x00-\x1f]+', ' '
+        $line.Substring(0, [Math]::Min(50, $line.Length))
+    }
+    return "hosts '$($parts[0])', class '$($parts[1])', title '$($parts[2])'"
+}
 # What to do on the nth look in a row that finds the app behind. In run
 # 51298043806 an explorer ApplicationFrameWindow without a title stayed in front
 # for the whole wait, while the observer only repeated 'ask'. The cause is not
@@ -140,6 +171,12 @@ function Observe($Journey, $Required) {
         [NativeProofDesktop]::GetClassName($foreground, $class, $class.Capacity) | Out-Null
         [NativeProofDesktop]::GetWindowText($foreground, $title, $title.Capacity) | Out-Null
         $tries = ''
+        # Read the frame before a step below can minimise or close it.
+        $hosted = ''
+        if ($class.ToString() -eq 'ApplicationFrameWindow' -and
+            (Get-Process -Id $foregroundProcess -ErrorAction SilentlyContinue).ProcessName -in 'explorer','ApplicationFrameHost') {
+            $hosted = "; $(Get-HostedText $foreground $foregroundProcess)"
+        }
         if ($Mode -in 'return','continue') {
             $script:behindTry++
             $blocker = (Get-Process -Id $foregroundProcess -ErrorAction SilentlyContinue).ProcessName
@@ -165,7 +202,11 @@ function Observe($Journey, $Required) {
             if ($step -eq 'restore-app') { [NativeProofDesktop]::BringWindowToTop($process.MainWindowHandle) | Out-Null }
         }
         [NativeProofDesktop]::SetForegroundWindow($process.MainWindowHandle) | Out-Null
-        $script:why = "not in front ($(Get-ForegroundText $foregroundProcess $class $title); shell $($process.Id)$tries)"; return $false
+        $front = "not in front ($(Get-ForegroundText $foregroundProcess $class $title); shell $($process.Id)$tries"
+        # Only the hosted window is cut: with the journey name the state stays
+        # under the 300 characters the harness prints.
+        $room = [Math]::Max(0, 290 - "$Journey".Length - $front.Length)
+        $script:why = "$front$($hosted.Substring(0, [Math]::Min($room, $hosted.Length))))"; return $false
     }
     $script:behindTry = 0
     $script:behindStep = 'ask'
