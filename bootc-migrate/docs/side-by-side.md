@@ -79,8 +79,37 @@ is unread, the filesystem is not clean, or the disk is not the untouched one.
 It is unit-tested on made-up states, and the readers on sample tool output
 only: they are **not run against a real disk**. It covers a stop **between**
 actions only. A power loss inside `resize2fs` or a partition table write is
-**unproven**. The executor that runs the actions, the setup environment, the
-start-once entry and the app are not built.
+**unproven**.
+
+`side_by_side_apply` is the executor of step 3. `save_plan` writes the plan as
+JSON: atomically, privately and never over a plan that is saved already.
+`load_plan` refuses a file that is too large, not JSON, or not a valid plan.
+`run` then loops: it observes the disk, asks `next_step`, does that one action
+and observes again, until the planner says done. It stops at once when the
+planner refuses, when a command fails, and when the disk asks for an action that
+already ran in this call (an action never runs twice). Commands, the LUKS
+passphrase and the install go through an `Executor` trait built on `Host`, so
+tests need no root and no disk. `Live` runs the real commands.
+
+| Action | Commands |
+|---|---|
+| `ShrinkFilesystem` | `e2fsck -f -y` (exit 0 or 1), `resize2fs <mapping> <fs_mib>M` |
+| `ShrinkMapping` | `cryptsetup resize --key-file - --size <sectors> <name>`, passphrase on stdin |
+| `ShrinkPartition` | number from `sfdisk --json`, `cryptsetup close` if the mapping is open, `sfdisk --no-reread -N <num> <disk>`, `partx -u`, `udevadm settle`, `cryptsetup open --key-file -` again (also when the write failed) |
+| `AddEsp`, `AddRoot` | `sfdisk --no-reread --append <disk>` with `start=`, `size=`, `uuid=`, `type=` (ESP, or Linux filesystem data for the root), then `partx -u`, `udevadm settle` |
+| `Install` | `Executor::install`. `Live` refuses: formatting the new ESP and LUKS2 root, hiding the old ESP, `bootc install` and the install record are not built |
+
+The plan is in 512-byte sectors. The commands take the table's sector size, so
+a start or size that the sector size does not divide is refused before the
+first change. A new partition's GUID must be a GUID, because it goes into an
+`sfdisk` script. A mapping that is closed when a run starts is refused, not
+opened.
+
+It is unit-tested against **fake runners only** and has **not run against a
+real disk**. Whether `partx -u` makes the kernel add a new partition, and how
+`cryptsetup resize` takes its key, are unproven. The setup environment, steps
+2, 4 and 5, the start-once boot entry and the app are not built, and nothing
+calls the executor.
 
 ## Open questions
 
