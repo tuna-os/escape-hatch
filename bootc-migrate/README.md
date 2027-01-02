@@ -484,22 +484,25 @@ the sole default with timeout 0.
 | `--accept-hardware-gaps` | Migrate although the hardware check (see below) expects hardware that works today to stop working. `--force` does not imply it |
 | `--debug-boot`        | For tests only. The new boot entry gets boot diagnostics in place of your `quiet` and splash arguments: `plymouth.enable=0 systemd.log_target=console systemd.journald.forward_to_console=1 systemd.show_status=1`. There is then no boot splash and no graphical LUKS prompt, and PID 1 messages go to the console, not to the journal. `BOOTC_MIGRATE_DEBUG_BOOT=1` does the same. The tool does not read the `CI` variable |
 
-`--skip-preflight` omits these checks, and only these:
+`--skip-preflight` omits these checks, and only these. They are listed by
+route:
 
-- `bootc-migrate` and `bootc-rebase` (ostree to composefs): the
+- ostree to composefs (`bootc-migrate` and `bootc-rebase`): the
   pending-transaction gate. In `bootc-migrate` it also lets the run continue
   on a permissive placeholder report when the host preflight itself fails.
-- `bootc-rebase` to a composefs target: the refusal of a target whose
-  `prepare-root.conf` does not enable composefs.
-- The package to ostree route: the Secure Boot check against the target's EFI
-  loaders, and the refusals when the target ships no bootc or no bootupd.
+- ostree to ostree (`bootc-rebase`): the pending-transaction gate.
+- ostree to composefs and composefs to composefs (`bootc-rebase`): the refusal
+  of a target whose `prepare-root.conf` does not enable composefs.
+- composefs to ostree and package to ostree (`bootc-rebase`): the Secure Boot
+  check against the target's EFI loaders, and the refusals when the target
+  ships no bootc or no bootupd. Both routes share one installer.
 
-It does not skip the target scan, the software report, the hardware check
-(`--accept-hardware-gaps` still decides it), the devicetree check, the image
-signature check, or the cross-family gate, which still needs
-`--accept-cross-base`. The ostree to composefs migration core takes no
-`--skip-preflight` choice for the Secure Boot loader check: it still runs when
-Secure Boot is on.
+It does not skip the target scan, the software report (which only the package
+route makes), the hardware check (`--accept-hardware-gaps` still decides it),
+the devicetree check, the image signature check, or the cross-family gate,
+which still needs `--accept-cross-base`. The ostree to composefs migration core
+takes no `--skip-preflight` choice for the Secure Boot loader check: it still
+runs when Secure Boot is on.
 
 To make the target scan fast without `--skip-preflight`, set
 `BOOTC_MIGRATE_LOCAL_SCAN=1` as root. When the signature-checked build is
