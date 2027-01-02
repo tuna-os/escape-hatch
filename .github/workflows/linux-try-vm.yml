@@ -42,7 +42,7 @@ env:
 jobs:
   bundle:
     name: Build the test bundle (x86_64)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # p95 is unknown: no run has finished yet. A cold build compiles QEMU and
     # virtiofsd (Rust) from source, so the cap stays high until a run gives data.
     timeout-minutes: 90
@@ -81,7 +81,7 @@ jobs:
   boot:
     name: Boot the plan inside the sandbox (x86_64)
     needs: bundle
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
