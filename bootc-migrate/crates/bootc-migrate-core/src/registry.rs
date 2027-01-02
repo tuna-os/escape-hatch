@@ -885,6 +885,7 @@ pub fn fetch_probe_files_from_root(root: &Path) -> crate::scan::ProbeFiles {
             collect_relative_names(root, &rel, &mut names, true);
         }
     }
+    names.sort();
     let mut firmware = std::collections::BTreeSet::new();
     let mut dtbs = std::collections::BTreeSet::new();
     crate::hardware::apply_firmware_listing(&mut firmware, &names);
@@ -952,8 +953,9 @@ fn probe_from_root(
     if sysusers_dir.is_dir()
         && let Ok(entries) = fs::read_dir(&sysusers_dir)
     {
-        for entry in entries.flatten() {
-            let path = entry.path();
+        let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        paths.sort();
+        for path in paths {
             if path.extension().and_then(|s| s.to_str()) == Some("conf")
                 && let Ok(content) = fs::read_to_string(&path)
             {
@@ -975,6 +977,7 @@ fn probe_from_root(
             }
         }
     }
+    sessions.sort();
     probe.session_files = sessions;
 
     probe.has_systemd_boot_payload = !systemd_boot_payloads(root).is_empty();
@@ -990,21 +993,26 @@ fn probe_from_root(
     if dracut_modules_dir.is_dir()
         && let Ok(entries) = fs::read_dir(&dracut_modules_dir)
     {
-        probe.dracut_module_dir_names = entries
+        let mut names: Vec<String> = entries
             .flatten()
             .filter_map(|e| e.file_name().to_str().map(str::to_string))
             .collect();
+        names.sort();
+        probe.dracut_module_dir_names = names;
     }
 
     let install_dir = root.join("usr/lib/bootc/install");
     if install_dir.is_dir()
         && let Ok(entries) = fs::read_dir(&install_dir)
     {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|s| s.to_str()) == Some("toml")
-                && let Ok(content) = fs::read_to_string(&path)
-            {
+        let mut paths: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("toml"))
+            .collect();
+        paths.sort();
+        for path in paths {
+            if let Ok(content) = fs::read_to_string(&path) {
                 probe.bootc_install_config = Some(content);
                 break;
             }
@@ -2614,5 +2622,23 @@ lrwxrwxrwx root/root         0 2026-09-01 00:00 etc/os-release -> ../usr/lib/os-
         want.push(None);
         assert_eq!(seen, want);
         assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn probe_from_root_sorts_directory_listings() {
+        let root = tempfile::tempdir().unwrap();
+        for m in ["51bootc", "50ostree", "90x"] {
+            fs::create_dir_all(root.path().join("usr/lib/dracut/modules.d").join(m)).unwrap();
+        }
+        let install = root.path().join("usr/lib/bootc/install");
+        fs::create_dir_all(&install).unwrap();
+        fs::write(install.join("20-b.toml"), "b").unwrap();
+        fs::write(install.join("10-a.toml"), "a").unwrap();
+        let probe = fetch_probe_files_from_root(root.path());
+        assert_eq!(
+            probe.dracut_module_dir_names,
+            ["50ostree", "51bootc", "90x"]
+        );
+        assert_eq!(probe.bootc_install_config.as_deref(), Some("a"));
     }
 }
