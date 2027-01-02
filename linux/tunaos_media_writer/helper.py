@@ -44,7 +44,9 @@ class LineProcess:
     are drained and the process has exited. code is the exit status, or
     128+signal when killed. Every line is also kept in `log` for "Show
     details". With null_stdin the child reads /dev/null, so a prompt it
-    might print fails instead of waiting forever.
+    might print fails instead of waiting forever. With stdin_text the child
+    reads exactly that text, then end of input: for the one prompt that the
+    person answered in the app.
     """
 
     def __init__(
@@ -54,12 +56,14 @@ class LineProcess:
         on_line: Callable[[str, str], None] | None = None,
         pass_fd: int | None = None,
         null_stdin: bool = False,
+        stdin_text: str | None = None,
     ) -> None:
         self.argv = argv
         self._on_exit = on_exit
         self._on_line = on_line
         self._pass_fd = pass_fd
         self._null_stdin = null_stdin
+        self._stdin_text = stdin_text
         self._proc: Gio.Subprocess | None = None
         self._cancellable = Gio.Cancellable()
         self._pending = 0
@@ -67,8 +71,11 @@ class LineProcess:
         self.exit_code: int | None = None
 
     def start(self) -> None:
-        launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE)
-        if self._null_stdin:
+        flags = Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE
+        if self._stdin_text is not None:
+            flags |= Gio.SubprocessFlags.STDIN_PIPE
+        launcher = Gio.SubprocessLauncher.new(flags)
+        if self._null_stdin and self._stdin_text is None:
             launcher.set_stdin_file_path(os.devnull)
         if self._pass_fd is not None:
             # Ownership moves to the launcher; the child sees it as DEVICE_FD.
@@ -76,6 +83,8 @@ class LineProcess:
             self._pass_fd = None
         self.log.append("$ " + shlex.join(self.argv))
         self._proc = launcher.spawnv(self.argv)
+        if self._stdin_text is not None:
+            self._write_stdin(self._proc.get_stdin_pipe(), self._stdin_text)
         self._pending = 3
         self._read_lines(self._proc.get_stdout_pipe(), self._stdout_line)
         self._read_lines(self._proc.get_stderr_pipe(), self._stderr_line)
@@ -90,6 +99,14 @@ class LineProcess:
         return self._proc is not None and self.exit_code is None
 
     # -- internals ---------------------------------------------------
+    def _write_stdin(self, stream: Gio.OutputStream, text: str) -> None:
+        # Small and written at once, so it fits the pipe without blocking.
+        try:
+            stream.write_all(text.encode("utf-8"), None)
+            stream.close(None)
+        except GLib.Error as exc:
+            self.log.append(f"[write error: {exc.message}]")
+
     def _read_lines(self, stream: Gio.InputStream, handle: Callable[[str], None]) -> None:
         # read_bytes_async rather than DataInputStream.read_line_async:
         # PyGObject cannot tell an empty line from end of stream there.

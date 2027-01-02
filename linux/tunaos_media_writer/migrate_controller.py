@@ -20,6 +20,11 @@ results into MigrateFlow. The window only calls the public methods here.
 - listings: `tunaos-media-helper moves` (the app's own helper, not a host
   command), beside the probe. It gives the Bootables name, look and Preview
   mark of the offers; without it the list is as bundled.
+- drop state: after a failed move on a package host, `bootc-rebase rebase
+  --target-image IMAGE --drop-state --dry-run` (unprivileged) lists what a
+  retry removes. Once the person typed the phrase in the app's dialog, the
+  move runs again through pkexec with `--drop-state`, and the phrase goes to
+  the tool's stdin: the one run that does not read /dev/null.
 - reboot: `systemctl reboot`.
 - way back: on a booted bootc system, `bootc-rebase status` (unprivileged:
   it reads report files) says whether a package host switched to it and
@@ -53,18 +58,22 @@ from .migrate import (
     HostKind,
     MigrateFlow,
     MigrateStep,
+    DROP_STATE_CONFIRMATION,
+    DropStatePlan,
     Offer,
     PlanResult,
     RemovalPlan,
     ScanResult,
     booted_composefs,
     booted_image,
+    drop_state_confirmed,
     failure_reason,
     last_line,
     load_offers,
     nvidia_gpus,
     package_source,
     parse_bootc_way_back,
+    parse_drop_state_plan,
     parse_host_report,
     parse_package_readiness,
     parse_removal_plan,
@@ -121,6 +130,7 @@ class MigrateController:
         self._checks: list[LineProcess] = []
         self._check_generation = 0
         self._job: LineProcess | None = None
+        self.planning_drop_state = False
 
     # -- plumbing ----------------------------------------------------
     def _run(self, argv: list[str], on_exit: Callable[[int, list[str], list[str]], None],
@@ -428,6 +438,47 @@ class MigrateController:
     def start(self, confirmation: str) -> None:
         if not self.flow.start(confirmation):
             return
+        self._run_move(())
+
+    def plan_drop_state(self, done: Callable[[DropStatePlan | None, str], None]) -> None:
+        """Ask what removing the failed attempt would delete, without a
+        password. done(plan, "") when there is something to remove, else
+        done(None, why not)."""
+        if not self.flow.can_drop_state or self.planning_drop_state:
+            return
+        self.planning_drop_state = True
+
+        def answer(plan: DropStatePlan | None, problem: str) -> None:
+            self.planning_drop_state = False
+            done(plan, problem)
+
+        def on_exit(_code: int, out: list[str], _err: list[str]) -> None:
+            # The plan comes first; the dry run after it may still stop, and a
+            # refusal exits non-zero. Only what it printed counts.
+            plan = parse_drop_state_plan("\n".join(out))
+            if plan is None:
+                answer(None, strings.MIGRATE_DROP_STATE_UNREADABLE)
+            elif plan.refusal is not None:
+                answer(None, strings.MIGRATE_DROP_STATE_REFUSED.format(why=plan.refusal))
+            elif not plan.paths:
+                answer(None, strings.MIGRATE_DROP_STATE_NOTHING)
+            else:
+                answer(plan, "")
+
+        args = (*self._target(self.flow.selected), "--drop-state", "--dry-run")
+        if self._run(self.host.argv(self._rebase(*args)), on_exit) is None:  # _run logged why
+            answer(None, strings.MIGRATE_DROP_STATE_REFUSED.format(why=self.details[-1]))
+
+    def drop_state_and_retry(self, typed: str) -> None:
+        """Run the move again with the leftover target state removed. Only
+        after the person typed the phrase; the tool reads it from stdin and
+        removes nothing without it."""
+        if not (self.flow.can_drop_state and drop_state_confirmed(typed)):
+            return
+        self.flow.restart_dropping_state()
+        self._run_move(("--drop-state",), stdin_text=DROP_STATE_CONFIRMATION + "\n")
+
+    def _run_move(self, extra: tuple[str, ...], stdin_text: str | None = None) -> None:
         offer = self.flow.selected
         stderr: list[str] = []
 
@@ -446,8 +497,8 @@ class MigrateController:
             else:
                 self.flow.finished(False, failure_reason(stderr))
 
-        argv = self.host.argv(self._rebase(*self._target(offer), *self.flow.move_flags), privileged=True)
-        proc = LineProcess(argv, on_exit, on_line, null_stdin=True)
+        argv = self.host.argv(self._rebase(*self._target(offer), *self.flow.move_flags, *extra), privileged=True)
+        proc = LineProcess(argv, on_exit, on_line, null_stdin=stdin_text is None, stdin_text=stdin_text)
         try:
             proc.start()
         except GLib.Error as exc:

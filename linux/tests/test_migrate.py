@@ -5,6 +5,7 @@ programs are fake."""
 
 import json
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -962,7 +963,7 @@ def host(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{tmp_path / 'host' / 'bin'}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("FAKE_HOST_LOG", str(tmp_path / "host.log"))
     for name in ("BOOTC", "BOOTED", "PKEXEC", "SCAN", "REBASE", "REBOOT", "DELAY", "ROOT", "WAY_BACK", "UNDO", "COMMIT",
-                 "CHANGES", "SOURCE", "READY", "STATUS", "PREFLIGHT", "PREVIOUS", "ROLLBACK"):
+                 "CHANGES", "SOURCE", "READY", "STATUS", "PREFLIGHT", "PREVIOUS", "ROLLBACK", "DROP_STATE", "LEFTOVER"):
         monkeypatch.delenv(f"FAKE_HOST_{name}", raising=False)
     pci = tmp_path / "pci"
     pci.mkdir()
@@ -2161,3 +2162,142 @@ def test_no_offer_is_picked_while_the_old_system_is_being_changed(host, change):
     ctl = MigrateController(flow, host)
     ctl.select(OFFERS[0])
     assert flow.step is MigrateStep.CHOOSE
+
+
+# -- a failed move on a package host: remove the failed attempt (#1298) --
+DROP_STATE_SOURCE = os.path.join(REPO, "bootc-migrate", "crates", "bootc-migrate-core", "src", "drop_state.rs")
+
+
+def test_the_drop_state_phrase_is_the_one_of_the_engine():
+    match = re.search(r'pub const CONFIRMATION: &str = "([^"]+)"', Path(DROP_STATE_SOURCE).read_text(encoding="utf-8"))
+    assert match and match.group(1) == migrate.DROP_STATE_CONFIRMATION
+
+
+def test_parse_drop_state_plan():
+    plan = migrate.parse_drop_state_plan(
+        "Drop state would permanently remove:\n  /state\n  /composefs\nLeft untouched: /home\n=== Package host readiness ===")
+    assert plan == migrate.DropStatePlan(("/state", "/composefs"), None)
+    refused = migrate.parse_drop_state_plan("Drop state refused: the boot transaction is prepared\n")
+    assert refused == migrate.DropStatePlan((), "the boot transaction is prepared")
+    assert migrate.parse_drop_state_plan("Drop state: no leftover state found; nothing to remove.\n") == \
+        migrate.DropStatePlan((), None)
+    assert migrate.parse_drop_state_plan("Package host decision: ready") is None
+    assert migrate.parse_drop_state_plan("Drop state would permanently remove:\nLeft untouched: /home") is None
+
+
+@pytest.mark.parametrize("typed,accepted", [
+    (migrate.DROP_STATE_CONFIRMATION, True),
+    (f"  {migrate.DROP_STATE_CONFIRMATION.upper()}\n", True),
+    ("", False),
+    (migrate.DROP_STATE_CONFIRMATION[:-1], False),
+    (migrate.CONFIRM_WORD, False),
+])
+def test_removal_needs_the_typed_phrase(typed, accepted):
+    assert migrate.drop_state_confirmed(typed) is accepted
+
+
+@pytest.mark.parametrize("package,failure,offered", [
+    (True, Failure.NO_SPACE, True),
+    (True, None, True),
+    (True, Failure.INCOMPLETE, False),
+    (False, Failure.NO_SPACE, False),
+])
+def test_removing_the_failed_attempt_is_offered_after_a_failed_package_move_only(package, failure, offered):
+    flow = failed_flow(failure, package_host=package)
+    assert flow.can_drop_state is offered
+    assert flow.can_retry or not offered  # the normal retry comes with it
+
+
+def test_removing_the_failed_attempt_is_not_offered_elsewhere():
+    flow = running_flow(package_host=True)
+    assert not flow.can_drop_state
+    with pytest.raises(InvalidTransition):
+        flow.restart_dropping_state()
+    flow.finished(True)
+    assert not flow.can_drop_state
+
+
+def failed_package_move(package_host, run_until, monkeypatch, tmp_path):
+    leftover = tmp_path / "leftover"
+    leftover.write_text("partial install")
+    monkeypatch.setenv("FAKE_HOST_LEFTOVER", str(leftover))
+    flow, ctl = reviewed(package_host, run_until, image=BLUEFIN)
+    flow.proceed()
+    flow.set_backup(migrate.BackupState.WAIVED)
+    ctl.start(migrate.CONFIRM_WORD)
+    run_until(lambda: flow.step is not MigrateStep.RUNNING)
+    assert flow.step is MigrateStep.FAILED and flow.can_drop_state, ctl.details
+    return flow, ctl, leftover
+
+
+def planned_removal(ctl, run_until):
+    answers = []
+    ctl.plan_drop_state(lambda plan, problem: answers.append((plan, problem)))
+    run_until(lambda: answers)
+    return answers[0]
+
+
+def privileged_drop_state_calls(host):
+    return [call for call in host.calls() if "--drop-state" in call and "--dry-run" not in call and "pkexec" in call]
+
+
+def test_a_failed_package_move_is_retried_after_removing_its_state(package_host, run_until, monkeypatch, tmp_path):
+    flow, ctl, leftover = failed_package_move(package_host, run_until, monkeypatch, tmp_path)
+    plan, problem = planned_removal(ctl, run_until)
+    assert problem == "" and plan.paths == (str(leftover),)
+    # The listing needs no password and removes nothing.
+    assert leftover.exists() and not privileged_drop_state_calls(package_host)
+    assert ["flatpak-spawn", "--host", package_host.rebase_binary(), "rebase", "--target-image", BLUEFIN,
+            "--target-backend", "ostree", "--drop-state", "--dry-run"] in package_host.calls()
+    ctl.drop_state_and_retry(migrate.DROP_STATE_CONFIRMATION)
+    assert flow.step is MigrateStep.RUNNING
+    run_until(lambda: flow.step is not MigrateStep.RUNNING)
+    # The fake tool exits 0 only when it read the phrase from stdin.
+    assert flow.step is MigrateStep.DONE, ctl.details
+    assert not leftover.exists()
+    assert ["flatpak-spawn", "--host", "pkexec", package_host.rebase_binary(), "rebase", "--target-image", BLUEFIN,
+            "--target-backend", "ostree", "--accept-cross-base", "--drop-state"] in package_host.calls()
+
+
+def test_a_cancelled_removal_runs_nothing_privileged(package_host, run_until, monkeypatch, tmp_path):
+    flow, ctl, leftover = failed_package_move(package_host, run_until, monkeypatch, tmp_path)
+    before = len(package_host.calls())
+    plan, _problem = planned_removal(ctl, run_until)
+    assert plan is not None
+    assert not any(call[:1] == ["pkexec"] or "pkexec" in call for call in package_host.calls()[before:])
+    assert flow.step is MigrateStep.FAILED and leftover.exists()
+
+
+@pytest.mark.parametrize("typed", ["", "drop", "migrate"])
+def test_a_removal_without_the_phrase_runs_nothing(package_host, run_until, monkeypatch, tmp_path, typed):
+    flow, ctl, leftover = failed_package_move(package_host, run_until, monkeypatch, tmp_path)
+    before = len(package_host.calls())
+    ctl.drop_state_and_retry(typed)
+    assert flow.step is MigrateStep.FAILED and leftover.exists()
+    assert len(package_host.calls()) == before
+
+
+def test_a_refused_removal_is_shown_and_offers_nothing(package_host, run_until, monkeypatch, tmp_path):
+    flow, ctl, leftover = failed_package_move(package_host, run_until, monkeypatch, tmp_path)
+    monkeypatch.setenv("FAKE_HOST_DROP_STATE", "refused")
+    plan, problem = planned_removal(ctl, run_until)
+    assert plan is None and "boot transaction" in problem
+    assert flow.step is MigrateStep.FAILED and leftover.exists()
+    assert not privileged_drop_state_calls(package_host)
+
+
+def test_nothing_to_remove_is_said_and_offers_nothing(package_host, run_until, monkeypatch, tmp_path):
+    flow, ctl, _leftover = failed_package_move(package_host, run_until, monkeypatch, tmp_path)
+    monkeypatch.setenv("FAKE_HOST_DROP_STATE", "empty")
+    plan, problem = planned_removal(ctl, run_until)
+    assert plan is None and problem == strings.MIGRATE_DROP_STATE_NOTHING
+
+
+def test_a_dismissed_password_for_the_removal_is_a_permission_failure(package_host, run_until, monkeypatch, tmp_path):
+    flow, ctl, leftover = failed_package_move(package_host, run_until, monkeypatch, tmp_path)
+    monkeypatch.setenv("FAKE_HOST_PKEXEC", "dismiss")
+    ctl.drop_state_and_retry(migrate.DROP_STATE_CONFIRMATION)
+    run_until(lambda: flow.step is not MigrateStep.RUNNING)
+    assert (flow.step, flow.failure) == (MigrateStep.FAILED, Failure.PERMISSION)
+    assert leftover.exists()
+

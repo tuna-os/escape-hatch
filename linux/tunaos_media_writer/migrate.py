@@ -36,6 +36,9 @@ from .policy import Policy
 from .rules import CATALOG_PATH, Rules
 
 CONFIRM_WORD = "migrate"
+# drop_state::CONFIRMATION of bootc-migrate-core: the phrase that the engine
+# reads from stdin before `bootc-rebase --drop-state` removes anything.
+DROP_STATE_CONFIRMATION = "drop state"
 PREFLIGHT_FILE = "preflight.json"  # beside the state file
 
 # The "linux-keep" column of docs/data-contract.json (tests/test_migrate.py
@@ -692,6 +695,42 @@ def parse_removal_plan(stdout: str) -> RemovalPlan | None:
     return None
 
 
+@dataclass(frozen=True)
+class DropStatePlan:
+    """What `bootc-rebase rebase --drop-state --dry-run` says a retry removes.
+    refusal set means it removes nothing."""
+
+    paths: tuple[str, ...]
+    refusal: str | None
+
+
+_DROP_STATE_REFUSED = re.compile(r"^Drop state refused:\s*(.+)$")
+
+
+def parse_drop_state_plan(stdout: str) -> DropStatePlan | None:
+    """The drop-state block among the lines of the tool (the readiness report
+    may follow it); None when there is none."""
+    lines = stdout.splitlines()
+    for number, line in enumerate(lines):
+        if refused := _DROP_STATE_REFUSED.match(line):
+            return DropStatePlan((), refused.group(1).strip())
+        if line.startswith("Drop state: no leftover state"):
+            return DropStatePlan((), None)
+        if line.startswith("Drop state would permanently remove"):
+            paths = []
+            for path in lines[number + 1:]:
+                if not path.startswith("  /"):
+                    break
+                paths.append(path.strip())
+            return DropStatePlan(tuple(paths), None) if paths else None
+    return None
+
+
+def drop_state_confirmed(text: str) -> bool:
+    """Whether what the person typed is the phrase that authorizes the removal."""
+    return text.strip().casefold() == DROP_STATE_CONFIRMATION
+
+
 def parse_way_back(stdout: str) -> WayBack | None:
     """`bootc-rebase status`: a package host that switched reports a
     `Rollback entry:`, and `Migrated from:` names the old system. After a
@@ -1166,6 +1205,13 @@ class MigrateFlow:
         return self.step is MigrateStep.FAILED and self.failure is not Failure.INCOMPLETE
 
     @property
+    def can_drop_state(self) -> bool:
+        """A move failed on a package host: its partial target state may be
+        what stops the next try, and can be removed. Not offered on a bootc
+        host, whose state belongs to the running system."""
+        return self.can_retry and self.host_kind is HostKind.PACKAGE
+
+    @property
     def can_continue(self) -> bool:
         return (self.step is MigrateStep.REVIEW and not self.refused and self.scan is not None and self.scan.compatible is True
                 and self.plan is not None and self.plan.ok and (self.accept_hardware or not self.scan.hardware))
@@ -1471,6 +1517,20 @@ class MigrateFlow:
             raise InvalidTransition("the backup question is not answered")
         self.log = []
         self._write_preflight_result()
+        self._begin_run()
+        return True
+
+    def restart_dropping_state(self) -> None:
+        """After a failed move on a package host: run it again with the
+        leftover target state removed. The person confirmed this in the
+        app's own dialog, so no other answer is asked again."""
+        self._require(MigrateStep.FAILED)
+        if not self.can_drop_state:
+            raise InvalidTransition("the failed move has no state to drop")
+        self.log = []
+        self._begin_run()
+
+    def _begin_run(self) -> None:
         self.run_stage = 0
         self.scan_percent = None
         self.error = ""
@@ -1479,7 +1539,6 @@ class MigrateFlow:
         self._installing = False
         self._begin_change()
         self._changed()
-        return True
 
     def output(self, line: str) -> None:
         self._require(MigrateStep.RUNNING)

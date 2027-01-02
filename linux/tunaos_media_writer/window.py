@@ -20,8 +20,8 @@ from .controller import Controller, DriveChoice
 from .custom_image import default_signer
 from .flow import ARM, DriveDestination, FileDestination, Flow, Notice, Part, Source, Stage, Step, error_text, load_request
 from .funnel import Funnel
-from .migrate import (RUN_STAGE_COUNT, WAY_BACK_STEPS, BackupState, MigrateFlow, MigrateStep, Offer, RemovalPlan,
-                      Unavailable)
+from .migrate import (DROP_STATE_CONFIRMATION, RUN_STAGE_COUNT, WAY_BACK_STEPS, BackupState, DropStatePlan,
+                      MigrateFlow, MigrateStep, Offer, RemovalPlan, Unavailable, drop_state_confirmed)
 from .migrate_controller import MigrateController
 from .modes import Mode, Modes
 from .try_vm_controller import State as TryState, TryVmController
@@ -1797,6 +1797,8 @@ class MigratePages:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, halign=Gtk.Align.CENTER)
         self.failed_retry = _pill(strings.TRY_AGAIN, "suggested-action")
         self.failed_retry.connect("clicked", lambda *_: self.controller.retry())
+        self.failed_drop_state = _pill(strings.MIGRATE_DROP_STATE, "destructive-action")
+        self.failed_drop_state.connect("clicked", lambda *_: self.confirm_drop_state())
         other = _pill(strings.MIGRATE_OTHER_SYSTEM)
         other.connect("clicked", lambda *_: self.controller.back())
         details = _pill(strings.SHOW_DETAILS)
@@ -1804,7 +1806,7 @@ class MigratePages:
         self.help_button = _pill(strings.HELP_BUTTON)
         self.help_button.connect("clicked", lambda *_: self.show_help())
         self.help_dialog: Adw.Dialog | None = None
-        for widget in (self.failed_retry, other, details, self.help_button):
+        for widget in (self.failed_retry, self.failed_drop_state, other, details, self.help_button):
             box.append(widget)
         self.failed_reason = _label("", "monospace", "caption")
         self.failed_reason.set_selectable(True)
@@ -1942,6 +1944,7 @@ class MigratePages:
             self.failed_status.set_title(title)
             self.failed_status.set_description(GLib.markup_escape_text(body))
             self.failed_retry.set_visible(flow.can_retry)
+            self.failed_drop_state.set_visible(flow.can_drop_state)
             self.failed_reason.set_label(flow.error)
             self.failed_technical.set_visible(bool(flow.error))
             self.failed_technical.set_expanded(False)
@@ -2389,6 +2392,48 @@ class MigratePages:
 
         dialog.connect("response", responded)
         self.remove_checks = (accept, have, skip)
+
+    def confirm_drop_state(self) -> None:
+        """Read what removing the failed attempt would delete, then ask."""
+        if not self.flow.can_drop_state or self._changing():
+            return
+        self.controller.plan_drop_state(self._show_drop_state)
+
+    def _show_drop_state(self, plan: DropStatePlan | None, problem: str) -> None:
+        if not self.flow.can_drop_state or self._changing():
+            return
+        dialog = Adw.AlertDialog(heading=strings.MIGRATE_DROP_STATE_HEADING,
+                                 body=problem if plan is None else strings.MIGRATE_DROP_STATE_BODY)
+        dialog.add_response("cancel", strings.MIGRATE_DROP_STATE_CLOSE if plan is None else strings.CANCEL)
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+        self.drop_state_dialog = dialog
+        if plan is not None:
+            paths = Adw.PreferencesGroup(title=strings.MIGRATE_DROP_STATE_PATHS)
+            for path in plan.paths:
+                paths.add(Adw.ActionRow(title=path, use_markup=False))
+            phrase = Adw.EntryRow(title=strings.MIGRATE_DROP_STATE_ENTRY.format(word=DROP_STATE_CONFIRMATION))
+            answer = Adw.PreferencesGroup()
+            answer.add(phrase)
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+            box.append(paths)
+            box.append(answer)
+            dialog.set_extra_child(Gtk.ScrolledWindow(
+                child=box, hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True,
+                min_content_height=120, max_content_height=360, vexpand=True))
+            dialog.add_response("remove", strings.MIGRATE_DROP_STATE_CONFIRM)
+            dialog.set_response_appearance("remove", Adw.ResponseAppearance.DESTRUCTIVE)
+            dialog.set_response_enabled("remove", False)
+            phrase.connect("changed", lambda *_: dialog.set_response_enabled(
+                "remove", drop_state_confirmed(phrase.get_text())))
+
+            def responded(_dialog, response):
+                if response == "remove":
+                    self.controller.drop_state_and_retry(phrase.get_text())
+
+            dialog.connect("response", responded)
+            self.drop_state_phrase = phrase
+        dialog.present(self.window)
 
     # -- "Try first" in a window (opt-in; docs/adr/0004) -----------------
     def show_try_first(self) -> None:
