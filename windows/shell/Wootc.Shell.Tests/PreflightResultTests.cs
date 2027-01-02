@@ -147,6 +147,35 @@ public sealed class PreflightResultTests
     }
 
     [Fact]
+    public void TheSharedSummaryFollowsTheInstallKind()
+    {
+        var plain = PreflightSummary.For(Brand, new NativeInstallGrant(), false);
+        var volume = PreflightSummary.For(Brand, new NativeInstallGrant(), true);
+        var replace = PreflightSummary.For(Brand, new NativeInstallGrant { ReplaceWindows = true }, false);
+        var keep = PreflightSummary.For(Brand, new NativeInstallGrant { SwitchKeep = true }, false);
+        foreach (var summary in new[] { plain, volume, replace, keep })
+            Assert.All(new[] { summary.WillChange, summary.Kept, summary.GoBack, summary.PowerLoss }, part => Assert.False(string.IsNullOrWhiteSpace(part)));
+        Assert.Equal(InstallDisclosure.DataSafety(Brand, true, false), replace.WillChange);
+        Assert.Equal(InstallDisclosure.DataSafety(Brand, false, true), volume.WillChange);
+        Assert.Equal(volume.Kept, replace.Kept);
+        Assert.NotEqual(plain.Kept, volume.Kept);
+        Assert.Equal(MigrateFlow.WayBack(Brand, true), keep.GoBack);
+        Assert.NotEqual(plain.GoBack, keep.GoBack);
+        Assert.Equal(PreflightResult.PowerLoss, plain.PowerLoss);
+    }
+
+    [Fact]
+    public void TheResultSummaryIsTheSharedSummary()
+    {
+        var grant = new NativeInstallGrant { ReplaceWindows = true };
+        var written = PreflightResult.Build(Brand, grant, false, Waived)["summary"]!.AsObject();
+        var shared = PreflightSummary.For(Brand, grant, false);
+        Assert.Equal(shared.Kept, (string?)written["kept"]![0]);
+        Assert.Equal(shared.GoBack, (string?)written["goBack"]![0]);
+        Assert.Equal(shared.PowerLoss, (string?)written["powerLoss"]);
+    }
+
+    [Fact]
     public void TheResultIsWrittenAsPreflightJson()
     {
         string folder = Path.Combine(Path.GetTempPath(), "preflight-test-" + Guid.NewGuid().ToString("N"), "Escape Hatch");
