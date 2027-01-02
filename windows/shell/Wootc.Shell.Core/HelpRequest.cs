@@ -89,6 +89,49 @@ public static class HelpRequest
             ["old-system"] = OldSystem,
             ["new-system"] = BrandIdentity.SystemName(brand, image),
         };
+        return Assemble(title, values);
+    }
+
+    // Manage, Recovery and Interrupted offer help when an installation stopped.
+    public static bool OfferedOnMaintenance(StartupRoute route, StartupSnapshot? snapshot, MaintenanceGate? gate) => route switch
+    {
+        StartupRoute.Recovery or StartupRoute.Interrupted => snapshot is not null,
+        StartupRoute.Manage => snapshot?.LastRun?.State == "failed" || gate?.State == MaintenanceGateState.Failed,
+        _ => false,
+    };
+
+    // The draft of a stopped installation found at startup. Only the app's own
+    // sentences go in: never the engine's error, verdict, log, gate reason,
+    // boot check lines, a path or an image reference. The step is named only
+    // when the catalog has a label for it.
+    public static HelpDraft? BuildMaintenance(StartupRoute route, StartupSnapshot? snapshot, MaintenanceGate? gate, Branding brand, Func<string, string> stepLabel)
+    {
+        ArgumentNullException.ThrowIfNull(brand);
+        ArgumentNullException.ThrowIfNull(stepLabel);
+        if (!OfferedOnMaintenance(route, snapshot, gate)) return null;
+        string title = MaintenanceText.RecoveryTitle(null, brand);
+        string step = "The installation stopped";
+        if (snapshot!.LastRun is { State: "failed" } failed)
+        {
+            string id = !string.IsNullOrEmpty(failed.PhaseId) ? failed.PhaseId : failed.Phase ?? "";
+            string label = id.Length == 0 ? "" : stepLabel(id);
+            if (label.Length != 0 && label != id) step += $" at this step: {label}";
+        }
+        string safety = route == StartupRoute.Recovery ? MaintenanceText.Safe : SafetyUnknown;
+        if (gate?.Boot is { } boot) safety += " " + MaintenanceText.BootState(boot.BootState, brand);
+        var values = new Dictionary<string, string>
+        {
+            ["stopped"] = step,
+            ["app-said"] = $"{title}\n\n{step}",
+            ["old-starts"] = safety,
+            ["old-system"] = OldSystem,
+            ["new-system"] = BrandIdentity.SystemName(brand, null),
+        };
+        return Assemble(title, values);
+    }
+
+    private static HelpDraft Assemble(string title, Dictionary<string, string> values)
+    {
         // A catalog name has no fixed length: cut the values until the link fits.
         int limit = 1000;
         string url;

@@ -624,7 +624,8 @@ the Bootables list), `usb-systems-rows` (its project groups, with a preview),
 `usb-system` (the page of one system), `usb-confirm`, `usb-building`,
 `usb-writing` and `usb-done` (a whole USB write), `interrupted` (with Details open),
 `manage`, `manage-uninstall-confirm`, `linux-window` (the manage page with
-`WOOTC_EXPERIMENTAL_VM=1`), `recovery` and
+`WOOTC_EXPERIMENTAL_VM=1`), `recovery`,
+`recovery-help` (its Get Help dialog, as on `install-failed-help`) and
 `startup-high-contrast` (the system step).
 The screenshots and `gallery.json` are in the `winui-native-gallery` artifact, not in git.
 After a failed run, `failure.png` in the same artifact shows the window at the failure.
