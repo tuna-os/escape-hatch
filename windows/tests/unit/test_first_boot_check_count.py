@@ -77,14 +77,31 @@ class CountTest(unittest.TestCase):
         self.assertTrue(self.count("ok", "unknown"))
         self.assertEqual(self.sent, [f"{ENDPOINT}?p=funnel/app_first_boot_problem&e=true"])
 
-    def test_one_send_for_each_boot(self):
+    def test_only_the_first_boot_is_counted_once(self):
         self.tool.set_count_enabled(True)
         self.assertTrue(self.count("problem"))
         self.assertFalse(self.count("ok"))  # "Check again" in the same boot
-        self.assertEqual(len(self.sent), 1)
         self.boot.write_text("boot-2\n")
+        self.assertFalse(self.count("ok"))  # a later boot is not a first boot
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_later_boot_is_not_counted_when_the_switch_is_turned_on_then(self):
+        self.assertFalse(self.count("ok"))  # first boot, switch off
+        self.tool.set_count_enabled(True)
+        self.boot.write_text("boot-2\n")
+        self.assertFalse(self.count("ok"))
+        self.assertEqual(self.sent, [])
+
+    def test_turning_the_switch_on_in_the_first_boot_counts_it(self):
+        self.assertFalse(self.count("ok"))
+        self.tool.set_count_enabled(True)
         self.assertTrue(self.count("ok"))
-        self.assertEqual(len(self.sent), 2)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_the_switch_text_stays_when_a_save_fails(self):
+        note = "the disclosure"
+        for turning_on in (True, False):
+            self.assertIn(note, self.tool.unsaved_subtitle(note, turning_on))
 
     def test_a_failed_request_is_ignored_and_not_repeated(self):
         self.tool.set_count_enabled(True)

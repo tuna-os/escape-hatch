@@ -648,28 +648,44 @@ def send_count(url):
         pass
 
 
+def _read_mark(path):
+    try:
+        with open(path, encoding="ascii") as stream:
+            return stream.read(64).strip()
+    except (OSError, ValueError):
+        return ""
+
+
 def count_outcome(result, send=send_count):
-    """Send the outcome once for this boot, if the person said yes. Returns
+    """Send the outcome of the first boot once, if the person said yes. Returns
     whether a request was made. A failed request is ignored: no retry, no queue.
     Only the name goes out: no check names, versions or details.
     """
     endpoint = funnel_endpoint()
     boot = boot_id()
-    if not endpoint or not boot or not count_enabled():
+    if not endpoint or not boot:
         return False
-    state = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
-    path = os.path.join(state, "wootc", "first-boot-counted")
-    # Two threads can get here; the mark is read, checked and written as one step.
+    state = os.path.join(os.environ.get("XDG_STATE_HOME")
+                         or os.path.expanduser("~/.local/state"), "wootc")
+    first_path = os.path.join(state, "first-boot-id")
+    path = os.path.join(state, "first-boot-counted")
+    # Two threads can get here; the marks are read, checked and written as one step.
     with _COUNT_LOCK:
-        try:
-            with open(path, encoding="ascii") as stream:
-                if stream.read(64).strip() == boot:
-                    return False
-        except (OSError, ValueError):
-            pass
+        # The first boot is the one on which this page ran first, with the switch
+        # on or off. A later boot is never counted as a first boot.
+        first = _read_mark(first_path)
+        if not first:
+            try:
+                os.makedirs(state, exist_ok=True)
+                with open(first_path, "w", encoding="ascii") as stream:
+                    stream.write(boot + "\n")
+            except OSError:
+                return False
+            first = boot
+        if first != boot or not count_enabled() or _read_mark(path) == boot:
+            return False
         # The boot is remembered before the request, so that no failure sends twice.
         try:
-            os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w", encoding="ascii") as stream:
                 stream.write(boot + "\n")
         except OSError:
@@ -679,6 +695,13 @@ def count_outcome(result, send=send_count):
     except Exception:  # noqa: BLE001 - no retry and no queue
         pass
     return True
+
+
+def unsaved_subtitle(note, turning_on):
+    """The switch text with the error added: the privacy wording stays."""
+    error = (_("Your choice could not be saved.") if turning_on else
+             _("Your choice could not be saved. Nothing will be sent during this session."))
+    return f"{note} {error}"
 
 
 def build_gui():
@@ -704,6 +727,8 @@ def build_gui():
             self.scroll = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
             view.set_content(self.scroll)
             self.set_content(view)
+            self.reverting = False
+            self.share_note = ""
             self.start()
 
         def start(self):
@@ -719,12 +744,19 @@ def build_gui():
             threading.Thread(target=work, daemon=True).start()
 
         def share_changed(self, row, _param):
+            if self.reverting:
+                return
             stored = set_count_enabled(row.get_active())
             if not stored:
-                row.set_subtitle(escape(
-                    _("Your choice could not be saved.") if row.get_active() else
-                    _("Your choice could not be saved. Nothing will be sent during this "
-                      "session.")))
+                # The privacy wording stays on the switch; the error is added to it.
+                row.set_subtitle(GLib.markup_escape_text(
+                    unsaved_subtitle(self.share_note, row.get_active())))
+                if row.get_active():
+                    # Show what is stored: off. The guard stops a second save.
+                    self.reverting = True
+                    row.set_active(False)
+                    self.reverting = False
+                return
             if row.get_active() and stored and self.result:
                 result = self.result
                 threading.Thread(target=count_outcome, args=(result,), daemon=True).start()
@@ -778,11 +810,12 @@ def build_gui():
             more.add(checked)
             if funnel_endpoint():
                 self.result = result
+                self.share_note = _("Off unless you turn it on. It sends only the word ok "
+                                    "or problem, once, for the first start of the new system. "
+                                    "The server sees your IP address.")
                 share = Adw.SwitchRow(
                     title=escape(_("Share whether this check found a problem")),
-                    subtitle=escape(_("Off unless you turn it on. It sends only the word ok or "
-                                      "problem, once for each start of this computer. The "
-                                      "server sees your IP address.")),
+                    subtitle=escape(self.share_note),
                     active=count_enabled())
                 share.connect("notify::active", self.share_changed)
                 more.add(share)
