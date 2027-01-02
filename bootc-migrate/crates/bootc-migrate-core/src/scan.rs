@@ -726,18 +726,45 @@ impl DiskScanCache {
             .join(format!("{}.json", self.digest.replace(':', "-")))
     }
 
+    /// The cache directory, opened without following a link, when it is ours
+    /// and nobody else can write it: then no one else can swap or add entries.
+    fn open_private_dir(&self) -> Option<rustix::fd::OwnedFd> {
+        use rustix::fs::{Mode, OFlags};
+        let fd = rustix::fs::open(
+            &self.dir,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .ok()?;
+        let st = rustix::fs::fstat(&fd).ok()?;
+        let ours = st.st_uid == rustix::process::geteuid().as_raw() && st.st_mode & 0o022 == 0;
+        ours.then_some(fd)
+    }
+
     fn load(&self) -> Option<Capabilities> {
-        use std::os::unix::fs::MetadataExt;
-        let path = self.path();
-        let meta = std::fs::symlink_metadata(&path).ok()?;
+        use rustix::fs::{FileType, Mode, OFlags};
+        use std::io::Read;
+        let dir = self.open_private_dir()?;
+        let name = format!("{}.json", self.digest.replace(':', "-"));
+        // The checks are made on the descriptor that is then read.
+        let fd = rustix::fs::openat(
+            &dir,
+            &name,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .ok()?;
+        let st = rustix::fs::fstat(&fd).ok()?;
         // Only our own file that nobody else can write.
-        let ours = meta.is_file()
-            && meta.uid() == rustix::process::geteuid().as_raw()
-            && meta.mode() & 0o022 == 0;
+        let ours = FileType::from_raw_mode(st.st_mode) == FileType::RegularFile
+            && st.st_uid == rustix::process::geteuid().as_raw()
+            && st.st_mode & 0o022 == 0;
         if !ours {
             return None;
         }
-        let cached: CachedScan = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
+        let mut bytes = Vec::new();
+        std::fs::File::from(fd).read_to_end(&mut bytes).ok()?;
+        let cached: CachedScan = serde_json::from_slice(&bytes).ok()?;
         if cached.version != SCAN_CACHE_VERSION || cached.digest != self.digest {
             return None;
         }
@@ -760,6 +787,11 @@ impl DiskScanCache {
             .mode(0o755)
             .create(&self.dir)
             .with_context(|| format!("failed to create {}", self.dir.display()))?;
+        anyhow::ensure!(
+            self.open_private_dir().is_some(),
+            "{} is not a directory that only this user can write",
+            self.dir.display()
+        );
         let json = serde_json::to_vec(&CachedScanRef {
             version: SCAN_CACHE_VERSION,
             digest: &self.digest,
@@ -1023,6 +1055,40 @@ mod tests {
         )
         .unwrap();
         assert!(cache.load().is_none());
+    }
+
+    #[test]
+    fn disk_cache_refuses_a_symlinked_entry_and_an_open_directory() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let cache = disk(dir.path(), DIGEST_A);
+        let good = assemble(&full_probe());
+        cache.store(&good).unwrap();
+        assert!(cache.load().is_some());
+
+        // A link to a file of ours, even a valid one, is not followed.
+        let real = dir.path().join("real.json");
+        std::fs::rename(cache.path(), &real).unwrap();
+        std::os::unix::fs::symlink(&real, cache.path()).unwrap();
+        assert!(cache.load().is_none());
+        std::fs::remove_file(cache.path()).unwrap();
+        std::fs::rename(&real, cache.path()).unwrap();
+        assert!(cache.load().is_some());
+
+        // Others who can write the directory can swap the entry.
+        let set = |mode| {
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode)).unwrap()
+        };
+        set(0o777);
+        assert!(cache.load().is_none());
+        assert!(cache.store(&good).is_err());
+        set(0o755);
+        assert!(cache.load().is_some());
+
+        // A directory that is itself a link is not followed.
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(dir.path(), &link).unwrap();
+        assert!(disk(&link, DIGEST_A).load().is_none());
     }
 
     #[test]
