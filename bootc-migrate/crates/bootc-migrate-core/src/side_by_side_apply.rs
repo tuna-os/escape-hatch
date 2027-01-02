@@ -398,25 +398,46 @@ pub struct InstallConfig {
 /// A name that is safe as an argument: no option, no path, no space.
 fn is_plain_name(name: &str) -> bool {
     !name.is_empty()
+        && !matches!(name, "." | "..")
         && !name.starts_with('-')
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
 }
 
+/// A value that is one argument of a command: not empty, not an option, and
+/// no space or control character.
+fn is_plain_arg(value: &str) -> bool {
+    !value.is_empty()
+        && !value.starts_with('-')
+        && !value.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// A directory that goes into a comma-separated `--mount` option: absolute,
+/// without a comma, a space or a control character, and without an empty,
+/// `.` or `..` component.
+fn is_mount_dir(dir: &str) -> bool {
+    let trimmed = dir.trim_end_matches('/');
+    !dir.chars()
+        .any(|c| c == ',' || c.is_whitespace() || c.is_control())
+        && trimmed
+            .strip_prefix('/')
+            .is_some_and(|rest| rest.split('/').all(|c| !matches!(c, "" | "." | "..")))
+}
+
 impl InstallConfig {
     fn check(&self) -> Result<(), String> {
-        if self.target_image.is_empty()
-            || self.target_image.starts_with('-')
-            || self.target_image.chars().any(char::is_whitespace)
-        {
+        if !is_plain_arg(&self.target_image) {
             return Err(format!("{:?} is not an image name", self.target_image));
         }
         if !is_plain_name(&self.new_mapper) {
             return Err(format!("{:?} is not a mapping name", self.new_mapper));
         }
-        if !self.mount_dir.starts_with('/') || self.mount_dir.trim_end_matches('/').is_empty() {
+        if !is_mount_dir(&self.mount_dir) {
             return Err(format!("{:?} is not a mount directory", self.mount_dir));
+        }
+        if let Some(karg) = self.extra_kargs.iter().find(|k| !is_plain_arg(k)) {
+            return Err(format!("{karg:?} is not a kernel argument"));
         }
         Ok(())
     }
@@ -477,6 +498,9 @@ fn install_beside(
     config.check()?;
     if !is_guid(esp) || !is_guid(root) {
         return Err("the new partitions are not named by GUIDs".into());
+    }
+    if same_id(esp, root) {
+        return Err("the new ESP and the new root are the same partition".into());
     }
     let passphrase = need_passphrase(host)?;
     let targets = install_targets(host, dev.disk, esp, root)?;
@@ -1929,9 +1953,55 @@ mod tests {
     #[test]
     fn the_install_refuses_before_any_change() {
         type Setup = fn(&mut Bench, &mut InstallConfig);
-        let cases: [(&str, Setup); 7] = [
+        let cases: [(&str, Setup); 23] = [
             ("no image", |_, c| c.target_image.clear()),
             ("an option as image", |_, c| c.target_image = "--rm".into()),
+            ("a space in the image", |_, c| {
+                c.target_image = "a b".into();
+            }),
+            ("a control character in the image", |_, c| {
+                c.target_image = "a\0b".into();
+            }),
+            ("a dot as mapping name", |_, c| c.new_mapper = ".".into()),
+            ("two dots as mapping name", |_, c| {
+                c.new_mapper = "..".into()
+            }),
+            ("a relative mount directory", |_, c| {
+                c.mount_dir = "run/move".into();
+            }),
+            ("the root as mount directory", |_, c| {
+                c.mount_dir = "//".into();
+            }),
+            ("a comma in the mount directory", |_, c| {
+                c.mount_dir = "/run/a,b".into();
+            }),
+            ("a space in the mount directory", |_, c| {
+                c.mount_dir = "/run/a b".into();
+            }),
+            ("a newline in the mount directory", |_, c| {
+                c.mount_dir = "/run/a\nb".into();
+            }),
+            ("a dot in the mount directory", |_, c| {
+                c.mount_dir = "/run/./a".into();
+            }),
+            ("dots in the mount directory", |_, c| {
+                c.mount_dir = "/run/../a".into();
+            }),
+            ("an empty mount directory component", |_, c| {
+                c.mount_dir = "/run//a".into();
+            }),
+            ("an empty kernel argument", |_, c| {
+                c.extra_kargs = vec![String::new()];
+            }),
+            ("an option as kernel argument", |_, c| {
+                c.extra_kargs = vec!["--help".into()];
+            }),
+            ("a space in a kernel argument", |_, c| {
+                c.extra_kargs = vec!["a b".into()];
+            }),
+            ("a newline in a kernel argument", |_, c| {
+                c.extra_kargs = vec!["a\nb".into()];
+            }),
             ("no mapping name", |_, c| c.new_mapper.clear()),
             ("a path as mapping name", |_, c| c.new_mapper = "a/b".into()),
             ("no passphrase", |b, _| b.passphrase = false),
@@ -1945,6 +2015,15 @@ mod tests {
             assert!(install_on(&bench, &config).is_err(), "{name}");
             assert!(bench.changes().is_empty(), "{name}: {:?}", bench.changes());
             assert!(bench.records.borrow().is_empty(), "{name}");
+        }
+        // One partition named as both the ESP and the root, also in another
+        // case.
+        for root in [ESP.to_string(), ESP.to_ascii_lowercase()] {
+            let bench = Bench::new();
+            let why = install_beside(&bench, &dev(), &config(), &ESP.to_ascii_uppercase(), &root)
+                .unwrap_err();
+            assert!(why.contains("same partition"), "{why}");
+            assert!(bench.changes().is_empty(), "{:?}", bench.changes());
         }
         // A new partition that is not in the table, and a number that cannot
         // be read.
