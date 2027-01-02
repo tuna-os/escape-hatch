@@ -126,7 +126,8 @@ public sealed class HelpRequestTests
     {
         var snapshot = new StartupSnapshot(new InstallStatus(), null, new LifecycleState { State = "failed", PhaseId = id }, null);
         var label = StepLabels.Find(id);
-        Assert.False(string.IsNullOrEmpty(label));
+        Assert.NotNull(label);
+        Assert.NotEmpty(label);
         Assert.Contains(label, HelpRequest.BuildMaintenance(StartupRoute.Recovery, snapshot, null, Brand, StepLabels.Find)!.Text, StringComparison.Ordinal);
         Assert.Null(StepLabels.Find("not-a-step"));
     }

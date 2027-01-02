@@ -1710,8 +1710,6 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         RenderVM();
     }
 
-    private string? KnownStepLabel(string id) => configurationSteps.FirstOrDefault(step => step.Id == id)?.Label;
-
     private string StepLabel(string id) => configurationSteps.FirstOrDefault(step => step.Id == id)?.Label ?? id;
 
     // The legacy Manage and Recovery screens, word for word. Every action
