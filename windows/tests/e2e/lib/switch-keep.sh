@@ -218,12 +218,17 @@ chmod 755 "$d/efi"
 out=$(EFIBOOTMGR="$d/efi" WOOTC_SYSTEMCTL_BIN=/bin/false /var/usrlocal/bin/wootc-go-back-windows --go 2>/dev/null)
 echo "rc=$?"
 printf '%s' "$out" | python3 -c '
-import json, sys
+import importlib.machinery, importlib.util, json, sys
 a = json.load(sys.stdin)
 m = a["message"]
+loader = importlib.machinery.SourceFileLoader("wootc_go_back", "/var/usrlocal/bin/wootc-go-back-windows")
+mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("wootc_go_back", loader))
+loader.exec_module(mod)
+other = "entry-broken" if a["state"] == "entry-missing" else "entry-missing"
+ok = m == mod.explain(a["state"], a["drive"]) and len(m.split("\n\n")) == 3 and m != mod.explain(other, a["drive"])
 print("state=" + a["state"])
 print("drive=" + a["drive"])
-print("message=" + ("yes" if m.strip() else "no"))
+print("message=" + ("match" if ok else "differs"))
 print("raw=" + ("yes" if any(w in m.lower() for w in ("traceback", "efibootmgr:", "errno", "exception", "command not found")) else "no"))
 ' || echo parse=failed
 if bv=$(efibootmgr -v); then
@@ -252,7 +257,7 @@ swk_go_back_refusal() {
         if printf '%s\n' "$out" | grep -qE '^rc=[1-9][0-9]*$' \
             && printf '%s\n' "$out" | grep -qx "state=$state" \
             && printf '%s\n' "$out" | grep -qx 'drive=found' \
-            && printf '%s\n' "$out" | grep -qx 'message=yes' \
+            && printf '%s\n' "$out" | grep -qx 'message=match' \
             && printf '%s\n' "$out" | grep -qx 'raw=no' \
             && printf '%s\n' "$out" | grep -qx 'bootnext=none'; then
             continue
@@ -273,33 +278,26 @@ swk_go_back_evidence() {
     capture_vm_diagnostics || true
 }
 
-# Guest scripts: network off, confirmed, and on again. Without nmcli the
-# interfaces other than lo are taken down and listed in a state file.
+# Guest scripts: network off, confirmed, and on again. Without nmcli every
+# interface other than lo is taken down, and brought up again from the list
+# that the kernel gives, so nothing has to survive the reboot.
 # shellcheck disable=SC2016 # runs in the guest
-SWK_NET_OFF='st=${WOOTC_E2E_NET_STATE:-/run/wootc-e2e-net-down}
-if command -v nmcli >/dev/null 2>&1; then
+SWK_NET_OFF='if command -v nmcli >/dev/null 2>&1; then
     nmcli networking off >/dev/null 2>&1
     if [ "$(nmcli networking 2>/dev/null)" = disabled ]; then echo network=off; else echo network=failed; fi
     exit 0
 fi
 names() { ip -o link show "$@" 2>/dev/null | awk -F": " "{print \$2}" | sed "s/@.*//" | grep -vx lo; }
-: > "$st" || { echo network=failed; exit 0; }
-names > "$st.all"
-while read -r dev; do
-    [ -n "$dev" ] || continue
-    echo "$dev" >> "$st"
-    ip link set "$dev" down >/dev/null 2>&1
-done < "$st.all"
-rm -f "$st.all"
+for dev in $(names); do ip link set "$dev" down >/dev/null 2>&1; done
 if [ -z "$(names up)" ] && ip -o link show up >/dev/null 2>&1; then echo network=off; else echo network=failed; fi
 exit 0'
 # shellcheck disable=SC2016
-SWK_NET_ON='st=${WOOTC_E2E_NET_STATE:-/run/wootc-e2e-net-down}
-if command -v nmcli >/dev/null 2>&1; then
+SWK_NET_ON='if command -v nmcli >/dev/null 2>&1; then
     nmcli networking on >/dev/null 2>&1
-elif [ -f "$st" ]; then
-    while read -r dev; do [ -n "$dev" ] && ip link set "$dev" up >/dev/null 2>&1; done < "$st"
-    rm -f "$st"
+else
+    for dev in $(ip -o link show 2>/dev/null | awk -F": " "{print \$2}" | sed "s/@.*//" | grep -vx lo); do
+        ip link set "$dev" up >/dev/null 2>&1
+    done
 fi
 exit 0'
 
@@ -325,6 +323,7 @@ swk_go_back_run() {
     if ! WOOTC_WINDOWS_WAIT_REPORT=warn qga_wait_windows "$wait_secs"; then
         swk_go_back_evidence
         if qga_linux_probe; then
+            swk_sh "$SWK_NET_ON" 60 || true
             product_fail "Go back to Windows: $net, it did not start Windows"
         else
             infra_fail "Go back to Windows: no answer from the guest after the request"

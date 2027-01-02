@@ -96,6 +96,7 @@ qga_call() {
     windows_booted && return 1
     [ -e "$FAKE/lost" ] && return 1
     local script="${4//\/proc\/sys\/kernel\/random\/boot_id/$FAKE/boot_id}"
+    script="${script//\"wootc_go_back\", \"\/var\/usrlocal\/bin\/wootc-go-back-windows\"/\"wootc_go_back\", \"$FAKE/explain.py\"}"
     script="${script//\/var\/usrlocal\/bin\/wootc-go-back-windows/$FAKE/go-back}"
     script="${script//\/var\/usrlocal\/share\/applications\/wootc-go-back-windows.desktop/$FAKE/go-back.desktop}"
     script="${script//\/etc\/polkit-1\/actions\/org.tunaos.wootc.policy/$FAKE/go-back.policy}"
@@ -122,6 +123,10 @@ switch_keep_check reset_vm
 echo "rc=$?"
 '''
 
+FAKE_EXPLAIN = '''def explain(state, drive="unknown"):
+    return "\\n\\n".join(("reason of " + state, "drive is " + drive, "recovery step"))
+'''
+
 FAKE_GO_BACK = '''#!/bin/sh
 # Like wootc-go-back-windows --go: the fixture run (EFIBOOTMGR set) refuses.
 if [ -n "$EFIBOOTMGR" ]; then
@@ -133,9 +138,10 @@ if [ -n "$EFIBOOTMGR" ]; then
     [ -e "$FAKE/go-back-efi-unreadable" ] && touch "$FAKE/efi-fail-once"
     [ -e "$FAKE/go-back-leaves-bootnext" ] && echo 0000 > "$FAKE/next"
     case "$("$EFIBOOTMGR" -v)" in *Microsoft*) state=entry-broken ;; *) state=entry-missing ;; esac
-    message="Windows is not on this computer's startup list."
+    message=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import explain; print(explain.explain(sys.argv[2], "found"), end="")' "$FAKE" "$state")
     [ -e "$FAKE/go-back-raw-error" ] && message="efibootmgr: could not read the list"
-    printf '{"state": "%s", "drive": "found", "message": "%s"}\\n' "$state" "$message"
+    [ -e "$FAKE/go-back-generic-error" ] && message="exit status 1"
+    python3 -c 'import json, sys; print(json.dumps({"state": sys.argv[1], "drive": "found", "message": sys.argv[2]}))' "$state" "$message"
     exit 1
 fi
 efibootmgr -n 0000 || exit 1
@@ -166,6 +172,7 @@ class SwitchKeepCheck(unittest.TestCase):
         self.put('unit', DONE)
         self.put('go-back', FAKE_GO_BACK)
         (self.root / 'go-back').chmod(0o755)
+        self.put('explain.py', FAKE_EXPLAIN)
         self.put('go-back.desktop', '')
         self.put('go-back.policy', '')
         for name, body in (('nmcli', FAKE_NMCLI), ('ip', FAKE_IP)):
@@ -177,7 +184,7 @@ class SwitchKeepCheck(unittest.TestCase):
 
     def check(self):
         env = dict(os.environ, PATH=f'{self.root}:{os.environ["PATH"]}', FAKE=str(self.root),
-                   LIB=str(LIB), WOOTC_E2E_NET_STATE=str(self.root / 'net-down'), ARTIFACT_DIR=str(self.root), WOOTC_E2E_SWITCH_KEEP_POLL_SECS='0',
+                   LIB=str(LIB), ARTIFACT_DIR=str(self.root), WOOTC_E2E_SWITCH_KEEP_POLL_SECS='0',
                    WOOTC_E2E_SWITCH_KEEP_UNIT_SECS='1', WOOTC_E2E_SWITCH_KEEP_BOOT_SECS='5')
         return subprocess.run(['bash', '-c', HARNESS], env=env, capture_output=True, text=True,
                               timeout=60).stdout
@@ -287,6 +294,10 @@ class SwitchKeepCheck(unittest.TestCase):
         self.put('go-back-raw-error', '')
         self.assert_go_back_stops_after(self.check(), ['switch-keep-default', 'switch-keep-restart'])
 
+    def test_a_refusal_with_a_generic_message_is_a_product_failure(self):
+        self.put('go-back-generic-error', '')
+        self.assert_go_back_stops_after(self.check(), ['switch-keep-default', 'switch-keep-restart'])
+
     def test_a_refusal_that_leaves_bootnext_set_is_a_product_failure(self):
         self.put('go-back-leaves-bootnext', '')
         self.assert_go_back_stops_after(self.check(), ['switch-keep-default', 'switch-keep-restart'])
@@ -299,6 +310,18 @@ class SwitchKeepCheck(unittest.TestCase):
         self.put('go-back-no-restart', '')
         self.assert_go_back_stops_after(
             self.check(), ['switch-keep-default', 'switch-keep-restart', 'switch-keep-go-back-refusal'])
+
+    def test_a_go_back_that_does_not_start_windows_leaves_the_network_on(self):
+        self.put('go-back-no-restart', '')
+        self.check()
+        self.assertEqual((self.root / 'nmcli.log').read_text().split('\n')[-2], 'networking on')
+
+    def test_without_nmcli_a_go_back_that_does_not_start_windows_leaves_the_links_up(self):
+        self.without_nmcli()
+        self.put('go-back-no-restart', '')
+        self.check()
+        self.assertFalse((self.root / 'ip-eth0-down').exists())
+        self.assertFalse((self.root / 'ip-wlan0-down').exists())
 
     def test_a_windows_restart_that_stays_in_windows_is_a_product_failure(self):
         self.put('windows-restart-stays', '')
@@ -344,6 +367,7 @@ class SwitchKeepCheck(unittest.TestCase):
         self.assertIn('link set eth0 down', log)
         self.assertIn('link set wlan0 up', log)
         self.assertFalse((self.root / 'ip-eth0-down').exists())
+        self.assertFalse((self.root / 'ip-wlan0-down').exists())
         self.assertNotIn('link set lo', log)
 
     def assert_offline_not_confirmed(self):
