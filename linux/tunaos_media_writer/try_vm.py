@@ -1,5 +1,5 @@
-"""The "Try first" VM (docs/adr/0004): its disk, its shared folders and the
-command lines that would start it. Starts no process. No GTK."""
+"""The "Try first" VM (docs/adr/0004): its disk, its shared folders, the
+command lines that start it and the runner of those processes. No GTK."""
 
 from __future__ import annotations
 
@@ -8,9 +8,11 @@ import json
 import os
 import re
 import secrets
+import subprocess
 import tempfile
+import time
 from dataclasses import asdict, dataclass
-from typing import Callable, NamedTuple
+from typing import Callable, NamedTuple, Protocol
 
 from . import APP_ID, kvm
 
@@ -290,3 +292,130 @@ def launch_plan(*, disk: str, firmware: str, socket_dir: str, qemu: str, virtiof
         argv += ["-chardev", f"socket,id={share.tag},path={_option(socket)}",
                  "-device", f"vhost-user-fs-pci,chardev={share.tag},tag={share.tag}"]
     return LaunchPlan(daemons, argv)
+
+
+# virtiofsd logs this after it has dropped its capabilities and opened the
+# folder. Its socket exists before that.
+READY_LINE = "Waiting for vhost-user socket connection"
+STOP_GRACE_SECONDS = 5.0
+
+
+class VmError(RuntimeError):
+    """A VM process failed to start, exited early or was not ready in time."""
+
+
+class Process(Protocol):
+    returncode: int | None
+
+    def poll(self) -> int | None: ...
+    def wait(self, timeout: float | None = None) -> int: ...
+    def terminate(self) -> None: ...
+    def kill(self) -> None: ...
+
+
+# Starts argv with stdin from /dev/null and stdout and stderr in the log file.
+Spawner = Callable[[list[str], str], Process]
+
+
+def _spawn(argv: list[str], log: str) -> Process:
+    with open(log, "wb") as out:
+        return subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
+
+
+def _stop(process: Process, grace: float) -> None:
+    if process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=grace)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=grace)
+
+
+def _stop_all(processes: list[Process], grace: float) -> Exception | None:
+    """Stops every process even when stopping one fails. The first failure."""
+    failure = None
+    for process in processes:
+        try:
+            _stop(process, grace)
+        except Exception as error:
+            failure = failure or error
+    return failure
+
+
+class VmSession:
+    """The running VM: QEMU and one virtiofsd per shared folder. Leaving the
+    `with` block stops every process."""
+
+    def __init__(self, qemu: Process, daemons: list[Process], *, grace: float = STOP_GRACE_SECONDS):
+        self.qemu = qemu
+        self.daemons = daemons
+        self.grace = grace
+
+    def wait(self, timeout: float | None = None) -> int:
+        """QEMU's exit code. subprocess.TimeoutExpired when it runs on."""
+        return self.qemu.wait(timeout=timeout)
+
+    def stop(self) -> None:
+        """Terminate QEMU first, then the daemons; kill what ignores it."""
+        failure = _stop_all([self.qemu, *self.daemons], self.grace)
+        if failure is not None:
+            raise failure
+
+    def __enter__(self) -> VmSession:
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.stop()
+
+
+def _socket_of(daemon: list[str]) -> str:
+    return daemon[daemon.index("--socket-path") + 1]
+
+
+def _wait_ready(process: Process, socket: str, log: str, deadline: float) -> None:
+    """Does not connect to the socket: virtiofsd serves one connection only."""
+    while True:
+        if process.poll() is not None:
+            raise VmError(f"virtiofsd exited with {process.returncode}")
+        try:
+            with open(log, encoding="utf-8", errors="replace") as fh:
+                ready = READY_LINE in fh.read()
+        except OSError as error:
+            raise VmError(f"virtiofsd log is unreadable: {error}") from error
+        if ready and os.path.exists(socket):
+            return
+        if time.monotonic() >= deadline:
+            raise VmError(f"virtiofsd is not ready at {socket}")
+        time.sleep(0.1)
+
+
+def start_vm(plan: LaunchPlan, *, log_dir: str, ready_timeout: float = 30.0,
+             spawner: Spawner = _spawn, grace: float = STOP_GRACE_SECONDS) -> VmSession:
+    """Starts every virtiofsd, waits until each is ready, then starts QEMU.
+
+    Logs go to `log_dir`/virtiofsd-N.log and qemu.log. VmError, with every
+    process already started stopped, when a daemon exits early or is not ready
+    in `ready_timeout` seconds, or when QEMU does not start.
+    """
+    started: list[Process] = []
+    try:
+        for index, argv in enumerate(plan.virtiofsd):
+            log = os.path.join(log_dir, f"virtiofsd-{index}.log")
+            try:
+                started.append(spawner(argv, log))
+            except OSError as error:
+                raise VmError(f"virtiofsd did not start: {error}") from error
+            _wait_ready(started[-1], _socket_of(argv), log, time.monotonic() + ready_timeout)
+        for daemon in started:  # the first may have exited while the second started
+            if daemon.poll() is not None:
+                raise VmError(f"virtiofsd exited with {daemon.returncode}")
+        try:
+            qemu = spawner(plan.qemu, os.path.join(log_dir, "qemu.log"))
+        except OSError as error:
+            raise VmError(f"QEMU did not start: {error}") from error
+    except BaseException:
+        _stop_all(started[::-1], grace)  # the original error matters more
+        raise
+    return VmSession(qemu, started, grace=grace)
