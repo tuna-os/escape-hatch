@@ -177,11 +177,17 @@ whose Linux image matches this Mac's architecture and says why the others are
 refused, lets the person add shared folders (read-only at first, with
 security-scoped bookmarks, and a switch for writing), proposes Linux apps for
 the Mac's apps (`apps.json` is bundled in the app), and assembles a
-`TryVMPlan`. The choices are not saved, and the plan starts nothing. Still open:
-the VM runner (`VZVirtualMachineConfiguration` and the
-`com.apple.security.virtualization` entitlement), the builder VM, carry-over to
-the direct start, and the proof on a real Mac. No VM is built, and nothing has
-run on a real Mac. It does not change the Alpha gates
+`TryVMPlan`. The choices are not saved. The plan now leads to `TryVMView`
+(`.tryVM`), which wraps `VZVirtualMachineView` with Start and Stop. `TryVMRunner.swift`
+makes a private state folder with a sparse guest disk and an EFI variable store,
+builds the `VZVirtualMachineConfiguration` from the plan (one virtio-fs share
+per folder, with the read-only flag enforced by the host) and keeps the
+security-scoped access balanced. The app is signed with the
+`com.apple.security.virtualization` entitlement
+(`Packaging/Bootsahi.entitlements`, passed to the bundle only). Start refuses,
+and says so, until a guest has been put on the disk. Still open: the builder
+VM that does that, carry-over to the direct start, and the proof on a real Mac.
+No guest has been booted, and nothing has run on a real Mac. It does not change the Alpha gates
 above.
 
 ## Catalog currency contract
