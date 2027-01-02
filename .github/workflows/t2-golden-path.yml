@@ -82,6 +82,21 @@ jobs:
         with:
           name: e2e-t2-golden-${{ github.run_attempt }}-${{ github.run_id }}
           path: ${{ runner.temp }}/evidence
+      # Before the result, so that a run with no result still has its cost.
+      - name: Measure the cost
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # The step conclusions say whether the harness ran. The cost reads the same list.
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json"
+          python3 .github/scripts/t2_matrix.py cost "$RUNNER_TEMP/jobs.json" > "$RUNNER_TEMP/t2-cost.json"
+          cat "$RUNNER_TEMP/t2-cost.json"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: t2-cost-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/t2-cost.json
+          if-no-files-found: error
       - id: result
         name: Write the result
         env:
@@ -89,14 +104,11 @@ jobs:
           BEFORE: ${{ needs.plan.outputs.observed }}
           E2E_RESULT: ${{ needs.e2e.result }}
           FLAKE: ${{ needs.e2e.outputs.flake_verdict }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           after=$(skopeo inspect --no-tags --format '{{.Digest}}' "docker://$IMAGE")
           # For an index, the guest reports the digest of its amd64 child.
           skopeo inspect --raw "docker://${IMAGE%:*}@$DIGEST" > "$RUNNER_TEMP/manifest.json"
-          # The step conclusions say whether the harness ran.
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json"
           python3 .github/scripts/t2_matrix.py record "$DIGEST" "$BEFORE" "$after" "$E2E_RESULT" "$FLAKE" \
             "$RUNNER_TEMP/jobs.json" "$RUNNER_TEMP/evidence" "$RUNNER_TEMP/manifest.json" > "$RUNNER_TEMP/t2-result.json"
           cat "$RUNNER_TEMP/t2-result.json"
