@@ -82,11 +82,11 @@ flatpak_backoff() {
     fi
 }
 
-# install_selected_flatpaks <apps.json> <app map> <image> <target var> <target etc> <NTFS receipt>
+# install_selected_flatpaks <apps.json> <app catalog> <image> <target var> <target etc> <NTFS receipt>
 #
 # <apps.json> is the Windows engine's handoff:
 #   {"schemaVersion":1,"remote":"flathub","remoteUrl":"…","flatpaks":["id",…]}
-# Only IDs in <app map> (app-flatpaks.json) are installed. Each app is
+# Only IDs in <app catalog> (app-catalog.json, its applications) are installed. Each app is
 # installed with bounded retries and FAILS SOFT: an app that cannot be
 # installed never stops the others or the deploy. An app counts as installed
 # only when `flatpak info --system <id>` finds it in the target afterwards;
@@ -97,7 +97,7 @@ flatpak_backoff() {
 # to <target etc>/wootc/flatpak-install.json and to <NTFS receipt>.
 # Returns 0 whatever happened to the apps.
 install_selected_flatpaks() {
-    local apps_json=$1 app_map=$2 image=$3 target_var=$4 target_etc=$5 ntfs_receipt=$6
+    local apps_json=$1 app_catalog=$2 image=$3 target_var=$4 target_etc=$5 ntfs_receipt=$6
     local attempts=${WOOTC_FLATPAK_ATTEMPTS:-3}
     local remote url id attempt reason out allowed context receipt i failed_json="[]"
     local -a requested=() pending=() installed=() failed_ids=() failed_reasons=()
@@ -124,15 +124,15 @@ install_selected_flatpaks() {
     FLATPAK_IMAGE=$image
     FLATPAK_DIR="$target_var/lib/flatpak"
     FLATPAK_TMP=""
-    allowed=$(jq -r '.apps[].flatpak' "$app_map" 2>/dev/null || true)
+    allowed=$(jq -r '.applications[].flatpak' "$app_catalog" 2>/dev/null || true)
 
     for id in "${requested[@]}"; do
         if [[ ! "$id" =~ ^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+){2,}$ ]]; then
             flatpak_fail "$id" "not a Flatpak application ID"
         elif [[ -z "$allowed" ]]; then
-            flatpak_fail "$id" "the wootc app map ${app_map} is missing or unreadable"
+            flatpak_fail "$id" "the wootc app catalog ${app_catalog} is missing or unreadable"
         elif ! grep -qxF -- "$id" <<<"$allowed"; then
-            flatpak_fail "$id" "not in the wootc app map"
+            flatpak_fail "$id" "not in the wootc app catalog"
         else
             pending+=("$id")
         fi

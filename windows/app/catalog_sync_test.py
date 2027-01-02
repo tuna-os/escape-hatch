@@ -209,12 +209,16 @@ class CatalogCommandTests(unittest.TestCase):
         self.brand.parent.mkdir(parents=True)
         self.shared_path = self.root.parent / "catalog" / "catalog.json"
         self.shared_path.parent.mkdir()
+        self.apps_path = self.root.parent / "bootc-migrate" / "catalog" / "apps.json"
+        self.apps_path.parent.mkdir(parents=True)
+        self.apps_path.write_bytes(b'{"version": 1, "applications": []}\n')
         self.doc = shared(BLUEFIN, MAC_ONLY, PROVEN)
         snapshot_raw = catalog.render(SNAPSHOT)
         self.shared_path.write_bytes(catalog.render(self.doc))
         for name, content in {
             "catalog-provenance.json": catalog.render({"tunaosSnapshot": catalog.snapshot_pin(snapshot_raw)}),
             "images.json": catalog.render(catalog.resolve(self.doc)),
+            catalog.APP_CATALOG_FILE: self.apps_path.read_bytes(),
             catalog.SNAPSHOT_FILE: snapshot_raw,
         }.items():
             (self.data / name).write_bytes(content)
@@ -270,6 +274,27 @@ class CatalogCommandTests(unittest.TestCase):
         self.assertEqual(self.command(), 0)
         self.assertEqual(json.loads(self.brand.read_bytes())[0]["name"], "Proven local name")
         self.assertEqual(json.loads(after["images.json"])[0]["name"], "Reviewed local name")
+
+    def test_app_catalog_drift_from_the_shared_apps_json_fails_the_check(self):
+        self.apps_path.write_bytes(b'{"version": 1, "applications": [{"id": "gimp"}]}\n')
+        before = self.snapshot()
+        with self.assertRaisesRegex(ValueError, "app-catalog.json drift"):
+            self.command("--check")
+        self.assertEqual(self.snapshot(), before)
+        (self.data / catalog.APP_CATALOG_FILE).write_bytes(b"{}\n")
+        with self.assertRaisesRegex(ValueError, "app-catalog.json drift"):
+            self.command("--check")
+
+    def test_a_missing_app_catalog_copy_fails_the_check(self):
+        (self.data / catalog.APP_CATALOG_FILE).unlink()
+        with self.assertRaises(OSError):
+            self.command("--check")
+
+    def test_regenerating_copies_the_shared_apps_json_byte_for_byte(self):
+        self.apps_path.write_bytes(b'{"version": 1,\n "applications": [{"id": "gimp"}]}\n')
+        self.assertEqual(self.command(), 0)
+        self.assertEqual((self.data / catalog.APP_CATALOG_FILE).read_bytes(), self.apps_path.read_bytes())
+        self.assertEqual(self.command("--check"), 0)
 
     def test_tunaos_snapshot_pin_drift_is_rejected(self):
         changed = dict(SNAPSHOT, generatedAt="2026-11-21T00:00:00Z")

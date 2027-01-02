@@ -39,8 +39,25 @@ migration engine still perform their own checks.
 
 `catalog/apps.json` is the shared application-to-Flatpak mapping for the
 package-host software report and wootc. Each record has a stable app `id`, a
-Flatpak ID, a portability classification, a user-facing note, and aliases under
-`match` for Windows display names and rpm, deb, and pacman package names.
+`name`, a Flatpak ID, a portability classification, a user-facing note, and
+aliases under `match` for Windows display names and rpm, deb, and pacman
+package names.
+
+The `name` is the Linux app that a screen shows, for example "Teams for Linux"
+for `teams`, or "WhatsApp" for the listed answer `whatsapp`. The bundled file
+has a `name` on every record. The Rust reader takes it as optional and refuses
+a blank name, a name of more than 128 bytes, or one with a control character.
+
+Windows reads the same file. `windows/app/data/app-catalog.json` is a byte copy
+of `apps.json`. Run `python3 app/catalog_sync.py` from `windows/` after an edit
+here to refresh it, and `python3 app/catalog_sync.py --check` fails on a
+difference. The Windows engine embeds the copy and the deployer installs from
+it. `wootc-detect-apps` reads the Flatpak, portability and note of the AppData
+and browser apps from it, and takes WhatsApp from `listedAnswers`. The folders
+that show an app on a Windows profile stay in the script. The engine never
+offers the `edge` record: every Windows 11 PC lists Edge, and Chrome would be
+checked by default. The other readers keep mapping it. An application may have
+an empty `windowsDisplayName` (Chromium has no Windows name).
 
 The optional `macosBundleId` list holds the macOS bundle IDs of the app
 (`CFBundleIdentifier`). The Mac exporter writes the bundle IDs of the installed
@@ -56,7 +73,7 @@ useful state, and `none` when the Flatpak is a replacement rather than a state
 migration target.
 
 The schema is versioned. Consumers must reject versions they do not implement.
-Version 1 stays, because `relation` and `listedAnswers` are additive for the
+Version 1 stays, because `relation`, `listedAnswers` and `name` are additive for the
 readers that ship with this file: the Swift, jq and Python readers ignore unknown
 keys, and the Rust reader is compiled together with the bundled file. Nothing in
 this repository fetches the published `apps.json` into a Rust binary. The Rust
@@ -73,8 +90,8 @@ Flatpak is the same program as the host app, `replacement` when it is another
 program or an unofficial client. `applications` lists only apps with a Flatpak.
 
 The top-level `listedAnswers` list holds host apps with no Flatpak. Each item
-has a stable `id`, a `kind`, a `note` and the same `match` object as an
-application. `kind` is `web` with an https `url`, or `none` with no `url`. The `url` has a
+has a stable `id`, a `name`, a `kind`, a `note` and the same `match` object as an
+application. The bundled list holds WhatsApp (`web`, `https://web.whatsapp.com`). `kind` is `web` with an https `url`, or `none` with no `url`. The `url` has a
 DNS-style host of at least two labels whose last label starts with a letter (no IPv4 or IPv6 literal, no user name) and, if present, a decimal port from 1 to 65535.
 Ids and match aliases are unique across both lists. The reader's lookups by
 package name, Windows display name and macOS bundle ID return a Flatpak, a listed

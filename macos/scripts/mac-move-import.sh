@@ -57,7 +57,6 @@ ls -la "$mnt"
 podman run --rm --privileged \
     -v "$mnt:/run/wootc/host" \
     -v "$MIGRATION:/scripts:ro" \
-    -v "$REPO/windows/app/data/app-flatpaks.json:/usr/lib/wootc/migration/lib/app-flatpaks.json:ro" \
     -v "$REPO/bootc-migrate/catalog/apps.json:/usr/lib/wootc/migration/lib/app-catalog.json:ro" \
     -v "$HERE/mac-move-import-check.py:/check.py:ro" \
     "$IMAGE" bash -c '

@@ -11,9 +11,10 @@ name: CI
 # is included: lint and the fast tier have always run on every PR.
 on:
   # catalog/: the shared catalog feeds the fast tier's Windows projection check.
+  # bootc-migrate/catalog/apps.json: windows/app/data/app-catalog.json copies it.
   push:
     branches: [main]
-    paths: ['windows/**', 'catalog/**', '.github/workflows/windows-*.yml']
+    paths: ['windows/**', 'catalog/**', 'bootc-migrate/catalog/apps.json', '.github/workflows/windows-*.yml']
   # Pull requests reach this workflow through pr.yml.
   workflow_call:
   workflow_dispatch:

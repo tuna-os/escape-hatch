@@ -1,9 +1,24 @@
 {
   "version": 1,
-  "listedAnswers": [],
+  "listedAnswers": [
+    {
+      "id": "whatsapp",
+      "name": "WhatsApp",
+      "kind": "web",
+      "url": "https://web.whatsapp.com",
+      "note": "No official Linux app. Open web.whatsapp.com and scan the QR with Linked Devices.",
+      "match": {
+        "windowsDisplayName": ["whatsapp"],
+        "rpm": [],
+        "deb": [],
+        "pacman": []
+      }
+    }
+  ],
   "applications": [
     {
       "id": "firefox",
+      "name": "Firefox",
       "relation": "same",
       "flatpak": "org.mozilla.firefox",
       "portability": "portable",
@@ -19,6 +34,7 @@
     },
     {
       "id": "chromium",
+      "name": "Chromium",
       "relation": "same",
       "flatpak": "org.chromium.Chromium",
       "portability": "signin",
@@ -33,6 +49,7 @@
     },
     {
       "id": "chrome",
+      "name": "Google Chrome",
       "relation": "same",
       "flatpak": "com.google.Chrome",
       "portability": "signin",
@@ -47,6 +64,7 @@
     },
     {
       "id": "edge",
+      "name": "Google Chrome",
       "relation": "replacement",
       "flatpak": "com.google.Chrome",
       "portability": "signin",
@@ -61,6 +79,7 @@
     },
     {
       "id": "brave",
+      "name": "Brave",
       "relation": "same",
       "flatpak": "com.brave.Browser",
       "portability": "signin",
@@ -75,6 +94,7 @@
     },
     {
       "id": "vivaldi",
+      "name": "Vivaldi",
       "relation": "same",
       "flatpak": "com.vivaldi.Vivaldi",
       "portability": "signin",
@@ -89,6 +109,7 @@
     },
     {
       "id": "opera",
+      "name": "Opera",
       "relation": "same",
       "flatpak": "com.opera.Opera",
       "portability": "signin",
@@ -103,6 +124,7 @@
     },
     {
       "id": "gimp",
+      "name": "GIMP",
       "relation": "same",
       "flatpak": "org.gimp.GIMP",
       "portability": "portable",
@@ -117,6 +139,7 @@
     },
     {
       "id": "krita",
+      "name": "Krita",
       "relation": "same",
       "flatpak": "org.kde.krita",
       "portability": "portable",
@@ -132,6 +155,7 @@
     },
     {
       "id": "inkscape",
+      "name": "Inkscape",
       "relation": "same",
       "flatpak": "org.inkscape.Inkscape",
       "portability": "portable",
@@ -147,6 +171,7 @@
     },
     {
       "id": "blender",
+      "name": "Blender",
       "relation": "same",
       "flatpak": "org.blender.Blender",
       "portability": "portable",
@@ -162,6 +187,7 @@
     },
     {
       "id": "audacity",
+      "name": "Audacity",
       "relation": "same",
       "flatpak": "org.audacityteam.Audacity",
       "portability": "portable",
@@ -177,6 +203,7 @@
     },
     {
       "id": "vlc",
+      "name": "VLC",
       "relation": "same",
       "flatpak": "org.videolan.VLC",
       "portability": "portable",
@@ -192,6 +219,7 @@
     },
     {
       "id": "handbrake",
+      "name": "HandBrake",
       "relation": "same",
       "flatpak": "fr.handbrake.ghb",
       "portability": "portable",
@@ -206,6 +234,7 @@
     },
     {
       "id": "obs",
+      "name": "OBS Studio",
       "relation": "same",
       "flatpak": "com.obsproject.Studio",
       "portability": "portable",
@@ -220,6 +249,7 @@
     },
     {
       "id": "qbittorrent",
+      "name": "qBittorrent",
       "relation": "same",
       "flatpak": "org.qbittorrent.qBittorrent",
       "portability": "portable",
@@ -235,6 +265,7 @@
     },
     {
       "id": "discord",
+      "name": "Discord",
       "relation": "same",
       "flatpak": "com.discordapp.Discord",
       "portability": "signin",
@@ -249,6 +280,7 @@
     },
     {
       "id": "slack",
+      "name": "Slack",
       "relation": "same",
       "flatpak": "com.slack.Slack",
       "portability": "signin",
@@ -263,6 +295,7 @@
     },
     {
       "id": "spotify",
+      "name": "Spotify",
       "relation": "same",
       "flatpak": "com.spotify.Client",
       "portability": "signin",
@@ -277,6 +310,7 @@
     },
     {
       "id": "telegram",
+      "name": "Telegram",
       "relation": "same",
       "flatpak": "org.telegram.desktop",
       "portability": "portable",
@@ -291,6 +325,7 @@
     },
     {
       "id": "signal",
+      "name": "Signal",
       "relation": "same",
       "flatpak": "org.signal.Signal",
       "portability": "signin",
@@ -305,6 +340,7 @@
     },
     {
       "id": "zoom",
+      "name": "Zoom",
       "relation": "same",
       "flatpak": "us.zoom.Zoom",
       "portability": "signin",
@@ -319,6 +355,7 @@
     },
     {
       "id": "element",
+      "name": "Element",
       "relation": "same",
       "flatpak": "im.riot.Riot",
       "portability": "signin",
@@ -333,6 +370,7 @@
     },
     {
       "id": "teams",
+      "name": "Teams for Linux",
       "relation": "replacement",
       "flatpak": "com.github.IsmaelMartinez.teams_for_linux",
       "portability": "signin",
@@ -347,6 +385,7 @@
     },
     {
       "id": "bitwarden",
+      "name": "Bitwarden",
       "relation": "same",
       "flatpak": "com.bitwarden.desktop",
       "portability": "signin",
@@ -361,6 +400,7 @@
     },
     {
       "id": "vscode",
+      "name": "Visual Studio Code",
       "relation": "same",
       "flatpak": "com.visualstudio.code",
       "portability": "portable",
@@ -375,6 +415,7 @@
     },
     {
       "id": "notepad++",
+      "name": "Notepadqq",
       "relation": "replacement",
       "flatpak": "com.notepadqq.Notepadqq",
       "portability": "none",
@@ -388,6 +429,7 @@
     },
     {
       "id": "sublime",
+      "name": "Sublime Text",
       "relation": "same",
       "flatpak": "com.sublimetext.three",
       "portability": "portable",
@@ -402,6 +444,7 @@
     },
     {
       "id": "git",
+      "name": "Gitg",
       "relation": "replacement",
       "flatpak": "org.gnome.gitg",
       "portability": "none",
@@ -415,6 +458,7 @@
     },
     {
       "id": "steam",
+      "name": "Steam",
       "relation": "same",
       "flatpak": "com.valvesoftware.Steam",
       "portability": "signin",
@@ -429,6 +473,7 @@
     },
     {
       "id": "epic",
+      "name": "Heroic Games Launcher",
       "relation": "replacement",
       "flatpak": "com.heroicgameslauncher.hgl",
       "portability": "signin",
@@ -443,6 +488,7 @@
     },
     {
       "id": "minecraft",
+      "name": "Minecraft",
       "relation": "replacement",
       "flatpak": "com.mojang.Minecraft",
       "portability": "signin",
@@ -456,6 +502,7 @@
     },
     {
       "id": "thunderbird",
+      "name": "Thunderbird",
       "relation": "same",
       "flatpak": "org.mozilla.Thunderbird",
       "portability": "portable",
@@ -471,6 +518,7 @@
     },
     {
       "id": "libreoffice",
+      "name": "LibreOffice",
       "relation": "same",
       "flatpak": "org.libreoffice.LibreOffice",
       "portability": "portable",
@@ -486,6 +534,7 @@
     },
     {
       "id": "acrobat",
+      "name": "Evince",
       "relation": "replacement",
       "flatpak": "org.gnome.Evince",
       "portability": "none",
@@ -500,6 +549,7 @@
     },
     {
       "id": "7zip",
+      "name": "File Roller",
       "relation": "replacement",
       "flatpak": "org.gnome.FileRoller",
       "portability": "none",
@@ -513,6 +563,7 @@
     },
     {
       "id": "putty",
+      "name": "Ptyxis",
       "relation": "replacement",
       "flatpak": "app.devsuite.Ptyxis",
       "portability": "none",

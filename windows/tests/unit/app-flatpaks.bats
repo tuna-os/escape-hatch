@@ -12,7 +12,7 @@ setup() {
     REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
     LIB="$REPO_ROOT/payload/deployer/flatpak-install.sh"
     DEPLOY="$REPO_ROOT/payload/deployer/deploy.sh"
-    MAP="$REPO_ROOT/app/data/app-flatpaks.json"
+    CATALOG="$REPO_ROOT/app/data/app-catalog.json"
     DETECT="$REPO_ROOT/payload/migration/wootc-detect-apps"
     GN="$REPO_ROOT/payload/migration/wootc-go-native"
     TMP="$BATS_TEST_TMPDIR"
@@ -63,12 +63,12 @@ install_with() {
                 info) [[ -d "$FLATPAK_DIR/app/${!#}" ]] ;;
             esac
         }
-        install_selected_flatpaks "$NTFS/apps.json" "$MAP" localhost/image "$VAR" "$ETC" "$NTFS/flatpak-install.json"
+        install_selected_flatpaks "$NTFS/apps.json" "$CATALOG" localhost/image "$VAR" "$ETC" "$NTFS/flatpak-install.json"
     '
 }
 
 export_env() {
-    export LIB MAP VAR ETC NTFS CALLS LOG
+    export LIB CATALOG VAR ETC NTFS CALLS LOG
     export WOOTC_FLATPAK_ATTEMPTS=2 WOOTC_FLATPAK_BACKOFF=0
     # The deployer's disk-backed scratch that holds the flatpak /var/tmp.
     export TMPDIR="$TMP/scratch"; mkdir -p "$TMPDIR"
@@ -110,13 +110,13 @@ receipt() { jq -c "$1" "$ETC/wootc/flatpak-install.json"; }
     [[ "$(receipt '.failed[0].error')" == *"flatpak info --system does not find it"* ]]
 }
 
-@test "only IDs in the app map are installed; others fail without a download" {
+@test "only IDs in the app catalog are installed; others fail without a download" {
     export_env
     install_with '{"schemaVersion":1,"flatpaks":["org.audacityteam.Audacity","com.example.NotInMap","not-an-id","org.audacityteam.Audacity","","@","x.y\nz.w"]}'
     [ "$status" -eq 0 ]
     [ "$(receipt .requested)" = '["org.audacityteam.Audacity","com.example.NotInMap","not-an-id","@","x.y?z.w"]' ]
     [ "$(receipt .installed)" = '["org.audacityteam.Audacity"]' ]
-    [ "$(receipt '[.failed[] | .id + "=" + .error]')" = '["com.example.NotInMap=not in the wootc app map","not-an-id=not a Flatpak application ID","@=not a Flatpak application ID","x.y?z.w=not a Flatpak application ID"]' ]
+    [ "$(receipt '[.failed[] | .id + "=" + .error]')" = '["com.example.NotInMap=not in the wootc app catalog","not-an-id=not a Flatpak application ID","@=not a Flatpak application ID","x.y?z.w=not a Flatpak application ID"]' ]
     [ "$(grep -c 'NotInMap\|not-an-id\|x\.y' "$CALLS")" -eq 0 ]
     [ "$(grep -c '^flatpak install' "$CALLS")" -eq 1 ]
 }
@@ -133,7 +133,7 @@ receipt() { jq -c "$1" "$ETC/wootc/flatpak-install.json"; }
 @test "no apps.json from an older installer: nothing installed, no receipt, deploy continues" {
     export_env
     run bash -c 'log() { echo "$*"; }; err() { echo "$*"; }; source "$LIB"
-        install_selected_flatpaks "$NTFS/absent.json" "$MAP" img "$VAR" "$ETC" "$NTFS/flatpak-install.json"'
+        install_selected_flatpaks "$NTFS/absent.json" "$CATALOG" img "$VAR" "$ETC" "$NTFS/flatpak-install.json"'
     [ "$status" -eq 0 ]
     [ ! -e "$ETC/wootc/flatpak-install.json" ]
     [ ! -e "$NTFS/flatpak-install.json" ]
@@ -243,7 +243,7 @@ STUB
         log() { printf "%s\n" "$*" >>"$LOG"; }
         err() { printf "%s\n" "$*" >>"$LOG"; }
         source "$LIB"
-        install_selected_flatpaks "$NTFS/apps.json" "$MAP" localhost/image "$VAR" "$ETC" "$NTFS/flatpak-install.json"' _ "$STUBDIR"
+        install_selected_flatpaks "$NTFS/apps.json" "$CATALOG" localhost/image "$VAR" "$ETC" "$NTFS/flatpak-install.json"' _ "$STUBDIR"
     cat "$LOG"
     [ "$status" -eq 0 ]
     [ "$(receipt .installed)" = '["org.audacityteam.Audacity","org.inkscape.Inkscape"]' ]
@@ -268,43 +268,53 @@ STUB
     sed -n "${call},$((call + 3))p" "$DEPLOY" | grep -Fq '/mnt/ntfs/wootc/install/flatpak-install.json'
 }
 
-@test "the deployer initramfs and the target carry the library and the app map" {
+@test "the deployer initramfs and the target carry the library and the app catalog" {
     grep -Fxq 'COPY payload/deployer/flatpak-install.sh /usr/libexec/wootc-flatpak-install.sh' "$REPO_ROOT/payload/deployer/Containerfile"
-    grep -Fxq 'COPY app/data/app-flatpaks.json /usr/lib/wootc/migration/lib/app-flatpaks.json' "$REPO_ROOT/payload/deployer/Containerfile"
+    grep -Fxq 'COPY app/data/app-catalog.json /usr/lib/wootc/migration/lib/app-catalog.json' "$REPO_ROOT/payload/deployer/Containerfile"
     grep -Fq 'wootc-flatpak-install.sh; do' "$REPO_ROOT/payload/deployer/Containerfile"
-    grep -Fq 'usr/lib/wootc/migration/lib/app-flatpaks.json" ||' "$REPO_ROOT/payload/deployer/Containerfile"
+    grep -Fq 'usr/lib/wootc/migration/lib/app-catalog.json" ||' "$REPO_ROOT/payload/deployer/Containerfile"
     grep -Fxq '    inst_simple /usr/libexec/wootc-flatpak-install.sh' "$REPO_ROOT/payload/deployer/module-setup.sh"
-    grep -Fxq '    inst_simple /usr/lib/wootc/migration/lib/app-flatpaks.json || return 1' "$REPO_ROOT/payload/deployer/module-setup.sh"
-    grep -Fq '"$DEPLOY_ROOT/var/usrlocal/lib/wootc/app-flatpaks.json"' "$DEPLOY"
+    grep -Fxq '    inst_simple /usr/lib/wootc/migration/lib/app-catalog.json || return 1' "$REPO_ROOT/payload/deployer/module-setup.sh"
+    grep -Fq '"$DEPLOY_ROOT/var/usrlocal/lib/wootc/app-catalog.json"' "$DEPLOY"
+    grep -Fq '/usr/lib/wootc/migration/lib/app-catalog.json "$IMAGE"' "$DEPLOY"
+    # The old table is gone from every reader of the deployer.
+    [ ! -e "$REPO_ROOT/app/data/app-flatpaks.json" ]
+    [ "$(grep -rl 'app-flatpaks' "$REPO_ROOT/payload" "$REPO_ROOT/app" "$REPO_ROOT/tests/migration" | wc -l)" -eq 0 ]
 }
 
-@test "app map: one entry per key, valid Flatpak IDs, and the E2E apps by their DisplayNames" {
-    run python3 - "$MAP" <<'PY'
+@test "app catalog: valid Flatpak IDs, a name on every entry, and the E2E apps by their DisplayNames" {
+    run python3 - "$CATALOG" "$REPO_ROOT/../bootc-migrate/catalog/apps.json" <<'PY'
 import json, re, sys
 doc = json.load(open(sys.argv[1], encoding="utf-8"))
-assert doc["schemaVersion"] == 1
-apps = doc["apps"]
-keys = [a["key"] for a in apps]
-assert len(keys) == len(set(keys)), keys
+# It is a copy of the shared catalog, kept in step by app/catalog_sync.py.
+assert doc == json.load(open(sys.argv[2], encoding="utf-8"))
+assert doc["version"] == 1
+apps = doc["applications"]
+ids = [a["id"] for a in apps] + [a["id"] for a in doc["listedAnswers"]]
+assert len(ids) == len(set(ids)), ids
+for a in apps + doc["listedAnswers"]:
+    assert a["name"].strip(), a
 for a in apps:
-    assert set(a) <= {"key", "name", "flatpak", "match", "session", "note"}, a
     assert re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+){2,}", a["flatpak"]), a
-    assert a["name"] and a["match"] and all(m == m.lower() and m for m in a["match"]), a
+    assert all(m == m.lower() and m for m in a["match"]["windowsDisplayName"]), a
 def first(display):
     lower = display.lower()
-    return next((a["flatpak"] for a in apps if any(m in lower for m in a["match"])), None)
+    hits = [(len(m), a["flatpak"]) for a in apps for m in a["match"]["windowsDisplayName"]
+            if re.search(rf"(?<![a-z0-9]){re.escape(m)}(?![a-z0-9])", lower)]
+    return max(hits)[1] if hits else None
 expect = {
     "GIMP 2.10.36": "org.gimp.GIMP",
     "Inkscape 1.4.2": "org.inkscape.Inkscape",
     "Audacity 3.7.1": "org.audacityteam.Audacity",
     "VLC media player": "org.videolan.VLC",
-    # On every Windows 11 machine: must not pre-install anything.
-    "Microsoft Edge": None,
-    "Microsoft Edge WebView2 Runtime": None,
+    "Microsoft Teams": "com.github.IsmaelMartinez.teams_for_linux",
+    "PuTTY release 0.81": "app.devsuite.Ptyxis",
     "Logitech G HUB": None,
 }
 for display, flatpak in expect.items():
     assert first(display) == flatpak, (display, first(display))
+# The catalog keeps Edge for the readers that map it; the Windows engine skips it.
+assert first("Microsoft Edge") == "com.google.Chrome"
 PY
     echo "$output"
     [ "$status" -eq 0 ]
@@ -323,14 +333,15 @@ detect_with() {
     run env PATH="$STUBDIR:$PATH" WOOTC_HOST="$HOST" bash "$DETECT" alice alice
 }
 
-@test "detect-apps matches registry DisplayNames through the shared app map" {
+@test "detect-apps matches registry DisplayNames through the shared app catalog" {
     detect_with '[{"displayName":"GIMP 2.10.36"},{"displayName":"Inkscape 1.4.2"},{"displayName":"Microsoft Edge"},{"displayName":"Logitech G HUB"}]'
     echo "$output"
     [ "$status" -eq 0 ]
     apps="$HOMEDIR/.config/wootc/bridge-apps.json"
     [ "$(jq -c '[.apps[] | {app, flatpak, installed}]' "$apps")" = \
       '[{"app":"edge","flatpak":"com.google.Chrome","installed":false},{"app":"gimp","flatpak":"org.gimp.GIMP","installed":true},{"app":"inkscape","flatpak":"org.inkscape.Inkscape","installed":false}]' ]
-    [ "$(jq -r '.apps[] | select(.app == "gimp") | .note' "$apps")" = "$(jq -r '.apps[] | select(.key == "gimp") | .note' "$MAP")" ]
+    [ "$(jq -r '.apps[] | select(.app == "gimp") | .note' "$apps")" = "$(jq -r '.applications[] | select(.id == "gimp") | .note' "$CATALOG")" ]
+    [ "$(jq -r '.apps[] | select(.app == "gimp") | .session' "$apps")" = "$(jq -r '.applications[] | select(.id == "gimp") | .portability' "$CATALOG")" ]
     # One question per Flatpak, to the system installation.
     [ "$(grep -c '^flatpak info --system org.gimp.GIMP$' "$CALLS")" -eq 1 ]
     [ "$(grep -c 'DISPLAYNAME_TO_APP' "$DETECT")" -eq 0 ]
@@ -348,6 +359,78 @@ detect_with() {
     [ "$(jq -c '[.apps[].app] | sort' "$apps")" = '["7zip","element","firefox","teams"]' ]
 }
 
+@test "detect-apps settles Teams and PuTTY on the catalog's Flatpaks" {
+    detect_with '[{"displayName":"Microsoft Teams"},{"displayName":"PuTTY release 0.81 (64-bit)"}]'
+    echo "$output"
+    [ "$status" -eq 0 ]
+    [ "$(jq -c '[.apps[] | {app, flatpak}] | sort_by(.app)' "$HOMEDIR/.config/wootc/bridge-apps.json")" = \
+      '[{"app":"putty","flatpak":"app.devsuite.Ptyxis"},{"app":"teams","flatpak":"com.github.IsmaelMartinez.teams_for_linux"}]' ]
+}
+
+# catalog_with <catalog body> — a catalog that differs from the bundled one, so
+# that a result can only have come from it.
+catalog_with() {
+    printf '%s\n' "$1" >"$TMP/catalog.json"
+    export WOOTC_APP_CATALOG="$TMP/catalog.json"
+}
+
+@test "detect-apps takes the longest whole-word alias across applications and listed answers" {
+    catalog_with '{"version":1,"listedAnswers":[
+        {"id":"webby","name":"Webby","kind":"web","url":"https://webby.example.org","note":"Use the web version.","match":{"windowsDisplayName":["acme studio web"]}}],
+      "applications":[
+        {"id":"short","name":"Short","flatpak":"org.example.Short","portability":"portable","note":"Short.","match":{"windowsDisplayName":["acme"]}},
+        {"id":"long","name":"Long","flatpak":"org.example.Long","portability":"signin","note":"Long.","match":{"windowsDisplayName":["acme studio"]}}]}'
+    detect_with '[{"displayName":"ACME"},{"displayName":"Acme Studio 2"},{"displayName":"Acme Studio Web Client"}]'
+    echo "$output"
+    [ "$status" -eq 0 ]
+    [ "$(jq -c '[.apps[] | {app, flatpak, session, note}] | sort_by(.app)' "$HOMEDIR/.config/wootc/bridge-apps.json")" = \
+      '[{"app":"long","flatpak":"org.example.Long","session":"signin","note":"Long."},{"app":"short","flatpak":"org.example.Short","session":"portable","note":"Short."},{"app":"webby","flatpak":"","session":"relink","note":"Use the web version."}]' ]
+}
+
+@test "detect-apps reads the AppData apps' Flatpak, session and note from the catalog" {
+    mkdir -p "$TMP/host/Users/alice/AppData/Roaming/krita" "$TMP/host/Users/alice/AppData/Roaming/Element"
+    catalog_with '{"version":1,"applications":[
+        {"id":"krita","name":"K","flatpak":"org.example.Paint","portability":"signin","note":"From the catalog.","match":{"windowsDisplayName":["krita"]}},
+        {"id":"element","name":"E","flatpak":"org.example.Chat","portability":"portable","note":"Chat note.","match":{"windowsDisplayName":["element"]}}]}'
+    detect_with '[]'
+    echo "$output"
+    [ "$status" -eq 0 ]
+    [ "$(jq -c '[.apps[] | {app, flatpak, session, note}] | sort_by(.app)' "$HOMEDIR/.config/wootc/bridge-apps.json")" = \
+      '[{"app":"element","flatpak":"org.example.Chat","session":"portable","note":"Chat note."},{"app":"krita","flatpak":"org.example.Paint","session":"signin","note":"From the catalog."}]' ]
+}
+
+@test "detect-apps keeps the relink and staged overrides, and takes WhatsApp from the listed answers" {
+    A="$TMP/host/Users/alice/AppData"
+    mkdir -p "$A/Roaming/Signal" "$A/Roaming/Spotify" "$A/Local/Packages/5319275A.WhatsAppDesktop_cv1g1gvanyjgm"
+    mkdir -p "$TMP/host/wootc/install/slurp/session"
+    printf '[{"app":"spotify","state":"staged"}]\n' >"$TMP/host/wootc/install/slurp/session/exports.json"
+    # A catalog of its own: the Flatpaks and the WhatsApp note can only come from it.
+    catalog_with '{"version":1,"listedAnswers":[
+        {"id":"whatsapp","name":"WhatsApp","kind":"web","url":"https://web.example.org","note":"Web note.","match":{"windowsDisplayName":["whatsapp"]}}],
+      "applications":[
+        {"id":"signal","name":"S","flatpak":"org.example.Signal","portability":"signin","note":"Signal note.","match":{"windowsDisplayName":["signal"]}},
+        {"id":"spotify","name":"M","flatpak":"org.example.Music","portability":"signin","note":"Music note.","match":{"windowsDisplayName":["spotify"]}}]}'
+    detect_with '[]'
+    echo "$output"
+    [ "$status" -eq 0 ]
+    apps="$HOMEDIR/.config/wootc/bridge-apps.json"
+    [ "$(jq -c '[.apps[] | {app, flatpak, session}] | sort_by(.app)' "$apps")" = \
+      '[{"app":"signal","flatpak":"org.example.Signal","session":"relink"},{"app":"spotify","flatpak":"org.example.Music","session":"staged"},{"app":"whatsapp","flatpak":"","session":"relink"}]' ]
+    [ "$(jq -r '.apps[] | select(.app == "whatsapp") | .note' "$apps")" = "Web note." ]
+    [ "$(jq -r '.apps[] | select(.app == "whatsapp") | .installed' "$apps")" = false ]
+    # The bundled catalog lists WhatsApp with its web address.
+    [ "$(jq -r '.listedAnswers[] | select(.id == "whatsapp") | .url' "$CATALOG")" = "https://web.whatsapp.com" ]
+}
+
+@test "detect-apps finds WhatsApp in the registry list without an AppData folder" {
+    detect_with '[{"displayName":"WhatsApp"}]'
+    echo "$output"
+    [ "$status" -eq 0 ]
+    [ "$(jq -c '[.apps[] | {app, flatpak, installed}]' "$HOMEDIR/.config/wootc/bridge-apps.json")" = '[{"app":"whatsapp","flatpak":"","installed":false}]' ]
+    # No Flatpak, so no question to flatpak.
+    [ ! -s "$CALLS" ]
+}
+
 @test "detect-apps reads the installer's program list from the install volume when the profile is on BitLocker C:" {
     # Run 47550326867: the profile is on the unlocked C:, the installer's
     # records on the unencrypted volume that holds Linux.
@@ -360,18 +443,19 @@ detect_with() {
     [ "$(jq -c '[.apps[] | select(.app == "gimp") | .installed]' "$HOMEDIR/.config/wootc/bridge-apps.json")" = '[true]' ]
 }
 
-@test "detect-apps without the app map still records AppData apps and says why registry apps are missing" {
-    mkdir -p "$TMP/host/Users/alice/AppData/Roaming/audacity"
-    # A copy with its safety library beside it but no app map anywhere it looks.
+@test "detect-apps without the app catalog still records AppData apps and says why registry apps are missing" {
+    mkdir -p "$TMP/host/Users/alice/AppData/Roaming/audacity" "$TMP/host/Users/alice/AppData/Roaming/Mozilla/Firefox"
+    printf '[Profile0]\nPath=x\n' >"$TMP/host/Users/alice/AppData/Roaming/Mozilla/Firefox/profiles.ini"
+    # A copy with its safety library beside it but no app catalog anywhere it looks.
     mkdir -p "$TMP/bin/lib"
     cp "$DETECT" "$TMP/bin/wootc-detect-apps"
     cp "$REPO_ROOT/payload/migration/lib/wootc_import_safety.py" "$TMP/bin/lib/"
-    [ ! -e /usr/lib/wootc/migration/lib/app-flatpaks.json ] || skip "this host has an installed app map"
+    [ ! -e /usr/lib/wootc/migration/lib/app-catalog.json ] || skip "this host has an installed app catalog"
     DETECT="$TMP/bin/wootc-detect-apps" detect_with '[{"displayName":"GIMP 2.10.36"}]'
     echo "$output"
     [ "$status" -eq 0 ]
-    [[ "$output" == *"app-flatpaks.json is not installed"* ]]
-    [ "$(jq -c '[.apps[] | {app, installed}]' "$HOMEDIR/.config/wootc/bridge-apps.json")" = '[{"app":"audacity","installed":false}]' ]
+    [[ "$output" == *"the app catalog is not installed"* ]]
+    [ "$(jq -c '[.apps[] | {app, flatpak, installed}]' "$HOMEDIR/.config/wootc/bridge-apps.json")" = '[{"app":"firefox","flatpak":"","installed":false},{"app":"audacity","flatpak":"","installed":false}]' ]
 }
 
 @test "Phase 3 carries the Phase-2 Flatpak apps and checks each on the native disk" {

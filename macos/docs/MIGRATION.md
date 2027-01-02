@@ -60,7 +60,7 @@ We reuse them for the Mac without change wherever we can:
 | `wootc-apply-look` and `slurp` | Wallpaper, dark mode and accent colour | Reuse. The Mac exporter writes the `slurp` look bundle. |
 | `wootc-selection` and `migration-selection.json` | The consent record for each category | Reuse without change |
 | `wootc-identity` | Name, locale and avatar, never the password | Reuse. Add a macOS collector. |
-| `app-flatpaks.json` and `bootc-migrate/catalog/apps.json` | App name to Flatpak map | Add macOS bundle IDs as a new kind of match |
+| `bootc-migrate/catalog/apps.json` (the shared app catalog) | App name to Flatpak map | Add macOS bundle IDs as a new kind of match |
 | `payload/graduate` (Replace Windows, stage 3) | Moves Linux from `root.disk` to real partitions | Not needed. On a Mac, Linux starts on real partitions. |
 | `wootc-graduate remove-windows` (stage 4) | Deletes Windows, puts a `/var` partition in the free space | Reuse the pattern for "Replace macOS" on Intel |
 

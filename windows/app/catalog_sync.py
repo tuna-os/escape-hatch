@@ -14,6 +14,8 @@ composefs + systemd-boot).
 
 Generated, never edited by hand:
   app/data/images.json             the catalog the app embeds and packaging/E2E read
+  app/data/app-catalog.json        a byte copy of ../bootc-migrate/catalog/apps.json,
+                                   the app catalog the app embeds and the payload reads
   app/branding/tunaos/images.json  the TunaOS brand catalog
 
 The TunaOS brand lists TunaOS images first. It shows one as green only when
@@ -38,6 +40,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = "windows-x86_64"
 SNAPSHOT_URL = "https://iso.tunaos.org/catalog-snapshot.json"
 SNAPSHOT_FILE = "tunaos-catalog-snapshot.json"
+APP_CATALOG_FILE = "app-catalog.json"
 TUNAOS_BRAND_CATALOG = "app/branding/tunaos/images.json"
 TUNAOS_REPOSITORY_PREFIX = "ghcr.io/tuna-os/"
 # Repositories whose Actions runs are install runs of this installer: wootc's
@@ -235,10 +238,12 @@ def main(argv=None):
     mode.add_argument("--candidates", action="store_true", help="list TunaOS candidates and their wootc proof")
     parser.add_argument("--root", type=Path, default=ROOT, help=argparse.SUPPRESS)
     parser.add_argument("--catalog", type=Path, default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--apps", type=Path, default=None, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     data = args.root / "app/data"
     brand_path = args.root / TUNAOS_BRAND_CATALOG
     shared_path = args.catalog or args.root.parent / "catalog" / "catalog.json"
+    apps_path = args.apps or args.root.parent / "bootc-migrate" / "catalog" / "apps.json"
     provenance = json.loads((data / "catalog-provenance.json").read_bytes())
     if args.snapshot:
         snapshot_raw = fetch(SNAPSHOT_URL)
@@ -249,6 +254,7 @@ def main(argv=None):
     entries = resolve_entries(json.loads(shared_path.read_bytes()))
     candidates = snapshot_candidates(json.loads(snapshot_raw))
     generated = render([image for image, _, _ in entries])
+    apps = apps_path.read_bytes()
     brand = render(tunaos_catalog(candidates, entries))
     if args.candidates:
         proof = {image["imageRef"]: run for image, _, run in entries if run}
@@ -261,6 +267,9 @@ def main(argv=None):
                 "generated images.json drift; run python3 app/catalog_sync.py and review the diff")
         require(brand_path.read_bytes() == brand,
                 f"generated {TUNAOS_BRAND_CATALOG} drift; run python3 app/catalog_sync.py and review the diff")
+        require((data / APP_CATALOG_FILE).read_bytes() == apps,
+                f"app-catalog.json drift from {apps_path.parent.parent.name}/catalog/{apps_path.name}; "
+                "run python3 app/catalog_sync.py and review the diff")
         print(f"Catalog synchronized with {shared_path.name}; "
               f"TunaOS snapshot {provenance['tunaosSnapshot']['generatedAt']}")
     else:
@@ -270,6 +279,7 @@ def main(argv=None):
             (data / SNAPSHOT_FILE).write_bytes(snapshot_raw)
             (data / "catalog-provenance.json").write_bytes(render(provenance))
         (data / "images.json").write_bytes(generated)
+        (data / APP_CATALOG_FILE).write_bytes(apps)
         brand_path.write_bytes(brand)
     return 0
 

@@ -92,6 +92,26 @@ arrival() { ids '[c["id"] for c in report["arrival"]]' || echo "no arrival"; }
     [ "$(arrival)" = "apps files windows" ]
 }
 
+@test "a missing app is named from the staged app catalog, and by its Flatpak ID without one" {
+    # Where the deployer puts them: bin/ beside lib/wootc/app-catalog.json.
+    mkdir -p "$T/inst/bin" "$T/inst/lib/wootc"
+    cp "$CHECK" "$T/inst/bin/wootc-first-boot-check"
+    printf '{"version":1,"applications":[{"id":"teams","name":"Teams for Linux","flatpak":"com.github.IsmaelMartinez.teams_for_linux"},{"id":"chrome","name":"Google Chrome","flatpak":"com.google.Chrome"},{"id":"edge","name":"Microsoft Edge Name","flatpak":"com.google.Chrome"}]}\n' >"$T/inst/lib/wootc/app-catalog.json"
+    receipt '["org.gimp.GIMP","com.github.IsmaelMartinez.teams_for_linux","com.google.Chrome"]'
+    run python3 "$T/inst/bin/wootc-first-boot-check" --json
+    [ "$status" -eq 0 ]
+    [ "$(result apps)" = "problem apps-missing" ]
+    [[ "$(detail apps)" == *"Teams for Linux"* ]]
+    # Two entries for one Flatpak: the first names it.
+    [[ "$(detail apps)" == *"Google Chrome"* ]]
+    [[ "$(detail apps)" != *"Edge Name"* ]]
+    [[ "$(detail apps)" != *"com.github"* ]]
+    rm "$T/inst/lib/wootc/app-catalog.json"
+    run python3 "$T/inst/bin/wootc-first-boot-check" --json
+    [ "$status" -eq 0 ]
+    [[ "$(detail apps)" == *"com.github.IsmaelMartinez.teams_for_linux"* ]]
+}
+
 @test "only the dummy sound output is a problem; a failed probe is unknown" {
     fake wpctl 'printf "  * node.name = \"auto_null\"\n"'
     run_check

@@ -229,8 +229,10 @@ jobs:
           - '.github/workflows/windows-bitlocker-fixture-controls.yml'
         windows-ci:
           # catalog/: the shared catalog feeds the fast tier's Windows projection check.
+          # The app catalog: windows/app/data/app-catalog.json is a copy of it.
           - 'windows/**'
           - 'catalog/**'
+          - 'bootc-migrate/catalog/apps.json'
           - '.github/workflows/windows-*.yml'
         windows-linux-package-execute:
           # Its `controls` job is a strict subset of windows-linux-package-runtime.

@@ -57,7 +57,7 @@ partition with another label.
    Fisherman puts the image store on TUNAROOT, not in RAM.
 3. After a good install, the bootstrap copies the wootc migration helpers
    into `/var/usrlocal/bin` of the installed system. It copies their
-   libraries, the app map and the app catalog (`app-catalog.json`) into
+   libraries and the app catalog (`app-catalog.json`) into
    `/var/usrlocal/lib/wootc`. These helpers read the moving box on Linux.
    The build script takes them from `windows/payload/migration` and
    `bootc-migrate/catalog/apps.json`. Nothing goes under `/usr`.

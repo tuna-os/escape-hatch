@@ -75,9 +75,9 @@ COPY payload/deployer/early-splash.sh /usr/lib/dracut/modules.d/99wootc/early-sp
 COPY platform/dracut/99wootc-boot /usr/lib/wootc/99wootc-boot
 COPY --from=gobuilder /wootc-graduate /usr/lib/wootc/99wootc-boot/wootc-graduate
 COPY payload/migration /usr/lib/wootc/migration
-# One Windows-app → Flatpak table for the Windows engine, the deployer's
-# Flatpak install and wootc-detect-apps (SPEC §4.3).
-COPY app/data/app-flatpaks.json /usr/lib/wootc/migration/lib/app-flatpaks.json
+# One app catalog for the Windows engine, the deployer's Flatpak install and
+# wootc-detect-apps (SPEC §4.3). It is a copy of bootc-migrate/catalog/apps.json.
+COPY app/data/app-catalog.json /usr/lib/wootc/migration/lib/app-catalog.json
 RUN chmod +x /usr/lib/dracut/modules.d/99wootc/module-setup.sh /usr/lib/dracut/modules.d/99wootc/deploy-hook.sh /usr/lib/dracut/modules.d/99wootc/early-splash.sh
 
 # ── Build the initramfs ─────────────────────────────────────────────────────
@@ -154,8 +154,8 @@ RUN for bin in wootc-json-check wootc-ntfs-state-write conmon crun podman skopeo
         { echo "FATAL: first-boot evidence collector missing from initramfs"; exit 1; } && \
     lsinitrd /out/deployer-initramfs.img | grep -q "usr/lib/wootc/migration/lib/wootc_import_safety.py" || \
         { echo "FATAL: import safety helper missing from initramfs"; exit 1; } && \
-    lsinitrd /out/deployer-initramfs.img | grep -q "usr/lib/wootc/migration/lib/app-flatpaks.json" || \
-        { echo "FATAL: Windows-app Flatpak map missing from initramfs (no selected app could be installed)"; exit 1; } && \
+    lsinitrd /out/deployer-initramfs.img | grep -q "usr/lib/wootc/migration/lib/app-catalog.json" || \
+        { echo "FATAL: app catalog missing from initramfs (no selected app could be installed)"; exit 1; } && \
     lsinitrd /out/deployer-initramfs.img | grep -q "usr/lib/wootc/migration/wootc-cfs-boot" || \
         { echo "FATAL: composefs boot-entry helper missing from initramfs"; exit 1; } && \
     lsinitrd /out/deployer-initramfs.img | grep -q "usr/lib/wootc/migration/wootc-mok-rearm.service" || \
