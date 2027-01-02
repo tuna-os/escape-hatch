@@ -131,6 +131,7 @@ validation named in that issue's own scope never shipped.
 | `NativeStore` (`composefs-native`) | behind a feature flag, off by default | default path still pins a legacy-CLI builder | #13 |
 | TUI composefs-host route step (#312) | implemented: background scan, dual-capable route choice, honest notes, bootc-rebase execution | covered by state-machine tests only; tui-migrate cell runs on an ostree host and does not exercise the composefs-host screens or launch bootc-rebase | #312 |
 | postmarketOS-family ARM64 laptops (apk, LUKS root, ESP at /boot, devicetree) | implemented: apk host detection, LUKS root preflight, whole-ESP snapshot and restore, bind plan for ESP at /boot, devicetree & arm64 kargs policy, per-board DTB match against the host's `compatible`, and a Previous system rollback entry that also restores the pre-install `BootOrder` | no arm64 E2E cell exists, and none can run in the lanes this repo has: the whole matrix needs `/dev/kvm`, GitHub's arm64 hosted fleet does not surface nested virtualization ([actions/runner-images#14062](https://github.com/actions/runner-images/issues/14062)), and `.github/runs-on.yml` defines x86_64 families only. The cell (LUKS2 argon2id ext4, ESP at /boot, systemd-boot with a `devicetree` entry) therefore needs an arm64 KVM host — a self-hosted arm64 runner or an EC2 Graviton bare-metal RunsOn profile — before it can be written; X13s hardware qualification remains open behind it | #461 |
+| `bootc-rebase --drop-state` (`drop_state`, #1298) | implemented: the flag works on package-host routes only; the pure planner lists `/ostree`, `/state`, `/composefs` and the route's partial metadata, refuses on a live or armable state, and asks for a typed phrase; the planner and the removal are unit-tested on fixture roots, including a failed install whose retry no longer trips over the leftover deployment directory | not run on a real failed install, and no matrix cell covers it; the Escape Hatch app confirmation dialog, discarding the old OS trees and full erase are not built | #1298 |
 
 A path counts as covered only when a gating cell in
 [`e2e-scenarios.yml`](.github/e2e-scenarios.yml) (one without
@@ -381,6 +382,16 @@ evidence; a source row without a green `main` run is not proven.
 
 #381 records that boundary and adds evidence rows. It adds an OSTree-only
 **dry-run** entry to the TUI. The TUI stays preview-only: it has no live run.
+
+Retry of a failed install without a USB
+([#1298](https://github.com/tuna-os/escape-hatch/issues/1298)), see
+[the retry guide](docs/retry-a-failed-install.md):
+
+- Done, not yet proven on a real failed install: the `bootc-rebase
+  --drop-state` CLI flag, its planner and its unit tests.
+- Open: the Escape Hatch app confirmation dialog.
+- Open: discarding the old OS trees after the new system is proven bootable.
+- Open: full erase.
 
 **Exit criteria (not all met):**
 
