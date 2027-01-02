@@ -382,6 +382,16 @@ evidence; a source row without a green `main` run is not proven.
 #381 records that boundary and adds evidence rows. It adds an OSTree-only
 **dry-run** entry to the TUI. The TUI stays preview-only: it has no live run.
 
+Retry of a failed install without a USB
+([#1298](https://github.com/tuna-os/escape-hatch/issues/1298)), see
+[the retry guide](docs/retry-a-failed-install.md):
+
+- Done, not yet proven on a real failed install: the `bootc-rebase
+  --drop-state` CLI flag, its planner and its unit tests.
+- Open: the Escape Hatch app confirmation dialog.
+- Open: discarding the old OS trees after the new system is proven bootable.
+- Open: full erase.
+
 **Exit criteria (not all met):**
 
 - Met: the Fedora Cloud → fedora-bootc cell is green on `main`
