@@ -103,10 +103,11 @@ jobs:
         run: |
           # The migration starts rootless podman with XDG_RUNTIME_DIR set to
           # this directory (runuser keeps root's), so use it here too.
-          sudo mkdir -p "/run/user/$(id -u)"
-          sudo chown "$(id -u):$(id -g)" "/run/user/$(id -u)"
-          sudo chmod 700 "/run/user/$(id -u)"
-          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          runtime_dir="/run/user/$(id -u)"
+          sudo mkdir -p "$runtime_dir"
+          sudo chown "$(id -u):$(id -g)" "$runtime_dir"
+          sudo chmod 700 "$runtime_dir"
+          export XDG_RUNTIME_DIR="$runtime_dir"
           podman pull quay.io/libpod/alpine:latest
           digest=$(podman image inspect --format '{{.Digest}}' quay.io/libpod/alpine:latest)
           podman pull "quay.io/libpod/alpine@${digest}"

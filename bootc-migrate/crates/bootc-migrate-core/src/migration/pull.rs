@@ -177,11 +177,16 @@ fn refresh_target_image_with(
         .strip_prefix("docker://")
         .unwrap_or(target_image);
     let transferred = match (pinned_digest(podman_image), invoking_user(host)) {
-        (Some(digest), Some(user)) => try_rootless_transfer(host, &user, podman_image, digest),
+        (Some(digest), Some(user)) => {
+            try_rootless_transfer(host, &user, podman_image, digest).map(|_| digest.to_string())
+        }
         _ => None,
     };
+    // The copy in root's store carries a digest that podman re-encoded, which
+    // no registry serves. The composefs backends pull the returned reference
+    // from the registry, so it keeps the verified pinned digest.
     let manifest_digest = match transferred {
-        Some(root_digest) => root_digest,
+        Some(verified_digest) => verified_digest,
         None => {
             host.pull(podman_image)?;
             podman_manifest_digest(host, podman_image).ok_or_else(|| {
@@ -1016,11 +1021,12 @@ mod tests {
             host.save_load = save_load;
             let resolved = refresh_target_image_with(&host, &pinned_ref()).unwrap();
             assert!(host.pulls.borrow().is_empty(), "no registry pull");
-            assert_eq!(resolved.manifest_digest, REENCODED);
-            assert_eq!(resolved.image_reference, format!("{REPO}@{REENCODED}"));
-            // The returned reference resolves in root's store, to that image.
+            // The re-encoded digest is local to root's store: the reference
+            // that the composefs backends pull from the registry stays pinned.
+            assert_eq!(resolved.manifest_digest, MANIFEST);
+            assert_eq!(resolved.image_reference, pinned_ref());
             assert_eq!(
-                host.lookup(&resolved.image_reference),
+                host.lookup(IMAGE_ID),
                 Some((IMAGE_ID.into(), REENCODED.into()))
             );
             assert!(host.ran(&format!(
@@ -1162,101 +1168,88 @@ mod tests {
     /// Real podman, as root under `sudo` (the CI job `rootless-podman-transfer`):
     /// `BOOTC_MIGRATE_IT_IMAGE` is a `name@sha256:…` ref that the invoking user
     /// already pulled rootless. The job names it in a registry that does not
-    /// resolve, so a registry pull cannot succeed: a build that pulls instead
-    /// of copying fails `refresh_target_image_with` here.
+    /// resolve, so a registry pull cannot succeed. It uses only `podman` and
+    /// `refresh_target_image`, so it also builds against the code before the
+    /// transfer existed, and fails there on the first assertion.
     #[test]
     #[ignore = "needs root, SUDO_USER and a rootless podman image (BOOTC_MIGRATE_IT_IMAGE)"]
     fn rootless_transfer_on_a_real_podman_host() {
-        use std::cell::Cell;
-
-        struct CountingHost {
-            pulls: Cell<usize>,
-            fail_pull: bool,
-        }
-        impl PodmanHost for CountingHost {
-            fn env(&self, key: &str) -> Option<String> {
-                SystemHost.env(key)
-            }
-            fn capture(&self, argv: &[String]) -> Option<String> {
-                SystemHost.capture(argv)
-            }
-            fn save_load(&self, save: &[String], load: &[String]) -> Option<String> {
-                SystemHost.save_load(save, load)
-            }
-            fn pull(&self, image: &str) -> Result<()> {
-                self.pulls.set(self.pulls.get() + 1);
-                if self.fail_pull {
-                    anyhow::bail!("registry pull of {image} refused by the test");
-                }
-                SystemHost.pull(image)
-            }
+        fn run(argv: &[&str]) -> Option<String> {
+            let out = Command::new(argv[0])
+                .args(&argv[1..])
+                .current_dir("/")
+                .stdin(std::process::Stdio::null())
+                .output()
+                .ok()?;
+            out.status
+                .success()
+                .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
         }
 
         let Ok(image) = std::env::var("BOOTC_MIGRATE_IT_IMAGE") else {
             return;
         };
-        assert!(
-            pinned_digest(&image).is_some(),
-            "BOOTC_MIGRATE_IT_IMAGE must be name@sha256:<digest>, not {image:?}"
-        );
-        assert!(
-            SystemHost.capture(&["id".into(), "-u".into()]).as_deref() == Some("0"),
-            "run as root"
-        );
-        let user = invoking_user(&SystemHost).expect("SUDO_USER must name an unprivileged user");
-        let rootless_id = SystemHost
-            .capture(&run_as_user(
-                &user,
-                &["image", "inspect", "--format", "{{.Id}}", &image],
-            ))
-            .unwrap_or_else(|| panic!("{} has not pulled {image} rootless", user.name));
-        assert!(
-            is_image_id(&rootless_id),
-            "rootless image ID {rootless_id:?}"
-        );
+        let (repo, pinned) = image
+            .split_once('@')
+            .expect("BOOTC_MIGRATE_IT_IMAGE must be name@sha256:<digest>");
+        assert_eq!(run(&["id", "-u"]).as_deref(), Some("0"), "run as root");
+        let user = std::env::var("SUDO_USER").expect("SUDO_USER");
+        let passwd = run(&["getent", "passwd", &user]).expect("passwd entry of SUDO_USER");
+        let fields: Vec<&str> = passwd.split(':').collect();
+        let (uid, home) = (fields[2], fields[5]);
+        let rootless_id = run(&[
+            "runuser",
+            "-u",
+            &user,
+            "--",
+            "env",
+            &format!("HOME={home}"),
+            &format!("XDG_RUNTIME_DIR=/run/user/{uid}"),
+            "podman",
+            "image",
+            "inspect",
+            "--format",
+            "{{.Id}}",
+            &image,
+        ])
+        .unwrap_or_else(|| panic!("{user} has not pulled {image} rootless"));
 
         // Start from an empty rootful store; the image may not be there yet.
-        let _ = SystemHost.capture(&["podman".into(), "rmi".into(), rootless_id.clone()]);
-        let _ = SystemHost.capture(&["podman".into(), "rmi".into(), image.clone()]);
+        let _ = run(&["podman", "rmi", &rootless_id]);
+        let _ = run(&["podman", "rmi", &image]);
         assert!(
-            root_digest_of_id(&SystemHost, &rootless_id).is_none(),
+            run(&["podman", "image", "inspect", &rootless_id]).is_none(),
             "root's store still has the image"
         );
 
-        let host = CountingHost {
-            pulls: Cell::new(0),
-            fail_pull: false,
-        };
-        let resolved = refresh_target_image_with(&host, &image).expect("transfer");
-        assert_eq!(host.pulls.get(), 0, "the rootless copy must avoid the pull");
-        // Root now holds the same image (same ID), and the returned reference
-        // resolves to it. Its manifest digest is not the registry's: podman
-        // re-encodes the manifest on save | load and on image scp.
+        // The registry does not resolve: only a copy from the user's store works.
+        let resolved = refresh_target_image(&image)
+            .expect("the rootless copy must be used instead of a registry pull");
+        // Podman re-encodes the manifest on save | load and on image scp, so the
+        // copy's own digest differs. The reference stays the verified one, which
+        // the composefs backends pull from the registry.
+        assert_eq!(resolved.manifest_digest, pinned);
+        assert_eq!(resolved.image_reference, image);
+        // Root now holds the same image (same ID).
         assert_eq!(
-            root_digest_of_id(&SystemHost, &rootless_id).as_deref(),
-            Some(resolved.manifest_digest.as_str()),
+            run(&[
+                "podman",
+                "image",
+                "inspect",
+                "--format",
+                "{{.Id}}",
+                &rootless_id
+            ])
+            .as_deref(),
+            Some(rootless_id.as_str()),
             "root's store holds the rootless image"
         );
-        assert_eq!(
-            podman_manifest_digest(&SystemHost, &resolved.image_reference).as_deref(),
-            Some(resolved.manifest_digest.as_str()),
-            "root's store resolves the returned reference"
-        );
-        println!(
-            "root's copy: image ID {rootless_id}, manifest {}, reference {}",
-            resolved.manifest_digest, resolved.image_reference
-        );
 
-        // Same repo, another valid digest: the rootless copy must be refused.
-        let repo = image.split_once('@').unwrap().0;
+        // Same repo, another valid digest: the rootless copy must be refused, so
+        // the registry pull runs, and fails here.
         let other = format!("{repo}@{OTHER}");
-        let host = CountingHost {
-            pulls: Cell::new(0),
-            fail_pull: true,
-        };
-        let err = refresh_target_image_with(&host, &other).expect_err("mismatch is refused");
-        assert_eq!(host.pulls.get(), 1, "a mismatch falls back to the pull");
-        assert!(err.to_string().contains("refused by the test"), "{err}");
+        let err = refresh_target_image(&other).expect_err("mismatch is refused");
+        assert!(err.to_string().contains(&other), "{err}");
     }
 
     #[test]
