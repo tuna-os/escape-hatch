@@ -5,6 +5,7 @@ import ImageIO
 import UniformTypeIdentifiers
 import CryptoKit
 @testable import Bootsahi
+@testable import MediaWriterCore
 
 /// Renders every screen of the installer to PNG, plus an animated walkthrough,
 /// for `docs/gui-walkthrough.md` and the README.
