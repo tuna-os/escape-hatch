@@ -89,7 +89,7 @@ way.
 
 ## T2 pilot (VM, non-gating)
 
-`t2-golden-path.yml` is a manual VM run of the single cell above
+`t2-golden-path.yml` is a VM run of the single cell above, started by hand or by a weekly schedule
 (tuna-os/bonito-gnome, from Windows, "switch and keep"). It gates nothing and
 does not count toward the hardware gate. Run 53198340582 was the first green
 cycle, on digest
