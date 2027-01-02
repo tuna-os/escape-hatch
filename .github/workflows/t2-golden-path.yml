@@ -10,7 +10,7 @@ on:
   # The schedule is the pilot cadence, once every 7 days (MAX_AGE in
   # t2_matrix.py). It gates nothing.
   schedule:
-    - cron: '17 3 * * 1'
+    - cron: '41 12 * * 1'
 
 permissions:
   contents: read
