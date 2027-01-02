@@ -47,6 +47,63 @@ The Windows app also has an opt-in panel, "Try first", that runs Linux in a
 window. On a PC that cannot run it, the panel says why and offers the restart
 trial. This is unproven (unit tests only, no Windows run).
 
+## Go back and Remove the old system
+
+Where each control sits today, read from the code:
+
+- Linux: the "Go back" and "Remove" rows (`MIGRATE_GO_BACK*` and
+  `MIGRATE_REMOVE_PREVIOUS*` in `linux/tunaos_media_writer/strings.py`) sit in
+  one group on the migrate choose page (`MigrateStep.CHOOSE` in
+  `linux/tunaos_media_writer/window.py`). The app opens to its start page, and
+  a person reaches that page with "Move This Computer to a New System". The
+  group shows only when a way back exists. The "Remove" row is hidden after
+  ostree to composefs, where `parse_way_back()` sets `removable=False`. The
+  confirmation before "Remove" already lists what is deleted and kept, says
+  that a backup is highly recommended but not required, and needs a backup
+  choice (`confirm_remove` and `_add_removal_plan`). Run 52837909269 proves it
+  for a package host.
+- Windows app: `MaintenanceView` in
+  `windows/shell/Wootc.Shell.Core/Maintenance.cs`. The Manage page offers
+  "Uninstall {name}". The Recovery and Interrupted pages offer "Remove
+  {name}". Each takes Linux away, so it acts as the way back. The Windows app
+  cannot remove Windows while Windows runs.
+- Linux after a move from Windows: separate tools in
+  `windows/payload/migration/`. `wootc-go-back-windows` is "Go Back to
+  Windows". `wootc-go-native-gui` is "Remove Windows…", opened from
+  `wootc-remove-windows-notice`, and `wootc-graduate remove-windows` is the
+  command behind it.
+- macOS: neither control.
+
+The target, as the maintainer set it on 2026-12-31:
+
+- Each app shows both controls on the one page it opens to after a move, in the
+  same order: "Go back" first, then "Remove the old system". For Windows, the
+  page after a move is the Linux side, so the target there is the Linux tools
+  above. The Windows app can offer only the way back to the old system from its
+  own Manage page.
+- Each app uses those shared names.
+- "Remove the old system" carries the heavier confirmation, which lists what is
+  lost. A backup is highly recommended but never required
+  ([#1128](https://github.com/tuna-os/escape-hatch/issues/1128)).
+
+The PRs that reach the target, in order:
+
+1. Linux: rename the "Go back" and "Remove" rows to the shared names, and show
+   both on the page the app opens to when a way back exists.
+2. Windows: give the Linux-side tools after a move the shared names and the
+   same order, "Go back" then "Remove the old system", and name the Windows
+   app's Manage page controls to match. Blocked by
+   [#1233](https://github.com/tuna-os/escape-hatch/issues/1233), which
+   corrects the switch-and-keep texts.
+3. Linux: offer "Remove the old system" after ostree to composefs, where it is
+   hidden today. Blocked by
+   [#1134](https://github.com/tuna-os/escape-hatch/issues/1134), the
+   interruption and rollback proof.
+4. Windows: the same heavier confirmation for "Remove the old system", as the
+   Linux app already shows for a package host. Blocked by
+   [#949](https://github.com/tuna-os/escape-hatch/issues/949), Windows replace.
+5. macOS: both controls, after the undo in item 7 below exists.
+
 ## Where each app stands
 
 | Part | Windows (`windows/`) | Linux (`linux/`, `bootc-migrate/`) | macOS (`macos/`) |
@@ -88,7 +145,10 @@ The list follows the order of the work. Each item is one PR.
 3. All: one format for progress events. The Linux engine gets JSON line events with
    `step`, `percent` and `message`, as the macOS backend already has.
 4. All: show the three mode names and their help text from
-   `brand/strings.json`, so the words match.
+   `brand/strings.json`, so the words match. Today Windows shows "Try first"
+   and "Switch now, keep the old system" (E2E drive mode only), Linux shows
+   "Switch now, keep the old system", and macOS shows none. "Switch now,
+   replace the old system" is shown nowhere.
 5. Windows: offer "Switch now, keep" next to "Try first" in the WinUI app. The
    app has the choice behind the policy of E2E drive mode. It is proven there
    for the setup of run 53074825523, and still not offered to people. The
