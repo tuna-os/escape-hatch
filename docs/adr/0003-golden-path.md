@@ -132,11 +132,19 @@ Two measured cycles (53231506008 and 53259290810):
   the same cell would cost about 322 job-minutes a week. A matrix of N cells
   costs about 46 x N job-minutes per run. Size the matrix to the budget by
   gating fewer entries, not by thinning the evidence per entry. Digest-skip
-  caching applies: the last two cycles ran the same digest. The workflow stays
-  weekly and non-gating.
+  caching is not implemented: the scheduled workflow always runs the `e2e` job,
+  and the `plan` job does not skip a digest that already has a result. The two
+  same-digest cycles (53231506008 and 53259290810) each paid the full measured
+  cost.
+- **Budget:** when the T2 matrix runs nightly, its budget is 500 job-minutes
+  per night. At about 46 job-minutes per cell that fits at most 10 cells per
+  night. The matrix is sized to that cap by gating fewer entry/path cells,
+  never by thinning the evidence per cell. Until then the pilot stays one cell,
+  weekly and non-gating, at about 46 job-minutes a week.
 
-Not done: interruption and go-back cells, the remaining golden-path paths, the
-T3 hardware rotation, publishing results to Bootables, and the flake policy.
+Not done: digest-skip caching, interruption and go-back cells, the remaining
+golden-path paths, the T3 hardware rotation, publishing results to Bootables,
+and the flake policy.
 
 ## Consequences
 
