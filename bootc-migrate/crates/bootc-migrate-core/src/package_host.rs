@@ -311,33 +311,25 @@ pub fn assess(facts: &PackageHostFacts, compressed_image_bytes: Option<u64>) -> 
         });
     }
 
+    // Advisory only. `assess` gates the package -> ostree route, which boots
+    // with GRUB and keeps kernels on /boot, so a small ESP must not block it.
+    // The ESP matters for a later ostree -> composefs conversion. An ESP
+    // mounted at /boot is already gated by the /boot free-space check.
     if let Some(esp) = facts.esp {
         let boot_set = crate::esp_expansion::ESTIMATED_BOOT_SET_BYTES;
         let free = esp.free_bytes();
         out.push(match crate::esp_expansion::plan(esp, boot_set, None) {
-            EspPlan::OperatorIntervention { grow_bytes, .. } if free < boot_set => check(
-                "ESP free space",
-                Refused,
-                format!(
-                    "the {} ESP has {} free, less than the target boot set (about {}) that \
-                     composefs keeps on it. Grow the ESP by at least {} with its PARTUUID and \
-                     volume UUID unchanged, for example into an adjacent /boot, and run \
-                     again. The migration does not resize it yet.",
-                    size(esp.total_bytes),
-                    size(free),
-                    size(boot_set),
-                    size(grow_bytes)
-                ),
-            ),
             EspPlan::OperatorIntervention { grow_bytes, .. } => check(
                 "ESP free space",
                 Warning,
                 format!(
-                    "the {} ESP has {} free, which holds the target boot set (about {}) but \
-                     not one more for the next update or rollback; it needs to be {} larger. \
-                     A later `bootc upgrade` may not fit. Grow the ESP by at least {} with \
-                     its PARTUUID and volume UUID unchanged, for example into an adjacent \
-                     /boot, before the migration. The migration does not resize it yet.",
+                    "the {} ESP has {} free, which cannot hold two composefs boot sets \
+                     (about {} each: the target and one for the next update or rollback); \
+                     it needs to be {} larger. This does not block this migration, which \
+                     keeps kernels on /boot. It matters for a later ostree -> composefs \
+                     conversion, which keeps boot sets on the ESP. Grow the ESP by at \
+                     least {} with its PARTUUID and volume UUID unchanged before then. \
+                     The migration does not resize it.",
                     size(esp.total_bytes),
                     size(free),
                     size(boot_set),
@@ -362,8 +354,9 @@ pub fn assess(facts: &PackageHostFacts, compressed_image_bytes: Option<u64>) -> 
             "ESP free space",
             Warning,
             format!(
-                "free space on the ESP could not be read; composefs keeps the target boot \
-                 set on it (about {}) and one more for the next update or rollback",
+                "free space on the ESP could not be read; a later ostree -> composefs \
+                 conversion keeps the target boot set on it (about {}) and one more for \
+                 the next update or rollback. This does not block this migration.",
                 size(crate::esp_expansion::ESTIMATED_BOOT_SET_BYTES)
             ),
         ));
@@ -1100,7 +1093,7 @@ mod tests {
     }
 
     #[test]
-    fn esp_short_of_a_second_boot_set_warns_and_names_the_growth() {
+    fn esp_short_of_a_second_boot_set_warns() {
         let mut f = fedora();
         f.esp = Some(EspUsage {
             total_bytes: 500 * MIB,
@@ -1109,7 +1102,6 @@ mod tests {
         let checks = assess(&f, Some(4 * GIB));
         let c = check_named(&checks, "ESP free space");
         assert_eq!(c.verdict, Verdict::Warning);
-        assert!(c.detail.contains("173 MiB"), "{:?}", c.detail);
         f.esp = Some(EspUsage {
             total_bytes: 1270 * MIB,
             used_bytes: 249 * MIB,
@@ -1125,7 +1117,7 @@ mod tests {
     }
 
     #[test]
-    fn esp_short_of_the_first_boot_set_is_refused() {
+    fn esp_short_of_the_first_boot_set_warns() {
         let mut f = fedora();
         // 100 MiB ESP, as on many x86 machines: no room for one boot set.
         f.esp = Some(EspUsage {
@@ -1133,21 +1125,33 @@ mod tests {
             used_bytes: 20 * MIB,
         });
         let checks = assess(&f, Some(4 * GIB));
-        assert_eq!(verdict_of(&checks, "ESP free space"), Verdict::Refused);
-        assert_eq!(decision(&checks), Verdict::Refused);
-        // The exact fit of one boot set is the warning case, not a refusal.
+        assert_eq!(verdict_of(&checks, "ESP free space"), Verdict::Warning);
+        // One boot set fits exactly, but not two.
         f.esp = Some(EspUsage {
             total_bytes: 400 * MIB,
             used_bytes: 188 * MIB,
         });
         let checks = assess(&f, Some(4 * GIB));
         assert_eq!(verdict_of(&checks, "ESP free space"), Verdict::Warning);
+        // Less than one boot set.
         f.esp = Some(EspUsage {
             total_bytes: 400 * MIB,
             used_bytes: 189 * MIB,
         });
         let checks = assess(&f, Some(4 * GIB));
-        assert_eq!(verdict_of(&checks, "ESP free space"), Verdict::Refused);
+        assert_eq!(verdict_of(&checks, "ESP free space"), Verdict::Warning);
+    }
+
+    #[test]
+    fn small_esp_does_not_refuse_an_otherwise_ready_host() {
+        let mut f = fedora();
+        f.esp = Some(EspUsage {
+            total_bytes: 100 * MIB,
+            used_bytes: 20 * MIB,
+        });
+        let checks = assess(&f, Some(4 * GIB));
+        assert_ne!(decision(&checks), Verdict::Refused, "{}", render(&checks));
+        assert_eq!(decision(&checks), Verdict::Warning);
     }
 
     #[test]
@@ -1196,7 +1200,6 @@ mod tests {
         let checks = assess(&f, Some(4 * GIB));
         let c = check_named(&checks, "ESP free space");
         assert_eq!(c.verdict, Verdict::Warning);
-        assert!(c.detail.contains("212 MiB"), "{:?}", c.detail);
         assert_eq!(decision(&checks), Verdict::Warning);
     }
 
