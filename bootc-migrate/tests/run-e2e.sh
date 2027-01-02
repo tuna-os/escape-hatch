@@ -607,9 +607,10 @@ wait_for_package_ssh() {
 # RESULT line. APP_NEEDS_CMD installs what a desktop already has and a cloud
 # image or fedora-bootc lacks.
 APP_NEEDS_CMD='if command -v dnf >/dev/null; then dnf -y install flatpak polkit dbus-daemon; else DEBIAN_FRONTEND=noninteractive apt-get install -y flatpak pkexec polkitd dbus; fi'
-app_drive() {
-    local action="$1" args="${2:-}" display
-    case "$action" in probe) display=5 ;; go-back) display=6 ;; move) display=8 ;; *) display=7 ;; esac
+# Puts Flatpak and the app on the VM. It writes about a GiB under /var (the
+# packages, the GNOME runtime), so a check that compares free space before and
+# after a step runs it first. Returns 1 with a RESULT fail line when it cannot.
+app_prepare() {
     if ! ssh $SSH_OPTS root@localhost "command -v flatpak >/dev/null"; then
         # A switched system has a read-only /usr. The overlay lasts until the
         # next restart, and so does the app step.
@@ -617,7 +618,7 @@ app_drive() {
             | tail -5 || true
         if ! ssh $SSH_OPTS root@localhost "command -v flatpak >/dev/null"; then
             echo "RESULT fail the VM has no flatpak and it could not be installed, so the app did not run"
-            return 0
+            return 1
         fi
     fi
     if ! ssh $SSH_OPTS root@localhost "flatpak info org.tunaos.MediaWriter >/dev/null 2>&1"; then
@@ -626,6 +627,12 @@ app_drive() {
             "flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo; flatpak install --system -y --noninteractive /var/tmp/app.flatpak" 2>&1 \
             | tail -5
     fi
+}
+
+app_drive() {
+    local action="$1" args="${2:-}" display
+    case "$action" in probe) display=5 ;; go-back) display=6 ;; move) display=8 ;; *) display=7 ;; esac
+    app_prepare || return 0
     ssh $SSH_OPTS root@localhost "cat > /var/tmp/app-way-back-driver.py" < tests/app-way-back-driver.py
     ssh $SSH_OPTS root@localhost 'set -u
         export XDG_RUNTIME_DIR=/run/user/0
@@ -784,7 +791,13 @@ assert_package_install() {
         # "Switch now, replace": delete the previous system for good.
         step "=== package-install: commit (remove the previous system) ==="
         REALUSER_ID=$(ssh $SSH_OPTS root@localhost "id realuser" || true)
-        # #1165: free bytes before anything goes, to prove the space comes back.
+        # #1165: the app's own install (Flatpak, its runtime, the bundle) lands on
+        # /sysroot too, so it comes first and the free bytes below measure only
+        # what the commit removes. A failure shows again in the remove step.
+        if [ -n "${E2E_APP_FLATPAK:-}" ]; then
+            app_prepare | sed 's/^/  [app] /' || true
+        fi
+        # Free bytes before anything goes, to prove the space comes back.
         avail_bytes() {
             ssh $SSH_OPTS root@localhost "sync; df -B1 --output=avail '$1' | tail -n1 | tr -d ' '"
         }

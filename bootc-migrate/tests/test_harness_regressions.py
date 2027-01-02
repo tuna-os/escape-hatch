@@ -1024,6 +1024,26 @@ ssh() {
                         HARNESS.index("APP_OUT=$(app_way_back remove)"))
         self.assertIn("avail_now=$(avail_bytes /sysroot", HARNESS)
 
+    def test_the_app_is_installed_before_the_free_bytes_are_read(self):
+        # The Flatpak runtime lands on /sysroot. Installed after the baseline,
+        # it would eat the space that the commit frees (review of #1341).
+        start = HARNESS.index("SYSROOT_AVAIL_BEFORE=$(avail_bytes /sysroot")
+        prepare = HARNESS.index("app_prepare | ", HARNESS.rindex("step \"=== package-install: commit", 0, start))
+        self.assertLess(prepare, start)
+        between = HARNESS[start : HARNESS.index("check_committed() {", start)]
+        for install in ("flatpak install", "APP_NEEDS_CMD", "app.flatpak", "app_prepare"):
+            self.assertNotIn(install, between)
+
+    def test_only_the_prepare_step_installs_the_app(self):
+        start = HARNESS.index("app_prepare() {")
+        prepare = HARNESS[start : HARNESS.index("\napp_drive() {", start)]
+        drive = HARNESS[HARNESS.index("\napp_drive() {") : HARNESS.index("\napp_way_back() {")]
+        self.assertIn("flatpak install", prepare)
+        self.assertIn("APP_NEEDS_CMD", prepare)
+        self.assertNotIn("flatpak install", drive)
+        self.assertNotIn("APP_NEEDS_CMD", drive)
+        self.assertIn("app_prepare", drive)
+
     def test_the_plan_is_read_without_applying_before_the_removal(self):
         start = HARNESS.index("SYSROOT_AVAIL_BEFORE=$(avail_bytes /sysroot")
         block = HARNESS[start : HARNESS.index("APP_OUT=$(app_way_back remove)", start)]
