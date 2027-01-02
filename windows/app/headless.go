@@ -162,9 +162,30 @@ func headlessInstall(args []string) int {
 	flatpaks := fs.String("flatpaks", "", "comma-separated Flathub IDs of detected Windows apps to pre-install (default none)")
 	managed := fs.Bool("managed", false, "take every choice from the ManagedInstall Group Policy (docs/group-policy.md)")
 	passwordStdin := fs.Bool("password-stdin", false, "with -managed: read the password from one line of standard input")
-	asJSON := fs.Bool("json", false, "with -managed: print one JSON result object")
+	asJSON := fs.Bool("json", false, "with -managed or -config: print one JSON result object")
+	configPath := fs.String("config", "", "bootstrap config file: mode try with confirm-each only; asks for the password (docs/bootstrap-config.md)")
 	if err := fs.Parse(args); err != nil {
 		return 2
+	}
+	// A flag that is set to "" is still set: a script with an empty variable
+	// must not pass without a check of its file.
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if set["config"] {
+		// Parsing stops at the first stray argument, so a flag after it
+		// would go unseen.
+		if fs.NArg() != 0 {
+			fmt.Fprintf(os.Stderr, "install: unexpected argument %q; -config takes one file and only -no-reboot and -json\n", fs.Arg(0))
+			if *asJSON {
+				writeJSONLine(os.Stdout, configBlockedResult("policy-flag-override"))
+			}
+			return 2
+		}
+		if code, refused := refuseConfigFlags(set, *asJSON, os.Stdout, os.Stderr); refused {
+			return code
+		}
+		return runInstallConfig(headlessManagedDeps(),
+			installConfigOptions{path: *configPath, noReboot: *noReboot, json: *asJSON}, os.Stdout, os.Stderr)
 	}
 	if *managed {
 		flags := managedInstallFlags{passwordStdin: *passwordStdin, json: *asJSON}

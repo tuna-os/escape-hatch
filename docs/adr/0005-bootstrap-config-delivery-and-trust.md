@@ -1,6 +1,6 @@
 # ADR 0005: delivery and trust for the bootstrap config
 
-- Status: proposed (2027-01-01). The engine only checks a file and shows the plan.
+- Status: proposed (2027-01-01). `assess --config` checks a file and shows the plan. `install --config` starts a move only for `try` with `confirm-each` (unit tests only).
   The `match` check of "Machine matching" is accepted and built (unit tests only).
 - Issue: [#1159](https://github.com/tuna-os/escape-hatch/issues/1159)
 - Schema: [`bootstrap.v1.schema.json`](../../catalog/schema/bootstrap.v1.schema.json)
@@ -10,9 +10,10 @@
 ## Context
 
 An administrator wants to prepare one file and use it to move many Windows
-computers. Today only `wootc-engine.exe assess --config FILE` reads the file
-([`headless_managed.go`](../../windows/app/headless_managed.go)). No path can
-start a move from it. No delivery path and no enterprise use is supported.
+computers. Today `wootc-engine.exe assess --config FILE` and `install --config FILE` read the file
+([`headless_managed.go`](../../windows/app/headless_managed.go),
+[`bootstrap_install.go`](../../windows/app/bootstrap_install.go)). Only `try` with `confirm-each`
+can start a move from it. No other delivery path and no enterprise use is supported.
 
 **Today's engine runs inside Windows.** A boot from a network or a stick, with
 no running Windows, needs a different runner that can read the Windows disk.
@@ -34,7 +35,7 @@ record. Each proposal below is **unproven** and needs its own change and tests.
 
 | Option | Verdict | What runs and reads the file | Today | Missing, and the reason for the verdict |
 |---|---|---|---|---|
-| In-OS launch, `--config` | In, first | The Windows engine | `assess --config` only ([`bootstrap_config.go`](../../windows/app/bootstrap_config.go)) | `install --config`. It reuses the engine and its checks |
+| In-OS launch, `--config` | In, first | The Windows engine | `assess --config`, and `install --config` for `try` with `confirm-each` only, unit tests only ([`bootstrap_install.go`](../../windows/app/bootstrap_install.go)) | Proof on real Windows hardware, and the other modes |
 | In-OS launch, drag and drop | Later | The Windows app passes the file to the engine | The app reads links from its arguments ([`MainWindow.xaml.cs`](../../windows/shell/Wootc.Shell/MainWindow.xaml.cs)). No file input for a config was found | A screen that shows the plan and asks. It needs `install --config` first |
 | USB stick, well-known path, Windows running | In, second | The Windows engine finds `\tunaos\bootstrap.json` at the root of a removable drive (proposed path) | Nothing searches for a file. `assess --config` takes a path; a path on a stick is not tested | Discovery, a refusal when two drives have a file, and a plan on screen |
 | USB stick, booted | Later | A new Linux boot runner | The stick writer stages an installer ([`helper/`](../../helper/README.md)). CI gives it an `--autoinstall` recipe to install on an empty virtual disk ([`install-proof.sh`](../../helper/e2e/install-proof.sh)). That is not a move from Windows | The runner. Whether the stick has room for a file that a person can edit is unproven |
@@ -56,7 +57,7 @@ record. Each proposal below is **unproven** and needs its own change and tests.
    2, because a version 1 reader refuses unknown keys.
 2. **Done (unit tests only):** signature verification, reported by
    `assess --config`. See [Signing](#signing-proposal).
-3. **Next slice:** `install --config` for `try` with `confirm-each`, on a running Windows.
+3. **Done (unit tests only):** `install --config` for `try` with `confirm-each`, on a running Windows. It reuses the checks of `assess --config`, refuses `switch-keep`, `switch-replace`, and `confirm-once` or `unattended` from a verified file, asks for confirmation and the password at the keyboard, and asks again before a restart. Unproven on real Windows hardware. Issue #1159 stays open.
 4. `switch-keep`, after a VM run shows that Linux becomes the default.
 5. Discovery on a USB stick.
 6. `unattended` for `try` and `switch-keep`, with a signed and matched file.
@@ -102,9 +103,8 @@ hardware.
 
 ### Machine matching
 
-Only the `match` check in `assess --config` is built. It prevents mistakes, it is
-not a security check, and it is unproven on real hardware. `install` still does
-not accept `--config`. The rules for a move, a replace and timeouts below are
+The `match` check in `assess --config` and `install --config` is built. It prevents mistakes, it is
+not a security check, and it is unproven on real hardware. `install --config` takes only `try` with `confirm-each`. The rules for a move, a replace and timeouts below are
 proposals.
 
 - `match` can list serial numbers, MAC addresses, hostname patterns and asset
@@ -182,10 +182,10 @@ controller that signs a plan for each device can add the stronger binding.
 - A password is never in the file. An unattended install needs one from another
   source. That is not decided for a fleet.
 - Backup is `recommended` by default. `required` is the administrator's choice
-  in the file. Nothing acts on either value yet.
+  in the file. Only `install --config` acts on them, for `try` with `confirm-each`.
 - Domain and Entra ID accounts, identity join, and post-install scripts.
 
 ## Not done
 
-All of the proposals above, except the `match` check. No VM run, no hardware run and no fleet run was made.
+All of the proposals above, except the `match` check and item 3 of the delivery order. No VM run, no hardware run and no fleet run was made.
 [#1159](https://github.com/tuna-os/escape-hatch/issues/1159) stays open.
