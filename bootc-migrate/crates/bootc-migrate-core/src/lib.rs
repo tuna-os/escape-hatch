@@ -40,6 +40,7 @@
 //! - [`transaction`] — two-phase apply: `commit` / `undo` of a staged migration
 //! - [`package_rollback`] — package-host kernel/initramfs snapshots, rollback BLS/GRUB entries, and undo
 //! - [`types`] — shared types such as [`VerityDigest`]
+//! - [`uboot_efivars`] — parse and edit U-Boot's file-backed EFI variables (`ubootefi.var`)
 
 pub mod app_mapping;
 pub mod boot_audit;
@@ -103,6 +104,7 @@ pub mod tee_log;
 pub mod tpm_bridge;
 pub mod transaction;
 pub mod types;
+pub mod uboot_efivars;
 pub mod xattr;
 
 pub use types::VerityDigest;

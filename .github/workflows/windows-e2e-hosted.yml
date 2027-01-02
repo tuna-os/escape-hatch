@@ -1150,6 +1150,26 @@ jobs:
           # timelapse: the one file proving it was green had been stripped.
           include-hidden-files: true
 
+      - name: Show the arrival check report
+        if: always() && steps.safe_logs.outcome == 'success'
+        run: |
+          for report in /tmp/evidence/*/first-boot-check-report.txt; do
+            [ -s "$report" ] || continue
+            { echo "### Arrival check on the installed system"; echo; sed 's/^/    /' "$report"; } >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Upload the arrival check files
+        uses: actions/upload-artifact@v7.0.2
+        if: always() && steps.safe_logs.outcome == 'success'
+        with:
+          name: first-boot-check-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            /tmp/evidence/*/first-boot-check.json
+            /tmp/evidence/*/first-boot-check.stderr
+            /tmp/evidence/*/first-boot-check-report.txt
+          retention-days: 14
+          if-no-files-found: ignore
+
       # The artifact above is too large to be the input of a later job. A disk
       # passphrase run (#604) also gets its few boot logs as a small one.
       - name: Upload the Phase-2 disk passphrase logs
