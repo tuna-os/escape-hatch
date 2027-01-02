@@ -2524,8 +2524,10 @@ class MigratePages:
         def chosen(dlg, res) -> None:
             try:
                 file = dlg.select_folder_finish(res)
-            except GLib.Error:
-                return  # the person closed the chooser
+            except GLib.Error as error:
+                if not error.matches(Gtk.DialogError.quark(), Gtk.DialogError.DISMISSED):
+                    self._try_problem(strings.TRY_VM_SHARE_FAILED)
+                return  # dismissed: the person closed the chooser
             self._try_problem(self._add_try_folder(file.get_path() if file is not None else None))
 
         dialog.select_folder(self.window, None, chosen)

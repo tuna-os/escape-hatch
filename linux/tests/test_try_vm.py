@@ -662,3 +662,14 @@ def test_set_read_only_false_is_refused_where_it_would_overlap_a_read_only_share
     with pytest.raises(try_vm.ShareError) as error:
         try_vm.set_read_only("t-inner", False)
     assert error.value.reason is try_vm.Refusal.OVERLAP
+
+
+def test_set_read_only_refuses_a_folder_that_became_a_link(home, tmp_path):
+    real = folder(home, "real")
+    share = try_vm.add_share(str(real))
+    other = folder(home, "other")
+    real.rmdir()
+    real.symlink_to(other)
+    with pytest.raises(try_vm.ShareError):
+        try_vm.set_read_only(share.tag, True)
+    assert not try_vm.shares()[0].read_only

@@ -197,9 +197,10 @@ class TryVmController:
         return True
 
     def _run(self, runtime: Runtime) -> None:
-        socket_dir = tempfile.mkdtemp(prefix="try-vm-", dir=os.environ.get("XDG_RUNTIME_DIR") or None)
+        socket_dir = None
         session = None
         try:
+            socket_dir = tempfile.mkdtemp(prefix="try-vm-", dir=os.environ.get("XDG_RUNTIME_DIR") or None)
             log_dir = os.path.join(try_vm.data_dir(), "log")
             os.makedirs(log_dir, mode=0o700, exist_ok=True)
             plan = try_vm.launch_plan(disk=runtime.disk, firmware=runtime.firmware, socket_dir=socket_dir,
@@ -238,7 +239,8 @@ class TryVmController:
         finally:
             with self._lock:
                 self._session = None
-            shutil.rmtree(socket_dir, ignore_errors=True)
+            if socket_dir is not None:
+                shutil.rmtree(socket_dir, ignore_errors=True)
 
     def stop(self) -> None:
         """Asks the VM to stop; a start in progress stops as soon as it is up."""

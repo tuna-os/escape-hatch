@@ -237,3 +237,14 @@ def test_shutdown_stops_a_running_session():
 
 def test_shutdown_without_a_session_does_nothing():
     controller().shutdown()
+
+
+def test_a_socket_folder_that_cannot_be_made_fails_the_start(monkeypatch):
+    def broken(**_kwargs):
+        raise OSError("no space")
+
+    monkeypatch.setattr(tvc.tempfile, "mkdtemp", broken)
+    ctl = controller(FakeStart())
+    ctl.start()
+    wait_for(ctl, tvc.State.FAILED)
+    assert ctl.message == strings.TRY_VM_START_FAILED

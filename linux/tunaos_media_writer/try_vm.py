@@ -238,7 +238,8 @@ def set_read_only(tag: str, read_only: bool, *, portal_lookup: PortalLookup | No
         raise KeyError(tag)
     old = found[index]
     others = found[:index] + found[index + 1:]
-    _check(old.path, read_only, others, portal_lookup)
+    if _check(old.path, read_only, others, portal_lookup) != (old.path, old.doc_id, old.host_path):
+        raise ShareError(Refusal.NOT_A_FOLDER, old.path)  # the folder is no longer what was saved
     changed = Share(old.path, old.tag, read_only, old.doc_id, old.host_path)
     found[index] = changed
     _save(found)
