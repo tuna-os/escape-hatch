@@ -592,6 +592,31 @@ def test_a_socket_alone_is_not_ready(tmp_path):
         try_vm.start_vm(vm_plan(tmp_path, 1), log_dir=str(tmp_path), ready_timeout=0.2, spawner=only_socket)
 
 
+def test_a_start_cancelled_while_a_daemon_is_not_ready_stops_what_it_began(tmp_path):
+    first, second = Fake(), Fake()
+    spawn = spawner(tmp_path, [first, second], ready=False)
+    polls = []
+
+    def cancelled():
+        polls.append(1)
+        return len(polls) > 3  # the daemon started and never got ready
+
+    with pytest.raises(try_vm.VmCancelled):
+        try_vm.start_vm(vm_plan(tmp_path), log_dir=str(tmp_path), ready_timeout=30, spawner=spawn,
+                        cancelled=cancelled)
+    assert len(spawn.started) == 1 and "terminate" in first.calls
+
+
+def test_a_start_cancelled_before_qemu_stops_every_daemon(tmp_path):
+    daemons = [Fake(), Fake()]
+    spawn = spawner(tmp_path, [*daemons, Fake()])
+    with pytest.raises(try_vm.VmCancelled):
+        try_vm.start_vm(vm_plan(tmp_path), log_dir=str(tmp_path), spawner=spawn,
+                        cancelled=lambda: len(spawn.started) == 2)
+    assert [argv[0] for argv in spawn.started] == ["/b/virtiofsd", "/b/virtiofsd"]
+    assert all("terminate" in d.calls for d in daemons)
+
+
 def test_qemu_that_does_not_start_stops_every_daemon(tmp_path):
     daemons = [Fake(), Fake()]
     spawn = spawner(tmp_path, [*daemons, FileNotFoundError("qemu")])
@@ -641,3 +666,35 @@ def test_a_failed_cleanup_does_not_replace_the_start_error(tmp_path):
     with pytest.raises(try_vm.VmError, match="exited with 1"):
         try_vm.start_vm(vm_plan(tmp_path), log_dir=str(tmp_path), grace=0.1, spawner=spawn)
     assert "kill" in stuck.calls
+
+
+def test_set_read_only_changes_one_share_and_keeps_its_tag(home):
+    first = try_vm.add_share(str(folder(home, "a")))
+    second = try_vm.add_share(str(folder(home, "b")))
+    changed = try_vm.set_read_only(first.tag, True)
+    assert changed.tag == first.tag and changed.read_only
+    assert try_vm.shares() == [changed, second]
+    with pytest.raises(KeyError):
+        try_vm.set_read_only("nope", True)
+
+
+def test_set_read_only_false_is_refused_where_it_would_overlap_a_read_only_share(home):
+    outer = folder(home, "outer")
+    inner = folder(outer, "inner")
+    # Overlapping read-only folders are stored as they were made; making one writable is refused.
+    both = [try_vm.Share(str(outer), "t-outer", True), try_vm.Share(str(inner), "t-inner", True)]
+    try_vm._save(both)
+    with pytest.raises(try_vm.ShareError) as error:
+        try_vm.set_read_only("t-inner", False)
+    assert error.value.reason is try_vm.Refusal.OVERLAP
+
+
+def test_set_read_only_refuses_a_folder_that_became_a_link(home, tmp_path):
+    real = folder(home, "real")
+    share = try_vm.add_share(str(real))
+    other = folder(home, "other")
+    real.rmdir()
+    real.symlink_to(other)
+    with pytest.raises(try_vm.ShareError):
+        try_vm.set_read_only(share.tag, True)
+    assert not try_vm.shares()[0].read_only
