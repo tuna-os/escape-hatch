@@ -84,8 +84,10 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   # Real-podman proof of the rootless -> rootful image transfer in
-  # migration/pull.rs: a digest-matching rootless image is copied into root's
-  # store with no registry pull, and another digest is refused.
+  # migration/pull.rs. The image is named in a registry that does not resolve
+  # (registry.invalid), so a registry pull cannot succeed: the test passes only
+  # when the digest-matching rootless image is copied into root's store, and a
+  # build that pulls fails it. A reference with another digest is refused.
   rootless-podman-transfer:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
@@ -99,14 +101,18 @@ jobs:
           workspaces: bootc-migrate
       - name: Pull a small image rootless, by digest
         run: |
-          podman pull quay.io/libpod/alpine:latest
-          digest=$(podman image inspect --format '{{.Digest}}' quay.io/libpod/alpine:latest)
-          echo "IT_IMAGE=quay.io/libpod/alpine@${digest}" >> "$GITHUB_ENV"
-          # runuser sets XDG_RUNTIME_DIR to this directory for rootless podman.
+          # The migration starts rootless podman with XDG_RUNTIME_DIR set to
+          # this directory (runuser keeps root's), so use it here too.
           sudo mkdir -p "/run/user/$(id -u)"
           sudo chown "$(id -u):$(id -g)" "/run/user/$(id -u)"
           sudo chmod 700 "/run/user/$(id -u)"
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          podman pull quay.io/libpod/alpine:latest
+          digest=$(podman image inspect --format '{{.Digest}}' quay.io/libpod/alpine:latest)
           podman pull "quay.io/libpod/alpine@${digest}"
+          podman tag "quay.io/libpod/alpine@${digest}" registry.invalid/tunaos-it/alpine:latest
+          podman image inspect --format '{{.Id}} {{.Digest}} {{.RepoDigests}}' "registry.invalid/tunaos-it/alpine@${digest}"
+          echo "IT_IMAGE=registry.invalid/tunaos-it/alpine@${digest}" >> "$GITHUB_ENV"
       - name: Build the test binary
         run: |
           cargo test -p bootc-migrate-core --all-features --no-run --message-format=json \
