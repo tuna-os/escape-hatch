@@ -83,3 +83,36 @@ func TestVMProbeBootSectorReproducible(t *testing.T) {
 		t.Fatal("probe binary changed; rebuild and verify source")
 	}
 }
+
+func TestVMProbeFailureIsPlainLanguage(t *testing.T) {
+	for name, stderr := range map[string]string{
+		"whpx off":      "qemu-system-x86_64.exe: -accel whpx: WHPX: Failed to create partition: 0x80370102",
+		"no hypervisor": "qemu: failed to initialize whpx: Unknown error",
+		"unrelated":     "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			reason := vmProbeFailureReason(stderr)
+			for _, jargon := range []string{"probe", "guest code", "accelerator", "WHPX", "0x8"} {
+				if strings.Contains(strings.ToLower(reason), strings.ToLower(jargon)) {
+					t.Fatalf("reason uses jargon %q: %q", jargon, reason)
+				}
+			}
+			if !strings.Contains(strings.ToLower(reason), "restart") {
+				t.Fatalf("reason does not name the restart option: %q", reason)
+			}
+		})
+	}
+	if vmProbeFailureReason("WHPX: Failed to create partition") == vmProbeFailureReason("") {
+		t.Fatal("a virtualization failure must be told apart from an unknown exit")
+	}
+}
+
+func TestVMProbeResultsNeverShowEngineJargon(t *testing.T) {
+	serial := filepath.Join(t.TempDir(), "serial.log")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestVMExecutionProbeChild$")
+	cmd.Env = append(os.Environ(), "WOOTC_TEST_PROBE_CHILD=exit")
+	result := runVMExecutionProbe(context.Background(), cmd, serial, func(*exec.Cmd) (io.Closer, error) { return noopVMJob{}, nil })
+	if result.Status != "failed" || strings.Contains(strings.ToLower(result.Detail), "guest code") || strings.Contains(strings.ToLower(result.Detail), "probe") {
+		t.Fatalf("%+v", result)
+	}
+}

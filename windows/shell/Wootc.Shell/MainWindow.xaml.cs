@@ -1617,7 +1617,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         if (VMPanel.Visibility != Visibility.Visible) return;
         var image = ChosenImage;
         string blocked = VMText.PrepareBlockedReason(image?.ImageRef, LinuxUsername.Text, LinuxPassword.Password, LinuxPasswordConfirmation.Password);
-        var view = VMScreen.For(vmGate, BrandIdentity.ForScreens(brand, null), image is null ? null : MigrateFlow.ImageTitle(image), blocked, noSystemYet: VMScreen.NoSystemYet(shownPage, controller.Route));
+        var view = VMScreen.For(vmGate, BrandIdentity.ForScreens(brand, null), image is null ? null : MigrateFlow.ImageTitle(image), blocked, noSystemYet: VMScreen.NoSystemYet(shownPage, controller.Route),
+            offersSwitchKeep: configuration?.OffersSwitchKeep == true, offersReplaceWindows: configuration?.OffersReplaceWindows == true);
         VMLines.Children.Clear();
         bool headed = view.Lines.Any(line => line.Id == "VMHeading");
         foreach (var line in view.Lines)
@@ -1643,6 +1644,20 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 
     private async void VM_Click(string id)
     {
+        if (id is VMScreen.FallbackRestartTrial or VMScreen.FallbackSwitchKeep or VMScreen.FallbackReplaceWindows)
+        {
+            if (configuration is null) return;
+            updatingConfiguration = true;
+            try
+            {
+                LinuxReplaceWindows.IsChecked = id == VMScreen.FallbackReplaceWindows;
+                SwitchModeChoice.SelectedIndex = id == VMScreen.FallbackSwitchKeep ? 1 : 0;
+            }
+            finally { updatingConfiguration = false; }
+            RefreshConfiguration();
+            await PrepareInstallAsync();
+            return;
+        }
         if (id == "ReadVMStatus")
         {
             string? brandId = connector.AuthenticatedBrandId;
