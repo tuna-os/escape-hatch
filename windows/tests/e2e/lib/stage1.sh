@@ -1,15 +1,20 @@
 # shellcheck shell=bash
 # Source-only: WOOTC_E2E_STAGE1=1, the Phase 2 boot through the small startup
-# stage of ADR 0007 (#715). Run 51799757566 on main passed stage1-boot, and its
-# records and both captures were opened. PROVEN, for this path only: Linux
-# booted through the stage and Windows returned to its sign-in screen (expired
-# password). Secure Boot on and C: not dirty are recorded, and no capture can
-# show them. That run kept no ESP menu. ADR 0007, "VM run harness", has the
-# records.
-# IMPLEMENTED, NOT RUN: the changed-file case (stage1-changed-file) and the
-# stage's memory samples in the serial record. Samples are not a measured peak.
-# NOT RUN: a missing file (unit tests only), peak memory, CPU microcode, Phase 1
-# through the stage, a 200 MiB ESP, uninstall.
+# stage of ADR 0007 (#715). Run 53199049383 on main (commit ec4b8433) passed
+# stage1-boot and stage1-changed-file; every record and both captures were
+# opened. PROVEN, for this path only: Linux booted through the stage; with one
+# byte of the staged initrd changed the stage printed "wootc: STOPPED: <path>
+# has the wrong SHA-256"; Windows returned each time with C: not dirty and the
+# file was restored to its SHA-256. The ESP grub.cfg files are present and
+# their entry matches the command line. The captures are the Bluefin welcome
+# dialog and the Windows sign-in screen (expired password), not a desktop.
+# Secure Boot on is recorded, and no capture can show it.
+# SAMPLES: the serial record has memory sample lines (MemAvailable 5744584 kB
+# after check_memory down to 5302396 kB after the initrd unpack, with
+# wootc.stage.mem=946017508). They are samples, not a measured peak.
+# NOT RUN: a missing file (unit tests only), peak memory, CPU microcode on a
+# real PC, Phase 1 through the stage, a 200 MiB ESP, uninstall. ADR 0007,
+# "VM run harness", has the records.
 #
 # The run extracts stage1-initramfs.img from the deployer build, stages it in
 # C:\wootc\install and gives the deployer its SHA-256 in
