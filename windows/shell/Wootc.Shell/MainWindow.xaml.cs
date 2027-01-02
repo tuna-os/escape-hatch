@@ -1476,7 +1476,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     private void GoNext(MigratePage from) { requestedPage = MigrateFlow.After(from, controller.Route); ShowMode(); }
     private void GoBack(MigratePage from) { requestedPage = MigrateFlow.Before(from, controller.Route); ShowMode(); }
 
-    private async Task PrepareInstallAsync()
+    // A changed plan (replace) waits for a check still running on the old plan;
+    // a repeated click on the same plan (default) does not start a second check.
+    private async Task PrepareInstallAsync(bool replaceRunningCheck = false)
     {
         if (configuration is null || configuration.FormProblem.Length != 0 || configurationBrandId.Length == 0) return;
         var draftConfiguration = configuration;
@@ -1486,7 +1488,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             installGate = new InstallGate(connector, configurationBrandId);
             installGate.Changed += () => DispatcherQueue.TryEnqueue(() => { if (!closing) UpdateInstallGate(); });
         }
-        var preparing = installGate.PrepareAsync(draft);
+        var preparing = replaceRunningCheck ? installGate.ReplaceAsync(draft) : installGate.PrepareAsync(draft);
         UpdateInstallGate();
         // Whatever the check's outcome, the form shows it: a check that
         // threw must not leave the buttons as they were while it ran.
@@ -1640,7 +1642,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         if (VMPanel.Visibility != Visibility.Visible) return;
         var image = ChosenImage;
         string blocked = VMText.PrepareBlockedReason(image?.ImageRef, LinuxUsername.Text, LinuxPassword.Password, LinuxPasswordConfirmation.Password);
-        var view = VMScreen.For(vmGate, BrandIdentity.ForScreens(brand, null), image is null ? null : MigrateFlow.ImageTitle(image), blocked, noSystemYet: VMScreen.NoSystemYet(shownPage, controller.Route));
+        var view = VMScreen.For(vmGate, BrandIdentity.ForScreens(brand, null), image is null ? null : MigrateFlow.ImageTitle(image), blocked, noSystemYet: VMScreen.NoSystemYet(shownPage, controller.Route),
+            offersSwitchKeep: configuration?.OffersSwitchKeep == true, offersReplaceWindows: configuration?.OffersReplaceWindows == true);
         VMLines.Children.Clear();
         bool headed = view.Lines.Any(line => line.Id == "VMHeading");
         foreach (var line in view.Lines)
@@ -1666,6 +1669,22 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 
     private async void VM_Click(string id)
     {
+        if (id is VMScreen.FallbackRestartTrial or VMScreen.FallbackSwitchKeep or VMScreen.FallbackReplaceWindows)
+        {
+            if (configuration is null || updatingConfiguration) return;
+            updatingConfiguration = true;
+            try
+            {
+                LinuxReplaceWindows.IsChecked = id == VMScreen.FallbackReplaceWindows;
+                SwitchModeChoice.SelectedIndex = id == VMScreen.FallbackSwitchKeep ? 1 : 0;
+            }
+            finally { updatingConfiguration = false; }
+            RefreshConfiguration();
+            // RefreshConfiguration discards the old grant without waiting. The
+            // chosen path needs its own check, also when an earlier one still runs.
+            await PrepareInstallAsync(replaceRunningCheck: true);
+            return;
+        }
         if (id == "ReadVMStatus")
         {
             string? brandId = connector.AuthenticatedBrandId;

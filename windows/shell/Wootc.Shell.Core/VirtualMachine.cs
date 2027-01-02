@@ -224,6 +224,11 @@ public static class VMScreen
     public const string RequestingPermission = "Requesting administrator permission";
     public const string Checking = "Checking this action with the engine";
 
+    // Shell-side choices for a PC that cannot run the window; not engine actions.
+    public const string FallbackRestartTrial = "VMFallbackRestartTrial";
+    public const string FallbackSwitchKeep = "VMFallbackSwitchKeep";
+    public const string FallbackReplaceWindows = "VMFallbackReplaceWindows";
+
     // The Linux window is unproven (docs/status.md, Phase 1), so it stays
     // hidden unless this environment variable of the app is "1".
     public const string OptInVariable = "WOOTC_EXPERIMENTAL_VM";
@@ -238,7 +243,7 @@ public static class VMScreen
     // already on this PC. Only the assessment route has no system yet.
     public static bool NoSystemYet(MigratePage? page, StartupRoute route) => page == MigratePage.Review && route == StartupRoute.Assessment;
 
-    public static VMView For(VMGate? gate, Branding brand, string? imageName, string prepareBlocked, bool noSystemYet = false)
+    public static VMView For(VMGate? gate, Branding brand, string? imageName, string prepareBlocked, bool noSystemYet = false, bool offersSwitchKeep = false, bool offersReplaceWindows = false)
     {
         var lines = new List<MaintenanceLine>();
         // "Try first" and the restart trial are for a PC without Linux only.
@@ -305,7 +310,12 @@ public static class VMScreen
             if (!prepare.Available && prepare.Reason.Length != 0) lines.Add(new("VMReason", prepare.Reason));
             // This PC cannot run the window: offer the one-time install start.
             if (noSystemYet && status is not null && !prepare.Available && !prepare.RuntimeNeeded)
+            {
                 lines.Add(new("VMRestartTrial", VMText.RestartTrial(brand)));
+                buttons.Add(new(FallbackRestartTrial, SwitchStrings.TryName, idle));
+                if (offersSwitchKeep) buttons.Add(new(FallbackSwitchKeep, SwitchStrings.KeepName, idle));
+                if (offersReplaceWindows) buttons.Add(new(FallbackReplaceWindows, MigrateFlow.ReplaceWindowsChoice, idle));
+            }
         }
         else if (status?.Error.Length > 0) lines.Add(new("VMReason", status.Error));
         if (state == VMGateState.Granting) lines.Add(new("VMStatus", Checking));
