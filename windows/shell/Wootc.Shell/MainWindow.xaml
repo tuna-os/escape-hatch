@@ -206,6 +206,12 @@
       </StackPanel>
       <TextBlock x:Name="InstallGateStatus" TextWrapping="Wrap" AutomationProperties.AutomationId="InstallGateStatus" AutomationProperties.LiveSetting="Polite" />
       <ProgressBar x:Name="InstallGateBusy" IsIndeterminate="True" Visibility="Collapsed" AutomationProperties.Name="Checking this plan" AutomationProperties.AutomationId="InstallGateBusy" />
+      <!-- The recovery steps before anything changes (RecoverySheet); the same file as on the done screen. Optional. -->
+      <StackPanel Spacing="4">
+        <Button x:Name="ReviewSaveRecoverySheetButton" Click="ReviewSaveRecoverySheet_Click" AutomationProperties.AutomationId="ReviewSaveRecoverySheet" />
+        <TextBlock x:Name="ReviewRecoverySheetHint" TextWrapping="Wrap" AutomationProperties.AutomationId="ReviewRecoverySheetHint" />
+        <TextBlock x:Name="ReviewRecoverySheetStatus" Visibility="Collapsed" TextWrapping="Wrap" AutomationProperties.AutomationId="ReviewRecoverySheetStatus" AutomationProperties.LiveSetting="Polite" />
+      </StackPanel>
       <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
         <Button x:Name="ReviewBackButton" Click="ReviewBack_Click" AutomationProperties.AutomationId="ReviewBack" />
         <Button x:Name="RecheckButton" Click="PrepareInstall_Click" Visibility="Collapsed" AutomationProperties.AutomationId="CheckAgain" />
