@@ -25,6 +25,8 @@ final class AppModeModel: ObservableObject {
         case installCheck
         /// Can this Mac try Linux in a window (TryCheckView).
         case tryCheck
+        /// Which system, folders and apps the Try VM gets (TrySetupView).
+        case trySetup
         case install
         case write
         /// The organization's policy turns off both modes.
@@ -90,7 +92,7 @@ final class AppModeModel: ObservableObject {
         case _ where policy.turnsOffApp:
             self.screen = .turnedOff
         case .install where policy.disableMigrate, .installCheck where policy.disableMigrate,
-             .tryCheck where policy.disableMigrate,
+             .tryCheck where policy.disableMigrate, .trySetup where policy.disableMigrate,
              .write where policy.disableWriteMedia:
             self.screen = .chooser
         default:
@@ -166,6 +168,18 @@ final class AppModeModel: ObservableObject {
     func leaveTryCheck() {
         guard screen == .tryCheck else { return }
         screen = .installCheck
+    }
+
+    /// From the Try check, only for a Mac that can try.
+    func openTrySetup(hardware: HardwareGate.Status = HardwareGate.current()) {
+        guard screen == .tryCheck, !policy.disableMigrate,
+              tryEligibility(hardware: hardware)?.canTry == true else { return }
+        screen = .trySetup
+    }
+
+    func leaveTrySetup() {
+        guard screen == .trySetup else { return }
+        screen = .tryCheck
     }
 
     /// Reads this Mac once. The probes run commands, so off the main thread.
