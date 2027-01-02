@@ -73,9 +73,9 @@ def recovery_steps(users_visible, windows_removed=False):
                  "installation details”, allow the administrator prompt, then choose the button "
                  "that starts with “Restart into”. Do not choose “Reinstall”.")
     # A plain restart can start Linux again, so it is not the way to Windows.
-    # "Go Back to Windows" is the Name= of wootc-go-back-windows.desktop.
+    # "Go back" is the Name= of wootc-go-back-windows.desktop.
     to_windows = (
-        _("Save your work. Open “Go Back to Windows” from your apps, confirm and give your "
+        _("Save your work. Open “Go back” from your apps, confirm and give your "
           "password. The computer restarts into Windows."),
         _("If that does not work, or the entry is not there, restart, press your computer's boot "
           "menu key while it starts (often F12, F11, F9 or Esc) and choose “Windows Boot "
@@ -205,7 +205,7 @@ def recovery_steps(users_visible, windows_removed=False):
             _("If wootc says that it could not finish setting up, choose “Read installation "
               "details”, then “Keep Windows only”. It keeps the Linux files."),
             _("To remove Linux instead, choose “Read installation details”, then the button that "
-              "starts with “Uninstall”. Your Linux files stay unless you tick “Also delete my "
+              "is “Go back”. Your Linux files stay unless you tick “Also delete my "
               "Linux data”."),
             _("If the app offers to delete Linux and give its space back to Windows, Linux is in "
               "its own space and removing it deletes your Linux files. Ask for help first.")),

@@ -381,6 +381,11 @@ assert {c["id"]: c["status"] for c in saved["checks"]}["network"] == "ok"' \
 }
 
 # The steps must use the buttons of the Windows app, by the app's own labels.
+go_back_name() {
+    python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["afterMove"]["goBack"])' \
+        "$BATS_TEST_DIRNAME/../../../brand/strings.json"
+}
+
 label() { # label <constant> in Maintenance.cs
     sed -n "s/.*const string $1 = \"\([^\"]*\)\";.*/\1/p" \
         "$BATS_TEST_DIRNAME/../../shell/Wootc.Shell.Core/Maintenance.cs"
@@ -421,7 +426,7 @@ guide() { # guide <bullet title> — one bullet of the printable part of the use
 @test "the steps for a Linux that does not start use the Manage screen's buttons" {
     run_check
     for text in "$(steps linux-does-not-start)" "$(guide 'Linux does not start')"; do
-        names "$text" "$(label Continue)" "$(label ReadDetails)" "Uninstall" \
+        names "$text" "$(label Continue)" "$(label ReadDetails)" "$(go_back_name)" \
             "$(label DeleteData)" "$(label KeepWindows)"
     done
 }
