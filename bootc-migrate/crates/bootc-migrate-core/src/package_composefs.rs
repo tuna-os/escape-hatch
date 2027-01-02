@@ -932,7 +932,8 @@ fn update_ubootefi_var(esp: &Path) -> Result<String> {
     if got != loader {
         bail!("rewritten ubootefi.var loader path is {got}, expected {loader}");
     }
-    if !esp.join(loader.trim_start_matches('\\')).is_file() {
+    let loader_rel = loader.trim_start_matches('\\').replace('\\', "/");
+    if !esp.join(&loader_rel).is_file() {
         bail!(
             "systemd-boot loader path {loader} does not exist on the ESP at {}",
             esp.display()

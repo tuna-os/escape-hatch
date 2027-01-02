@@ -619,9 +619,11 @@ pub fn merge_identity(
     login_defs: &str,
 ) -> Result<IdentityMerge> {
     let uid_min = parse_uid_min(login_defs);
+    // Mirror mergetc::HUMAN_IDS (1000..65534): nobody is 65534 and is not a
+    // human account, even though it satisfies uid >= UID_MIN.
     let source_users: Vec<PasswdLine> = parse_passwd_lines(source_passwd)
         .into_iter()
-        .filter(|user| user.uid >= uid_min)
+        .filter(|user| (uid_min..65_534).contains(&user.uid))
         .collect();
     let human_names: BTreeSet<String> = source_users.iter().map(|u| u.name.clone()).collect();
     let target_users = parse_passwd_lines(target_passwd);
@@ -1181,6 +1183,24 @@ mod tests {
             "user app\n"
         );
         assert!(render_plan(&plan, &inventory).contains(".rebase-new"));
+    }
+
+    #[test]
+    fn identity_merge_ignores_nobody_uid_65534() {
+        let merged = merge_identity(
+            "root:x:0:0:root:/root:/bin/bash\nnobody:x:65534:65534:Kernel Overflow User:/:/usr/sbin/nologin\nalice:x:1000:1000:Alice:/home/alice:/bin/bash\n",
+            "root:x:0:0:root:/root:/bin/bash\nnobody:x:65534:65534:Kernel Overflow User:/:/usr/sbin/nologin\n",
+            "root:!*:19000:0:99999:7:::\nnobody:!*:19000:0:99999:7:::\nalice:$6$hash:19000:0:99999:7:::\n",
+            "root:*::\nnobody:*::\nalice:*::\n",
+            "root:x:0:0:root:/root:/bin/bash\nnobody:x:65534:65534:Kernel Overflow User:/:/usr/bin/nologin\n",
+            "root:x:0:\nnobody:x:65534:\n",
+            "root:!*:19000:0:99999:7:::\nnobody:!*:19000:0:99999:7:::\n",
+            "root:*::\nnobody:*::\n",
+            "UID_MIN 1000\n",
+        )
+        .unwrap();
+        assert_eq!(merged.human_users, vec!["alice"]);
+        assert_eq!(merged.passwd.matches("nobody:").count(), 1);
     }
 
     #[test]
