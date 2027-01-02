@@ -97,7 +97,7 @@ tests need no root and no disk. `Live` runs the real commands.
 | `ShrinkMapping` | `cryptsetup resize --key-file - --size <sectors> <name>`, passphrase on stdin |
 | `ShrinkPartition` | number from `sfdisk --json`, `cryptsetup close` if the mapping is open, `sfdisk --no-reread -N <num> <disk>`, `partx -u`, `udevadm settle`, `cryptsetup open --key-file -` again (also when the write failed) |
 | `AddEsp`, `AddRoot` | `sfdisk --no-reread --append <disk>` with `start=`, `size=`, `uuid=`, `type=` (ESP, or Linux filesystem data for the root), then `partx -u`, `udevadm settle` |
-| `Install` | `Executor::install`. `Live` refuses: formatting the new ESP and LUKS2 root, hiding the old ESP, `bootc install` and the install record are not built |
+| `Install` | `Executor::install`. `Live` runs it only with an `InstallConfig` (`Live::with_install`) and refuses without one. It reads `sfdisk --json` for the new nodes and the old ESPs and refuses before any change on a missing node, a bad config, no passphrase or an existing `/dev/mapper/<new_mapper>`. Then `cryptsetup luksFormat --type luks2` and `open` (passphrase on stdin), `luksUUID`, `mkfs.btrfs`, `mkfs.vfat -F32`, `mkdir -p` and `mount` of the root and of `<mount_dir>/boot`, `partx -d --nr <n>` of each old ESP, `udevadm settle`, `podman run … bootc install to-filesystem --composefs-backend --bootloader systemd --generic-image`. The clean-up (`partx -a`, `umount`, `cryptsetup close`) runs also when the install fails. The install record is written atomically (private temporary file, fsync, rename, directory fsync) only when the install and the clean-up succeeded |
 
 The plan is in 512-byte sectors. The commands take the table's sector size, so
 a start or size that the sector size does not divide is refused before the
@@ -106,10 +106,11 @@ first change. A new partition's GUID must be a GUID, because it goes into an
 opened.
 
 It is unit-tested against **fake runners only** and has **not run against a
-real disk**. Whether `partx -u` makes the kernel add a new partition, and how
-`cryptsetup resize` takes its key, are unproven. The setup environment, steps
-2, 4 and 5, the start-once boot entry and the app are not built, and nothing
-calls the executor.
+real disk**, and that includes `Action::Install`. Whether `partx -u` makes the
+kernel add a new partition, how `cryptsetup resize` takes its key, and whether
+`partx -d` hides the old ESP from the firmware are unproven. The account and
+`/home` copy, the setup environment, steps 2, 4 and 5, the start-once boot
+entry and the app are not built, and nothing calls the executor.
 
 ## Open questions
 
