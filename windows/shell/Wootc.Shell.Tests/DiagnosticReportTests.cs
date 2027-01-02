@@ -169,6 +169,8 @@ public sealed class DiagnosticReportTests : IDisposable
     [InlineData("opened 'C:\\Users\\Alice' for Alice")]
     [InlineData("opened <C:\\Users\\Alice> by Alice")]
     [InlineData("opened /home/Alice, then Alice left")]
+    [InlineData("opened C:\\Users\\Alice, then Alice failed")]
+    [InlineData("opened C:\\Users\\Alice; Alice (again)")]
     public void ScrubLearnsAProfileNameBeforeAnyBoundary(string line)
     {
         string clean = DiagnosticReport.Scrub(line, "nobody-here", "nobody-host");
@@ -225,6 +227,23 @@ public sealed class DiagnosticReportTests : IDisposable
     {
         string clean = DiagnosticReport.Scrub("home of alice now", user, "nobody-host");
         Assert.Equal("home of <redacted> now", clean);
+    }
+
+    [Fact]
+    public void ScrubRemovesAOneCharacterNameTheCallerSupplies()
+    {
+        Assert.Equal("owner <redacted> now", DiagnosticReport.Scrub("owner x now", "x", "nobody-host"));
+        Assert.Equal("owner <redacted> on <redacted> now", DiagnosticReport.Scrub("owner q on h now", "nobody-here", "nobody-host", ["q", "h"]));
+    }
+
+    [Theory]
+    [InlineData("peer ::ffff:192.0.2.1 closed")]
+    [InlineData("peer 64:ff9b::192.0.2.33 closed")]
+    [InlineData("peer 2001:db8:0:0:0:0:192.0.2.1 closed")]
+    public void ScrubRemovesIPv4EmbeddedIPv6Addresses(string line)
+    {
+        string clean = DiagnosticReport.Scrub(line, "nobody-here", "nobody-host");
+        Assert.Equal("peer <redacted> closed", clean);
     }
 
     [Fact]

@@ -200,6 +200,7 @@ public sealed record DiagnosticReport(string Text)
         (new Regex(@"\bS-1-(?:5-21|12-1)(?:-\d+)+", Options), Redacted),
         (new Regex(@"\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b", Options), Redacted),
         (new Regex(@"\b[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b", Options), Redacted),
+        (new Regex(@"(?<![\w:])(?:[0-9A-Fa-f]{0,4}:){2,7}(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.]*\d)", Options), Redacted),
         (new Regex(@"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.]*\d)", Options), Redacted),
         (new Regex(@"(?<![\w:])(?:(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){1,6}:(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,5})?|::[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,5})(?![\w:])", Options), Redacted),
     ];
@@ -248,13 +249,14 @@ public sealed record DiagnosticReport(string Text)
             user = System.Environment.UserName;
             computer = System.Environment.MachineName;
         }
-        Learn(names, user);
-        Learn(names, AccountPart(user));
-        Learn(names, SanitizeUsername(user));
-        Learn(names, computer);
-        Learn(names, SanitizeHostname(computer));
+        // A name the caller supplies may be one character long (a valid Linux user name).
+        Learn(names, user, 1);
+        Learn(names, AccountPart(user), 1);
+        Learn(names, SanitizeUsername(user), 1);
+        Learn(names, computer, 1);
+        Learn(names, SanitizeHostname(computer), 1);
         if (known is not null)
-            foreach (string? name in known) Learn(names, name);
+            foreach (string? name in known) Learn(names, name, 1);
         foreach (var (pattern, redactOnly) in NameRules)
             if (!redactOnly)
                 foreach (Match match in pattern.Matches(text))
@@ -326,14 +328,20 @@ public sealed record DiagnosticReport(string Text)
         return text.ToString();
     }
 
-    private static void Learn(HashSet<string> known, string? name)
+    // Punctuation that ends a name in running text is not part of it.
+    private static readonly char[] NameEdge = [' ', '\t', '\r', '\n', '"', '\'', '.', ',', ';', ':', '!', '?', '(', ')', '[', ']', '{', '}'];
+
+    private static void Learn(HashSet<string> known, string? name, int minLength = 2)
     {
         if (name is null) return;
-        name = name.Trim(' ', '\t', '\r', '\n', '"', '\'', '.');
-        if (name.Length < 2 || CommonNames.Contains(name.ToLowerInvariant())) return;
+        name = name.Trim(NameEdge);
+        if (name.Length < minLength || CommonNames.Contains(name.ToLowerInvariant())) return;
         known.Add(name);
         // A full name also goes by its parts.
-        foreach (string part in name.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        foreach (string word in name.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            string part = word.Trim(NameEdge);
             if (part.Length > 2 && part != name && !CommonNames.Contains(part.ToLowerInvariant())) known.Add(part);
+        }
     }
 }
