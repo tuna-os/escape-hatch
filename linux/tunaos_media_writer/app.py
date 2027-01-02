@@ -9,7 +9,7 @@ from collections.abc import Callable
 
 from gi.repository import Gio, GLib
 
-from . import APP_ID, VERSION, funnel, launch, strings
+from . import APP_ID, VERSION, funnel, launch, strings, try_vm_controller
 from .controller import Controller
 from .flow import Flow
 from .helper import HelperMissing, find_helper
@@ -31,9 +31,11 @@ def work_dir() -> str:
 
 
 class Application(Adw.Application):
-    def __init__(self, load_policy: Callable[[], Policy] = load, counts: funnel.Funnel | None = None) -> None:
+    def __init__(self, load_policy: Callable[[], Policy] = load, counts: funnel.Funnel | None = None,
+                 try_vm_enabled: bool = False) -> None:
         """load_policy: tests pass their own, to never read the host's /etc.
-        counts: tests pass their own, with a local endpoint."""
+        counts: tests pass their own, with a local endpoint.
+        try_vm_enabled: the opt-in "Try first" window; TUNAOS_TRY_VM=1 turns it on too."""
         # Unique (the GApplication default): launching again while the app
         # runs, e.g. a second link from the browser, forwards that command
         # line to the running instance's do_command_line.
@@ -64,6 +66,7 @@ class Application(Adw.Application):
         )
         self._load_policy = load_policy
         self.counts = counts
+        self.try_vm_enabled = try_vm_enabled or try_vm_controller.enabled_by_environment()
         self.router: Router | None = None
         self.fake_helper: str | None = None
         self.base_url: str | None = None
@@ -135,7 +138,7 @@ class Application(Adw.Application):
                 "" if self.fake_helper else funnel.ENDPOINT)
         funnel.watch(self.counts, flow, self.migrate_flow)
         self.window = MainWindow(self, flow, self.controller, self.modes, self.migrate_flow, self.migrate_controller,
-                                 self.counts)
+                                 self.counts, try_vm_enabled=self.try_vm_enabled)
         self.router = Router(rules, flow, self.controller, self.modes, self.migrate_flow, self.migrate_controller)
         if not self.fake_helper:
             rules.when_loaded(self.migrate_controller.find_way_back)
@@ -159,6 +162,8 @@ class Application(Adw.Application):
             self.controller.shutdown()
         if self.migrate_controller is not None:
             self.migrate_controller.shutdown()
+        if self.window is not None and self.window.try_vm is not None:
+            self.window.try_vm.shutdown()
         Adw.Application.do_shutdown(self)
 
 
