@@ -1000,26 +1000,10 @@ pub fn boot_order_file_bytes(bytes: &[u8], boot_order: &str) -> Result<Vec<u8>> 
     Ok(file.serialize())
 }
 
-/// Replace `path` atomically with `bytes`, keeping the first version as
-/// `<path>.bak`.
-fn write_var_file(path: &Path, bytes: &[u8]) -> Result<()> {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let backup = path.with_file_name(format!("{name}.bak"));
-    if !backup.exists() {
-        fs::copy(path, &backup).with_context(|| format!("backing up {}", path.display()))?;
-    }
-    let tmp = path.with_file_name(format!("{name}.tmp"));
-    fs::write(&tmp, bytes).with_context(|| format!("writing {}", tmp.display()))?;
-    fs::File::open(&tmp)
-        .and_then(|f| f.sync_all())
-        .with_context(|| format!("syncing {}", tmp.display()))?;
-    fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))
-}
-
 /// Put a saved `BootOrder` back in the `ubootefi.var` at `path`.
 fn restore_boot_order_file(path: &Path, boot_order: &str) -> Result<()> {
     let current = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    write_var_file(path, &boot_order_file_bytes(&current, boot_order)?)
+    crate::uboot_efivars::write_var_file(path, &boot_order_file_bytes(&current, boot_order)?)
 }
 
 fn command_exists(command: &str) -> bool {

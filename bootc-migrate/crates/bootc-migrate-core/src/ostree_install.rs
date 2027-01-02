@@ -68,6 +68,7 @@ use crate::sysroot::{SYSROOT, SysrootWritable};
 use crate::xattr;
 
 pub(crate) mod esp_resident;
+pub(crate) mod uboot_boot;
 
 /// The physical root of a composefs host (the block-device filesystem the
 /// composefs store and state live on).
@@ -840,7 +841,14 @@ fn advance_transaction(txn: &mut BootTransaction, phase: BootTxnPhase) -> Result
     persist_transaction(txn)
 }
 
-fn read_nvram(target_image: &str) -> Result<String> {
+/// The firmware boot state, as `efibootmgr -v` prints it. On U-Boot with a
+/// read-only efivarfs the running kernel does not see an edit of
+/// `ubootefi.var` until the next boot, so the file is read instead: it is
+/// what the next boot uses (#1296).
+fn read_nvram(target_image: &str, esp: &str) -> Result<String> {
+    if let Some(var_file) = uboot_boot::host_var_file(esp) {
+        return uboot_boot::read_nvram_in_file(&var_file);
+    }
     let out = efibootmgr(target_image)
         .arg("-v")
         .output()
@@ -877,7 +885,7 @@ fn boot_entry_present(output: &str, id: Option<&str>) -> bool {
 }
 
 fn observe_transaction(txn: &BootTransaction) -> Result<BootObservation> {
-    let nvram = read_nvram(&txn.target_image)?;
+    let nvram = read_nvram(&txn.target_image, &txn.esp)?;
     let cmdline = fs::read_to_string("/proc/cmdline").unwrap_or_default();
     Ok(BootObservation {
         booted_ostree: cmdline
@@ -923,30 +931,40 @@ pub fn inspect_boot_transaction() -> Result<Option<(BootTransaction, InstallClas
     Ok(Some((txn, classification)))
 }
 
-fn set_boot_order_checked(target_image: &str, order: &str) -> Result<()> {
+fn set_boot_order_checked(target_image: &str, esp: &str, order: &str) -> Result<()> {
     if order.is_empty() {
         bail!("refusing to write an empty UEFI BootOrder");
+    }
+    // Read-only efivarfs (U-Boot): `efibootmgr --bootorder` cannot write, so
+    // edit ubootefi.var and read it back instead (#1296).
+    if let Some(var_file) = uboot_boot::host_var_file(esp) {
+        uboot_boot::set_boot_order_in_file(&var_file, order)?;
+        println!("[nvram] BootOrder: {order} (in {})", var_file.display());
+        return Ok(());
     }
     run_checked(
         efibootmgr(target_image).args(["--bootorder", order]),
         "efibootmgr --bootorder",
     )?;
-    let observed = rollback::parse_boot_order(&read_nvram(target_image)?).unwrap_or_default();
+    let observed = rollback::parse_boot_order(&read_nvram(target_image, esp)?).unwrap_or_default();
     if !observed.eq_ignore_ascii_case(order) {
         bail!("BootOrder write was not observed: wanted {order}, found {observed}");
     }
     Ok(())
 }
 
-fn clear_boot_next(target_image: &str) -> Result<()> {
-    if parse_boot_next(&read_nvram(target_image)?).is_none() {
+fn clear_boot_next(target_image: &str, esp: &str) -> Result<()> {
+    if parse_boot_next(&read_nvram(target_image, esp)?).is_none() {
         return Ok(());
+    }
+    if let Some(var_file) = uboot_boot::host_var_file(esp) {
+        return uboot_boot::clear_boot_next_in_file(&var_file);
     }
     run_checked(
         efibootmgr(target_image).arg("--delete-bootnext"),
         "efibootmgr --delete-bootnext",
     )?;
-    if let Some(next) = parse_boot_next(&read_nvram(target_image)?) {
+    if let Some(next) = parse_boot_next(&read_nvram(target_image, esp)?) {
         bail!("BootNext clear was not observed: Boot{next} remains armed");
     }
     Ok(())
@@ -964,16 +982,16 @@ fn rollback_interrupted_transaction(txn: &mut BootTransaction, cause: &str) -> R
     }
 
     ensure_systemd_boot_entry(&txn.target_image, &txn.esp);
-    let nvram = read_nvram(&txn.target_image)?;
+    let nvram = read_nvram(&txn.target_image, &txn.esp)?;
     txn.rollback_entry = esp_resident::parse_systemd_boot_entry_id(&nvram);
     let Some(rollback_id) = txn.rollback_entry.as_deref() else {
         txn.advance(BootTxnPhase::RollbackUnconfirmed);
         let _ = persist_transaction(txn);
         bail!("boot transaction rollback could not observe a systemd-boot rollback entry");
     };
-    clear_boot_next(&txn.target_image)?;
+    clear_boot_next(&txn.target_image, &txn.esp)?;
     let safe_order = rollback::build_new_boot_order(&txn.original_boot_order, rollback_id);
-    set_boot_order_checked(&txn.target_image, &safe_order)?;
+    set_boot_order_checked(&txn.target_image, &txn.esp, &safe_order)?;
     txn.prepared_boot_order = safe_order;
 
     let observed = observe_transaction(txn)?;
@@ -1293,7 +1311,7 @@ pub fn promote_committed_boot_order() -> Result<()> {
         .clone()
         .context("committed boot transaction has no target firmware entry")?;
     let order = rollback::build_new_boot_order(&observed.boot_order, &target);
-    set_boot_order_checked(&txn.target_image, &order)?;
+    set_boot_order_checked(&txn.target_image, &txn.esp, &order)?;
     txn.advance(BootTxnPhase::Committed);
     txn.boot_order_promoted = true;
     persist_transaction(&txn)?;
@@ -1580,17 +1598,13 @@ impl InstallConfig<'_> {
                  unlock it, so the new deployment will boot through systemd-boot from a copy \
                  of its kernel on the ESP."
             );
-            if !Path::new(&esp)
-                .join(esp_resident::SYSTEMD_BOOT_EFI)
-                .is_file()
-                && !self.force
-            {
+            if !systemd_boot_on_esp(&esp, std::env::consts::ARCH) && !self.force {
                 bail!(
                     "/boot is on the encrypted root and the ESP has no systemd-boot ({}) to \
                      boot the new deployment from; the GRUB stub bootupd writes cannot unlock \
                      the root, so the first boot would stop at a GRUB shell. Install \
                      systemd-boot on the ESP, or pass --force and then {}.",
-                    esp_resident::SYSTEMD_BOOT_EFI,
+                    esp_resident::systemd_boot_efi(),
                     esp_resident::manual_workaround()
                 );
             }
@@ -1725,7 +1739,7 @@ impl InstallConfig<'_> {
 
         let mut boot_transaction = if self.source == InstallSource::Composefs {
             let snapshot_hashes = boot_txn::snapshot_hashes(&snapshot_dir, &snapshot_paths)?;
-            let original_nvram = read_nvram(self.target_image)?;
+            let original_nvram = read_nvram(self.target_image, &esp)?;
             let original_boot_order = rollback::parse_boot_order(&original_nvram)
                 .context("efibootmgr reported no BootOrder before the install")?;
             let transaction = BootTransaction::new(
@@ -1861,9 +1875,7 @@ impl InstallConfig<'_> {
                 )?;
                 bail!("restored ESP files did not match the journaled snapshot hashes");
             }
-            if !Path::new(&esp)
-                .join("EFI/systemd/systemd-bootx64.efi")
-                .is_file()
+            if !systemd_boot_on_esp(&esp, std::env::consts::ARCH)
                 || !ensure_systemd_boot_entry(self.target_image, &esp)
             {
                 rollback_interrupted_transaction(
@@ -1874,12 +1886,12 @@ impl InstallConfig<'_> {
                     "no observed systemd-boot firmware entry reaches the restored composefs loader"
                 );
             }
-            let nvram = read_nvram(self.target_image)?;
+            let nvram = read_nvram(self.target_image, &esp)?;
             let rollback_id = esp_resident::parse_systemd_boot_entry_id(&nvram)
                 .context("systemd-boot registration succeeded but its entry was not observed")?;
             let fallback_order =
                 rollback::build_new_boot_order(&transaction.original_boot_order, &rollback_id);
-            set_boot_order_checked(self.target_image, &fallback_order)?;
+            set_boot_order_checked(self.target_image, &esp, &fallback_order)?;
             transaction.rollback_entry = Some(rollback_id.clone());
             transaction.prepared_boot_order = fallback_order;
             persist_transaction(transaction)?;
@@ -2126,7 +2138,7 @@ impl InstallConfig<'_> {
                 )?;
                 bail!("composefs ESP files changed after their early verified restore");
             }
-            let mut nvram = read_nvram(self.target_image)?;
+            let mut nvram = read_nvram(self.target_image, &esp)?;
             if !boot_entry_present(&nvram, Some(rollback_id)) {
                 rollback_interrupted_transaction(
                     transaction,
@@ -2142,7 +2154,7 @@ impl InstallConfig<'_> {
                 );
             }
 
-            nvram = read_nvram(self.target_image)?;
+            nvram = read_nvram(self.target_image, &esp)?;
             let target_id = if boot_on_luks {
                 rollback_id.clone()
             } else {
@@ -2156,7 +2168,7 @@ impl InstallConfig<'_> {
 
             let prepared_order =
                 rollback::build_new_boot_order(&transaction.original_boot_order, rollback_id);
-            set_boot_order_checked(self.target_image, &prepared_order)?;
+            set_boot_order_checked(self.target_image, &esp, &prepared_order)?;
             transaction.prepared_boot_order = prepared_order;
             persist_transaction(transaction)?;
             let prepared = observe_transaction(transaction)?;
@@ -2469,6 +2481,16 @@ fn systemd_boot_entry_present(target_image: &str) -> bool {
 /// target image's efibootmgr, the way bootupd registered its own entry
 /// moments earlier from the same container. Pure so it is table-tested.
 pub fn register_entry_command(target_image: &str, disk: &str, part: &str) -> Vec<String> {
+    register_entry_command_for(std::env::consts::ARCH, target_image, disk, part)
+}
+
+/// [`register_entry_command`] for CPU architecture `arch`.
+fn register_entry_command_for(
+    arch: &str,
+    target_image: &str,
+    disk: &str,
+    part: &str,
+) -> Vec<String> {
     let mut argv = target_efibootmgr_prefix(target_image);
     argv.extend([
         "--create".into(),
@@ -2477,11 +2499,20 @@ pub fn register_entry_command(target_image: &str, disk: &str, part: &str) -> Vec
         "--part".into(),
         part.into(),
         "--loader".into(),
-        "\\EFI\\systemd\\systemd-bootx64.efi".into(),
+        uboot_boot::systemd_boot_loader(arch),
         "--label".into(),
         "Linux Boot Manager".into(),
     ]);
     argv
+}
+
+/// Whether the ESP at `esp` holds systemd-boot's loader for CPU architecture
+/// `arch`: `systemd-bootaa64.efi` on Apple Silicon, `systemd-bootx64.efi` on
+/// x86-64.
+fn systemd_boot_on_esp(esp: &str, arch: &str) -> bool {
+    Path::new(esp)
+        .join(esp_resident::systemd_boot_efi_for(arch))
+        .is_file()
 }
 
 /// Make sure a firmware entry reaches the restored systemd-boot loader.
@@ -2491,6 +2522,15 @@ pub fn register_entry_command(target_image: &str, disk: &str, part: &str) -> Vec
 /// is the fallback, and the only way on a host with no efibootmgr at all
 /// (tunaOS Marlin). Returns whether the entry exists afterwards.
 fn ensure_systemd_boot_entry(target_image: &str, esp: &str) -> bool {
+    // Read-only efivarfs (U-Boot): `efibootmgr --create` cannot write, so
+    // the entry goes into ubootefi.var (#1296).
+    if let Some(ok) = uboot_boot::register_on_host(
+        esp,
+        uboot_boot::SYSTEMD_BOOT_LABEL,
+        &uboot_boot::systemd_boot_loader(std::env::consts::ARCH),
+    ) {
+        return ok;
+    }
     if which("efibootmgr").is_some() {
         crate::migration::boot::register_systemd_boot_nvram(esp);
     }
@@ -3810,6 +3850,10 @@ fn seed_var_from_target(target_image: &str, stateroot_var: &str) {
 /// firmware's removable-media fallback (`EFI/BOOT/BOOTX64.EFI`, which bootupd
 /// also writes) then boots GRUB.
 fn put_grub_first(target_image: &str, deploy_root: &Path, esp: &str) -> Result<Option<String>> {
+    if let Some(var_file) = uboot_boot::host_var_file(esp) {
+        let partuuid = uboot_boot::var_file_partuuid(&var_file, esp_partuuid);
+        return put_grub_first_in_file(&var_file, deploy_root, partuuid);
+    }
     let read = || -> Result<String> {
         let out = efibootmgr(target_image)
             .arg("-v")
@@ -3878,6 +3922,60 @@ fn put_grub_first(target_image: &str, deploy_root: &Path, esp: &str) -> Result<O
     let current = rollback::parse_boot_order(&txt).unwrap_or_default();
     order(&rollback::build_new_boot_order(&current, &id))?;
     Ok(Some(id))
+}
+
+/// [`put_grub_first`] on a read-only efivarfs: the same steps in
+/// `ubootefi.var` (#1296). The entry named after the target goes first, and
+/// the old system's entries stay behind it. When that cannot be made, the
+/// first shim/GRUB entry goes first.
+fn put_grub_first_in_file(
+    var_file: &Path,
+    deploy_root: &Path,
+    partuuid: Option<String>,
+) -> Result<Option<String>> {
+    // The ESP is the directory of the file, which `host_var_file` may have
+    // found in `<esp>/efi` or `/efi`, and `partuuid` is that partition's.
+    let esp_dir = var_file.parent().context("ubootefi.var has no directory")?;
+    match firmware_name::wanted(deploy_root, esp_dir, partuuid.clone()) {
+        Some(wanted) => {
+            match uboot_boot::register_entry_in_file(
+                var_file,
+                &wanted.name,
+                &wanted.loader,
+                partuuid.as_deref(),
+                true,
+            ) {
+                Ok(id) => {
+                    println!(
+                        "[nvram] '{}' (Boot{id}) starts first, in {}",
+                        wanted.name,
+                        var_file.display()
+                    );
+                    return Ok(Some(id));
+                }
+                Err(e) => eprintln!(
+                    "Warning: no firmware entry named '{}' ({e:#}); using an existing one.",
+                    wanted.name
+                ),
+            }
+        }
+        None => eprintln!(
+            "Warning: the new system's name, its shim or the ESP's partition GUID was not \
+             found; its firmware entry is not named."
+        ),
+    }
+    let id = uboot_boot::put_ostree_entry_first_in_file(var_file)?;
+    match &id {
+        Some(id) => println!(
+            "[nvram] Boot{id} first in BootOrder, in {}",
+            var_file.display()
+        ),
+        None => eprintln!(
+            "Warning: no shim/GRUB firmware entry found; the new deployment boots through the \
+             removable-media fallback unless the firmware prefers systemd-boot's entry."
+        ),
+    }
+    Ok(id)
 }
 
 /// The ESP's partition GUID, to tell its firmware entries from another disk's.
@@ -4124,12 +4222,19 @@ mod tests {
 
     #[test]
     fn register_entry_command_shape() {
-        let argv = register_entry_command("quay.io/fedora/fedora-bootc:44", "/dev/vda", "2");
+        let argv =
+            register_entry_command_for("x86_64", "quay.io/fedora/fedora-bootc:44", "/dev/vda", "2");
         let joined = argv.join(" ");
         assert!(joined.starts_with("podman run --pull=never --rm --privileged"));
         assert!(joined.contains("-v /dev:/dev -v /sys:/sys quay.io/fedora/fedora-bootc:44 efibootmgr --create --disk /dev/vda --part 2 --loader"));
         assert_eq!(argv[argv.len() - 1], "Linux Boot Manager");
         assert_eq!(argv[argv.len() - 3], "\\EFI\\systemd\\systemd-bootx64.efi");
+    }
+
+    #[test]
+    fn register_entry_command_names_the_loader_of_the_architecture() {
+        let argv = register_entry_command_for("aarch64", "img", "/dev/vda", "1");
+        assert_eq!(argv[argv.len() - 3], "\\EFI\\systemd\\systemd-bootaa64.efi");
     }
 
     #[test]
@@ -4998,5 +5103,297 @@ mod tests {
         let empty_deploy = tmp.path().join("empty_deploy");
         let count_empty = supplement_identity_from_usr_lib(&empty_deploy, &etc).unwrap();
         assert_eq!(count_empty, 0);
+    }
+}
+
+/// The OSTree-install route on a U-Boot host (#1296): its boot-entry helpers
+/// edit `ubootefi.var`, and the checks around them accept that edit.
+#[cfg(test)]
+mod uboot_tests {
+    use super::*;
+    use crate::uboot_efivars::{FILE_NAME, VarFile};
+
+    const PARTUUID: &str = "11223344-5566-7788-99aa-bbccddeeff00";
+
+    fn shim_name() -> &'static str {
+        if cfg!(target_arch = "aarch64") {
+            "shimaa64.efi"
+        } else {
+            "shimx64.efi"
+        }
+    }
+
+    fn shim_loader() -> String {
+        format!("\\EFI\\fedora\\{}", shim_name())
+    }
+
+    fn sd_loader() -> String {
+        uboot_boot::systemd_boot_loader(std::env::consts::ARCH)
+    }
+
+    /// A GPT hard-drive node for partition 1 with the signature of `PARTUUID`.
+    fn hd() -> Vec<u8> {
+        let mut n = vec![0x04, 0x01, 42, 0];
+        n.extend_from_slice(&1u32.to_le_bytes());
+        n.extend_from_slice(&2048u64.to_le_bytes());
+        n.extend_from_slice(&4096u64.to_le_bytes());
+        n.extend_from_slice(&[
+            0x44, 0x33, 0x22, 0x11, 0x66, 0x55, 0x88, 0x77, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee,
+            0xff, 0x00,
+        ]);
+        n.extend_from_slice(&[0x02, 0x02]);
+        n
+    }
+
+    /// The store of a Fedora host: an unrelated variable, Windows' entry,
+    /// Fedora's entry and `BootOrder` 0001,0000.
+    fn fedora_store() -> VarFile {
+        let mut f = VarFile::new();
+        f.set([7; 16], "Other", 3, vec![1, 2, 3, 4, 5]);
+        f.set_boot_entry(0, "Windows", &hd(), "\\EFI\\Microsoft\\bootmgfw.efi");
+        f.set_boot_entry(1, "Fedora", &hd(), &shim_loader());
+        f.set_boot_order(&[1, 0]);
+        f
+    }
+
+    fn touch(root: &Path, rel: &str) {
+        let path = root.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, b"x").unwrap();
+    }
+
+    /// An ESP with `ubootefi.var`, Fedora's shim and systemd-boot.
+    fn esp_dir(store: &VarFile) -> tempfile::TempDir {
+        let esp = tempfile::tempdir().unwrap();
+        fs::write(esp.path().join(FILE_NAME), store.serialize()).unwrap();
+        touch(esp.path(), &format!("EFI/fedora/{}", shim_name()));
+        touch(
+            esp.path(),
+            esp_resident::systemd_boot_efi_for(std::env::consts::ARCH),
+        );
+        esp
+    }
+
+    fn read_store(esp: &Path) -> VarFile {
+        VarFile::parse(&fs::read(esp.join(FILE_NAME)).unwrap()).unwrap()
+    }
+
+    /// A deployment that is "TunaOS" and ships Fedora's shim in bootupd's payload.
+    fn deployment() -> tempfile::TempDir {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("usr/lib")).unwrap();
+        fs::write(root.path().join("usr/lib/os-release"), "NAME=\"TunaOS\"\n").unwrap();
+        touch(
+            root.path(),
+            &format!("usr/lib/bootupd/updates/EFI/fedora/{}", shim_name()),
+        );
+        root
+    }
+
+    #[test]
+    fn systemd_boot_is_looked_for_under_the_name_of_the_architecture() {
+        // Apple Silicon has systemd-bootaa64.efi and no systemd-bootx64.efi.
+        let esp = tempfile::tempdir().unwrap();
+        touch(esp.path(), "EFI/systemd/systemd-bootaa64.efi");
+        let dir = esp.path().to_str().unwrap();
+        assert!(systemd_boot_on_esp(dir, "aarch64"));
+        assert!(!systemd_boot_on_esp(dir, "x86_64"));
+        touch(esp.path(), "EFI/systemd/systemd-bootx64.efi");
+        assert!(systemd_boot_on_esp(dir, "x86_64"));
+    }
+
+    #[test]
+    fn the_variable_file_is_chosen_only_on_a_read_only_efivarfs() {
+        let esp = esp_dir(&fedora_store());
+        let dir = esp.path().to_str().unwrap();
+        let ro = "efivarfs /sys/firmware/efi/efivars efivarfs ro 0 0\n";
+        let rw = "efivarfs /sys/firmware/efi/efivars efivarfs rw 0 0\n";
+        assert_eq!(
+            uboot_boot::var_file_for(ro, dir),
+            Some(esp.path().join(FILE_NAME))
+        );
+        assert_eq!(uboot_boot::var_file_for(rw, dir), None);
+    }
+
+    #[test]
+    fn put_grub_first_names_the_entry_after_the_target_and_puts_it_first() {
+        let before = fedora_store();
+        let esp = esp_dir(&before);
+        let deploy = deployment();
+        let var_file = esp.path().join(FILE_NAME);
+        let id = put_grub_first_in_file(&var_file, deploy.path(), Some(PARTUUID.into()))
+            .unwrap()
+            .unwrap();
+        let after = read_store(esp.path());
+        let num = u16::from_str_radix(&id, 16).unwrap();
+        assert_eq!(after.description_of(num).as_deref(), Some("TunaOS"));
+        assert_eq!(after.loader_of(num), Some(shim_loader()));
+        assert_eq!(after.device_prefix_of(num), Some(hd()), "drive node kept");
+        assert_eq!(
+            after.boot_order(),
+            vec![num, 1, 0],
+            "the old entries stay behind"
+        );
+        assert_eq!(after.get(&[7; 16], "Other"), before.get(&[7; 16], "Other"));
+        assert!(fs::exists(esp.path().join("ubootefi.var.bak")).unwrap());
+    }
+
+    #[test]
+    fn put_grub_first_falls_back_to_the_existing_shim_entry() {
+        let esp = esp_dir(&fedora_store());
+        let deploy = deployment();
+        let var_file = esp.path().join(FILE_NAME);
+        // Boot order 0000 first, and no partition GUID to name an entry with.
+        let mut store = read_store(esp.path());
+        store.set_boot_order(&[0, 1]);
+        fs::write(&var_file, store.serialize()).unwrap();
+        let id = put_grub_first_in_file(&var_file, deploy.path(), None).unwrap();
+        assert_eq!(id.as_deref(), Some("0001"));
+        assert_eq!(read_store(esp.path()).boot_order(), vec![1, 0]);
+    }
+
+    #[test]
+    fn put_grub_first_does_not_invent_a_drive_node() {
+        let mut bare = VarFile::new();
+        bare.set_boot_order(&[]);
+        let esp = esp_dir(&bare);
+        let deploy = deployment();
+        let var_file = esp.path().join(FILE_NAME);
+        let before = fs::read(&var_file).unwrap();
+        let id = put_grub_first_in_file(&var_file, deploy.path(), Some(PARTUUID.into())).unwrap();
+        assert_eq!(id, None);
+        assert_eq!(fs::read(&var_file).unwrap(), before, "nothing was written");
+    }
+
+    #[test]
+    fn the_observation_parsers_read_the_file_after_an_edit() {
+        // The running kernel does not see an edit of the file, so the route
+        // reads the file: the new entry and order are observed before reboot.
+        let esp = esp_dir(&fedora_store());
+        let var_file = esp.path().join(FILE_NAME);
+        uboot_boot::register_entry_in_file(
+            &var_file,
+            uboot_boot::SYSTEMD_BOOT_LABEL,
+            &sd_loader(),
+            Some(PARTUUID),
+            false,
+        )
+        .unwrap();
+        let text = uboot_boot::read_nvram_in_file(&var_file).unwrap();
+        let id = esp_resident::parse_systemd_boot_entry_id(&text).unwrap();
+        assert_eq!(id, "0002", "the lowest free number");
+        assert!(boot_entry_present(&text, Some(&id)));
+        assert_eq!(
+            rollback::parse_boot_order(&text).as_deref(),
+            Some("0001,0000")
+        );
+        let order = rollback::build_new_boot_order("0001,0000", &id);
+        uboot_boot::set_boot_order_in_file(&var_file, &order).unwrap();
+        let text = uboot_boot::read_nvram_in_file(&var_file).unwrap();
+        assert_eq!(
+            rollback::parse_boot_order(&text).as_deref(),
+            Some(order.as_str())
+        );
+        assert_eq!(parse_boot_next(&text), None);
+    }
+
+    #[test]
+    fn the_install_flow_keeps_the_esp_restored_while_it_edits_the_file() {
+        let esp = esp_dir(&fedora_store());
+        let state = tempfile::tempdir().unwrap();
+        let snapshot_dir = state.path().join("esp-snapshot");
+        let snapshot = snapshot_esp(esp.path(), &snapshot_dir).unwrap();
+        assert!(snapshot.iter().any(|p| p == FILE_NAME));
+        let hashes = boot_txn::snapshot_hashes(&snapshot_dir, &snapshot).unwrap();
+        let txn = BootTransaction::new(
+            "image",
+            esp.path(),
+            &snapshot_dir,
+            hashes,
+            "0001,0000".into(),
+        );
+
+        // bootc's update wipes systemd-boot and rewrites the variable file.
+        fs::remove_file(esp.path().join(esp_resident::systemd_boot_efi())).unwrap();
+        let mut wiped = VarFile::new();
+        wiped.set_boot_order(&[7]);
+        fs::write(esp.path().join(FILE_NAME), wiped.serialize()).unwrap();
+
+        restore_esp(&snapshot_dir, esp.path()).unwrap();
+        assert!(boot_txn::esp_files_restored(&txn));
+        let dir = esp.path().to_str().unwrap();
+        assert!(systemd_boot_on_esp(dir, std::env::consts::ARCH));
+
+        // Register systemd-boot and set BootOrder, in the restored file.
+        let var_file = esp.path().join(FILE_NAME);
+        let ok = uboot_boot::register_with(
+            Some(&var_file),
+            uboot_boot::SYSTEMD_BOOT_LABEL,
+            &sd_loader(),
+        );
+        assert_eq!(ok, Some(true));
+        let text = uboot_boot::read_nvram_in_file(&var_file).unwrap();
+        let id = esp_resident::parse_systemd_boot_entry_id(&text).unwrap();
+        let order = rollback::build_new_boot_order(&txn.original_boot_order, &id);
+        uboot_boot::set_boot_order_in_file(&var_file, &order).unwrap();
+
+        assert!(
+            boot_txn::esp_files_restored(&txn),
+            "the edit is not a change of the restored ESP files"
+        );
+        assert_eq!(
+            read_store(esp.path()).boot_order().first().copied(),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn rolling_back_restores_the_file_and_edits_it_again() {
+        // The rollback restores the snapshot, then registers systemd-boot and
+        // sets the order once more, and must still verify the restore.
+        let esp = esp_dir(&fedora_store());
+        let state = tempfile::tempdir().unwrap();
+        let snapshot_dir = state.path().join("esp-snapshot");
+        let snapshot = snapshot_esp(esp.path(), &snapshot_dir).unwrap();
+        let hashes = boot_txn::snapshot_hashes(&snapshot_dir, &snapshot).unwrap();
+        let txn = BootTransaction::new(
+            "image",
+            esp.path(),
+            &snapshot_dir,
+            hashes,
+            "0001,0000".into(),
+        );
+        let original = fs::read(esp.path().join(FILE_NAME)).unwrap();
+
+        let var_file = esp.path().join(FILE_NAME);
+        assert_eq!(
+            uboot_boot::register_with(Some(&var_file), "Linux Boot Manager", &sd_loader()),
+            Some(true)
+        );
+        // Restoring puts back the file exactly as it was.
+        restore_esp(&snapshot_dir, esp.path()).unwrap();
+        assert_eq!(fs::read(&var_file).unwrap(), original);
+        assert!(boot_txn::esp_files_restored(&txn));
+        assert_eq!(
+            uboot_boot::register_with(Some(&var_file), "Linux Boot Manager", &sd_loader()),
+            Some(true)
+        );
+        uboot_boot::set_boot_order_in_file(&var_file, "0002,0001,0000").unwrap();
+        assert!(boot_txn::esp_files_restored(&txn));
+    }
+
+    #[test]
+    fn a_missing_loader_is_rejected_and_nothing_is_written() {
+        let esp = esp_dir(&fedora_store());
+        fs::remove_file(esp.path().join(esp_resident::systemd_boot_efi())).unwrap();
+        let var_file = esp.path().join(FILE_NAME);
+        let before = fs::read(&var_file).unwrap();
+        let ok = uboot_boot::register_with(
+            Some(&var_file),
+            uboot_boot::SYSTEMD_BOOT_LABEL,
+            &sd_loader(),
+        );
+        assert_eq!(ok, Some(false));
+        assert_eq!(fs::read(&var_file).unwrap(), before);
     }
 }

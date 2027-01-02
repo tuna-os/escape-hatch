@@ -48,8 +48,21 @@ pub const ESP_KERNEL_DIR: &str = "EFI/Linux/bootc-migrate-ostree";
 pub const ESP_STAGING_DIR: &str = ".staging";
 /// File name of the BLS entry under `loader/entries` on the ESP.
 pub const ESP_ENTRY_FILE: &str = "bootc-migrate-ostree.conf";
+/// The systemd-boot binary on the ESP for CPU architecture `arch`
+/// (`std::env::consts::ARCH`): `systemd-bootaa64.efi` on aarch64,
+/// `systemd-bootx64.efi` otherwise.
+pub fn systemd_boot_efi_for(arch: &str) -> &'static str {
+    if arch == "aarch64" {
+        "EFI/systemd/systemd-bootaa64.efi"
+    } else {
+        "EFI/systemd/systemd-bootx64.efi"
+    }
+}
+
 /// The systemd-boot binary the composefs host boots through.
-pub const SYSTEMD_BOOT_EFI: &str = "EFI/systemd/systemd-bootx64.efi";
+pub fn systemd_boot_efi() -> &'static str {
+    systemd_boot_efi_for(std::env::consts::ARCH)
+}
 
 // ---- Pure planning -------------------------------------------------------
 
@@ -240,8 +253,10 @@ pub fn parse_systemd_boot_entry_id(efibootmgr_output: &str) -> Option<String> {
             return None;
         }
         let tail = rest[4..].to_ascii_lowercase();
-        (tail.contains("linux boot manager") || tail.contains("systemd-bootx64.efi"))
-            .then(|| id.to_string())
+        (tail.contains("linux boot manager")
+            || tail.contains("systemd-bootx64.efi")
+            || tail.contains("systemd-bootaa64.efi"))
+        .then(|| id.to_string())
     })
 }
 
@@ -358,8 +373,9 @@ fn copy_into(physical_root: &Path, staging: &Path, copies: &[(String, String)]) 
 /// once the new entry is the default, so a failure part way never leaves
 /// the default entry pointing at missing files.
 pub fn stage(physical_root: &Path, esp: &Path, deployment: &str) -> Result<String> {
-    if !esp.join(SYSTEMD_BOOT_EFI).is_file() {
-        bail!("no systemd-boot on the ESP ({SYSTEMD_BOOT_EFI})");
+    let systemd_boot = systemd_boot_efi();
+    if !esp.join(systemd_boot).is_file() {
+        bail!("no systemd-boot on the ESP ({systemd_boot})");
     }
     let src_path = newest_ostree_entry(physical_root)?;
     let src = parse_bls(&fs::read_to_string(&src_path)?)
@@ -637,6 +653,25 @@ Boot0003* Fedora\tHD(1,GPT,...)/File(\\EFI\\fedora\\shimx64.efi)
     }
 
     #[test]
+    fn systemd_boot_entry_id_matches_the_aarch64_loader() {
+        let out = "\
+Boot0002* Fedora\tHD(1,GPT,...)/File(\\EFI\\fedora\\shimaa64.efi)
+Boot0004\tHD(1,GPT,...)/File(\\EFI\\systemd\\systemd-bootaa64.efi)
+";
+        assert_eq!(parse_systemd_boot_entry_id(out).as_deref(), Some("0004"));
+    }
+
+    #[test]
+    fn systemd_boot_efi_follows_the_architecture() {
+        for (arch, want) in [
+            ("aarch64", "EFI/systemd/systemd-bootaa64.efi"),
+            ("x86_64", "EFI/systemd/systemd-bootx64.efi"),
+        ] {
+            assert_eq!(systemd_boot_efi_for(arch), want, "{arch}");
+        }
+    }
+
+    #[test]
     fn stage_writes_entry_kernel_and_default() {
         let root = tempfile::tempdir().unwrap();
         let esp = tempfile::tempdir().unwrap();
@@ -659,7 +694,7 @@ Boot0003* Fedora\tHD(1,GPT,...)/File(\\EFI\\fedora\\shimx64.efi)
         assert!(stage(root.path(), esp.path(), "e3b0.0").is_err());
 
         fs::create_dir_all(esp.path().join("EFI/systemd")).unwrap();
-        fs::write(esp.path().join(SYSTEMD_BOOT_EFI), "sd-boot").unwrap();
+        fs::write(esp.path().join(systemd_boot_efi()), "sd-boot").unwrap();
         fs::create_dir_all(esp.path().join("loader")).unwrap();
         fs::write(
             esp.path().join("loader/loader.conf"),
@@ -715,7 +750,7 @@ Boot0003* Fedora\tHD(1,GPT,...)/File(\\EFI\\fedora\\shimx64.efi)
         )
         .unwrap();
         fs::create_dir_all(esp.path().join("EFI/systemd")).unwrap();
-        fs::write(esp.path().join(SYSTEMD_BOOT_EFI), "sd-boot").unwrap();
+        fs::write(esp.path().join(systemd_boot_efi()), "sd-boot").unwrap();
         // The entry and copy of an earlier run.
         let dir = esp.path().join(ESP_KERNEL_DIR);
         fs::create_dir_all(dir.join("old.0")).unwrap();

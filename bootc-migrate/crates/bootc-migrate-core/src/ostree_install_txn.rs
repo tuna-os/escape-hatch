@@ -454,16 +454,28 @@ pub fn snapshot_hashes(snapshot_dir: &Path, paths: &[String]) -> Result<BTreeMap
 }
 
 /// Both the durable snapshot and the restored ESP copy must match the journal.
+///
+/// The U-Boot variable store (`ubootefi.var`) is the exception on the ESP
+/// side: the route edits it in place after the restore, to register its boot
+/// entries and `BootOrder`, so its hash changes by design. There the
+/// snapshot must match and the ESP copy must be a variable store that
+/// parses, with a valid CRC.
 pub fn esp_files_restored(txn: &BootTransaction) -> bool {
     if txn.esp_file_hashes.is_empty() {
         return false;
     }
     let snapshot = Path::new(&txn.snapshot_dir);
     let esp = Path::new(&txn.esp);
+    let matches =
+        |path: &Path, expected: &String| file_sha256(path).is_ok_and(|actual| actual == *expected);
     txn.esp_file_hashes.iter().all(|(rel, expected)| {
-        [snapshot.join(rel), esp.join(rel)]
-            .iter()
-            .all(|path| file_sha256(path).is_ok_and(|actual| actual == *expected))
+        if rel == crate::uboot_efivars::FILE_NAME {
+            matches(&snapshot.join(rel), expected)
+                && fs::read(esp.join(rel))
+                    .is_ok_and(|bytes| crate::uboot_efivars::VarFile::parse(&bytes).is_ok())
+        } else {
+            matches(&snapshot.join(rel), expected) && matches(&esp.join(rel), expected)
+        }
     })
 }
 
@@ -619,6 +631,49 @@ mod tests {
         assert!(!path.with_extension("json.tmp").exists());
 
         fs::write(esp.join("EFI/Linux/kernel"), b"changed").unwrap();
+        assert!(!esp_files_restored(&txn));
+    }
+
+    #[test]
+    fn an_edited_uboot_variable_file_still_counts_as_restored() {
+        let d = tempdir().unwrap();
+        let snapshot = d.path().join("snapshot");
+        let esp = d.path().join("esp");
+        for dir in [&snapshot, &esp] {
+            fs::create_dir_all(dir.join("EFI/Linux")).unwrap();
+            fs::write(dir.join("EFI/Linux/kernel"), b"kernel").unwrap();
+        }
+        let var = crate::uboot_efivars::FILE_NAME;
+        let mut file = crate::uboot_efivars::VarFile::new();
+        file.set_boot_order(&[1, 0]);
+        fs::write(snapshot.join(var), file.serialize()).unwrap();
+        fs::write(esp.join(var), file.serialize()).unwrap();
+        let paths = vec!["EFI/Linux/kernel".to_string(), var.to_string()];
+        let hashes = snapshot_hashes(&snapshot, &paths).unwrap();
+        let txn = BootTransaction::new("image", &esp, &snapshot, hashes, "0001".into());
+        assert!(esp_files_restored(&txn));
+
+        // Registering the entries and BootOrder edits the file in place.
+        file.set_boot_order(&[2, 1, 0]);
+        fs::write(esp.join(var), file.serialize()).unwrap();
+        assert!(
+            esp_files_restored(&txn),
+            "an in-place edit is not a failure"
+        );
+
+        // Other files still have to match.
+        fs::write(esp.join("EFI/Linux/kernel"), b"changed").unwrap();
+        assert!(!esp_files_restored(&txn));
+        fs::write(esp.join("EFI/Linux/kernel"), b"kernel").unwrap();
+        assert!(esp_files_restored(&txn));
+
+        // The store must still parse, and the snapshot must still match.
+        fs::write(esp.join(var), b"not a variable store").unwrap();
+        assert!(!esp_files_restored(&txn));
+        fs::remove_file(esp.join(var)).unwrap();
+        assert!(!esp_files_restored(&txn));
+        fs::write(esp.join(var), file.serialize()).unwrap();
+        fs::write(snapshot.join(var), b"tampered").unwrap();
         assert!(!esp_files_restored(&txn));
     }
 
