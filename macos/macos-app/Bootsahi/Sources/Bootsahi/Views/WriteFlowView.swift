@@ -615,6 +615,11 @@ private struct WriteDoneView: View {
                 Button(Strings.chooseAnother) { writer.send(.startOver) }
                     .secondaryAction()
                 DetailsButton(text: state.log)
+                HelpButton {
+                    HelpRequest.write(writer.state)
+                } report: {
+                    .write(writer.state, check: app.compatibility(hardware: hardware), hardware: hardware)
+                }
                 ReportButton {
                     .write(writer.state, check: app.compatibility(hardware: hardware), hardware: hardware)
                 }

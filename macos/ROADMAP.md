@@ -171,10 +171,17 @@ no carry-over share yet. Bootsahi now asks `VZVirtualMachine.isSupported` and
 reads this Mac's memory and free disk space (`TryVMHost.swift`), and the
 check page opens `TryCheckView`. It says whether this Mac can try and, when it
 cannot, gives the reasons in plain words (`TryVMCopy.swift`) and the fallback
-offers: a USB stick, install beside macOS, or keep macOS. Still open: the VM
-runner (`VZVirtualMachineConfiguration`), the shared-folder and app-picker
-screens, carry-over to the direct start, and the proof on a real Mac. No VM is
-built, and nothing has run on a real Mac. It does not change the Alpha gates
+offers: a USB stick, install beside macOS, or keep macOS. A Mac that can try
+now continues to `TrySetupView` (`TrySetupModel.swift`). It lists the systems
+whose Linux image matches this Mac's architecture and says why the others are
+refused, lets the person add shared folders (read-only at first, with
+security-scoped bookmarks, and a switch for writing), proposes Linux apps for
+the Mac's apps (`apps.json` is bundled in the app), and assembles a
+`TryVMPlan`. The choices are not saved, and the plan starts nothing. Still open:
+the VM runner (`VZVirtualMachineConfiguration` and the
+`com.apple.security.virtualization` entitlement), the builder VM, carry-over to
+the direct start, and the proof on a real Mac. No VM is built, and nothing has
+run on a real Mac. It does not change the Alpha gates
 above.
 
 ## Catalog currency contract
