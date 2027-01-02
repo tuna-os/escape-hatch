@@ -22,7 +22,7 @@ import (
 // One file that describes a migration. The published schema is
 // catalog/schema/bootstrap.v1.schema.json, and version 2 adds `match`
 // (bootstrap.v2.schema.json). `assess --config` and `install --config` read it;
-// only mode try with confirm-each can start an install. The parser refuses what it does not know.
+// only mode try or switch-keep with confirm-each can start an install. The parser refuses what it does not know.
 
 const (
 	reasonConfigUnreadable        = "config-unreadable"

@@ -1,6 +1,6 @@
 # ADR 0005: delivery and trust for the bootstrap config
 
-- Status: proposed (2027-01-01). `assess --config` checks a file and shows the plan. `install --config` starts a move only for `try` with `confirm-each` (unit tests only).
+- Status: proposed (2027-01-01). `assess --config` checks a file and shows the plan. `install --config` starts a move only for `try` or `switch-keep` with `confirm-each` (unit tests only).
   The `match` check of "Machine matching" is accepted and built (unit tests only).
 - Issue: [#1159](https://github.com/tuna-os/escape-hatch/issues/1159)
 - Schema: [`bootstrap.v1.schema.json`](../../catalog/schema/bootstrap.v1.schema.json)
@@ -12,7 +12,7 @@
 An administrator wants to prepare one file and use it to move many Windows
 computers. Today `wootc-engine.exe assess --config FILE` and `install --config FILE` read the file
 ([`headless_managed.go`](../../windows/app/headless_managed.go),
-[`bootstrap_install.go`](../../windows/app/bootstrap_install.go)). Only `try` with `confirm-each`
+[`bootstrap_install.go`](../../windows/app/bootstrap_install.go)). Only `try` or `switch-keep` (without BitLocker) with `confirm-each`
 can start a move from it. No other delivery path and no enterprise use is supported.
 
 **Today's engine runs inside Windows.** A boot from a network or a stick, with
@@ -57,8 +57,8 @@ record. Each proposal below is **unproven** and needs its own change and tests.
    2, because a version 1 reader refuses unknown keys.
 2. **Done (unit tests only):** signature verification, reported by
    `assess --config`. See [Signing](#signing-proposal).
-3. **Done (unit tests only):** `install --config` for `try` with `confirm-each`, on a running Windows. It reuses the checks of `assess --config`, refuses `switch-keep`, `switch-replace`, and `confirm-once` or `unattended` from a verified file, asks for confirmation and the password at the keyboard, and asks again before a restart. Unproven on real Windows hardware. Issue #1159 stays open.
-4. `switch-keep`, after a VM run shows that Linux becomes the default.
+3. **Done (unit tests only):** `install --config` for `try` with `confirm-each`, on a running Windows. It reuses the checks of `assess --config`, refuses `switch-replace`, and `confirm-once` or `unattended` from a verified file, asks for confirmation and the password at the keyboard, and asks again before a restart. Unproven on real Windows hardware. Issue #1159 stays open.
+4. **Done (unit tests only):** `switch-keep` in `install --config`, with `confirm-each`, on a running Windows without BitLocker. `assess --config` and `install --config` refuse it on a BitLocker drive C: (`bitlocker-unsupported`, exit 20) before any prompt. The prompt says that Linux becomes the default start after its first good boot and that Windows stays. E2E drive mode run 53074825523 proved `switch-keep` itself on an unencrypted VM; no run has used a config file, and real Windows hardware is unproven.
 5. Discovery on a USB stick.
 6. `unattended` for `try` and `switch-keep`, with a signed and matched file.
 7. The boot runner: first a booted stick, then PXE, then UEFI HTTP Boot.
@@ -104,7 +104,7 @@ hardware.
 ### Machine matching
 
 The `match` check in `assess --config` and `install --config` is built. It prevents mistakes, it is
-not a security check, and it is unproven on real hardware. `install --config` takes only `try` with `confirm-each`. The rules for a move, a replace and timeouts below are
+not a security check, and it is unproven on real hardware. `install --config` takes only `try` or `switch-keep` with `confirm-each`. The rules for a move, a replace and timeouts below are
 proposals.
 
 - `match` can list serial numbers, MAC addresses, hostname patterns and asset
@@ -182,7 +182,7 @@ controller that signs a plan for each device can add the stronger binding.
 - A password is never in the file. An unattended install needs one from another
   source. That is not decided for a fleet.
 - Backup is `recommended` by default. `required` is the administrator's choice
-  in the file. Only `install --config` acts on them, for `try` with `confirm-each`.
+  in the file. Only `install --config` acts on them, for `try` and `switch-keep` with `confirm-each`.
 - Domain and Entra ID accounts, identity join, and post-install scripts.
 
 ## Not done

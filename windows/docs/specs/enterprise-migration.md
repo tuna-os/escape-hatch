@@ -13,7 +13,7 @@ A first part of P2 exists. [Group Policy and unattended migration](../group-poli
 | Policy for the endpoint (§2, §5) | Machine Group Policy in `HKLM\SOFTWARE\Policies\<policyKey>`, with ADMX and ADML templates. It has no signature and no plan ID. |
 | `assess` (§3, §4) | `assess --json` on the engine. It only reads, and gives exit code 0, 10, 20 or 30. |
 | Managed command (§4) | `install --managed` takes every choice from the `ManagedInstall` policy. It has no `plan`, `stage`, `arm` or `repair` steps and no operation ID. |
-| Portable plan file (§5) | `assess --config` checks a [bootstrap config](../bootstrap-config.md) and shows the plan. `install --config` starts a move from it only for `try` with `confirm-each`, with a person at the keyboard (unit tests only, unproven on real hardware). `switch-keep`, `switch-replace` and `unattended` are not supported. |
+| Portable plan file (§5) | `assess --config` checks a [bootstrap config](../bootstrap-config.md) and shows the plan. `install --config` starts a move from it only for `try` or `switch-keep` (without BitLocker) with `confirm-each`, with a person at the keyboard (unit tests only, unproven on real hardware). `switch-replace` and `unattended` are not supported. |
 | JSON result (§4) | `schemaVersion`, `state`, `reasonCode`, `retryable` and `nextAction`. |
 | MSI (§4) | A per-machine MSI installs the app and the templates. No MSI property can start or change a migration. |
 | SYSTEM execution (§2) | Not done. The engine runs only as the signed-in administrator. |
