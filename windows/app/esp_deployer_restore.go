@@ -98,7 +98,9 @@ func planDeployerRestore(espPath, installDir string, armed ArmedState, armedKnow
 	if !armedKnown {
 		systemd = detectSystemdChain(espPath, owned)
 	}
-	if armedKnown && !systemd {
+	// Without armed.json the chain is restored only when this install claimed
+	// its Fedora shim: deploy.sh overwrites those binaries with the target's.
+	if !systemd && (armedKnown || owned[normalizeESPPath("EFI/fedora/shimx64.efi")]) {
 		sources = append(sources,
 			source{"shimx64.efi", "EFI/fedora/shimx64.efi", false},
 			source{"grubx64.efi", "EFI/fedora/grubx64.efi", false},
@@ -140,7 +142,9 @@ func planDeployerRestore(espPath, installDir string, armed ArmedState, armedKnow
 	// Recorded files with no canonical copy (the systemd-boot chain) can only
 	// be verified.
 	for f, want := range recorded {
-		if !verifyRecorded || handled[f] || want == "" {
+		// Menus, Phase 2 files and the install folder's own copies are
+		// rewritten or removed below: a change there is not a refusal.
+		if !verifyRecorded || handled[f] || want == "" || !strings.HasPrefix(f, "efi/systemd/") {
 			continue
 		}
 		if have, err := hashFile(resolveESPPath(espPath, f)); err != nil || have != want {
@@ -164,9 +168,22 @@ func planDeployerRestore(espPath, installDir string, armed ArmedState, armedKnow
 	if matches, _ := filepath.Glob(esp(phase2EntryInitrdGlob)); len(matches) > 0 {
 		plan.remove = append(plan.remove, matches...)
 	}
-	// A menu that the deployer was replacing when the power went.
+	// A menu that the deployer was replacing when the power went. The menu
+	// itself may be empty or gone by then, so the active chain's own menus
+	// count as ours too.
+	planned := map[string]bool{}
+	for _, m := range plan.menus {
+		planned[m.rel] = true
+	}
+	active := map[string]bool{"EFI/fedora/grub.cfg": !systemd, "EFI/redhat/grub.cfg": !systemd,
+		"EFI/wootc/grub.cfg": !systemd, "loader/loader.conf": systemd}
 	for _, rel := range []string{"EFI/fedora/grub.cfg", "EFI/redhat/grub.cfg", "EFI/wootc/grub.cfg", "loader/loader.conf"} {
-		if _, err := os.Lstat(esp(rel + ".new")); err == nil && menuIsOurs(esp(rel)) {
+		if _, err := os.Lstat(esp(rel + ".new")); err != nil {
+			continue
+		}
+		ours := menuIsOurs(esp(rel)) ||
+			(active[rel] && (planned[rel] || owned[normalizeESPPath(rel)] || rel == "EFI/wootc/grub.cfg"))
+		if ours {
 			plan.remove = append(plan.remove, esp(rel+".new"))
 		}
 	}
@@ -189,8 +206,26 @@ func detectSystemdChain(espPath string, owned map[string]bool) bool {
 	if owned[normalizeESPPath("EFI/systemd/systemd-bootx64.efi")] {
 		return true
 	}
-	_, err := os.Lstat(filepath.Join(espPath, "loader", "entries", "wootc-deployer.conf"))
-	return err == nil
+	if owned[normalizeESPPath("EFI/systemd/shimx64.efi")] || owned[normalizeESPPath("EFI/systemd/grubx64.efi")] {
+		return true
+	}
+	// deploy.sh removes the deployer entry, and leaves its own behind.
+	for _, rel := range []string{"loader/entries/wootc-deployer.conf", "loader/entries/wootc.conf"} {
+		if _, err := os.Lstat(filepath.Join(espPath, filepath.FromSlash(rel))); err == nil {
+			return true
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(espPath, "loader", "loader.conf"))
+	return err == nil && strings.Contains(string(data), wootcGrubOwnership)
+}
+
+// intactDeployerGrubMenu recognises a complete installer grub menu when the
+// install choices are unknown and it cannot be rebuilt.
+func intactDeployerGrubMenu(content string) bool {
+	return strings.HasPrefix(content, wootcGrubMarker) && strings.HasSuffix(content, "}\n") &&
+		strings.Contains(content, "\nmenuentry ") &&
+		strings.Contains(content, "\n    linux /EFI/wootc/deployer-vmlinuz ") &&
+		strings.Contains(content, "\n    initrd /EFI/wootc/deployer-initramfs.img\n")
 }
 
 // intactDeployerEntry recognises a complete installer loader entry when the
@@ -264,7 +299,8 @@ func planDeployerMenus(espPath string, armed ArmedState, armedKnown, systemd boo
 		// loader.conf needs no install choices. The entry does, so without
 		// them it can only be recognised.
 		specs = []menuSpec{
-			{rel: "loader/loader.conf", expected: deployerLoaderConf, create: true},
+			{rel: "loader/loader.conf", expected: deployerLoaderConf, create: true,
+				allowEmpty: owned["loader/loader.conf"]},
 			{rel: "loader/entries/wootc-deployer.conf", expected: entry, allowEmpty: true, nameIsOurs: true,
 				create: entry != "", recognise: intactDeployerEntry, required: true},
 		}
@@ -278,9 +314,12 @@ func planDeployerMenus(espPath string, armed ArmedState, armedKnown, systemd boo
 		}
 		fedoraIsOurs := owned[normalizeESPPath("EFI/fedora/shimx64.efi")]
 		specs = []menuSpec{
-			{rel: "EFI/fedora/grub.cfg", expected: menu, allowEmpty: fedoraIsOurs, create: fedoraIsOurs && menu != ""},
-			{rel: "EFI/redhat/grub.cfg", expected: menu},
-			{rel: "EFI/wootc/grub.cfg", expected: menu, allowEmpty: true, nameIsOurs: true, create: menu != ""},
+			{rel: "EFI/fedora/grub.cfg", expected: menu, allowEmpty: fedoraIsOurs || owned["efi/fedora/grub.cfg"],
+				create: fedoraIsOurs && menu != "", recognise: intactDeployerGrubMenu},
+			{rel: "EFI/redhat/grub.cfg", expected: menu, allowEmpty: owned["efi/redhat/grub.cfg"],
+				recognise: intactDeployerGrubMenu},
+			{rel: "EFI/wootc/grub.cfg", expected: menu, allowEmpty: true, nameIsOurs: true, create: menu != "",
+				recognise: intactDeployerGrubMenu},
 		}
 	}
 

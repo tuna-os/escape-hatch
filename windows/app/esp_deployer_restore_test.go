@@ -346,3 +346,116 @@ func TestSystemdBootWithoutBootParamsKeepsIntactEntry(t *testing.T) {
 		t.Fatal("a missing entry cannot be rebuilt and must refuse")
 	}
 }
+
+// Paths that a deploy.sh run touched and this restore rewrites or removes are
+// not a reason to refuse Try again, even when armed.json recorded them.
+func TestRewrittenMenusAndPhase2PathsDoNotFailVerification(t *testing.T) {
+	r := newRestoreRig(t, "systemd-boot")
+	for _, rel := range []string{"loader/loader.conf", "loader/entries/wootc.conf", "EFI/wootc/bootc_composefs-1.img", "EFI/wootc/grubenv"} {
+		writeFile(t, r.path(rel), "recorded")
+		h, _ := hashFile(r.path(rel))
+		r.armed.EspFileHashes[normalizeESPPath(rel)] = h
+		writeFile(t, r.path(rel), "# wootc changed by deploy.sh\n")
+	}
+	if err := r.ensure(); err != nil {
+		t.Fatalf("ensureDeployerStartable: %v", err)
+	}
+	if r.read(t, "loader/loader.conf") != deployerLoaderConf {
+		t.Error("loader.conf is not the installer's")
+	}
+	// The systemd-boot binary has no other copy, so a change there refuses.
+	writeFile(t, r.path("EFI/systemd/systemd-bootx64.efi"), "another")
+	if err := r.ensure(); err == nil {
+		t.Fatal("a changed chain binary with no copy must refuse")
+	}
+}
+
+// With Secure Boot the systemd-boot chain is shim plus grub under EFI/systemd,
+// and deploy.sh has already removed the deployer entry.
+func TestWithoutTheRecordTrustedSystemdChainIsDetected(t *testing.T) {
+	r := newRestoreRig(t, "systemd-boot")
+	os.Remove(r.path("EFI/systemd/systemd-bootx64.efi"))
+	os.Remove(r.path("loader/entries/wootc-deployer.conf"))
+	writeFile(t, r.path("EFI/systemd/shimx64.efi"), "shim")
+	if err := recordESPOwnership(r.esp, []string{"EFI/systemd/shimx64.efi"}); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, r.path("loader/entries/wootc.conf"), "title phase 2\n")
+	os.Remove(r.path("EFI/wootc/deployer-initramfs.img"))
+	err := ensureDeployerStartable(r.esp, r.install, ArmedState{}, false, true)
+	if err == nil || strings.Contains(err.Error(), "EFI/fedora") {
+		t.Fatalf("expected a systemd-boot refusal for the missing entry, got %v", err)
+	}
+	if _, statErr := os.Stat(r.path("EFI/wootc/deployer-initramfs.img")); statErr == nil {
+		t.Error("nothing may be written when the entry cannot be rebuilt")
+	}
+}
+
+// deploy.sh truncates a menu before it writes it: a claimed empty menu is this
+// install's own half-written file.
+func TestClaimedEmptyMenusAreRebuilt(t *testing.T) {
+	r := newRestoreRig(t, "auto")
+	want, _ := signedChainMenu(r.cfg)
+	for _, rel := range []string{"EFI/redhat/grub.cfg", "EFI/fedora/grub.cfg"} {
+		if err := recordESPOwnership(r.esp, []string{rel}); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, r.path(rel), "")
+	}
+	if err := r.ensure(); err != nil {
+		t.Fatalf("ensureDeployerStartable: %v", err)
+	}
+	if r.read(t, "EFI/redhat/grub.cfg") != want || r.read(t, "EFI/fedora/grub.cfg") != want {
+		t.Error("the empty claimed menus were not rebuilt")
+	}
+	s := newRestoreRig(t, "systemd-boot")
+	if err := recordESPOwnership(s.esp, []string{"loader/loader.conf"}); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, s.path("loader/loader.conf"), "")
+	if err := s.ensure(); err != nil || s.read(t, "loader/loader.conf") != deployerLoaderConf {
+		t.Fatalf("empty claimed loader.conf not rebuilt: %v", err)
+	}
+}
+
+// Without the install choices a menu cut off after its first line is not the
+// installer's menu.
+func TestWithoutTheRecordTruncatedGrubMenuRefuses(t *testing.T) {
+	r := newRestoreRig(t, "auto")
+	writeFile(t, r.path("EFI/wootc/grub.cfg"), "# wootc deployer - one-shot Linux installation\n")
+	if err := ensureDeployerStartable(r.esp, r.install, ArmedState{}, false, true); err == nil {
+		t.Fatal("a truncated menu must refuse")
+	}
+}
+
+// Without armed.json a claimed Fedora chain is restored from the install
+// folder: deploy.sh overwrote it with the target's binaries.
+func TestWithoutTheRecordOverwrittenGrubChainIsRestored(t *testing.T) {
+	r := newRestoreRig(t, "auto")
+	writeFile(t, r.path("EFI/fedora/shimx64.efi"), "target shim")
+	writeFile(t, r.path("EFI/fedora/grubx64.efi"), "target grub")
+	if err := ensureDeployerStartable(r.esp, r.install, ArmedState{}, false, true); err != nil {
+		t.Fatalf("ensureDeployerStartable: %v", err)
+	}
+	if r.read(t, "EFI/fedora/shimx64.efi") != "shim" || r.read(t, "EFI/fedora/grubx64.efi") != "grub" {
+		t.Error("the chain binaries were not restored")
+	}
+}
+
+// A .new menu is removed when its menu was emptied or removed, in the active
+// chain.
+func TestLeftoverNewMenuWithEmptyOrMissingMenuIsRemoved(t *testing.T) {
+	r := newRestoreRig(t, "auto")
+	writeFile(t, r.path("EFI/wootc/grub.cfg"), "")
+	writeFile(t, r.path("EFI/wootc/grub.cfg.new"), "partial")
+	os.Remove(r.path("EFI/fedora/grub.cfg"))
+	writeFile(t, r.path("EFI/fedora/grub.cfg.new"), "partial")
+	if err := r.ensure(); err != nil {
+		t.Fatalf("ensureDeployerStartable: %v", err)
+	}
+	for _, rel := range []string{"EFI/wootc/grub.cfg.new", "EFI/fedora/grub.cfg.new"} {
+		if _, err := os.Stat(r.path(rel)); !os.IsNotExist(err) {
+			t.Errorf("%s was left", rel)
+		}
+	}
+}
