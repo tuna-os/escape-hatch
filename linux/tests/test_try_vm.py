@@ -641,3 +641,24 @@ def test_a_failed_cleanup_does_not_replace_the_start_error(tmp_path):
     with pytest.raises(try_vm.VmError, match="exited with 1"):
         try_vm.start_vm(vm_plan(tmp_path), log_dir=str(tmp_path), grace=0.1, spawner=spawn)
     assert "kill" in stuck.calls
+
+
+def test_set_read_only_changes_one_share_and_keeps_its_tag(home):
+    first = try_vm.add_share(str(folder(home, "a")))
+    second = try_vm.add_share(str(folder(home, "b")))
+    changed = try_vm.set_read_only(first.tag, True)
+    assert changed.tag == first.tag and changed.read_only
+    assert try_vm.shares() == [changed, second]
+    with pytest.raises(KeyError):
+        try_vm.set_read_only("nope", True)
+
+
+def test_set_read_only_false_is_refused_where_it_would_overlap_a_read_only_share(home):
+    outer = folder(home, "outer")
+    inner = folder(outer, "inner")
+    # Overlapping read-only folders are stored as they were made; making one writable is refused.
+    both = [try_vm.Share(str(outer), "t-outer", True), try_vm.Share(str(inner), "t-inner", True)]
+    try_vm._save(both)
+    with pytest.raises(try_vm.ShareError) as error:
+        try_vm.set_read_only("t-inner", False)
+    assert error.value.reason is try_vm.Refusal.OVERLAP

@@ -229,6 +229,22 @@ def add_share(path: str, read_only: bool = False, *, portal_lookup: PortalLookup
     return share
 
 
+def set_read_only(tag: str, read_only: bool, *, portal_lookup: PortalLookup | None = None) -> Share:
+    """Changes what one shared folder allows. KeyError for an unknown tag,
+    ShareError when the folder no longer passes the rules."""
+    found = shares()
+    index = next((i for i, share in enumerate(found) if share.tag == tag), None)
+    if index is None:
+        raise KeyError(tag)
+    old = found[index]
+    others = found[:index] + found[index + 1:]
+    _check(old.path, read_only, others, portal_lookup)
+    changed = Share(old.path, old.tag, read_only, old.doc_id, old.host_path)
+    found[index] = changed
+    _save(found)
+    return changed
+
+
 def remove_share(tag: str, *, portal_revoke: PortalRevoke | None = None) -> None:
     """Stops sharing. The folder and its files are not touched. A portal
     folder's grant is dropped when no other share uses the same document."""

@@ -96,8 +96,44 @@ that does not start it stops every process and raises `VmError`. `VmSession`
 has `wait`, `stop` (terminate, then kill after a grace period) and works as a
 context manager. Unit-tested with fake processes; the boot check below uses it.
 
-No screen calls it. QEMU and `virtiofsd` are not in the
-released Flatpak (only in the test bundle below), and there are no screens and no product guest image. The disk that `create_disk` makes is empty, with no GPT.
+`try_vm.set_read_only` changes one share's mode and keeps its tag; it applies
+the same rules as `add_share`.
+
+### The flag-gated window and controller
+
+`linux/tunaos_media_writer/try_vm_controller.py` is the controller: it keeps the
+`kvm.preflight` result, lists, adds, changes and revokes shared folders (a
+`ShareError` becomes a plain sentence from `strings.TRY_VM_SHARE_ERRORS`), builds
+the plan from `TUNAOS_TRY_VM_DISK`, `_QEMU`, `_VIRTIOFSD` and `_FIRMWARE` (QEMU
+and `virtiofsd` fall back to `/app/bin/qemu-system-x86_64` and
+`/app/libexec/virtiofsd` when present; the disk to `try_vm.disk_path()`), and
+runs `start_vm` on a worker thread. Its state is stopped, starting, running or
+failed. Stopping, a closed window and app shutdown stop QEMU and every
+`virtiofsd`; folders cannot change while the VM runs. Only its default
+`post` needs GLib, so the unit tests (`tests/test_try_vm_controller.py`) use
+fake preflight, fake `start_vm` and fake processes.
+
+The screens are off unless `TUNAOS_TRY_VM=1` (or `Application(try_vm_enabled=True)`).
+Off, the Migrate screens, the screenshots and the Flatpak manifest are exactly
+as before. On, the review page of a move that can go ahead has a "Try it in a
+window first" row that opens a dialog:
+
+- without KVM: the plain reason (`strings.TRY_VM_PROBLEMS`), "Switch now, keep
+  the old system" (continues the Keep flow), "Make a USB Installer" (Write
+  mode), and "Switch now, replace the old system" shown as not available;
+- with KVM: a notice that the new system can read, change and delete the shared
+  folders, "Add Folder…" (`Gtk.FileDialog.select_folder`; `file.get_path()` goes
+  straight to `add_share`, which decides), a read-only switch and "Stop
+  Sharing" for each folder, and Start and Stop. Start is disabled with a
+  message while QEMU, `virtiofsd`, the firmware or the guest disk is not set up.
+
+Unproven or absent: a product guest disk image and firmware; QEMU and
+`virtiofsd` in `org.tunaos.MediaWriter.yml` (they are not in the released
+Flatpak, only in the test bundle below); `virtiofsd` on a live document portal
+mount; app carryover (#1162); the direct start. The window tests
+(`tests/test_try_vm_window.py`) need GTK and a display and are not part of
+`ui_smoke.py`; this change did not run them (no GTK in its environment), and
+no screenshot of the dialog exists. The disk that `create_disk` makes is empty, with no GPT.
 
 ### The boot check in CI
 
