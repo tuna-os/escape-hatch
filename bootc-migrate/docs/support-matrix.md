@@ -102,7 +102,7 @@ A green UEFI/ext4 row does not promote btrfs, XFS, or BIOS.
 A **PROVEN** row here covers the move, the boot of the target, and a one-shot
 boot of `Previous system` in a VM. It does not cover `bootc-rebase undo` or
 `commit`: the matrix cells do not run them. Runs 52837887212 and 52837909269
-ran them from the Linux app, on Fedora Cloud to Bonito. Run 53195210121 ran `commit` from the app with the removal plan dialog on one cell (`bluefin:stable` to `fedora-bootc:43`, btrfs, package host). Reclaim after a reboot, the removal interruption cells and the refusal fixtures are unproven. Fedora Cloud on ext4 has no cell and stays
+ran them from the Linux app, on Fedora Cloud to Bonito. Run 53195210121 ran `commit` from the app with the removal plan dialog on one cell (2027-01-01, Fedora Cloud to `fedora-bootc:43`, btrfs, package host). Reclaim after a reboot, the removal interruption cells and the refusal fixtures are unproven. Fedora Cloud on ext4 has no cell and stays
 **UNPROVEN**.
 
 Package-host readiness now allows only UEFI, btrfs/XFS/ext4, and no LUKS/LVM.
