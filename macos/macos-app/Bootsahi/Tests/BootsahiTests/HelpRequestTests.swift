@@ -51,14 +51,19 @@ final class HelpRequestTests: XCTestCase {
     }
 
     private func failedInstall(progress: String) async throws -> InstallFlowViewModel {
-        let directory = try Fixture.temporaryDirectory()
-        let script = directory.appendingPathComponent("backend.sh")
-        try """
+        try await failedInstall(backend: """
         echo '{"event":"message","level":"progress","text":"\(progress) \(Fake.joined)"}'
         echo '{"event":"message","level":"error","text":"\(Fake.joined)"}'
         echo '{"event":"result","status":"failure","reason":"\(Fake.joined)","kind":"exception"}'
         exit 1
-        """.write(to: script, atomically: true, encoding: .utf8)
+        """)
+    }
+
+    /// Runs a backend script through the real process, until the move failed.
+    private func failedInstall(backend body: String) async throws -> InstallFlowViewModel {
+        let directory = try Fixture.temporaryDirectory()
+        let script = directory.appendingPathComponent("backend.sh")
+        try body.write(to: script, atomically: true, encoding: .utf8)
         let flow = InstallFlowViewModel()
         plant(in: flow)
         flow.startBackend(pythonPath: "/bin/sh", mainPyPath: script.path, workingDirectory: directory)
@@ -67,6 +72,21 @@ final class HelpRequestTests: XCTestCase {
             return false
         }
         return flow
+    }
+
+    /// A write of a system named `name` that is running: to the first stick, or to a file.
+    private func startedWrite(name: String, toFile: Bool = false) -> FlowState {
+        var state = FlowState()
+        state.reduce(.openSystem(OtherSystem(id: "fake", name: name, from: "example.org", file: "fake.iso")))
+        state.reduce(.drivesUpdated([Drive(id: Fake.serial, path: Fake.uuid, name: Fake.wifi,
+                                           sizeBytes: 32_000_000_000, mounted: [])]))
+        if toFile {
+            state.reduce(.saveISO(URL(fileURLWithPath: Fake.path)))
+        } else {
+            state.reduce(.requestErase)
+            state.reduce(.confirmErase)
+        }
+        return state
     }
 
     func testTheFieldIdsAreTheFormsFieldIds() throws {
@@ -108,12 +128,19 @@ final class HelpRequestTests: XCTestCase {
 
     func testTheLinkStaysShortWithLongInputs() {
         let long = String(repeating: "Ünïcode & spaces ", count: 400)
-        let flow = InstallFlowViewModel.fixture(step: .failed(long))
-        var state = FlowState()
-        state.reduce(.openRequest(.request(url: URL(fileURLWithPath: Fake.path), summary: long, outputFilename: long)))
+        let entry = CatalogEntry(variant: "x", desktop: "gnome", stream: "stable", imgref: "ghcr.io/example/x:y",
+                                 description: "fixture", cosignIdentity: "identity", cosignIssuer: "issuer",
+                                 verified: true, name: long)
+        let flow = InstallFlowViewModel.fixture(step: .failed(""), selectedEntry: entry)
+        var state = startedWrite(name: long)
+        state.reduce(.failed(.helperStopped, message: long))
         for draft in [HelpRequest.install(flow, system: system), HelpRequest.write(state, system: system)] {
+            // The name is in the draft whole, so the link had to be cut.
+            XCTAssertGreaterThan(draft.title.count, HelpRequest.urlLimit)
             XCTAssertLessThan(draft.url.absoluteString.count, HelpRequest.urlLimit)
             XCTAssertEqual(URLComponents(url: draft.url, resolvingAgainstBaseURL: false)?.host, "github.com")
+            XCTAssertFalse((query(draft)["title"] ?? "").isEmpty)
+            XCTAssertFalse((query(draft)["old-starts"] ?? "").isEmpty)
         }
     }
 
@@ -135,6 +162,75 @@ final class HelpRequestTests: XCTestCase {
         let copying = InstallFlowViewModel.fixture(
             step: .failed(""), log: [.init(level: .progress, text: "Installing OS")])
         XCTAssertFalse(HelpRequest.installLeftDiskUntouched(copying))
+    }
+
+    func testAFailedDownloadAfterTheDiskWasResizedMayHaveChangedIt() {
+        let log = [BackendMessage(level: .progress, text: "Resizing the macOS container..."),
+                   BackendMessage(level: .progress, text: "Downloading bootsahi-boot payload...")]
+        // The latest step alone is a download: the earlier one must count.
+        XCTAssertEqual(InstallStage.phase(in: log), .downloading)
+        let flow = InstallFlowViewModel.fixture(step: .failed(""), log: log)
+        XCTAssertFalse(HelpRequest.installLeftDiskUntouched(flow))
+        XCTAssertNil(HelpRequest.install(flow, system: system).text.range(of: HelpText.installUntouched))
+        // A check, then a download, changed nothing.
+        let early = InstallFlowViewModel.fixture(step: .failed(""), log: [
+            BackendMessage(level: .progress, text: "Collecting system information..."),
+            BackendMessage(level: .progress, text: "Downloading bootsahi-boot payload...")])
+        XCTAssertTrue(HelpRequest.installLeftDiskUntouched(early))
+    }
+
+    func testAFailureAfterTheInstallerSucceededMayHaveChangedTheDisk() async throws {
+        let success = #"{"event":"result","status":"success"}"#
+        // No step the log names: only the code and the result say what happened.
+        for (body, code) in [("echo '\(success)'; exit 1", InstallFailureCode.exitAfterSuccess),
+                             ("echo '\(success)'; exit 0", .noEFIUUID)] {
+            let flow = try await failedInstall(backend: body)
+            XCTAssertEqual(flow.failureCode, code)
+            XCTAssertTrue(flow.log.isEmpty)
+            XCTAssertFalse(HelpRequest.installLeftDiskUntouched(flow), code.rawValue)
+            XCTAssertEqual(HelpRequest.installSafety(flow), HelpText.installMayHaveChanged, code.rawValue)
+        }
+    }
+
+    func testAFailedWriteNamesTheStageItWasIn() {
+        // No helper error event: only `stage` knows where the job was.
+        for (phase, stage) in [("download", ProgressStage.downloading), ("write", .writing), ("verify", .verifying)] {
+            var state = startedWrite(name: "Fake")
+            state.reduce(.helperEvent(.progress(ProgressEvent(phase: phase))))
+            state.reduce(.failed(.helperStopped, message: Fake.joined))
+            XCTAssertEqual(state.stage, stage)
+            let stopped = query(HelpRequest.write(state, system: system))["stopped"] ?? ""
+            XCTAssertTrue(stopped.contains(stage.label), phase)
+            XCTAssertFalse(stopped.contains(ProgressStage.preparing.label), phase)
+        }
+        // The stage of an earlier failure does not carry over to the next job.
+        var state = startedWrite(name: "Fake")
+        state.reduce(.helperEvent(.error(ErrorEvent(kind: "network", message: Fake.joined))))
+        state.reduce(.failed(.helperError, message: Fake.joined))
+        state.reduce(.tryAgain)
+        state.reduce(.requestErase)
+        state.reduce(.confirmErase)
+        state.reduce(.helperEvent(.progress(ProgressEvent(phase: "write"))))
+        state.reduce(.failed(.helperStopped, message: Fake.joined))
+        XCTAssertTrue((query(HelpRequest.write(state, system: system))["stopped"] ?? "")
+            .contains(ProgressStage.writing.label))
+    }
+
+    func testASavedFileIsNotSaidToBeAStick() {
+        var stick = startedWrite(name: "Fake")
+        var file = startedWrite(name: "Fake", toFile: true)
+        XCTAssertEqual(file.job?.writesDrive, false)
+        stick.reduce(.failed(.helperStopped, message: ""))
+        file.reduce(.failed(.helperStopped, message: ""))
+        let stickDraft = HelpRequest.write(stick, system: system)
+        let fileDraft = HelpRequest.write(file, system: system)
+        XCTAssertEqual(stickDraft.title, HelpText.writeFailedTitle(name: "Fake"))
+        XCTAssertEqual(query(stickDraft)["old-starts"], HelpText.writeSafety)
+        XCTAssertNotEqual(fileDraft.title, stickDraft.title)
+        XCTAssertNotEqual(query(fileDraft)["old-starts"], HelpText.writeSafety)
+        XCTAssertNil(fileDraft.text.range(of: HelpText.writeSafety))
+        XCTAssertNil(fileDraft.text.range(of: HelpText.writeStopped))
+        XCTAssertFalse((query(fileDraft)["old-starts"] ?? "").isEmpty)
     }
 
     func testAFailedWriteLeaksNothing() throws {

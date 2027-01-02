@@ -44,33 +44,43 @@ enum HelpRequest {
 
     static func write(_ state: FlowState, system: DiagnosticReport.SystemFacts = .current()) -> HelpDraft {
         let name = systemName(of: state.job?.source)
-        return assemble(title: HelpText.writeFailedTitle(name: name),
-                        stopped: "\(HelpText.writeStopped) \(state.failureStage.label)",
-                        oldStarts: HelpText.writeSafety, oldSystem: HelpText.macOS, newSystem: name, system: system)
+        // A saved file is not a stick.
+        let toFile = state.job.map { !$0.writesDrive } ?? false
+        // `state.stage` is where the job was when it ended, as the report
+        // says it. `failureStage` is set only by a helper error event, so it
+        // is wrong for a helper that stopped or a refused permission.
+        let stopped = toFile ? HelpText.saveStopped : HelpText.writeStopped
+        return assemble(title: toFile ? HelpText.saveFailedTitle(name: name) : HelpText.writeFailedTitle(name: name),
+                        stopped: "\(stopped) \(state.stage.label)",
+                        oldStarts: toFile ? HelpText.saveSafety : HelpText.writeSafety, oldSystem: HelpText.macOS,
+                        newSystem: name, system: system)
     }
 
     /// Whether the failed move came before anything on the disk or in the
-    /// startup settings was changed.
+    /// startup settings was changed. The whole log counts: the backend makes
+    /// space on the disk before it downloads, so a failed download can follow
+    /// a change.
     @MainActor
     static func installLeftDiskUntouched(_ flow: InstallFlowViewModel) -> Bool {
         switch flow.failureCode {
         case .backendMissing?, .noAdministrator?, .workingDirectory?, .backendLaunch?:
             return true
+        case .exitAfterSuccess?, .noEFIUUID?, .configWrite?:
+            // The installer finished its work on the disk.
+            return false
         default:
             break
         }
+        if flow.backendResult?.status == .success { return false }
         switch flow.failureStep {
         case .welcome?, .catalog?, .options?, .diskSlider?:
             return true
+        case .recoveryWalkthrough?, .done?:
+            return false
         default:
             break
         }
-        switch InstallStage.phase(in: flow.log) {
-        case nil, .checking?, .downloading?:
-            return true
-        default:
-            return false
-        }
+        return InstallStage.phases(in: flow.log).isSubset(of: [.checking, .downloading])
     }
 
     /// Whether macOS still starts, in the app's words.
@@ -157,6 +167,12 @@ enum HelpText {
     static func writeFailedTitle(name: String) -> String {
         String(localized: "Writing \(name) to a USB stick failed")
     }
+
+    static let saveStopped = String(localized: "Saving the installer as a file stopped.")
+    static func saveFailedTitle(name: String) -> String {
+        String(localized: "Saving \(name) as a file failed")
+    }
+    static let saveSafety = String(localized: "Nothing on this Mac was changed. macOS starts as before. The saved file may be incomplete, so do not use it until it is saved again.")
 
     static let installUntouched = String(localized: "Nothing on the disk was changed. macOS starts as before.")
     static let installMayHaveChanged = String(localized: "The disk or the startup settings may have changed. macOS and your files are still on the disk. To start macOS, turn the Mac off, then press and hold the power button until startup options appear, choose Macintosh HD and choose Continue.")
