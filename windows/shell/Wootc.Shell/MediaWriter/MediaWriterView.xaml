@@ -17,6 +17,7 @@
       <ProgressBar x:Name="WriterLoadingBar" IsIndeterminate="True" AutomationProperties.Name="Reading the list of installer images" AutomationProperties.AutomationId="WriterLoadingBar" />
       <TextBlock x:Name="WriterLoadingText" Text="Reading the list of installer images…" TextWrapping="Wrap" AutomationProperties.AutomationId="WriterLoadingText" AutomationProperties.LiveSetting="Polite" />
       <Button x:Name="WriterRetryCatalogButton" Content="Try again" Style="{StaticResource AccentButtonStyle}" Click="RetryCatalog_Click" Visibility="Collapsed" AutomationProperties.AutomationId="WriterRetryCatalog" />
+      <Button x:Name="WriterCatalogReportButton" Content="Make a Report" Click="Report_Click" Visibility="Collapsed" AutomationProperties.Name="Make a Report" AutomationProperties.AutomationId="WriterCatalogReport" />
     </StackPanel>
 
     <!-- Step 1: image and USB stick. -->
@@ -135,6 +136,7 @@
       <TextBlock x:Name="WriterResultTitle" Style="{StaticResource BodyLargeStrongTextBlockStyle}" AutomationProperties.HeadingLevel="Level3" AutomationProperties.AutomationId="WriterResultTitle" AutomationProperties.LiveSetting="Assertive" />
       <TextBlock x:Name="WriterResultBody" TextWrapping="Wrap" IsTextSelectionEnabled="True" AutomationProperties.AutomationId="WriterResultBody" />
       <Button x:Name="WriterStartOverButton" Content="Write another USB stick" Click="Back_Click" AutomationProperties.AutomationId="WriterStartOver" />
+      <Button x:Name="WriterResultReportButton" Content="Make a Report" Click="Report_Click" Visibility="Collapsed" AutomationProperties.Name="Make a Report" AutomationProperties.AutomationId="WriterResultReport" />
     </StackPanel>
 
     <TextBlock x:Name="WriterDetails" Visibility="Collapsed" TextWrapping="Wrap" IsTextSelectionEnabled="True" Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.Name="Helper messages" AutomationProperties.AutomationId="WriterDetails" />

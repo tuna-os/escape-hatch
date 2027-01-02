@@ -151,6 +151,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         // The writer offers the way back to the move, where the move is allowed.
         WriterView.ShowLogo = (logo, letter, listing) => ShowListLogo(logo, letter, new ConfigurationImage(listing.Id, listing.Name, "", "",
             false, "", false, "", false, Logo: listing.Logo, LogoDark: listing.LogoDark));
+        WriterView.ReportRequested += WriterReport_Requested;
         WriterView.MoveRequested += () =>
         {
             ModeChoice.SelectedIndex = 0;
@@ -1400,32 +1401,49 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     // chooses. Nothing is sent from here; Open on GitHub only opens the form.
     private async void GetHelp_Click(object sender, RoutedEventArgs args)
     {
-        if (installGate is not { CanLeaveFailure: true, Progress: { } progress }) return;
-        var grant = installGate.Grant;
+        if (installGate is not { CanLeaveFailure: true, Progress: { } progress } gate) return;
+        var grant = gate.Grant;
         var image = configuration?.Images.FirstOrDefault(candidate => candidate.ImageRef == grant?.ImageRef);
-        await ShowHelpDialogAsync(HelpRequest.Build(progress, brand, image));
+        await ShowHelpDialogAsync(HelpRequest.Build(progress, brand, image),
+            () => DiagnosticReport.ForInstall(DiagnosticEnvironment.Current(), gate, brand, image));
     }
 
     // Get Help on the recovery, interrupted and failed manage pages.
     private async void MaintenanceGetHelp_Click(object sender, RoutedEventArgs args)
     {
         if (!HelpRequest.OfferedOnMaintenance(controller.Route, controller.Snapshot, maintenanceGate)) return;
-        if (HelpRequest.BuildMaintenance(controller.Route, controller.Snapshot, maintenanceGate, BrandIdentity.ForScreens(brand, null), StepLabels.Find) is { } draft)
-            await ShowHelpDialogAsync(draft);
+        var screenBrand = BrandIdentity.ForScreens(brand, null);
+        if (HelpRequest.BuildMaintenance(controller.Route, controller.Snapshot, maintenanceGate, screenBrand, StepLabels.Find) is { } draft)
+            await ShowHelpDialogAsync(draft, () => DiagnosticReport.ForMaintenance(DiagnosticEnvironment.Current(), controller.Route, controller.Snapshot, maintenanceGate, screenBrand));
+    }
+
+    // Make a Report on the USB writer's failure screens.
+    private async void WriterReport_Requested()
+    {
+        if (helpDialogOpen) return;
+        helpDialogOpen = true;
+        try { await ShowReportDialogAsync(DiagnosticReport.ForWriter(DiagnosticEnvironment.Current(), writer)); }
+        finally { helpDialogOpen = false; }
     }
 
     // One ContentDialog may be open at a time: a second click while it shows does nothing.
     private bool helpDialogOpen;
 
-    private async Task ShowHelpDialogAsync(HelpDraft draft)
+    private async Task ShowHelpDialogAsync(HelpDraft draft, Func<DiagnosticReport> makeReport)
     {
         if (helpDialogOpen) return;
         helpDialogOpen = true;
-        try { await ShowHelpDialogCoreAsync(draft); }
+        try
+        {
+            bool reportWanted = await ShowHelpDialogCoreAsync(draft);
+            // WinUI 3 opens one ContentDialog per XamlRoot: the report follows once the help dialog has closed.
+            if (reportWanted) await ShowReportDialogAsync(makeReport());
+        }
         finally { helpDialogOpen = false; }
     }
 
-    private async Task ShowHelpDialogCoreAsync(HelpDraft draft)
+    // True when the person chose Make a Report.
+    private async Task<bool> ShowHelpDialogCoreAsync(HelpDraft draft)
     {
         var body = new StackPanel { Spacing = 12 };
         var draftText = new TextBox { Text = draft.Text, IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 240 };
@@ -1472,7 +1490,12 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             catch (Exception) { Say(HelpRequest.SaveFailed); }
             save.IsEnabled = true;
         };
-        body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { open, save } });
+        bool reportWanted = false;
+        var report = new Button { Content = HelpRequest.MakeReportButton };
+        AutomationProperties.SetAutomationId(report, "HelpReport");
+        ContentDialog? helpDialog = null;
+        report.Click += (_, _) => { reportWanted = true; helpDialog?.Hide(); };
+        body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { report, open, save } });
         body.Children.Add(status);
         var dialog = new ContentDialog
         {
@@ -1480,6 +1503,67 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             CloseButtonText = HelpRequest.CloseButton, DefaultButton = ContentDialogButton.Close, XamlRoot = Content.XamlRoot, Style = DialogStyle,
         };
         AutomationProperties.SetAutomationId(dialog, "HelpDialog");
+        helpDialog = dialog;
+        await dialog.ShowAsync();
+        return reportWanted;
+    }
+
+    // The scrubbed report, exactly as it is saved. The person reads it first;
+    // nothing is sent from here, and the issue is public.
+    private async Task ShowReportDialogAsync(DiagnosticReport report)
+    {
+        var body = new StackPanel { Spacing = 12 };
+        var warning = new TextBlock { Text = HelpRequest.ReportWarning, TextWrapping = TextWrapping.Wrap };
+        AutomationProperties.SetAutomationId(warning, "ReportWarning");
+        body.Children.Add(warning);
+        var text = new TextBox { Text = report.Text, IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 280 };
+        ScrollViewer.SetVerticalScrollBarVisibility(text, ScrollBarVisibility.Auto);
+        AutomationProperties.SetAutomationId(text, "ReportText");
+        AutomationProperties.SetName(text, HelpRequest.ReportTextName);
+        body.Children.Add(text);
+        var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        AutomationProperties.SetAutomationId(status, "ReportStatus");
+        AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+        void Say(string message) { status.Text = message; status.Visibility = Visibility.Visible; }
+        var save = new Button { Content = HelpRequest.ReportSaveButton };
+        AutomationProperties.SetAutomationId(save, "ReportSave");
+        AutomationProperties.SetName(save, HelpRequest.ReportSaveButton);
+        save.Click += async (_, _) =>
+        {
+            save.IsEnabled = false;
+            try
+            {
+                if (await PickRecoverySheetPathAsync(HelpRequest.ReportFileName) is { Length: > 0 } path)
+                {
+                    await File.WriteAllTextAsync(path, report.Text);
+                    Say(HelpRequest.Saved(path));
+                }
+            }
+            catch (Exception) { Say(HelpRequest.SaveFailed); }
+            save.IsEnabled = true;
+        };
+        var open = new Button { Content = HelpRequest.OpenButton };
+        AutomationProperties.SetAutomationId(open, "ReportOpenIssue");
+        AutomationProperties.SetName(open, HelpRequest.OpenButton);
+        open.Click += async (_, _) =>
+        {
+#if NATIVE_GALLERY
+            bool unattended = true;
+#else
+            bool unattended = driveMode;
+#endif
+            if (unattended) return;
+            try { if (!await Windows.System.Launcher.LaunchUriAsync(new Uri(HelpRequest.FormUrl))) Say(HelpRequest.BrowserFailed); }
+            catch (Exception) { Say(HelpRequest.BrowserFailed); }
+        };
+        body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { save, open } });
+        body.Children.Add(status);
+        var dialog = new ContentDialog
+        {
+            Title = HelpRequest.ReportTitle, Content = new ScrollViewer { Content = body, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
+            CloseButtonText = HelpRequest.CloseButton, DefaultButton = ContentDialogButton.Close, XamlRoot = Content.XamlRoot, Style = DialogStyle,
+        };
+        AutomationProperties.SetAutomationId(dialog, "ReportDialog");
         await dialog.ShowAsync();
     }
 

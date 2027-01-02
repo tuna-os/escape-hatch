@@ -91,6 +91,14 @@ GitHub**, then **Sign up**, and come back to the same link. To send it later or
 from a phone, choose **Save Draft** and copy the file to the phone. If the
 computer is at risk, go back to Windows first.
 
+To attach details, choose **Make a Report** in the Get Help window, or on the
+USB writer's failure screens. The report opens in a window: read every line.
+It holds the versions, Windows and its architecture, the step where it stopped,
+check results and the app's messages, with passwords, keys, addresses and names
+of people and of the computer removed. Some private data can be missed, so read
+it. Nothing is sent. Choose **Save…**, and drag the saved
+`escape-hatch-report.txt` into the issue.
+
 The Windows app has a repair folder only after an installation did not finish.
 
 1. On the page that says so, choose **Read installation details** and give

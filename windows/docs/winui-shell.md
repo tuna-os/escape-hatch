@@ -617,7 +617,8 @@ The screens are `startup` (the mode page), `system`, `apps`, `account`, `review`
 `install-confirm`, `progress`, `done-mok-guide`, `done`,
 `done-restart-failed` (the gallery refuses the restart),
 `install-failed` (the install stopped with an error, with ✖ at the failed step and Back in place of Cancel),
-`install-failed-help` (its Get Help dialog: the draft, Open on GitHub and Save Draft),
+`install-failed-help` (its Get Help dialog: the draft, Make a Report, Open on GitHub and Save Draft),
+`install-failed-report` (the report preview that Make a Report opens: the text, Save… and Open on GitHub),
 `writer` and `writer-untested` (the USB installer, with a tested and an untested
 image), `usb-start`, `usb-choose`, `usb-own-image` (the fields for an image that you name), `usb-this-computer`, `usb-systems` (the top of
 the Bootables list), `usb-systems-rows` (its project groups, with a preview),
@@ -628,6 +629,23 @@ the Bootables list), `usb-systems-rows` (its project groups, with a preview),
 `recovery-help` (its Get Help dialog, as on `install-failed-help`) and
 `startup-high-contrast` (the system step).
 The screenshots and `gallery.json` are in the `winui-native-gallery` artifact, not in git.
+
+**Make a Report** (#1136). The Get Help dialog, the install failure page and
+the USB writer's failure screens (catalog not read, write failed) offer a
+scrubbed report. `DiagnosticReport` in `Wootc.Shell.Core` builds it for the three
+paths: a live install, a stopped installation or failed action found at startup,
+and the USB writer. It holds the app version, Windows version and architecture,
+the mode (`move`, `maintenance` or `write-usb`), the step reached, the preflight,
+grant and boot-check results (`not-run` when there are none), error codes and
+messages, and the last detail lines. The window shows the exact text, the person
+reads it, and **Save…** writes it as `escape-hatch-report.txt`. Nothing is sent
+from the app: the person attaches the file to the public issue that **Open on
+GitHub** opens. `DiagnosticReport.Scrub` mirrors `app/bundle_scrub.go` and the
+Linux report. It redacts passwords, tokens, keys, BitLocker recovery keys, URL
+credentials and queries, SIDs, MAC and IP addresses, UUIDs, email addresses,
+profile paths and the user and computer names. `DiagnosticReportTests` plant
+fake secrets and check that none survives (proven locally). The dialogs and the
+`install-failed-report` screenshot are unproven until the gallery runs in CI.
 After a failed run, `failure.png` in the same artifact shows the window at the failure.
 
 ## Native shell E2E
