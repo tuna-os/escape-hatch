@@ -345,10 +345,15 @@ pin_resolves() {
     pin_resolves org.chromium.Chromium
 }
 
-@test "WOOTC_DESKTOP_DIRS hides a host google-chrome launcher from the chrome.exe lookup" {
+@test "WOOTC_DESKTOP_DIRS decides which host launchers the lookup sees" {
     local sys="$BATS_TEST_TMPDIR/sysapps"; mkdir -p "$sys"
     printf '[Desktop Entry]\nName=Chrome\n' >"$sys/google-chrome.desktop"
-    [[ "$WOOTC_DESKTOP_DIRS" != *"$sys"* ]]
+    # Lookup is candidate-first, so a listed google-chrome launcher wins over Chromium.
+    export WOOTC_DESKTOP_DIRS="$HOME/.local/share/applications:$sys"
+    place_pin chrome.exe "Chrome" org.chromium.Chromium
+    [[ "$output" == *"favorite-apps ['google-chrome.desktop']"* ]]
+    # Unlisted, it is invisible and the catalog's Flatpak resolves.
+    export WOOTC_DESKTOP_DIRS="$HOME/.local/share/applications"
     place_pin chrome.exe "Chrome" org.chromium.Chromium
     pin_resolves org.chromium.Chromium
 }
