@@ -92,16 +92,22 @@ fn refresh_target_image(target_image: &str) -> Result<ResolvedTargetImage> {
     let podman_image = target_image
         .strip_prefix("docker://")
         .unwrap_or(target_image);
-    let output = Command::new("podman")
-        .args(["pull", "--policy", "always", podman_image])
-        .output()
-        .context("failed to execute podman pull")?;
-    if !output.status.success() {
-        anyhow::bail!(
-            "podman could not refresh {podman_image}: {}. Refusing to use a \
-             potentially stale local image",
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
+    let transferred = match (pinned_digest(podman_image), invoking_user()) {
+        (Some(digest), Some(user)) => try_rootless_transfer(&user, podman_image, digest),
+        _ => false,
+    };
+    if !transferred {
+        let output = Command::new("podman")
+            .args(["pull", "--policy", "always", podman_image])
+            .output()
+            .context("failed to execute podman pull")?;
+        if !output.status.success() {
+            anyhow::bail!(
+                "podman could not refresh {podman_image}: {}. Refusing to use a \
+                 potentially stale local image",
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
     }
 
     let manifest_digest = podman_manifest_digest(podman_image).ok_or_else(|| {
@@ -115,6 +121,120 @@ fn refresh_target_image(target_image: &str) -> Result<ResolvedTargetImage> {
         image_reference,
         manifest_digest,
     })
+}
+
+/// The digest of a reference that is already pinned (`name@sha256:…`).
+fn pinned_digest(image: &str) -> Option<&str> {
+    image
+        .split_once('@')
+        .map(|(_, digest)| digest)
+        .filter(|digest| is_sha256_digest(digest))
+}
+
+/// The unprivileged user that started the migration through sudo or pkexec.
+fn invoking_user() -> Option<String> {
+    let user = std::env::var("SUDO_USER").ok()?;
+    (!user.is_empty() && user != "root" && !user.contains(char::is_whitespace)).then_some(user)
+}
+
+fn run_as_user(user: &str, podman_args: &[&str]) -> Vec<String> {
+    ["runuser", "-u", user, "--", "podman"]
+        .into_iter()
+        .chain(podman_args.iter().copied())
+        .map(String::from)
+        .collect()
+}
+
+/// `podman image scp` from the user's rootless store to root's store.
+fn scp_command(user: &str, image: &str) -> Vec<String> {
+    vec![
+        "podman".into(),
+        "image".into(),
+        "scp".into(),
+        format!("{user}@localhost::{image}"),
+    ]
+}
+
+/// Fallback: `podman save` in the user's store, piped into a rootful `podman load`.
+fn save_load_commands(user: &str, image: &str) -> (Vec<String>, Vec<String>) {
+    (
+        run_as_user(user, &["save", "--format", "oci-archive", image]),
+        vec!["podman".into(), "load".into()],
+    )
+}
+
+fn rootless_digest_matches(reported: &str, pinned: &str) -> bool {
+    is_sha256_digest(pinned) && reported.trim() == pinned
+}
+
+fn run_capture(argv: &[String]) -> Option<String> {
+    let (program, args) = argv.split_first()?;
+    let out = Command::new(program).args(args).output().ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+fn run_save_load(save: &[String], load: &[String]) -> bool {
+    use std::process::Stdio;
+    let (Some((sp, sa)), Some((lp, la))) = (save.split_first(), load.split_first()) else {
+        return false;
+    };
+    let Ok(mut saver) = Command::new(sp).args(sa).stdout(Stdio::piped()).spawn() else {
+        return false;
+    };
+    let Some(stdout) = saver.stdout.take() else {
+        return false;
+    };
+    let loaded = Command::new(lp)
+        .args(la)
+        .stdin(stdout)
+        .stdout(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    saver.wait().is_ok_and(|s| s.success()) && loaded
+}
+
+/// Copy `image` from the invoking user's rootless store into root's store when
+/// the rootless copy has exactly the signature-verified pinned digest. Returns
+/// true only when root's store then reports that same digest; the caller pulls
+/// from the registry otherwise.
+fn try_rootless_transfer(user: &str, image: &str, pinned: &str) -> bool {
+    let reported = run_capture(&run_as_user(
+        user,
+        &["image", "inspect", "--format", "{{.Digest}}", image],
+    ));
+    if !reported
+        .as_deref()
+        .is_some_and(|d| rootless_digest_matches(d, pinned))
+    {
+        return false;
+    }
+    if let Some(size) = run_capture(&run_as_user(
+        user,
+        &["image", "inspect", "--format", "{{.Size}}", image],
+    ))
+    .and_then(|s| s.parse::<u64>().ok())
+    {
+        println!(
+            "Found {image} in {user}'s rootless podman store (~{:.1} GB); copying it instead of pulling",
+            size as f64 / 1e9
+        );
+    }
+    let scp = scp_command(user, image);
+    let mut ok = run_capture(&scp).is_some();
+    let mut path = "podman image scp";
+    if !ok {
+        let (save, load) = save_load_commands(user, image);
+        ok = run_save_load(&save, &load);
+        path = "podman save | podman load";
+    }
+    if ok && podman_manifest_digest(image).as_deref() == Some(pinned) {
+        println!("Copied the image into the rootful store with {path}; skipping the registry pull");
+        return true;
+    }
+    println!("Could not reuse the rootless image; pulling from the registry");
+    false
 }
 
 /// Convert a tag or existing digest reference into an immutable registry
@@ -317,6 +437,51 @@ mod tests {
         });
         assert!(result.is_err());
         assert!(store.calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn transfer_commands_prefer_scp_then_save_load() {
+        assert_eq!(
+            scp_command("alice", "ex.io/a@sha256:1"),
+            [
+                "podman",
+                "image",
+                "scp",
+                "alice@localhost::ex.io/a@sha256:1"
+            ]
+        );
+        let (save, load) = save_load_commands("alice", "ex.io/a@sha256:1");
+        assert_eq!(
+            save,
+            [
+                "runuser",
+                "-u",
+                "alice",
+                "--",
+                "podman",
+                "save",
+                "--format",
+                "oci-archive",
+                "ex.io/a@sha256:1"
+            ]
+        );
+        assert_eq!(load, ["podman", "load"]);
+    }
+
+    #[test]
+    fn rootless_image_with_another_digest_is_refused() {
+        let other = "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
+        assert!(rootless_digest_matches(&format!("{MANIFEST}\n"), MANIFEST));
+        assert!(!rootless_digest_matches(other, MANIFEST));
+        assert!(!rootless_digest_matches("sha256:abc", "sha256:abc"));
+    }
+
+    #[test]
+    fn pinned_digest_is_only_taken_from_a_full_digest_reference() {
+        let pinned = format!("ex.io/a@{MANIFEST}");
+        assert_eq!(pinned_digest(&pinned), Some(MANIFEST));
+        assert_eq!(pinned_digest("ex.io/a:latest"), None);
+        assert_eq!(pinned_digest("ex.io/a@sha256:short"), None);
     }
 
     #[test]
