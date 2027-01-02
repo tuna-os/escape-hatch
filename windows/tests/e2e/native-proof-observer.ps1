@@ -45,7 +45,7 @@ function Get-ForegroundText($ForegroundProcess, $Class, $Title) {
     $name = (Get-Process -Id $ForegroundProcess -ErrorAction SilentlyContinue).ProcessName
     $parts = foreach ($part in $name, $Class, $Title) {
         $line = "$part" -replace '[\x00-\x1f]+', ' '
-        $line.Substring(0, [Math]::Min(50, $line.Length))
+        $line.Substring(0, [Math]::Min(35, $line.Length))
     }
     return "foreground pid $ForegroundProcess '$($parts[0])', class '$($parts[1])', title '$($parts[2])'"
 }
@@ -190,6 +190,7 @@ function Observe($Journey, $Required) {
         [NativeProofDesktop]::GetWindowText($foreground, $title, $title.Capacity) | Out-Null
         $tries = ''
         # Read the frame before a step below can minimise or close it.
+        $shown = Get-ShownText $foreground
         $hosted = ''
         if ($class.ToString() -eq 'ApplicationFrameWindow' -and
             (Get-Process -Id $foregroundProcess -ErrorAction SilentlyContinue).ProcessName -in 'explorer','ApplicationFrameHost') {
@@ -220,7 +221,7 @@ function Observe($Journey, $Required) {
             if ($step -eq 'restore-app') { [NativeProofDesktop]::BringWindowToTop($process.MainWindowHandle) | Out-Null }
         }
         [NativeProofDesktop]::SetForegroundWindow($process.MainWindowHandle) | Out-Null
-        $front = "not in front ($(Get-ForegroundText $foregroundProcess $class $title), $(Get-ShownText $foreground); shell $($process.Id)$tries"
+        $front = "not in front ($(Get-ForegroundText $foregroundProcess $class $title), $shown; shell $($process.Id)$tries"
         # Only the hosted window is cut: with the journey name the state stays
         # under the 300 characters the harness prints.
         $room = [Math]::Max(0, 290 - "$Journey".Length - $front.Length)
