@@ -25,6 +25,8 @@ SHARED = (
     ("startPage", "title", "START_TITLE", "StartTitle", "startTitle"),
     ("startPage", "migrate", "MODE_MIGRATE", "MigrateMode", "modeMove"),
     ("startPage", "write", "MODE_WRITE", "WriteMode", "modeWrite"),
+    ("afterMove", "goBack", "GO_BACK", "GoBack", "goBack"),
+    ("afterMove", "removeOldSystem", "REMOVE_OLD_SYSTEM", "RemoveOldSystem", "removeOldSystem"),
     ("labels", "notTested", "NOT_TESTED", "NotTested", "notTested"),
     ("labels", "preview", "PREVIEW", "Preview", "preview"),
     ("warnings", "untested", "WARNING_UNTESTED", "UntestedWarning", "untestedWarning"),

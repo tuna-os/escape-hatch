@@ -5,6 +5,7 @@ programs are fake."""
 
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -1492,7 +1493,8 @@ def test_a_moved_bootc_host_shows_go_back(host, run_until, monkeypatch):
     moved_host(host, monkeypatch)
     flow, _ctl = probed(host, run_until)
     assert flow.way_back_to == WayBack(BLUEFIN_TITLE, command=migrate.BOOTC_ROLLBACK, removable=False)
-    assert flow.go_back_title == strings.MIGRATE_GO_BACK.format(name=BLUEFIN_TITLE)
+    assert flow.go_back_title == strings.GO_BACK
+    assert flow.go_back_heading == strings.MIGRATE_GO_BACK.format(name=BLUEFIN_TITLE)
     assert not flow.way_back_to.removable  # "Remove the old system" is #1165
 
 
@@ -1580,15 +1582,17 @@ def test_no_way_back_without_a_rollback_entry(host, run_until):
     assert ["flatpak-spawn", "--host", binary, "status"] in host.calls()
 
 
-@pytest.mark.parametrize("mode, title", [
-    ("named", strings.MIGRATE_GO_BACK.format(name="Ubuntu 24.04 LTS")),
-    ("unnamed", strings.MIGRATE_GO_BACK_UNNAMED),
+@pytest.mark.parametrize("mode, heading, subtitle", [
+    ("named", strings.MIGRATE_GO_BACK.format(name="Ubuntu 24.04 LTS"),
+     strings.MIGRATE_GO_BACK_SUBTITLE_NAMED.format(name="Ubuntu 24.04 LTS")),
+    ("unnamed", strings.MIGRATE_GO_BACK_UNNAMED, strings.MIGRATE_GO_BACK_SUBTITLE),
 ])
-def test_switched_system_offers_the_way_back(host, run_until, monkeypatch, mode, title):
+def test_switched_system_offers_the_way_back(host, run_until, monkeypatch, mode, heading, subtitle):
     monkeypatch.setenv("FAKE_HOST_WAY_BACK", mode)
     flow, _ctl = probed(host, run_until)
     assert flow.step is MigrateStep.CHOOSE and flow.way_back_to is not None
-    assert flow.go_back_title == title
+    assert flow.go_back_title == strings.GO_BACK  # the name that every app shares
+    assert flow.go_back_heading == heading and flow.go_back_subtitle == subtitle
     assert flow.visible_offers  # the other systems are still offered
 
 
@@ -1667,14 +1671,16 @@ def test_package_host_has_no_way_back_to_offer():
         flow.go_back_started()
 
 
-@pytest.mark.parametrize("mode, title", [
-    ("named", strings.MIGRATE_REMOVE_PREVIOUS.format(name="Ubuntu 24.04 LTS")),
-    ("unnamed", strings.MIGRATE_REMOVE_PREVIOUS_UNNAMED),
+@pytest.mark.parametrize("mode, heading, subtitle", [
+    ("named", strings.MIGRATE_REMOVE_PREVIOUS.format(name="Ubuntu 24.04 LTS"),
+     strings.MIGRATE_REMOVE_SUBTITLE_NAMED.format(name="Ubuntu 24.04 LTS")),
+    ("unnamed", strings.MIGRATE_REMOVE_PREVIOUS_UNNAMED, strings.MIGRATE_REMOVE_SUBTITLE),
 ])
-def test_switched_system_offers_to_remove_the_previous_one(host, run_until, monkeypatch, mode, title):
+def test_switched_system_offers_to_remove_the_previous_one(host, run_until, monkeypatch, mode, heading, subtitle):
     monkeypatch.setenv("FAKE_HOST_WAY_BACK", mode)
     flow, _ctl = probed(host, run_until)
-    assert flow.remove_title == title
+    assert flow.remove_title == strings.REMOVE_OLD_SYSTEM  # the name that every app shares
+    assert flow.remove_heading == heading and flow.remove_subtitle == subtitle
 
 
 def planned(ctl, run_until):
@@ -1827,6 +1833,61 @@ def test_go_back_and_remove_exclude_each_other():
     flow.go_back_started()
     with pytest.raises(InvalidTransition):
         flow.remove_started()
+
+
+# -- the opening page, before any probe ------------------------------------
+def opening_page(host, rules=None):
+    flow = MigrateFlow(rules=rules)
+    return flow, MigrateController(flow, host)
+
+
+def test_the_opening_page_finds_the_way_back_without_a_password(host, run_until, monkeypatch):
+    monkeypatch.setenv("FAKE_HOST_WAY_BACK", "named")
+    flow, ctl = opening_page(host, Rules(Policy()))
+    ctl.find_way_back()
+    run_until(lambda: flow.way_back_to is not None)
+    assert flow.step is MigrateStep.PROBING and flow.go_back_title == strings.GO_BACK
+    binary = ctl.host.rebase_binary()
+    assert ["flatpak-spawn", "--host", binary, "status"] in host.calls()
+    assert all(call[-2:] == [binary, "status"] for call in host.calls())  # no pkexec, no `bootc status`
+
+
+def test_the_opening_page_asks_nothing_when_a_move_is_not_allowed(host, monkeypatch):
+    monkeypatch.setenv("FAKE_HOST_WAY_BACK", "named")
+    flow, ctl = opening_page(host, Rules())  # the policy is not loaded
+    ctl.find_way_back()
+    flow, ctl = opening_page(host, Rules(Policy(disable_migrate=True)))
+    ctl.find_way_back()
+    assert not os.path.exists(os.environ["FAKE_HOST_LOG"])
+
+
+def test_a_failed_status_on_the_opening_page_offers_no_way_back(host, run_until, monkeypatch):
+    monkeypatch.setenv("FAKE_HOST_WAY_BACK", "named")
+    monkeypatch.setenv("FAKE_HOST_STATUS", "fail")
+    flow, ctl = opening_page(host, Rules(Policy()))
+    ctl.find_way_back()
+    run_until(lambda: os.path.exists(os.environ["FAKE_HOST_LOG"]))
+    time.sleep(0.5)  # the exit of the process comes after its log line
+    assert flow.way_back_to is None
+
+
+def test_go_back_and_remove_work_from_the_opening_page():
+    flow = MigrateFlow()
+    flow.way_back_found(WayBack("Ubuntu"))
+    assert flow.step is MigrateStep.PROBING and flow.way_back_to is not None
+    flow.removal_plan_started()
+    flow.removal_planned(None)
+    flow.go_back_started()
+    assert flow.going_back and flow.busy
+
+
+def test_the_opening_page_ignores_a_way_back_once_a_probe_has_answered():
+    flow = MigrateFlow()
+    flow.probed(BLUEFIN, [])
+    flow.way_back_found(WayBack("Ubuntu"))
+    assert flow.way_back_to is None
+    with pytest.raises(InvalidTransition):
+        flow.go_back_started()
 
 
 # -- the way to a USB stick ------------------------------------------------

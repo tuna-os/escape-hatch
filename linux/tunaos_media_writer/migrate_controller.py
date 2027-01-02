@@ -180,6 +180,20 @@ class MigrateController:
         self.flow.probe_started()
         self._status(privileged=False)
 
+    def find_way_back(self) -> None:
+        """The opening page: is there an old system to go back to? Asks
+        `bootc-rebase status` without a password and ignores any failure. No
+        `bootc status` and no pkexec, so opening the app never prompts. Call it
+        only once the policy allows a move."""
+        if self._probed or self.flow.rules.migrate_off:
+            return
+
+        def on_exit(code: int, out: list[str], _err: list[str]) -> None:
+            if code == 0 and not self._probed and not self.flow.rules.migrate_off:
+                self.flow.way_back_found(parse_way_back("\n".join(out)))
+
+        self._run(self.host.argv(self._rebase("status")), on_exit)
+
     # -- listings ----------------------------------------------------
     @property
     def fetching_listings(self) -> bool:

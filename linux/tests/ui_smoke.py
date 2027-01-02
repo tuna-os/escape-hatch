@@ -628,6 +628,12 @@ def scenario(app: Application, out: str):
     assert migrate.go_back_group.get_visible()
     assert migrate.go_back_row.get_title() == GLib.markup_escape_text(migrate.flow.go_back_title)
     assert migrate.remove_row.get_title() == GLib.markup_escape_text(migrate.flow.remove_title)
+    assert migrate.go_back_row.get_title() == GLib.markup_escape_text(strings.GO_BACK)
+    assert migrate.remove_row.get_title() == GLib.markup_escape_text(strings.REMOVE_OLD_SYSTEM)
+    # The opening page offers the same two rows, in the same order.
+    start_group, start_go_back, start_remove, _spinner = win.start_way_back
+    assert start_group.get_visible() and start_go_back.get_title() == migrate.go_back_row.get_title()
+    assert start_remove.get_visible() and start_remove.get_title() == migrate.remove_row.get_title()
     shot("7-migrate-way-back")
     # Remove reads the plan of the tool first; the button waits for two answers.
     os.environ["FAKE_HOST_WAY_BACK"] = "named"
@@ -664,6 +670,7 @@ def scenario(app: Application, out: str):
     del os.environ["FAKE_HOST_WAY_BACK"]
     migrate.flow.way_back_to = None
     migrate.flow._changed()
+    assert not win.start_way_back[0].get_visible()
     # An NVIDIA card (RTX 4090): Ohio, which has no driver for it, says so in
     # the list and again on the review page.
     ohio = [o.id for o in migrate.flow.visible_offers].index("ohio")
