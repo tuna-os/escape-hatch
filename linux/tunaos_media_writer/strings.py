@@ -78,6 +78,43 @@ TRY_VM_PROBLEMS = {
                 "An administrator can give it access to virtualization."),
     "broken": _("Virtualization on this computer does not work, so the new system cannot run in a window."),
 }
+# "Try first" in a window: the shared folders and the controls (try_vm_controller.py)
+TRY_VM_TITLE = SWITCH_MODE_TEXT["try"][0]
+TRY_VM_ROW = _("Try it in a window first")
+TRY_VM_ROW_BODY = _("Run the new system in a window on this computer, with folders you choose.")
+TRY_VM_OPEN = _("Try First…")
+TRY_VM_UNAVAILABLE = _("The new system cannot run in a window here")
+TRY_VM_KEEP = SWITCH_MODE_TEXT["keep"][0]
+TRY_VM_REPLACE = SWITCH_MODE_TEXT["replace"][0]
+TRY_VM_REPLACE_UNAVAILABLE = _("Not available yet. It needs a move that this app cannot do before the new system runs.")
+TRY_VM_PRIVACY = _("The new system in the window can read, change and delete every folder you share here. "
+                   "Share only folders that you want it to reach. It sees nothing else on this computer.")
+TRY_VM_SHARED_TITLE = _("Shared Folders")
+TRY_VM_NO_SHARES = _("No folders are shared.")
+TRY_VM_ADD_FOLDER = _("Add Folder…")
+TRY_VM_ADD_FOLDER_TITLE = _("Choose a folder to share")
+TRY_VM_READ_ONLY = _("Read only")
+TRY_VM_READ_ONLY_BODY = _("The new system can read this folder but not change it.")
+TRY_VM_STOP_SHARING = _("Stop Sharing")
+TRY_VM_STOP_SHARING_BODY = _("The folder and its files are not touched.")
+TRY_VM_SHARES_LOCKED = _("Stop the window to change the shared folders.")
+TRY_VM_START = _("Start")
+TRY_VM_STOP = _("Stop")
+TRY_VM_STARTING = _("Starting the new system…")
+TRY_VM_RUNNING = _("The new system runs in its own window.")
+TRY_VM_STOPPED = _("The new system is not running.")
+TRY_VM_NOT_SET_UP = _("This version of the app does not have what it needs to run the new system in a window yet.")
+TRY_VM_EXITED = _("The new system in the window stopped unexpectedly.")
+TRY_VM_START_FAILED = _("The new system could not start in a window.")
+# Why a folder cannot be shared (try_vm.Refusal)
+TRY_VM_SHARE_ERRORS = {
+    "not-a-folder": _("This is not a folder that the app can share."),
+    "too-wide": _("This folder is too wide. It is your home folder, or it holds it. Choose a folder inside it."),
+    "vm-data": _("This folder holds the files of the window itself, or is inside them."),
+    "overlap": _("This folder overlaps a folder that is already shared."),
+    "portal": _("The app could not find where this folder is on the computer."),
+}
+TRY_VM_SHARE_FAILED = _("The folder could not be shared.")
 
 # Step 1: choose
 CATALOG_LOADING = _("Loading the list of systems…")
