@@ -77,9 +77,20 @@ list of shared folders and builds the `virtiofsd` and QEMU command lines. A
 read-only folder gets `virtiofsd --readonly` (read in the 1.15.0 source; the
 bundled `virtiofsd` must have it).
 
+`try_vm.py` also checks the host path of a document portal folder. A path in
+the portal mount (`$XDG_RUNTIME_DIR/doc/<id>/…`, `/run/user/<uid>/doc/<id>/…`)
+is resolved with `org.freedesktop.portal.Documents.GetHostPaths`, and the
+too-wide, VM-data and overlap rules use that host path. `virtiofsd` still gets
+the sandbox path. A portal path whose id or host path cannot be found is
+refused. `remove_share` calls `Documents.Delete` for the document when no other
+share uses it, and ignores a missing portal; the host files are not touched.
+The list `shares.json` keeps `doc_id` and `host_path` for such folders, and old
+lists without them still read. This is unit-tested with a fake portal only.
+`virtiofsd` on a live document portal mount and the folder chooser are
+unproven or absent.
+
 The app starts none of these commands. QEMU and `virtiofsd` are not in the
-released Flatpak (only in the test bundle below), and there are no screens, no product guest image and no removal of
-portal grants. The disk that `create_disk` makes is empty, with no GPT.
+released Flatpak (only in the test bundle below), and there are no screens and no product guest image. The disk that `create_disk` makes is empty, with no GPT.
 
 ### The boot check in CI
 
@@ -146,10 +157,10 @@ document portal did not mount on the runner, and the test used
 `--filesystem`), the screens, a person's own host and desktop, aarch64 and the
 direct start.
 
-The folder rules compare the paths that the sandbox sees. A document portal
-folder (`/run/user/…/doc/…`) hides its host path, so they cannot tell that it
-is the home folder. The code that adds the folder chooser must check the host
-path.
+The folder rules compare host paths. A document portal folder
+(`/run/user/…/doc/…`) hides its host path from the sandbox, so `try_vm.py`
+asks the portal for it (see "What exists"). The code that adds the folder
+chooser must pass the chosen path to `add_share` and not judge it itself.
 
 ## Not covered
 
