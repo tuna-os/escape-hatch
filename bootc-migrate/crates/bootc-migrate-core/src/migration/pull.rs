@@ -84,33 +84,99 @@ fn phase2_pull_image_with_resolver(
     })
 }
 
+/// The external world Phase 2's podman steps touch: environment, processes and
+/// the registry pull. Tests replace it to drive the decision paths.
+trait PodmanHost {
+    fn env(&self, key: &str) -> Option<String>;
+    /// Run `argv`; the trimmed stdout when it exits successfully.
+    fn capture(&self, argv: &[String]) -> Option<String>;
+    /// Run `save | load`; the stdout of `load` when both exit successfully.
+    fn save_load(&self, save: &[String], load: &[String]) -> Option<String>;
+    /// `podman pull --policy always <image>` into root's store.
+    fn pull(&self, image: &str) -> Result<()>;
+}
+
+#[derive(Debug)]
+struct SystemHost;
+
+/// Commands run from `/`: the migration may be started from a directory the
+/// invoking user cannot enter (`runuser` keeps root's working directory), and
+/// they never read the terminal.
+fn system_command(argv: &[String]) -> Option<Command> {
+    use std::process::Stdio;
+    let (program, args) = argv.split_first()?;
+    let mut cmd = Command::new(program);
+    cmd.args(args).current_dir("/").stdin(Stdio::null());
+    Some(cmd)
+}
+
+impl PodmanHost for SystemHost {
+    fn env(&self, key: &str) -> Option<String> {
+        std::env::var(key).ok()
+    }
+
+    fn capture(&self, argv: &[String]) -> Option<String> {
+        let out = system_command(argv)?.output().ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    }
+
+    fn save_load(&self, save: &[String], load: &[String]) -> Option<String> {
+        use std::process::Stdio;
+        let mut saver = system_command(save)?.stdout(Stdio::piped()).spawn().ok()?;
+        let Some(stdout) = saver.stdout.take() else {
+            let _ = saver.wait();
+            return None;
+        };
+        let loaded = system_command(load)
+            .map(|mut cmd| cmd.stdin(stdout).output())
+            .and_then(Result::ok);
+        let saved = saver.wait().is_ok_and(|s| s.success());
+        let loaded = loaded.filter(|o| o.status.success())?;
+        saved.then(|| String::from_utf8_lossy(&loaded.stdout).trim().to_string())
+    }
+
+    fn pull(&self, image: &str) -> Result<()> {
+        let output = Command::new("podman")
+            .args(["pull", "--policy", "always", image])
+            .output()
+            .context("failed to execute podman pull")?;
+        if !output.status.success() {
+            anyhow::bail!(
+                "podman could not refresh {image}: {}. Refusing to use a \
+                 potentially stale local image",
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
+        Ok(())
+    }
+}
+
 /// Pull the target with an explicit always policy, then resolve the
 /// exact platform manifest that podman selected. Failing here is intentional:
 /// using an older local tag after a failed refresh can create a rootfs from one
 /// image generation and boot artifacts from another.
 fn refresh_target_image(target_image: &str) -> Result<ResolvedTargetImage> {
+    refresh_target_image_with(&SystemHost, target_image)
+}
+
+fn refresh_target_image_with(
+    host: &dyn PodmanHost,
+    target_image: &str,
+) -> Result<ResolvedTargetImage> {
     let podman_image = target_image
         .strip_prefix("docker://")
         .unwrap_or(target_image);
-    let transferred = match (pinned_digest(podman_image), invoking_user()) {
-        (Some(digest), Some(user)) => try_rootless_transfer(&user, podman_image, digest),
+    let transferred = match (pinned_digest(podman_image), invoking_user(host)) {
+        (Some(digest), Some(user)) => try_rootless_transfer(host, &user, podman_image, digest),
         _ => false,
     };
     if !transferred {
-        let output = Command::new("podman")
-            .args(["pull", "--policy", "always", podman_image])
-            .output()
-            .context("failed to execute podman pull")?;
-        if !output.status.success() {
-            anyhow::bail!(
-                "podman could not refresh {podman_image}: {}. Refusing to use a \
-                 potentially stale local image",
-                String::from_utf8_lossy(&output.stderr).trim()
-            );
-        }
+        host.pull(podman_image)?;
     }
 
-    let manifest_digest = podman_manifest_digest(podman_image).ok_or_else(|| {
+    let manifest_digest = podman_manifest_digest(host, podman_image).ok_or_else(|| {
         anyhow!(
             "podman refreshed {podman_image}, but did not report a valid platform manifest digest"
         )
@@ -131,32 +197,97 @@ fn pinned_digest(image: &str) -> Option<&str> {
         .filter(|digest| is_sha256_digest(digest))
 }
 
-/// The unprivileged user that started the migration through sudo or pkexec.
-fn invoking_user() -> Option<String> {
-    let user = std::env::var("SUDO_USER").ok()?;
-    (!user.is_empty() && user != "root" && !user.contains(char::is_whitespace)).then_some(user)
+/// The unprivileged account that started the migration, with what rootless
+/// podman needs to find its store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RootlessUser {
+    name: String,
+    uid: u32,
+    home: String,
 }
 
-fn run_as_user(user: &str, podman_args: &[&str]) -> Vec<String> {
-    ["runuser", "-u", user, "--", "podman"]
-        .into_iter()
-        .chain(podman_args.iter().copied())
-        .map(String::from)
-        .collect()
+/// A login name that is safe to put in `user@localhost::image` and in
+/// `runuser -u`: it starts with a letter or `_`, so it is neither numeric
+/// (`0`) nor option-like (`-x`), and has no whitespace or separators.
+fn is_plain_user_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && name.len() <= 64
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
+/// Parse a `getent passwd` line into an account that is not root.
+fn parse_rootless_user(line: &str) -> Option<RootlessUser> {
+    let f: Vec<&str> = line.trim().split(':').collect();
+    let (name, uid, home) = (*f.first()?, f.get(2)?.parse::<u32>().ok()?, *f.get(5)?);
+    (is_plain_user_name(name) && uid != 0 && home.starts_with('/') && !home.contains('\0')).then(
+        || RootlessUser {
+            name: name.to_string(),
+            uid,
+            home: home.to_string(),
+        },
+    )
+}
+
+/// The unprivileged user that started the migration through pkexec
+/// (`PKEXEC_UID`, which the desktop app uses) or sudo (`SUDO_USER`), resolved
+/// through the account database. Root, unknown and odd names give `None`.
+fn invoking_user(host: &dyn PodmanHost) -> Option<RootlessUser> {
+    let (key, expect_uid) = if let Some(uid) = host.env("PKEXEC_UID") {
+        let parsed = (!uid.is_empty() && uid.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| uid.parse::<u32>().ok())
+            .flatten()?;
+        (uid, Some(parsed))
+    } else {
+        let name = host.env("SUDO_USER")?;
+        if !is_plain_user_name(&name) {
+            return None;
+        }
+        (name, None)
+    };
+    let line = host.capture(&["getent".into(), "passwd".into(), key.clone()])?;
+    let user = parse_rootless_user(&line)?;
+    match expect_uid {
+        Some(uid) => (user.uid == uid).then_some(user),
+        None => (user.name == key).then_some(user),
+    }
+}
+
+/// `podman <args>` in the user's own environment. `runuser` keeps root's
+/// `HOME` and `XDG_RUNTIME_DIR`, which send rootless podman to `/root`.
+fn run_as_user(user: &RootlessUser, podman_args: &[&str]) -> Vec<String> {
+    [
+        "runuser",
+        "-u",
+        &user.name,
+        "--",
+        "env",
+        &format!("HOME={}", user.home),
+        &format!("XDG_RUNTIME_DIR=/run/user/{}", user.uid),
+        "podman",
+    ]
+    .into_iter()
+    .chain(podman_args.iter().copied())
+    .map(String::from)
+    .collect()
 }
 
 /// `podman image scp` from the user's rootless store to root's store.
-fn scp_command(user: &str, image: &str) -> Vec<String> {
-    vec![
-        "podman".into(),
-        "image".into(),
-        "scp".into(),
-        format!("{user}@localhost::{image}"),
-    ]
+/// `setsid --wait` detaches the controlling terminal, so the `ssh` that podman
+/// starts fails at once instead of prompting on `/dev/tty` for a host key or
+/// password, and the caller falls back to save | load.
+fn scp_command(user: &RootlessUser, image: &str) -> Vec<String> {
+    ["setsid", "--wait", "podman", "image", "scp"]
+        .into_iter()
+        .map(String::from)
+        .chain([format!("{}@localhost::{image}", user.name)])
+        .collect()
 }
 
 /// Fallback: `podman save` in the user's store, piped into a rootful `podman load`.
-fn save_load_commands(user: &str, image: &str) -> (Vec<String>, Vec<String>) {
+fn save_load_commands(user: &RootlessUser, image: &str) -> (Vec<String>, Vec<String>) {
     (
         run_as_user(user, &["save", "--format", "oci-archive", image]),
         vec!["podman".into(), "load".into()],
@@ -167,70 +298,119 @@ fn rootless_digest_matches(reported: &str, pinned: &str) -> bool {
     is_sha256_digest(pinned) && reported.trim() == pinned
 }
 
-fn run_capture(argv: &[String]) -> Option<String> {
-    let (program, args) = argv.split_first()?;
-    let out = Command::new(program).args(args).output().ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+/// The image `podman load` (or `image scp`) reports on stdout:
+/// `Loaded image: <name or id>`. `None` unless exactly one is named.
+fn parse_loaded_image(output: &str) -> Option<String> {
+    let list = output.lines().rev().find_map(|line| {
+        let line = line.trim();
+        line.strip_prefix("Loaded image:")
+            .or_else(|| line.strip_prefix("Loaded image(s):"))
+    })?;
+    let mut refs = list.split(',').map(str::trim).filter(|r| !r.is_empty());
+    let one = refs.next()?;
+    (refs.next().is_none() && !one.contains(char::is_whitespace) && !one.starts_with('-'))
+        .then(|| one.to_string())
 }
 
-fn run_save_load(save: &[String], load: &[String]) -> bool {
-    use std::process::Stdio;
-    let (Some((sp, sa)), Some((lp, la))) = (save.split_first(), load.split_first()) else {
+/// Best-effort removal of an image a failed transfer left in root's store.
+/// Without `--force`, so an image that a container uses is kept.
+fn discard_from_root(host: &dyn PodmanHost, refs: &[&str]) {
+    for r in refs {
+        let _ = host.capture(&["podman".into(), "rmi".into(), (*r).into()]);
+    }
+}
+
+/// After a transfer, root's store must resolve `image` to `pinned`. An untagged
+/// `oci-archive` loads without a `name@digest` entry, so the loaded image is
+/// given a tag in the repository of `image`, which makes `name@digest`
+/// resolve. Anything else is removed again and refused.
+fn verify_transfer(host: &dyn PodmanHost, image: &str, pinned: &str, transfer_out: &str) -> bool {
+    if podman_manifest_digest(host, image).as_deref() == Some(pinned) {
+        return true;
+    }
+    let Some(loaded) = parse_loaded_image(transfer_out) else {
         return false;
     };
-    let Ok(mut saver) = Command::new(sp).args(sa).stdout(Stdio::piped()).spawn() else {
+    if podman_manifest_digest(host, &loaded).as_deref() != Some(pinned) {
+        discard_from_root(host, &[&loaded]);
+        return false;
+    }
+    let Some(tag) = pin_image_reference(image, pinned)
+        .ok()
+        .and_then(|pinned_ref| {
+            let (repo, digest) = pinned_ref.split_once('@')?;
+            let hex = digest.strip_prefix("sha256:")?.get(..12)?;
+            Some(format!("{repo}:tunaos-migrate-{hex}"))
+        })
+    else {
+        discard_from_root(host, &[&loaded]);
         return false;
     };
-    let Some(stdout) = saver.stdout.take() else {
-        return false;
-    };
-    let loaded = Command::new(lp)
-        .args(la)
-        .stdin(stdout)
-        .stdout(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
-    saver.wait().is_ok_and(|s| s.success()) && loaded
+    let tagged = host
+        .capture(&["podman".into(), "tag".into(), loaded.clone(), tag.clone()])
+        .is_some();
+    if tagged && podman_manifest_digest(host, image).as_deref() == Some(pinned) {
+        return true;
+    }
+    discard_from_root(host, &[&tag, &loaded]);
+    false
 }
 
 /// Copy `image` from the invoking user's rootless store into root's store when
 /// the rootless copy has exactly the signature-verified pinned digest. Returns
 /// true only when root's store then reports that same digest; the caller pulls
 /// from the registry otherwise.
-fn try_rootless_transfer(user: &str, image: &str, pinned: &str) -> bool {
-    let reported = run_capture(&run_as_user(
+fn try_rootless_transfer(
+    host: &dyn PodmanHost,
+    user: &RootlessUser,
+    image: &str,
+    pinned: &str,
+) -> bool {
+    let Some(inspected) = host.capture(&run_as_user(
         user,
-        &["image", "inspect", "--format", "{{.Digest}}", image],
-    ));
-    if !reported
-        .as_deref()
+        &[
+            "image",
+            "inspect",
+            "--format",
+            "{{.Digest}} {{.Size}}",
+            image,
+        ],
+    )) else {
+        return false;
+    };
+    let mut fields = inspected.split_whitespace();
+    if !fields
+        .next()
         .is_some_and(|d| rootless_digest_matches(d, pinned))
     {
+        println!(
+            "{}'s rootless copy of {image} is not the verified build; pulling from the registry",
+            user.name
+        );
         return false;
     }
-    if let Some(size) = run_capture(&run_as_user(
-        user,
-        &["image", "inspect", "--format", "{{.Size}}", image],
-    ))
-    .and_then(|s| s.parse::<u64>().ok())
-    {
+    if let Some(size) = fields.next().and_then(|s| s.parse::<u64>().ok()) {
         println!(
-            "Found {image} in {user}'s rootless podman store (~{:.1} GB); copying it instead of pulling",
+            "Found {image} in {}'s rootless podman store (~{:.1} GB); copying it instead of pulling",
+            user.name,
             size as f64 / 1e9
         );
     }
-    let scp = scp_command(user, image);
-    let mut ok = run_capture(&scp).is_some();
-    let mut path = "podman image scp";
-    if !ok {
-        let (save, load) = save_load_commands(user, image);
-        ok = run_save_load(&save, &load);
-        path = "podman save | podman load";
+    if let Some(out) = host.capture(&scp_command(user, image))
+        && verify_transfer(host, image, pinned, &out)
+    {
+        println!(
+            "Copied the image into the rootful store with podman image scp; skipping the registry pull"
+        );
+        return true;
     }
-    if ok && podman_manifest_digest(image).as_deref() == Some(pinned) {
-        println!("Copied the image into the rootful store with {path}; skipping the registry pull");
+    let (save, load) = save_load_commands(user, image);
+    if let Some(out) = host.save_load(&save, &load)
+        && verify_transfer(host, image, pinned, &out)
+    {
+        println!(
+            "Copied the image into the rootful store with podman save | podman load; skipping the registry pull"
+        );
         return true;
     }
     println!("Could not reuse the rootless image; pulling from the registry");
@@ -297,23 +477,25 @@ pub(crate) fn parse_pull_digests(pull_output: &str) -> (Option<String>, Option<S
     (manifest, config)
 }
 
-/// Read the OCI manifest digest (`sha256:…`) of a locally-cached image via
+/// Read the OCI manifest digest (`sha256:…`) of an image in root's store via
 /// `podman image inspect`. Returns None if podman/the image is unavailable.
-fn podman_manifest_digest(image: &str) -> Option<String> {
-    let out = Command::new("podman")
-        .args(["image", "inspect", "--format", "{{.Digest}}", image])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let d = String::from_utf8_lossy(&out.stdout).trim().to_string();
+fn podman_manifest_digest(host: &dyn PodmanHost, image: &str) -> Option<String> {
+    let d = host.capture(&[
+        "podman".into(),
+        "image".into(),
+        "inspect".into(),
+        "--format".into(),
+        "{{.Digest}}".into(),
+        image.into(),
+    ])?;
     is_sha256_digest(&d).then_some(d)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
+    use std::collections::HashMap;
 
     const MANIFEST: &str =
         "sha256:0000000000000000000000000000000000000000000000000000000000000000";
@@ -439,18 +621,178 @@ mod tests {
         assert!(store.calls.lock().unwrap().is_empty());
     }
 
+    const OTHER: &str = "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
+    const REPO: &str = "ex.io/a";
+
+    fn alice() -> RootlessUser {
+        RootlessUser {
+            name: "alice".into(),
+            uid: 1000,
+            home: "/home/alice".into(),
+        }
+    }
+
+    fn pinned_ref() -> String {
+        format!("{REPO}@{MANIFEST}")
+    }
+
+    /// What `podman save | podman load` or `image scp` leaves in root's store.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Transfer {
+        /// Fails, or is not attempted.
+        Fails,
+        /// Loads an untagged image with this digest and prints its id.
+        Untagged(&'static str),
+        /// Loads the image with the pinned name already resolvable.
+        Named,
+        /// Loads an untagged image that no tag makes resolvable.
+        Unresolvable,
+    }
+
+    /// A scripted host: a passwd database, the user's rootless store and root's
+    /// store. Records every command and registry pull.
+    #[derive(Debug)]
+    struct FakeHost {
+        env: Vec<(&'static str, &'static str)>,
+        passwd: Vec<&'static str>,
+        /// `(digest, size)` of the image in the user's rootless store.
+        rootless: Option<(&'static str, u64)>,
+        scp: Transfer,
+        save_load: Transfer,
+        pull_fails: bool,
+        /// Root's store: reference -> manifest digest.
+        root: RefCell<HashMap<String, String>>,
+        calls: RefCell<Vec<Vec<String>>>,
+        pulls: RefCell<Vec<String>>,
+    }
+
+    const ALICE_PASSWD: &str = "alice:x:1000:1000:Alice:/home/alice:/bin/bash";
+    const LOADED_ID: &str =
+        "sha256:1111111111111111111111111111111111111111111111111111111111111111";
+
+    impl FakeHost {
+        fn new() -> Self {
+            FakeHost {
+                env: vec![("SUDO_USER", "alice")],
+                passwd: vec![ALICE_PASSWD, "root:x:0:0:root:/root:/bin/bash"],
+                rootless: Some((MANIFEST, 10_300_000_000)),
+                scp: Transfer::Fails,
+                save_load: Transfer::Fails,
+                pull_fails: false,
+                root: RefCell::default(),
+                calls: RefCell::default(),
+                pulls: RefCell::default(),
+            }
+        }
+
+        fn env(mut self, pairs: &[(&'static str, &'static str)]) -> Self {
+            self.env = pairs.to_vec();
+            self
+        }
+
+        fn run_transfer(&self, how: Transfer) -> Option<String> {
+            let mut root = self.root.borrow_mut();
+            match how {
+                Transfer::Fails => None,
+                Transfer::Named => {
+                    root.insert(pinned_ref(), MANIFEST.into());
+                    Some(format!("Loaded image: {}", pinned_ref()))
+                }
+                Transfer::Untagged(digest) => {
+                    root.insert(LOADED_ID.into(), digest.into());
+                    Some(format!("Loaded image: {LOADED_ID}"))
+                }
+                Transfer::Unresolvable => {
+                    root.insert(LOADED_ID.into(), MANIFEST.into());
+                    Some(format!("Loaded image: {LOADED_ID}"))
+                }
+            }
+        }
+
+        fn ran(&self, needle: &str) -> bool {
+            self.calls
+                .borrow()
+                .iter()
+                .any(|argv| argv.join(" ").contains(needle))
+        }
+    }
+
+    impl PodmanHost for FakeHost {
+        fn env(&self, key: &str) -> Option<String> {
+            self.env
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| v.to_string())
+        }
+
+        fn capture(&self, argv: &[String]) -> Option<String> {
+            self.calls.borrow_mut().push(argv.to_vec());
+            let a: Vec<&str> = argv.iter().map(String::as_str).collect();
+            match a.as_slice() {
+                ["getent", "passwd", key] => self
+                    .passwd
+                    .iter()
+                    .find(|l| {
+                        let f: Vec<&str> = l.split(':').collect();
+                        f[0] == *key || f[2] == *key
+                    })
+                    .map(|l| l.to_string()),
+                ["runuser", ..] => self
+                    .rootless
+                    .map(|(digest, size)| format!("{digest} {size}")),
+                ["setsid", "--wait", "podman", "image", "scp", _] => self.run_transfer(self.scp),
+                [
+                    "podman",
+                    "image",
+                    "inspect",
+                    "--format",
+                    "{{.Digest}}",
+                    image,
+                ] => self.root.borrow().get(*image).cloned(),
+                ["podman", "tag", src, dst] => {
+                    let mut root = self.root.borrow_mut();
+                    let digest = root.get(*src)?.clone();
+                    // A name makes `repo@digest` resolve (RepoDigests).
+                    let repo = dst.rsplit_once(':')?.0;
+                    root.insert(dst.to_string(), digest.clone());
+                    root.insert(format!("{repo}@{digest}"), digest);
+                    Some(String::new())
+                }
+                ["podman", "rmi", r] => self.root.borrow_mut().remove(*r).map(|_| String::new()),
+                other => panic!("unexpected command {other:?}"),
+            }
+        }
+
+        fn save_load(&self, save: &[String], load: &[String]) -> Option<String> {
+            self.calls.borrow_mut().push(save.to_vec());
+            self.calls.borrow_mut().push(load.to_vec());
+            self.run_transfer(self.save_load)
+        }
+
+        fn pull(&self, image: &str) -> Result<()> {
+            self.pulls.borrow_mut().push(image.to_string());
+            if self.pull_fails {
+                anyhow::bail!("registry unreachable");
+            }
+            self.root.borrow_mut().insert(image.into(), MANIFEST.into());
+            Ok(())
+        }
+    }
+
     #[test]
     fn transfer_commands_prefer_scp_then_save_load() {
         assert_eq!(
-            scp_command("alice", "ex.io/a@sha256:1"),
+            scp_command(&alice(), "ex.io/a@sha256:1"),
             [
+                "setsid",
+                "--wait",
                 "podman",
                 "image",
                 "scp",
                 "alice@localhost::ex.io/a@sha256:1"
             ]
         );
-        let (save, load) = save_load_commands("alice", "ex.io/a@sha256:1");
+        let (save, load) = save_load_commands(&alice(), "ex.io/a@sha256:1");
         assert_eq!(
             save,
             [
@@ -458,6 +800,9 @@ mod tests {
                 "-u",
                 "alice",
                 "--",
+                "env",
+                "HOME=/home/alice",
+                "XDG_RUNTIME_DIR=/run/user/1000",
                 "podman",
                 "save",
                 "--format",
@@ -470,9 +815,8 @@ mod tests {
 
     #[test]
     fn rootless_image_with_another_digest_is_refused() {
-        let other = "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
         assert!(rootless_digest_matches(&format!("{MANIFEST}\n"), MANIFEST));
-        assert!(!rootless_digest_matches(other, MANIFEST));
+        assert!(!rootless_digest_matches(OTHER, MANIFEST));
         assert!(!rootless_digest_matches("sha256:abc", "sha256:abc"));
     }
 
@@ -482,6 +826,242 @@ mod tests {
         assert_eq!(pinned_digest(&pinned), Some(MANIFEST));
         assert_eq!(pinned_digest("ex.io/a:latest"), None);
         assert_eq!(pinned_digest("ex.io/a@sha256:short"), None);
+    }
+
+    #[test]
+    fn loaded_image_is_read_from_podman_output() {
+        assert_eq!(
+            parse_loaded_image("Getting image source signatures\nLoaded image: sha256:abc\n"),
+            Some("sha256:abc".into())
+        );
+        assert_eq!(
+            parse_loaded_image("Loaded image(s): localhost/x:1"),
+            Some("localhost/x:1".into())
+        );
+        assert_eq!(parse_loaded_image("Loaded image: a, b"), None);
+        assert_eq!(parse_loaded_image("Loaded image: -f"), None);
+        assert_eq!(parse_loaded_image(""), None);
+    }
+
+    #[test]
+    fn invoking_user_comes_from_sudo_or_pkexec() {
+        let by_sudo = FakeHost::new();
+        assert_eq!(invoking_user(&by_sudo), Some(alice()));
+        let by_pkexec = FakeHost::new().env(&[("PKEXEC_UID", "1000")]);
+        assert_eq!(invoking_user(&by_pkexec), Some(alice()));
+        // pkexec sets its own variable; it decides when both are present.
+        let both = FakeHost::new().env(&[("PKEXEC_UID", "1000"), ("SUDO_USER", "root")]);
+        assert_eq!(invoking_user(&both), Some(alice()));
+    }
+
+    #[test]
+    fn invoking_user_rejects_root_and_odd_names() {
+        for env in [
+            vec![],
+            vec![("SUDO_USER", "")],
+            vec![("SUDO_USER", "root")],
+            vec![("SUDO_USER", "0")],
+            vec![("SUDO_USER", "1000")],
+            vec![("SUDO_USER", "-x")],
+            vec![("SUDO_USER", "al ice")],
+            vec![("SUDO_USER", "bob")],
+            vec![("PKEXEC_UID", "0")],
+            vec![("PKEXEC_UID", "+1000")],
+            vec![("PKEXEC_UID", "alice")],
+            vec![("PKEXEC_UID", "")],
+            vec![("PKEXEC_UID", "1001")],
+        ] {
+            let host = FakeHost::new().env(&env);
+            assert_eq!(invoking_user(&host), None, "{env:?}");
+        }
+    }
+
+    #[test]
+    fn invoking_user_refuses_an_account_that_is_not_what_was_asked_for() {
+        let mut host = FakeHost::new().env(&[("SUDO_USER", "alice")]);
+        host.passwd = vec!["bob:x:1000:1000::/home/bob:/bin/bash"];
+        // getent matched by uid 1000 only through the fake; the name differs.
+        assert_eq!(invoking_user(&host), None);
+        for passwd in [
+            "alice:x:0:0::/home/alice:/bin/bash",
+            "alice:x:1000:1000::home/alice:/bin/bash",
+            "alice:x:1000",
+        ] {
+            let mut host = FakeHost::new();
+            host.passwd = vec![passwd];
+            assert_eq!(invoking_user(&host), None, "{passwd}");
+        }
+    }
+
+    #[test]
+    fn a_digest_matching_rootless_image_skips_the_registry_pull() {
+        let mut host = FakeHost::new();
+        host.scp = Transfer::Named;
+        let resolved = refresh_target_image_with(&host, &pinned_ref()).unwrap();
+        assert_eq!(resolved.manifest_digest, MANIFEST);
+        assert_eq!(resolved.image_reference, pinned_ref());
+        assert!(host.pulls.borrow().is_empty());
+        assert!(!host.ran("podman save"), "scp succeeded, no save|load");
+    }
+
+    #[test]
+    fn scp_failure_falls_back_to_save_load_without_a_pull() {
+        let mut host = FakeHost::new();
+        host.save_load = Transfer::Named;
+        refresh_target_image_with(&host, &pinned_ref()).unwrap();
+        assert!(host.pulls.borrow().is_empty());
+        assert!(host.ran("image scp"));
+        assert!(host.ran("podman save --format oci-archive"));
+    }
+
+    #[test]
+    fn a_loaded_untagged_image_is_tagged_so_the_pinned_reference_resolves() {
+        let mut host = FakeHost::new();
+        host.scp = Transfer::Untagged(MANIFEST);
+        let resolved = refresh_target_image_with(&host, &pinned_ref()).unwrap();
+        assert_eq!(resolved.image_reference, pinned_ref());
+        assert!(host.pulls.borrow().is_empty());
+        assert!(host.ran(&format!(
+            "podman tag {LOADED_ID} {REPO}:tunaos-migrate-000000000000"
+        )));
+        assert!(!host.ran("podman rmi"));
+    }
+
+    #[test]
+    fn a_load_that_tagging_cannot_resolve_is_removed_again() {
+        let host = FakeHost::new();
+        assert!(!verify_transfer_without_tag_support(&host));
+    }
+
+    /// `verify_transfer` for a store where `tag` does not make `name@digest`
+    /// resolve: the loaded image must be removed again.
+    fn verify_transfer_without_tag_support(host: &FakeHost) -> bool {
+        struct NoTag<'a>(&'a FakeHost);
+        impl PodmanHost for NoTag<'_> {
+            fn env(&self, key: &str) -> Option<String> {
+                self.0.env(key)
+            }
+            fn capture(&self, argv: &[String]) -> Option<String> {
+                if argv.get(1).map(String::as_str) == Some("tag") {
+                    self.0.calls.borrow_mut().push(argv.to_vec());
+                    return Some(String::new());
+                }
+                self.0.capture(argv)
+            }
+            fn save_load(&self, s: &[String], l: &[String]) -> Option<String> {
+                self.0.save_load(s, l)
+            }
+            fn pull(&self, image: &str) -> Result<()> {
+                self.0.pull(image)
+            }
+        }
+        let out = host.run_transfer(Transfer::Unresolvable).unwrap();
+        let ok = verify_transfer(&NoTag(host), &pinned_ref(), MANIFEST, &out);
+        assert!(host.ran(&format!("podman rmi {REPO}:tunaos-migrate-000000000000")));
+        assert!(host.ran(&format!("podman rmi {LOADED_ID}")));
+        assert!(host.root.borrow().is_empty(), "nothing left behind");
+        ok
+    }
+
+    #[test]
+    fn a_rootless_image_with_another_digest_is_pulled_instead() {
+        let mut host = FakeHost::new();
+        host.rootless = Some((OTHER, 1));
+        host.scp = Transfer::Named;
+        let resolved = refresh_target_image_with(&host, &pinned_ref()).unwrap();
+        assert_eq!(*host.pulls.borrow(), [pinned_ref()]);
+        assert!(!host.ran("image scp") && !host.ran("podman save"));
+        assert_eq!(resolved.manifest_digest, MANIFEST);
+    }
+
+    #[test]
+    fn a_transferred_image_with_another_digest_is_refused_and_removed() {
+        let mut host = FakeHost::new();
+        host.scp = Transfer::Untagged(OTHER);
+        host.save_load = Transfer::Untagged(OTHER);
+        refresh_target_image_with(&host, &pinned_ref()).unwrap();
+        assert_eq!(*host.pulls.borrow(), [pinned_ref()]);
+        assert!(host.ran(&format!("podman rmi {LOADED_ID}")));
+        assert!(!host.ran("podman tag"));
+    }
+
+    #[test]
+    fn failed_transfers_fall_back_to_the_registry_pull() {
+        let host = FakeHost::new();
+        refresh_target_image_with(&host, &pinned_ref()).unwrap();
+        assert_eq!(*host.pulls.borrow(), [pinned_ref()]);
+        let mut gone = FakeHost::new();
+        gone.rootless = None;
+        refresh_target_image_with(&gone, &pinned_ref()).unwrap();
+        assert!(!gone.ran("image scp"));
+    }
+
+    #[test]
+    fn tags_and_unprivileged_runs_never_use_the_rootless_store() {
+        // A tag is not a pinned digest, so the verified build cannot be checked.
+        let mut tagged = FakeHost::new();
+        tagged.scp = Transfer::Named;
+        refresh_target_image_with(&tagged, "ex.io/a:latest").unwrap();
+        assert_eq!(*tagged.pulls.borrow(), ["ex.io/a:latest"]);
+        assert!(!tagged.ran("runuser"));
+        // Started as root without sudo or pkexec: there is no user store.
+        let mut plain = FakeHost::new().env(&[]);
+        plain.scp = Transfer::Named;
+        refresh_target_image_with(&plain, &pinned_ref()).unwrap();
+        assert_eq!(*plain.pulls.borrow(), [pinned_ref()]);
+        assert!(!plain.ran("runuser"));
+    }
+
+    #[test]
+    fn a_failed_pull_after_a_failed_transfer_is_an_error() {
+        let mut host = FakeHost::new();
+        host.pull_fails = true;
+        let err = refresh_target_image_with(&host, &pinned_ref()).unwrap_err();
+        assert!(err.to_string().contains("registry unreachable"));
+    }
+
+    #[test]
+    fn rootless_commands_run_in_the_users_environment() {
+        let argv = run_as_user(&alice(), &["image", "inspect", "x"]);
+        assert_eq!(
+            argv[..8],
+            [
+                "runuser",
+                "-u",
+                "alice",
+                "--",
+                "env",
+                "HOME=/home/alice",
+                "XDG_RUNTIME_DIR=/run/user/1000",
+                "podman"
+            ]
+        );
+        assert_eq!(argv[8..], ["image", "inspect", "x"]);
+    }
+
+    #[test]
+    fn system_commands_run_from_root_dir_without_a_terminal() {
+        let cmd = system_command(&["true".to_string()]).unwrap();
+        assert_eq!(cmd.get_current_dir(), Some(std::path::Path::new("/")));
+        assert!(system_command(&[]).is_none());
+        // Real processes: the save | load pipe hands load's stdout back.
+        let out = SystemHost
+            .save_load(
+                &["echo".into(), "archive".into()],
+                &[
+                    "sh".into(),
+                    "-c".into(),
+                    "read l; echo Loaded image: $l".into(),
+                ],
+            )
+            .unwrap();
+        assert_eq!(out, "Loaded image: archive");
+        assert!(
+            SystemHost
+                .save_load(&["false".into()], &["cat".into()])
+                .is_none()
+        );
+        assert_eq!(SystemHost.capture(&["pwd".into()]).as_deref(), Some("/"));
     }
 
     #[test]
