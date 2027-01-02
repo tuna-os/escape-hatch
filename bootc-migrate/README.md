@@ -524,16 +524,26 @@ which still needs `--accept-cross-base`. The ostree to composefs migration core
 takes no `--skip-preflight` choice for the Secure Boot loader check: it still
 runs when Secure Boot is on.
 
-To make the target scan fast without `--skip-preflight`, set
-`BOOTC_MIGRATE_LOCAL_SCAN=1` as root. When the signature-checked build is
-already in rootful podman storage (`podman image inspect` of its pinned digest,
-else of the name you gave, lists that digest), the scan mounts it by image ID
-and reads the mounted image instead of streaming layers from the registry,
-and reports the same kernel, bootloader payload, composefs capability and
-software inventory. On a digest mismatch, a missing image or a non-root run, it
-streams from the registry as before. Within one run the scan result is reused
-across gates, keyed by image digest; it is not saved between runs, and `--plan`
-still does not scan.
+The target scan is fast without `--skip-preflight`. As root, when the
+signature-checked build is already in rootful podman storage (`podman image
+inspect` of its pinned digest, else of the name you gave, lists that digest),
+the scan mounts it by image ID and reads the mounted image instead of streaming
+layers from the registry. It reports the same kernel, bootloader payload,
+composefs capability and software inventory. On a digest mismatch, a missing
+image or a non-root run, it streams from the registry. Set
+`BOOTC_MIGRATE_LOCAL_SCAN=0` to always stream from the registry.
+
+A complete scan of a verified image is saved, keyed by its image digest, in
+`/var/cache/bootc-migrate/scans` as root, else in
+`$XDG_CACHE_HOME/bootc-migrate/scans` (`~/.cache/bootc-migrate/scans`). So
+`--dry-run` and the real run, and later runs, reuse it. A scan that skipped a
+layer or has an incomplete software inventory, and an image without a verified
+digest, are never saved; a saved scan of another version or that others can
+write is ignored. Set `BOOTC_MIGRATE_NO_SCAN_CACHE=1` to neither read nor write
+the saved scans. `--plan` still does not scan.
+
+A scan that streams from the registry prints throttled progress lines on
+stderr, such as `[scan] 42% layer 3/12 512.0/1200.0 MiB ETA 1m05s`.
 
 The new boot entry keeps `quiet`, `rhgb` and `splash` from your current
 command line. When your command line asks for a splash (`rhgb` or `splash`)

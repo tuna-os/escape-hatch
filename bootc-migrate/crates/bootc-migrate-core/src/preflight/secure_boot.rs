@@ -12,7 +12,7 @@
 //! table-testable without a UEFI host.
 
 use anyhow::{Context, Result, anyhow, bail};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write as _;
@@ -41,7 +41,7 @@ const MICROSOFT_CA_GENERATIONS: &[(&str, &str)] = &[
 ];
 
 /// Which target loader is about to become firmware-reachable.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TargetBootloaderKind {
     SystemdBoot,
@@ -58,7 +58,7 @@ impl TargetBootloaderKind {
 }
 
 /// A target EFI loader discovered during the registry scan.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TargetBootloader {
     pub kind: TargetBootloaderKind,
     /// Archive-relative path in the target image, not the temporary scan path.
