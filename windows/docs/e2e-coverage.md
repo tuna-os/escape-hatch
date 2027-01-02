@@ -114,3 +114,48 @@ The first gate-equivalent run to pass the full suite was probe
 [44911373316](https://github.com/tuna-os/wootc/actions/runs/44911373316)
 (`main` at `4e715a1c`, 2026-11-21): every Phase-2 and native-disk check above
 passed, with 0 failures.
+
+## Arrival check on the installed system
+
+`run-e2e.sh` runs `wootc-first-boot-check --json` as the user `wootc` while
+Phase 2 is up, and saves `first-boot-check.json`, `first-boot-check.stderr` and
+`first-boot-check-report.txt` in the run's artifacts. `tests/e2e/lib/first_boot_check_report.py`
+lists each check and any mismatch with what the harness knows. It is
+report-only: it never fails the run. A missing command, a timeout, a failed
+guest call or bad JSON is written to `first-boot-check-report.txt` as "not run"
+with the reason. After "Remove Windows" the tool reports no `windows-entry`
+check and no `go-back`, and the helper does not count that as a mismatch. The
+helper and the function are covered by `tests/unit/test_first_boot_check_report.py`
+and `tests/unit/test_first_boot_check_observe.py`. The hosted workflow appends
+the report to the step summary and uploads the three files as the small artifact
+`first-boot-check-<case>-<run id>-<attempt>`.
+
+Run 53218270404 of `windows-e2e-matrix.yml` (head 5d2bafee) uploaded the small
+`first-boot-check-*` artifact for five cells. This is VM observation only: no
+real hardware, no newcomer, no screen was seen.
+
+| Cell (artifact attempt) | JSON and report | Checks | stderr |
+|---|---|---|---|
+| el10-gnome-win11pro (1) | present | files ok, windows-entry ok, updates pending, network unknown, sound unknown | empty |
+| el10-gnome-win11pro-bootc-backend (1) | present | same | empty |
+| fedora-gnome-win11pro-btrfs-bootc-backend (1) | present | same | empty |
+| el10-gnome-win11pro-luks-bootc-backend (2) | present | same | empty |
+| bluefin-dakota-win11pro-bootc-backend (2) | present | same | empty |
+
+The five `first-boot-check.json` files are byte-identical. No cell says "not run",
+and no report lists a mismatch line. So the harness ran the tool and saved its
+output in every cell; no harness fault was found and none was patched.
+
+- Proven (VM observation): `wootc-first-boot-check --json` runs as `wootc` in
+  all five cells and prints valid JSON with `files` ok and `windows-entry` ok.
+  The JSON also carries the `always` entries `login`, `go-back` and
+  `linux-does-not-start`.
+- Proven: the Dakota cell produced the same output as the others, so its
+  no-`runuser` path works. Unproven: which fallback (`setpriv` or
+  `systemd-run`) it used; the artifact does not record it.
+- Unproven: why `network` and `sound` are `unknown`. The likely cause is that a
+  headless VM has no network or audio service to read, but nothing in the
+  artifacts shows it. Unknown is reported, never ok, as the design asks.
+- Not run: `login`, `go-back` and `linux-does-not-start` as tried by a person;
+  `windows-entry` after "Remove Windows"; the failure cases (no Wi-Fi, missing
+  boot entry); real hardware; screenshots.

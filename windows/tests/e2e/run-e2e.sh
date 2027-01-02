@@ -866,6 +866,15 @@ QGA_MSI_URL="${WOOTC_QGA_MSI_URL:-https://fedorapeople.org/groups/virt/virtio-wi
 # PYTHON_BIN=python3.14 on Homebrew systems).
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 
+# qga_print_failures RESULT: on a failed run, print what the harness saw when it
+# could not observe the guest (#1241), so that the log tail shows it.
+qga_print_failures() {
+    local file="${ARTIFACT_DIR:-}/qga-failures.log"
+    [ "${1:-0}" -ne 0 ] && [ -s "$file" ] || return 0
+    echo "=== QGA failure evidence ($file)"
+    cat "$file" 2>/dev/null || true
+}
+
 cleanup() {
     local result=$?
     wootc_result_abort "$WOOTC_RESULT_LEDGER" "$RUN_ID" "$result" || result=1
@@ -907,6 +916,7 @@ cleanup() {
     # Last, so that the tail of a failed job log shows why (#777). Silent
     # unless an own-kernel boot was diagnosed.
     own_kernel_print_diagnosis
+    qga_print_failures "$result"
     exit "$result"
 }
 trap cleanup EXIT
@@ -2888,6 +2898,52 @@ demo_check_login_keyring() {
         *"b true"*) product_fail "First login: the Login keyring is locked after the GDM password login (a keyring password prompt follows)" ;;
         *) info "First login: the Login keyring state could not be read: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-160)" ;;
     esac
+}
+
+# first_boot_check_observe — run wootc-first-boot-check --json as wootc in
+# Phase 2 and keep the result (#1133). Report-only: never a failure, never an
+# abort. Dakota has no runuser, so fall back to setpriv, then to the user bus.
+first_boot_check_observe() {
+    local rc=0 report mismatches
+    local json="$ARTIFACT_DIR/first-boot-check.json" err="$ARTIFACT_DIR/first-boot-check.stderr"
+    # shellcheck disable=SC2016  # expanded in the guest
+    WOOTC_QGA_CALL_TIMEOUT=90 qga_call exec /bin/sh -c '
+        rm -f /tmp/first-boot-check.err
+        uid=$(id -u wootc) || { echo "no user wootc" >&2; exit 125; }
+        home=$(getent passwd wootc | cut -d: -f6)
+        tool=/var/usrlocal/bin/wootc-first-boot-check
+        [ -x "$tool" ] || { echo "$tool is not installed" >&2; exit 127; }
+        bus="unix:path=/run/user/$uid/bus"
+        if command -v runuser >/dev/null 2>&1; then
+            timeout 60 runuser -u wootc -- env "HOME=$home" "XDG_RUNTIME_DIR=/run/user/$uid" "DBUS_SESSION_BUS_ADDRESS=$bus" "$tool" --json 2>/tmp/first-boot-check.err
+        elif command -v setpriv >/dev/null 2>&1; then
+            timeout 60 setpriv --reuid=wootc --regid=wootc --init-groups env "HOME=$home" "XDG_RUNTIME_DIR=/run/user/$uid" "DBUS_SESSION_BUS_ADDRESS=$bus" "$tool" --json 2>/tmp/first-boot-check.err
+        else
+            timeout 60 systemd-run -M wootc@.host --user --pipe --wait --quiet "$tool" --json 2>/tmp/first-boot-check.err
+        fi' > "$json" 2>"$err" || rc=$?
+    WOOTC_QGA_CALL_TIMEOUT=30 qga_call exec /bin/sh -c 'cat /tmp/first-boot-check.err 2>/dev/null; true' >> "$err" 2>/dev/null || true
+    if [ "$rc" -ne 0 ]; then
+        # Say what happened, and keep no half-written result next to it.
+        report="not run: exit $rc: $(grep -v '^[[:space:]]*$' "$err" 2>/dev/null | tail -n 1 | tr -d '\r' | cut -c1-200 || true)"
+        rm -f "$json"
+        printf '%s\n' "$report" > "$ARTIFACT_DIR/first-boot-check-report.txt"
+        info "Arrival check: $report"
+        return 0
+    fi
+    report=$(python3 "$SCRIPT_DIR/lib/first_boot_check_report.py" "$json" --bitlocker "${WOOTC_E2E_BITLOCKER:-off}" 2>&1) || report="not run: the report helper failed"
+    printf '%s\n' "$report" > "$ARTIFACT_DIR/first-boot-check-report.txt"
+    case "$report" in
+        "not run"*) info "Arrival check: $report" ;;
+        *)
+            info "Arrival check (observed, report-only):"
+            printf '%s\n' "$report" | sed 's/^/    /'
+            mismatches=$(printf '%s\n' "$report" | grep '^mismatch:' || true)
+            if [ -n "$mismatches" ]; then
+                printf '::warning title=Arrival check::%s\n' "$(printf '%s' "$mismatches" | tr '\n' ';' | cut -c1-500)"
+            fi
+            ;;
+    esac
+    return 0
 }
 
 demo_linux_userdata() {
@@ -6265,6 +6321,9 @@ else
     esac
     cat "$ARTIFACT_DIR/installed-linux-boot-check.stderr" || true
 fi
+
+# The arrival check on the installed system, as the ordinary user. Report-only.
+first_boot_check_observe || true
 
 # The data assertions above proved the bridge; now put it on camera while
 # Phase 2 is still up (video-only, best-effort).

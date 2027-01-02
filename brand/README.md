@@ -35,7 +35,8 @@ diff, then commit it.
 
 `brand/strings.json` holds the words that all three apps share: the name and
 help text of each switch mode, the start page title and the names of its two
-modes, and the "Not tested" and "Preview" labels (the Windows app has no
+modes, the names of the two controls after a move ("Go back" and "Remove the old
+system"), and the "Not tested" and "Preview" labels (the Windows app has no
 "Preview" label). It also holds the shared warnings. The Windows app shows
 only the warning for a system that is not tested. It does not show the other
 four: the two about erasing the USB stick, "keep the USB stick plugged in" and
