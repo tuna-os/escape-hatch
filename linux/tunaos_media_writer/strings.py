@@ -480,7 +480,9 @@ MIGRATE_STAGES = (
 )
 MIGRATE_DONE_TITLE = _("Restart to finish")
 MIGRATE_DONE_BODY = _("{name} starts the next time this computer restarts.")
-MIGRATE_WAY_BACK = _("Your current system stays on this computer. To go back, open this app in the new system and choose “Go Back”. It also stays in the boot menu as the previous entry.")
+MIGRATE_WAY_BACK = _("Your current system stays in the boot menu as the previous entry. Pick it there to go back.")
+# From ostree to ostree, the app goes back with `bootc rollback`.
+MIGRATE_WAY_BACK_BOOTC = _("Your current system stays on this computer. To go back, open this app in the new system and choose “Go Back”. It also stays in the boot menu as the previous entry.")
 # From ostree to composefs, the old system starts through the firmware.
 MIGRATE_WAY_BACK_COMPOSEFS = _("Your current system stays on this computer. To go back, open this app in the new system and choose “Go Back”.")
 # From composefs to ostree, the new system starts once (BootNext) until the move is
@@ -553,6 +555,12 @@ SHEET_FAILS_OSTREE = (
     _("If you find no such entry, or your old system does not start, stop. {ask}"),
 )
 SHEET_STARTS_OTHER = (
+    _("The app has no “Go Back” button for this kind of move."),
+    _("Restart the computer. In the boot menu, pick the previous entry, which is your old system."),
+    _("If you see no boot menu, or no previous entry, follow the next section."),
+)
+# From ostree to ostree, the app goes back with `bootc rollback`.
+SHEET_STARTS_BOOTC = (
     _("Open Escape Hatch in the new system. Install it again if it is not there."),
     _("Choose “Go Back” above the list of systems, and confirm. The computer restarts."),
     _("If there is no “Go Back”, follow the next section."),
@@ -564,7 +572,7 @@ SHEET_FAILS_OTHER = (
     _("If you find no previous entry, or it does not start, stop. {ask}"),
 )
 SHEET_CHANGES = _("Files and settings that you make or change in the new system may not be there after you go back.")
-SHEET_CHANGES_OTHER = _("Going back starts the old system with its own settings in /etc. Settings that you change in /etc in the new system do not come along. "
+SHEET_CHANGES_BOOTC = _("Going back starts the old system with its own settings in /etc. Settings that you change in /etc in the new system do not come along. "
                         "Files and data in /var are shared by both systems, so the old system sees what the new one did there. "
                         "The new system may have changed them in a way that the old one cannot read.")
 SHEET_CHANGES_PACKAGE = _("Files and settings that you make or change in the new system may not be there after you go back. "

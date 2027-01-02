@@ -470,7 +470,7 @@ class MigrateController:
 
     def _rollback_not_restarted(self, name: str) -> None:
         """The previous system is set to start next, and the restart did not run."""
-        self.flow.go_back_failed(strings.MIGRATE_BOOTC_ROLLBACK_NOT_RESTARTED.format(
+        self.flow.go_back_not_restarted(strings.MIGRATE_BOOTC_ROLLBACK_NOT_RESTARTED.format(
             name=name or strings.MIGRATE_PREVIOUS_SYSTEM_PLAIN))
 
     def plan_removal(self, done: Callable[[RemovalPlan | None, str], None]) -> None:

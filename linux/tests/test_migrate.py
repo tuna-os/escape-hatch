@@ -1533,7 +1533,7 @@ def test_going_back_sets_the_previous_system_and_restarts(host, run_until, monke
 
 
 @pytest.mark.parametrize("env, notice, restarts", [
-    ({"FAKE_HOST_ROLLBACK": "fail"}, strings.MIGRATE_BOOTC_ROLLBACK_FAILED, False),
+    ({"FAKE_HOST_ROLLBACK": "1"}, strings.MIGRATE_BOOTC_ROLLBACK_FAILED, False),
     ({"FAKE_HOST_PKEXEC": "dismiss"}, strings.MIGRATE_GO_BACK_PERMISSION, False),
     ({"FAKE_HOST_REBOOT": "1"}, strings.MIGRATE_BOOTC_ROLLBACK_NOT_RESTARTED.format(name=BLUEFIN_TITLE), True),
 ])
@@ -1549,6 +1549,26 @@ def test_a_failed_rollback_says_which_system_starts_next(host, run_until, monkey
     assert notice in notices and not flow.busy
     assert (["systemctl", "reboot"] in host.calls()) is restarts
     assert flow.unfinished is restarts
+
+
+def test_a_failed_restart_leaves_no_go_back_and_ends_with_the_restart(host, run_until, monkeypatch, tmp_path):
+    # `bootc rollback` worked: a second one would cancel it.
+    moved_host(host, monkeypatch)
+    state = tmp_path / "unfinished"
+    flow = MigrateFlow(state_path=str(state), boot_id="boot-1")
+    ctl = MigrateController(flow, host)
+    ctl.enter()
+    run_until(lambda: flow.step is not MigrateStep.PROBING)
+    assert flow.way_back_to is not None
+    monkeypatch.setenv("FAKE_HOST_REBOOT", "1")
+    ctl.go_back()
+    run_until(lambda: not flow.going_back)
+    assert flow.way_back_to is None and flow.go_back_title == ""
+    assert flow.unfinished and state.read_text() == "boot-1"
+    assert host.calls().count(["pkexec", "bootc", "rollback"]) == 1
+    restarted = MigrateFlow(state_path=str(state), boot_id="boot-2")
+    assert not restarted.unfinished
+    assert not state.exists()
 
 
 def test_no_way_back_without_a_rollback_entry(host, run_until):

@@ -78,6 +78,7 @@ class Route(enum.Enum):
     PACKAGE = "package"  # a package host: "Previous system" in the boot menu
     COMPOSEFS = "composefs"  # ostree to composefs: the firmware starts the old one
     OSTREE = "ostree"  # composefs to ostree: BootNext, or the menu with an encrypted /boot
+    BOOTC = "bootc"  # ostree to ostree: the app runs `bootc rollback`
     OTHER = "other"  # the previous entry of the boot menu
 
 
@@ -1054,6 +1055,8 @@ class MigrateFlow:
             return Route.COMPOSEFS
         if self.plan is not None and self.plan.route == ("composefs", "ostree"):
             return Route.OSTREE
+        if self.plan is not None and self.plan.route == ("ostree", "ostree"):
+            return Route.BOOTC
         return Route.OTHER
 
     @property
@@ -1061,6 +1064,7 @@ class MigrateFlow:
         return {Route.PACKAGE: strings.MIGRATE_WAY_BACK_PACKAGE,
                 Route.COMPOSEFS: strings.MIGRATE_WAY_BACK_COMPOSEFS,
                 Route.OSTREE: strings.MIGRATE_WAY_BACK_OSTREE,
+                Route.BOOTC: strings.MIGRATE_WAY_BACK_BOOTC,
                 Route.OTHER: strings.MIGRATE_WAY_BACK}[self.route]
 
     @property
@@ -1538,6 +1542,16 @@ class MigrateFlow:
     def go_back_finished(self) -> None:
         """The previous system is the default; the computer restarts."""
         self._mark_waiting_for_restart()
+
+    def go_back_not_restarted(self, message: str) -> None:
+        """`bootc rollback` made the previous system the next start and only
+        the restart failed. There is nothing left to go back to: the row goes,
+        so that a second go back cannot undo it, and the next restart ends
+        the wait."""
+        self.way_back_to = None
+        self.going_back = False
+        self._mark_waiting_for_restart()
+        self.notify(message)
 
     def go_back_failed(self, message: str, changed: bool = True) -> None:
         """changed: the tool ran, so it may have changed what starts next."""

@@ -51,7 +51,9 @@ def confirming(booted=BLUEFIN, route=None):
 @pytest.mark.parametrize("booted, plan, route", [
     (None, None, Route.PACKAGE),
     (BLUEFIN, ("ostree", "composefs"), Route.COMPOSEFS),
-    (BLUEFIN, ("ostree", "ostree"), Route.OTHER),
+    (BLUEFIN, ("ostree", "ostree"), Route.BOOTC),
+    (BLUEFIN, ("composefs", "composefs"), Route.OTHER),
+    (BLUEFIN, None, Route.OTHER),
     (BLUEFIN, ("composefs", "ostree"), Route.OSTREE),
     (None, ("composefs", "ostree"), Route.PACKAGE),
 ])
@@ -64,6 +66,17 @@ def test_the_way_back_from_composefs_to_ostree_names_the_firmware_entry():
     assert "Linux Boot Manager" not in confirming(BLUEFIN, ("ostree", "ostree")).way_back
 
 
+def test_a_move_without_a_button_in_the_app_does_not_promise_one():
+    # composefs to composefs, and a route that is not known: parse_bootc_way_back()
+    # offers no row there, so the text sends the person to the boot menu.
+    for plan in (("composefs", "composefs"), None):
+        flow = confirming(BLUEFIN, plan)
+        assert flow.way_back == strings.MIGRATE_WAY_BACK != strings.MIGRATE_WAY_BACK_BOOTC
+    text = sheet(Route.OTHER)
+    assert strings.SHEET_STARTS_OTHER[0] in text and strings.SHEET_STARTS_BOOTC[0] not in text
+    assert "/etc" not in text
+
+
 def test_composefs_to_ostree_says_which_system_to_pick_in_a_menu():
     # With /boot on an encrypted root the new system is the menu's default, so
     # both a restart and "Linux Boot Manager" need the menu step.
@@ -74,10 +87,11 @@ def test_composefs_to_ostree_says_which_system_to_pick_in_a_menu():
 
 def test_a_move_from_ostree_to_ostree_goes_back_in_the_app_and_says_what_stays():
     # The app goes back as it does after composefs: open it in the new system.
-    assert strings.SHEET_STARTS_OTHER[:2] == strings.SHEET_STARTS_COMPOSEFS[:2]
-    text = sheet(Route.OTHER)
+    assert strings.SHEET_STARTS_BOOTC[:2] == strings.SHEET_STARTS_COMPOSEFS[:2]
+    text = sheet(Route.BOOTC)
     assert "/etc" in text and "/var" in text
     assert "/etc" not in sheet(Route.COMPOSEFS)
+    assert confirming(BLUEFIN, ("ostree", "ostree")).way_back == strings.MIGRATE_WAY_BACK_BOOTC
 
 
 def test_the_confirm_dialog_says_what_goes_back_after_a_bootc_rollback():
