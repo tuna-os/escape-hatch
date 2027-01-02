@@ -159,6 +159,18 @@ public static class FunnelText
     public const string SwitchSubtitle = "Only the names of the steps you reach. No files or names. The counting service sees your IP address.";
 }
 
+// What the start page does with each answer, apart from the WinUI controls.
+// Saying yes never sends a step: "app_open" is for the next start.
+public static class FunnelAnswers
+{
+    public static bool Answer(Funnel funnel, bool share) => funnel.SetEnabled(share);
+
+    // Closing the question, or leaving the start page unanswered, is a no.
+    public static bool Dismiss(Funnel funnel) => funnel.ShouldAsk && Answer(funnel, false);
+
+    public static bool Toggle(Funnel funnel, bool isOn) => isOn == funnel.Enabled || Answer(funnel, isOn);
+}
+
 // Counts the steps that the writer and the install gate reach. Only a change
 // counts, so a step reached before the person said yes is not sent later.
 public static class FunnelWatch

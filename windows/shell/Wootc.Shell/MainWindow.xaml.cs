@@ -283,27 +283,27 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         finally { settingFunnel = false; }
     }
 
-    private void AnswerFunnel(bool share)
+    private void AnswerFunnel(Action answer)
     {
-        funnel.SetEnabled(share);
+        answer();
         FunnelPrompt.IsOpen = false;
         ShowFunnel();
         FunnelNotSaved.IsOpen = funnel.StaleConsent;
     }
 
-    private void FunnelYes_Click(object sender, RoutedEventArgs args) => AnswerFunnel(true);
-    private void FunnelNo_Click(object sender, RoutedEventArgs args) => AnswerFunnel(false);
+    private void FunnelYes_Click(object sender, RoutedEventArgs args) => AnswerFunnel(() => FunnelAnswers.Answer(funnel, true));
+    private void FunnelNo_Click(object sender, RoutedEventArgs args) => AnswerFunnel(() => FunnelAnswers.Answer(funnel, false));
 
     // Closing the question means no.
     private void FunnelPrompt_Closed(InfoBar sender, InfoBarClosedEventArgs args)
     {
-        if (!settingFunnel && funnel.ShouldAsk) AnswerFunnel(false);
+        if (!settingFunnel && funnel.ShouldAsk) AnswerFunnel(() => FunnelAnswers.Dismiss(funnel));
     }
 
     private void FunnelSwitch_Toggled(object sender, RoutedEventArgs args)
     {
         if (settingFunnel || FunnelSwitch.IsOn == funnel.Enabled) return;
-        AnswerFunnel(FunnelSwitch.IsOn);
+        AnswerFunnel(() => FunnelAnswers.Toggle(funnel, FunnelSwitch.IsOn));
     }
 
     // The helper and its write-medium engine sit beside the shell; staged
@@ -1541,7 +1541,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     private void GoNext(MigratePage from)
     {
         // Leaving the start page without choosing Share is a no.
-        if (from == MigratePage.Mode && funnel.ShouldAsk) AnswerFunnel(false);
+        if (from == MigratePage.Mode && funnel.ShouldAsk) AnswerFunnel(() => FunnelAnswers.Dismiss(funnel));
         requestedPage = MigrateFlow.After(from, controller.Route);
         if (from == MigratePage.System && requestedPage == MigratePage.Apps) funnel.Send("app_image_chosen");
         ShowMode();

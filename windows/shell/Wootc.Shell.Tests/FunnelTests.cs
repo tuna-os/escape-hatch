@@ -230,6 +230,46 @@ public sealed class FunnelTests : IDisposable
     }
 
     [Fact]
+    public async Task TheStartPageAnswersNeverSendALaunch()
+    {
+        foreach (var answer in new Action<Funnel>[]
+        {
+            f => FunnelAnswers.Answer(f, true),
+            f => FunnelAnswers.Toggle(f, true),
+        })
+        {
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            var recorder = new Recorder();
+            var funnel = new Funnel(Choice, recorder);
+            funnel.Launch();
+            answer(funnel);
+            await funnel.WaitAsync();
+            Assert.Empty(recorder.Steps);
+            Assert.True(funnel.Enabled);
+        }
+    }
+
+    [Fact]
+    public async Task LeavingOrClosingTheStartPageUnansweredIsNoAndSendsNothing()
+    {
+        var recorder = new Recorder();
+        var funnel = new Funnel(Choice, recorder);
+        Assert.True(funnel.ShouldAsk);
+        FunnelAnswers.Dismiss(funnel);
+        funnel.Send("app_image_chosen");
+        await funnel.WaitAsync();
+        Assert.False(funnel.Enabled);
+        Assert.False(funnel.ShouldAsk);
+        Assert.Empty(recorder.Steps);
+        Assert.Equal("no", File.ReadAllText(Choice).Trim());
+
+        // An answered question is not overwritten by a later dismissal.
+        FunnelAnswers.Answer(funnel, true);
+        FunnelAnswers.Dismiss(funnel);
+        Assert.True(funnel.Enabled);
+    }
+
+    [Fact]
     public async Task AFailedRequestIsDroppedWithoutARetry()
     {
         var recorder = new Recorder { Failure = new HttpRequestException("offline") };
