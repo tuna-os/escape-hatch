@@ -122,8 +122,8 @@ real Windows hardware.
   `--config`, stray arguments and the flags above with exit 2 before it scans a drive. A discovery
   failure is a `failed` result with exit 30.
 
-Unattended and confirm-once runs, USB discovery, PXE and
-`switch-replace` are not built.
+Unattended and confirm-once runs, PXE, UEFI HTTP Boot, a booted-stick runner and
+`switch-replace` are not built. USB discovery on a running Windows is built (unit tests only).
 
 ## Signature
 
