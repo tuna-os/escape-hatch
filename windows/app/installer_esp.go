@@ -389,23 +389,9 @@ func configureBCD(cfg InstallConfig, changed func(string)) error {
 
 	// ── Arm-time recovery guard state & task registration (§2) ────────────────
 	// 1. Stage a copy of wootc.exe under install\ and compute its hash.
-	installExe := filepath.Join(wootcDir(), "install", stagedEngineName)
-	curExe, err := os.Executable()
+	installExe, curExe, exeHash, err := stageRecoveryExecutable()
 	if err != nil {
-		return fmt.Errorf("resolving the recovery executable: %w", err)
-	}
-	if !strings.EqualFold(curExe, installExe) {
-		inData, err := os.ReadFile(curExe)
-		if err != nil {
-			return fmt.Errorf("reading the recovery executable: %w", err)
-		}
-		if err := os.WriteFile(installExe, inData, 0o755); err != nil {
-			return fmt.Errorf("staging the recovery executable: %w", err)
-		}
-	}
-	exeHash, err := hashFile(installExe)
-	if err != nil {
-		return fmt.Errorf("hashing the staged recovery executable: %w", err)
+		return err
 	}
 
 	// 2. Read prior power state.
@@ -483,6 +469,30 @@ func configureBCD(cfg InstallConfig, changed func(string)) error {
 
 	_, err = beginBootChainTxn(windowsBootChainEnv(espPath, armed), efiRelPath, staged)
 	return err
+}
+
+// stageRecoveryExecutable copies the running engine to install\ (the copy the
+// recovery tasks run) and returns that path, the running path and the hash.
+func stageRecoveryExecutable() (installExe, curExe, exeHash string, err error) {
+	installExe = filepath.Join(wootcDir(), "install", stagedEngineName)
+	curExe, err = os.Executable()
+	if err != nil {
+		return "", "", "", fmt.Errorf("resolving the recovery executable: %w", err)
+	}
+	if !strings.EqualFold(curExe, installExe) {
+		inData, err := os.ReadFile(curExe)
+		if err != nil {
+			return "", "", "", fmt.Errorf("reading the recovery executable: %w", err)
+		}
+		if err := os.WriteFile(installExe, inData, 0o755); err != nil {
+			return "", "", "", fmt.Errorf("staging the recovery executable: %w", err)
+		}
+	}
+	exeHash, err = hashFile(installExe)
+	if err != nil {
+		return "", "", "", fmt.Errorf("hashing the staged recovery executable: %w", err)
+	}
+	return installExe, curExe, exeHash, nil
 }
 
 // armBootChain sets the one-shot bootsequence of the prepared chain — the
