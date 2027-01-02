@@ -333,6 +333,18 @@ The artifact also keeps `results.jsonl`, the deployer logs,
 timeouts, and each picture is preceded by a key press, so the screen is awake.
 The lane stays unproven until a new run produces these and someone opens them.
 
+## Graduate with the bootc backend (#952)
+
+Run 53269790558 (`windows-e2e-nightly.yml`, main `b0dd4ba3`,
+`ghcr.io/tuna-os/yellowfin:gnome`, `Phase 3: Graduate backend: bootc`) **failed**.
+The log reports that the native system booted; this is unproven, because no
+picture of the run was opened. Two checks failed: the branding contract
+unit (`boot.efi`: the firmware entry `wootc Deployer` made by `setup-wootc.ps1`),
+and one mislabeled path, `/etc/foomatic/hashes.d/hashes.new`
+(tuna-os/tunaOS#6062). Both are open findings with no known-failure entry. The
+Graduate path stays unproven. See
+[ADR 0001](../../../docs/adr/0001-replace-fisherman-recipe-path.md).
+
 ## Recovery evidence (#1198)
 
 A fault-injection cell uploads the small artifact
