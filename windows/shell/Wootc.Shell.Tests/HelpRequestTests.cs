@@ -119,6 +119,19 @@ public sealed class HelpRequestTests
     }
 
     [Theory]
+    [InlineData("Downloading your Linux system")]
+    [InlineData("fisherman")]
+    [InlineData("firstboot-evidence")]
+    public void TheShippedCatalogueNamesEveryOwnersSteps(string id)
+    {
+        var snapshot = new StartupSnapshot(new InstallStatus(), null, new LifecycleState { State = "failed", PhaseId = id }, null);
+        var label = StepLabels.Find(id);
+        Assert.False(string.IsNullOrEmpty(label));
+        Assert.Contains(label, HelpRequest.BuildMaintenance(StartupRoute.Recovery, snapshot, null, Brand, StepLabels.Find)!.Text, StringComparison.Ordinal);
+        Assert.Null(StepLabels.Find("not-a-step"));
+    }
+
+    [Theory]
     [InlineData("failed-phase")]
     [InlineData("verdict")]
     [InlineData("interrupted")]

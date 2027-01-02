@@ -1340,18 +1340,22 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     private async void MaintenanceGetHelp_Click(object sender, RoutedEventArgs args)
     {
         if (!HelpRequest.OfferedOnMaintenance(controller.Route, controller.Snapshot, maintenanceGate)) return;
-        // The catalogue is read on the configuration route only: read it here
-        // for the step's name. Without it the draft leaves the step out.
-        if (configurationSteps.Count == 0 && controller.Connection == ConnectionState.Ready)
-        {
-            try { configurationSteps = (await controller.ReadConfigurationAsync()).Steps.ToArray(); }
-            catch (Exception) { }
-        }
-        if (HelpRequest.BuildMaintenance(controller.Route, controller.Snapshot, maintenanceGate, BrandIdentity.ForScreens(brand, null), KnownStepLabel) is { } draft)
+        if (HelpRequest.BuildMaintenance(controller.Route, controller.Snapshot, maintenanceGate, BrandIdentity.ForScreens(brand, null), StepLabels.Find) is { } draft)
             await ShowHelpDialogAsync(draft);
     }
 
+    // One ContentDialog may be open at a time: a second click while it shows does nothing.
+    private bool helpDialogOpen;
+
     private async Task ShowHelpDialogAsync(HelpDraft draft)
+    {
+        if (helpDialogOpen) return;
+        helpDialogOpen = true;
+        try { await ShowHelpDialogCoreAsync(draft); }
+        finally { helpDialogOpen = false; }
+    }
+
+    private async Task ShowHelpDialogCoreAsync(HelpDraft draft)
     {
         var body = new StackPanel { Spacing = 12 };
         var draftText = new TextBox { Text = draft.Text, IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 240 };
