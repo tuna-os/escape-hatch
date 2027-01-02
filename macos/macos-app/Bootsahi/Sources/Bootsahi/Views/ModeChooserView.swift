@@ -116,10 +116,23 @@ struct InstallCheckView: View {
         }
     }
 
+    private var tryRow: some View {
+        RowGroup {
+            NavigationRow(title: Text(SwitchStrings.tryName),
+                          lines: [String(localized: "Run Linux in a window on this Mac, without changing it.")],
+                          action: { app.openTryCheck() }) {
+                RowIcon(symbol: "macwindow")
+            }
+        }
+    }
+
     private func unavailable(_ reason: String?) -> some View {
         WizardPage(windowTitle: Strings.movePageTitle, title: Text(Strings.moveUnavailableTitle),
                    subtitle: reason.map { Text($0) }, back: { app.backToStart() }) {
-            MoveCompatibilityView(check: check)
+            VStack(spacing: Metrics.groupSpacing) {
+                MoveCompatibilityView(check: check)
+                tryRow
+            }
         } actions: {
             if app.writeChoice == .available {
                 Button(Strings.modeWrite) { app.chooseWrite() }
@@ -136,6 +149,7 @@ struct InstallCheckView: View {
             VStack(spacing: Metrics.groupSpacing) {
                 // First: it is what to know before any change.
                 MoveCompatibilityView(check: check)
+                tryRow
                 RowGroup {
                     ForEach(Array(Strings.movePlan.enumerated()), id: \.offset) { index, line in
                         if index > 0 { Divider() }
