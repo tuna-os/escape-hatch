@@ -17,6 +17,8 @@ setup() {
     MARKER="$BATS_TEST_TMPDIR/marker"
     export HOME="$BATS_TEST_TMPDIR/home"; mkdir -p "$HOME"
     export WOOTC_DRYRUN=1 WOOTC_SLURP_DIR="$SLURP" WOOTC_LOOK_MARKER="$MARKER"
+    # Never read the host's launchers (a runner may have Google Chrome).
+    export WOOTC_DESKTOP_DIRS="$HOME/.local/share/applications:$HOME/.local/share/flatpak/exports/share/applications"
 }
 
 @test "GNOME look-apply exits 0 and writes the marker with no pins" {
@@ -339,6 +341,14 @@ pin_resolves() {
     # Chromium has no Windows name in the catalog; its Flatpak still resolves.
     place_pin app.exe "Chromium" org.chromium.Chromium
     pin_resolves org.chromium.Chromium
+    place_pin chrome.exe "Chrome" org.chromium.Chromium
+    pin_resolves org.chromium.Chromium
+}
+
+@test "WOOTC_DESKTOP_DIRS hides a host google-chrome launcher from the chrome.exe lookup" {
+    local sys="$BATS_TEST_TMPDIR/sysapps"; mkdir -p "$sys"
+    printf '[Desktop Entry]\nName=Chrome\n' >"$sys/google-chrome.desktop"
+    [[ "$WOOTC_DESKTOP_DIRS" != *"$sys"* ]]
     place_pin chrome.exe "Chrome" org.chromium.Chromium
     pin_resolves org.chromium.Chromium
 }

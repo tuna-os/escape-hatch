@@ -217,7 +217,12 @@ map_candidates() {
 }
 
 # desktop_dirs — where installed .desktop files live (system, user, flatpak).
+# WOOTC_DESKTOP_DIRS, a colon-separated list, replaces them (tests use it).
 desktop_dirs() {
+    if [[ -n "${WOOTC_DESKTOP_DIRS:-}" ]]; then
+        tr ':' '\n' <<<"$WOOTC_DESKTOP_DIRS"
+        return
+    fi
     printf '%s\n' \
         /usr/share/applications \
         /usr/local/share/applications \
