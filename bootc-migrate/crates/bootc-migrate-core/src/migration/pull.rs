@@ -91,7 +91,9 @@ trait PodmanHost {
     /// Run `argv`; the trimmed stdout when it exits successfully.
     fn capture(&self, argv: &[String]) -> Option<String>;
     /// Run `save | load`; the stdout of `load` when both exit successfully.
-    fn save_load(&self, save: &[String], load: &[String]) -> Option<String>;
+    /// `owner` is the `(uid, gid)` that `save` runs as: the pipe between the two
+    /// commands is handed to it, so that `save` can reopen its own stdout.
+    fn save_load(&self, save: &[String], load: &[String], owner: (u32, u32)) -> Option<String>;
     /// `podman pull --policy always <image>` into root's store.
     fn pull(&self, image: &str) -> Result<()>;
 }
@@ -108,6 +110,15 @@ fn system_command(argv: &[String]) -> Option<Command> {
     let mut cmd = Command::new(program);
     cmd.args(args).current_dir("/").stdin(Stdio::null());
     Some(cmd)
+}
+
+/// `save ok`, `load exit status: 1`, or `save not waited for`.
+fn describe_exit(what: &str, status: Option<&std::process::ExitStatus>) -> String {
+    match status {
+        Some(s) if s.success() => format!("{what} ok"),
+        Some(s) => format!("{what} {s}"),
+        None => format!("{what} status unknown"),
+    }
 }
 
 impl PodmanHost for SystemHost {
@@ -130,29 +141,67 @@ impl PodmanHost for SystemHost {
         Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
     }
 
-    fn save_load(&self, save: &[String], load: &[String]) -> Option<String> {
+    fn save_load(&self, save: &[String], load: &[String], owner: (u32, u32)) -> Option<String> {
         use std::process::Stdio;
-        let mut saver = system_command(save)?.stdout(Stdio::piped()).spawn().ok()?;
-        let Some(stdout) = saver.stdout.take() else {
-            let _ = saver.wait();
-            return None;
+        let joined = || format!("{} | {}", save.join(" "), load.join(" "));
+        // `podman save` without `-o` writes to `/dev/stdout`, which it reopens
+        // by path. Reopening a pipe needs write access to its inode, and a
+        // pipe that root made belongs to root, so `save` running as the user
+        // fails with EACCES. Make the pipe the user's. Nothing touches the disk.
+        let (read_end, write_end) = match rustix::pipe::pipe() {
+            Ok(ends) => ends,
+            Err(e) => {
+                eprintln!("`{}` could not start: pipe: {e}", joined());
+                return None;
+            }
         };
-        let loaded = system_command(load)
-            .map(|mut cmd| cmd.stdin(stdout).output())
-            .and_then(Result::ok);
-        let saved = saver.wait().is_ok_and(|s| s.success());
-        let Some(loaded) = loaded else {
-            eprintln!("`{}` could not start", load.join(" "));
-            return None;
-        };
-        if !loaded.status.success() || !saved {
-            // The saver's own stderr went to ours; add the loader's.
+        if let Err(e) = std::os::unix::fs::fchown(&write_end, Some(owner.0), Some(owner.1)) {
             eprintln!(
-                "`{} | {}` failed (save {}, load {}): {}",
-                save.join(" "),
-                load.join(" "),
-                if saved { "ok" } else { "failed" },
-                loaded.status,
+                "`{}` could not start: giving the pipe to {}:{}: {e}",
+                joined(),
+                owner.0,
+                owner.1
+            );
+            return None;
+        }
+        let mut saver_cmd = system_command(save)?;
+        saver_cmd.stdout(Stdio::from(write_end));
+        let spawned = saver_cmd.spawn();
+        // Drop the command now: it holds the last write end in this process, and
+        // the loader sees end of input only when the saver holds the only one.
+        drop(saver_cmd);
+        let mut saver = match spawned {
+            Ok(child) => child,
+            Err(e) => {
+                eprintln!("`{}` could not start: {e}", save.join(" "));
+                return None;
+            }
+        };
+        let loaded = match system_command(load) {
+            Some(mut cmd) => cmd.stdin(Stdio::from(read_end)).output(),
+            None => {
+                drop(read_end);
+                let _ = saver.wait();
+                return None;
+            }
+        };
+        let saved = saver.wait();
+        let loaded = match loaded {
+            Ok(out) => out,
+            Err(e) => {
+                eprintln!("`{}` could not start: {e}", load.join(" "));
+                return None;
+            }
+        };
+        let saved_ok = saved.as_ref().is_ok_and(|s| s.success());
+        if !loaded.status.success() || !saved_ok {
+            // The saver's own stderr went to ours; add both exit statuses and the
+            // loader's stderr.
+            eprintln!(
+                "`{}` failed ({}, {}): {}",
+                joined(),
+                describe_exit("save", saved.as_ref().ok()),
+                describe_exit("load", Some(&loaded.status)),
                 String::from_utf8_lossy(&loaded.stderr).trim()
             );
             return None;
@@ -233,6 +282,7 @@ fn pinned_digest(image: &str) -> Option<&str> {
 struct RootlessUser {
     name: String,
     uid: u32,
+    gid: u32,
     home: String,
 }
 
@@ -251,11 +301,17 @@ fn is_plain_user_name(name: &str) -> bool {
 /// Parse a `getent passwd` line into an account that is not root.
 fn parse_rootless_user(line: &str) -> Option<RootlessUser> {
     let f: Vec<&str> = line.trim().split(':').collect();
-    let (name, uid, home) = (*f.first()?, f.get(2)?.parse::<u32>().ok()?, *f.get(5)?);
+    let (name, uid, gid, home) = (
+        *f.first()?,
+        f.get(2)?.parse::<u32>().ok()?,
+        f.get(3)?.parse::<u32>().ok()?,
+        *f.get(5)?,
+    );
     (is_plain_user_name(name) && uid != 0 && home.starts_with('/') && !home.contains('\0')).then(
         || RootlessUser {
             name: name.to_string(),
             uid,
+            gid,
             home: home.to_string(),
         },
     )
@@ -490,7 +546,7 @@ fn try_rootless_transfer(
         return Some(root_digest);
     }
     let (save, load) = save_load_commands(user, image);
-    if let Some(out) = host.save_load(&save, &load)
+    if let Some(out) = host.save_load(&save, &load, (user.uid, user.gid))
         && let Some(root_digest) = verify_transfer(host, image, image_id, &out)
     {
         copied("podman save | podman load", &root_digest);
@@ -717,6 +773,7 @@ mod tests {
         RootlessUser {
             name: "alice".into(),
             uid: 1000,
+            gid: 1000,
             home: "/home/alice".into(),
         }
     }
@@ -755,6 +812,8 @@ mod tests {
         root: RefCell<HashMap<String, (String, String)>>,
         calls: RefCell<Vec<Vec<String>>>,
         pulls: RefCell<Vec<String>>,
+        /// The `(uid, gid)` each `save | load` handed its pipe to.
+        owners: RefCell<Vec<(u32, u32)>>,
     }
 
     const ALICE_PASSWD: &str = "alice:x:1000:1000:Alice:/home/alice:/bin/bash";
@@ -772,6 +831,7 @@ mod tests {
                 root: RefCell::default(),
                 calls: RefCell::default(),
                 pulls: RefCell::default(),
+                owners: RefCell::default(),
             }
         }
 
@@ -875,7 +935,8 @@ mod tests {
             }
         }
 
-        fn save_load(&self, save: &[String], load: &[String]) -> Option<String> {
+        fn save_load(&self, save: &[String], load: &[String], owner: (u32, u32)) -> Option<String> {
+            self.owners.borrow_mut().push(owner);
             self.calls.borrow_mut().push(save.to_vec());
             self.calls.borrow_mut().push(load.to_vec());
             self.run_transfer(self.save_load)
@@ -1017,6 +1078,8 @@ mod tests {
         assert!(host.pulls.borrow().is_empty());
         assert!(host.ran("image scp"));
         assert!(host.ran("podman save --format oci-archive"));
+        // `podman save` runs as alice, so the pipe it writes to must be hers.
+        assert_eq!(*host.owners.borrow(), [(1000, 1000)]);
     }
 
     /// Real podman re-encodes the manifest on `save | load` and `image scp`
@@ -1154,12 +1217,71 @@ mod tests {
         assert_eq!(argv[podman..], ["podman", "image", "inspect", "x"]);
     }
 
+    /// The `(uid, gid)` of this process, for the pipe owner in process tests.
+    fn own_ids() -> (u32, u32) {
+        (
+            rustix::process::getuid().as_raw(),
+            rustix::process::getgid().as_raw(),
+        )
+    }
+
+    /// `podman save` reopens `/dev/stdout`, which fails with EACCES on a pipe that
+    /// root made when it runs as another user. The pipe must belong to the
+    /// `owner` that `save` runs as. The saver reports the owner of its stdout.
+    #[test]
+    fn the_save_load_pipe_belongs_to_the_saving_user() {
+        let (uid, gid) = if own_ids().0 == 0 {
+            // Root can hand the pipe to anyone.
+            (4242, 4243)
+        } else {
+            own_ids()
+        };
+        let out = SystemHost
+            .save_load(
+                &[
+                    "stat".into(),
+                    "-L".into(),
+                    "-c".into(),
+                    "%u:%g".into(),
+                    "/dev/stdout".into(),
+                ],
+                &[
+                    "sh".into(),
+                    "-c".into(),
+                    "read l; echo Loaded image: $l".into(),
+                ],
+                (uid, gid),
+            )
+            .unwrap();
+        assert_eq!(out, format!("Loaded image: {uid}:{gid}"));
+        // A pipe that cannot be handed over is an error, not a root-owned pipe:
+        // an unprivileged caller cannot give it to root.
+        if own_ids().0 != 0 {
+            assert!(
+                SystemHost
+                    .save_load(&["true".into()], &["cat".into()], (0, 0))
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn exit_statuses_are_described_for_both_sides() {
+        use std::os::unix::process::ExitStatusExt;
+        let ok = std::process::ExitStatus::from_raw(0);
+        let failed = std::process::ExitStatus::from_raw(1 << 8);
+        assert_eq!(describe_exit("save", Some(&ok)), "save ok");
+        assert_eq!(describe_exit("load", Some(&failed)), "load exit status: 1");
+        assert_eq!(describe_exit("save", None), "save status unknown");
+    }
+
     #[test]
     fn system_commands_run_from_root_dir_without_a_terminal() {
         let cmd = system_command(&["true".to_string()]).unwrap();
         assert_eq!(cmd.get_current_dir(), Some(std::path::Path::new("/")));
         assert!(system_command(&[]).is_none());
         // Real processes: the save | load pipe hands load's stdout back.
+        let me = own_ids();
         let out = SystemHost
             .save_load(
                 &["echo".into(), "archive".into()],
@@ -1168,12 +1290,25 @@ mod tests {
                     "-c".into(),
                     "read l; echo Loaded image: $l".into(),
                 ],
+                me,
             )
             .unwrap();
         assert_eq!(out, "Loaded image: archive");
         assert!(
             SystemHost
-                .save_load(&["false".into()], &["cat".into()])
+                .save_load(&["false".into()], &["cat".into()], me)
+                .is_none()
+        );
+        // Either side failing is a failure, and a loader that stops reading
+        // does not hang the saver.
+        assert!(
+            SystemHost
+                .save_load(&["echo".into(), "x".into()], &["false".into()], me)
+                .is_none()
+        );
+        assert!(
+            SystemHost
+                .save_load(&["no-such-program-for-save".into()], &["cat".into()], me)
                 .is_none()
         );
         assert_eq!(SystemHost.capture(&["pwd".into()]).as_deref(), Some("/"));
